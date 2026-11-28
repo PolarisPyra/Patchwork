@@ -15,6 +15,8 @@ use patchwork_client::local::core::chats::AgentPick;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{choice, token_row};
 use patchwork_design_components::menu::MenuItem;
+use patchwork_design_icons::IconName;
+use patchwork_model::provider::ModelOption;
 use patchwork_design_theme::Theme;
 use patchwork_design_text::effort_label;
 
@@ -116,21 +118,34 @@ impl SettingsDialog {
                     pick.model.is_none(),
                     to_model(None),
                 );
-                let listed = models
+                let row = |m: &ModelOption| {
+                    let id = m.id.clone()?;
+                    let checked = pick.model.as_deref() == Some(id.as_str());
+                    Some(choice(
+                        this.clone(),
+                        m.label.clone(),
+                        checked,
+                        to_model(Some(id)),
+                    ))
+                };
+                let (current, older): (Vec<&ModelOption>, Vec<&ModelOption>) = models
                     .unwrap_or_default()
                     .iter()
-                    .filter(|m| !m.is_legacy || m.id == pick.model)
-                    .filter_map(|m| {
-                        let id = m.id.clone()?;
-                        let checked = pick.model.as_deref() == Some(id.as_str());
-                        Some(choice(
-                            this.clone(),
-                            m.label.clone(),
-                            checked,
-                            to_model(Some(id)),
-                        ))
-                    });
-                std::iter::once(default).chain(listed).collect()
+                    .partition(|m| !m.is_legacy);
+                let mut items: Vec<MenuItem> = std::iter::once(default)
+                    .chain(current.into_iter().filter_map(row))
+                    .collect();
+                let older: Vec<MenuItem> = older.into_iter().filter_map(row).collect();
+                if !older.is_empty() {
+                    let checked = older.iter().any(|item| item.checked == Some(true));
+                    items.push(
+                        MenuItem::submenu("Older models", older)
+                            .icon(IconName::Clock)
+                            .radio(checked)
+                            .separated(),
+                    );
+                }
+                items
             }
             Part::Effort => {
                 let to_effort = |effort: Option<String>| {
@@ -249,6 +264,9 @@ fn chip(
         .label(current)
         .dropdown_caret(true)
         .selected(open)
+        .h(px(28.))
+        .px(px(10.))
+        .cursor_pointer()
         .on_click(cx.listener(move |d, e: &ClickEvent, window, cx| {
             let items = d.generator_items(part, cx);
             d.toggle_menu(key.clone(), title.clone(), items, e.position(), window, cx);
