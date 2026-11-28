@@ -374,14 +374,10 @@ pub fn choice(
     checked: bool,
     pick: impl Fn(&mut SettingsDialog, &mut Context<SettingsDialog>) + 'static,
 ) -> MenuItem {
-    let item = MenuItem::new(label, move |_, cx| {
+    MenuItem::new(label, move |_, cx| {
         let _ = dialog.update(cx, |d, cx| pick(d, cx));
-    });
-    if checked {
-        item.icon(IconName::Check)
-    } else {
-        item
-    }
+    })
+    .radio(checked)
 }
 
 /// A click handler that opens the dropdown `key`'s menu of `options`, or closes it when open.
