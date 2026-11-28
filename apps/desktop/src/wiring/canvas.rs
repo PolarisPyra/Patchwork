@@ -143,6 +143,33 @@ impl Workspace {
         self.open_canvas_at(path, root, message, tab, window, cx);
     }
 
+    /// Opens the file a link in a reply names, on its code. A relative path is in the folder the
+    /// chat works in; an absolute one under that folder is taken as relative to it, and one
+    /// outside it opens in its own folder.
+    pub fn open_linked_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let folder = self.chat_folder().unwrap_or_else(|| project.path.clone());
+        let file = std::path::Path::new(path);
+        let (root, path) = if file.is_absolute() {
+            if let Ok(inside) = file.strip_prefix(&folder) {
+                (folder, inside.to_string_lossy().into_owned())
+            } else {
+                let (Some(parent), Some(name)) = (file.parent(), file.file_name()) else {
+                    return;
+                };
+                (
+                    parent.to_string_lossy().into_owned(),
+                    name.to_string_lossy().into_owned(),
+                )
+            }
+        } else {
+            (folder, path.trim_start_matches("./").to_string())
+        };
+        self.open_canvas_at(&path, root, None, CanvasTab::Code, window, cx);
+    }
+
     /// Opens `path`, in the folder `root`, in the file panel on `tab`, with the reply it came
     /// from.
     pub fn open_canvas_at(

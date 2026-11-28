@@ -5,6 +5,7 @@
 
 pub mod format;
 pub mod highlight;
+pub mod links;
 pub mod markdown;
 pub mod selection;
 

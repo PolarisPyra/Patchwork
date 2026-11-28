@@ -407,7 +407,7 @@ impl Element for Selectable {
                 && let Some(link) = link_at(&up_layout, &up_links, event.position)
                 && up_links[link].0.contains(&from.start)
             {
-                cx.open_url(&up_links[link].1);
+                crate::links::open_link(&up_links[link].1, window, cx);
             }
         });
     }
@@ -449,8 +449,10 @@ pub(super) fn open_menu(
     if let Some(link) = link {
         let copy = link.clone();
         items.push(
-            MenuItem::new("Open link", move |_, cx| cx.open_url(&link))
-                .icon(IconName::ArrowSquareOut),
+            MenuItem::new("Open link", move |window, cx| {
+                crate::links::open_link(&link, window, cx);
+            })
+            .icon(IconName::ArrowSquareOut),
         );
         items.push(
             MenuItem::new("Copy link", move |_, cx| {

@@ -9,7 +9,8 @@ use super::inline::Inline;
 use super::inline::Block;
 use super::code::chip_spans;
 use super::inline::find_in;
-use super::inline::{opens_outside, urls_in};
+use super::inline::urls_in;
+use crate::links::clickable;
 use super::layout::LIST_INDENT;
 use super::layout::Markdown;
 use gpui::{
@@ -354,7 +355,7 @@ impl Markdown<'_> {
                     self.inline.close(format!("]({dest})"));
                     if let Some((start, url)) = self.inline.link.take()
                         && start < self.inline.text.len()
-                        && opens_outside(&url)
+                        && clickable(&url)
                     {
                         let end = self.inline.text.len();
                         self.inline.links.push((start..end, url.into()));
