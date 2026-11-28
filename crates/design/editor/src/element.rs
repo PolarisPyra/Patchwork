@@ -6,10 +6,10 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, CursorStyle, FontStyle, FontWeight, StrikethroughStyle, ElementId, DispatchPhase,
-    ElementInputHandler, Entity, GlobalElementId, Hsla, LayoutId, MouseButton, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Style, TextRun, UnderlineStyle,
-    Window, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, CursorStyle, Font, FontStyle, FontWeight, StrikethroughStyle, ElementId,
+    DispatchPhase, ElementInputHandler, Entity, GlobalElementId, Hsla, LayoutId, MouseButton,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Style, TextRun,
+    UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
 use super::markdown;
 use super::field::{DrawnLine, TextArea};
@@ -116,18 +116,24 @@ struct Look<'a> {
     styles: Option<&'a [u8]>,
 }
 
-/// Shapes `text` one `\n`-line at a time, wrapped to `width` when there is one.
+/// The field's font and size, read where the field is laid out. Layout is measured later, outside
+/// the field's text style, so the measure takes these rather than the window's style of that time.
+fn field_font(window: &Window) -> (Font, Pixels) {
+    let style = window.text_style();
+    (style.font(), style.font_size.to_pixels(window.rem_size()))
+}
+
+/// Shapes `text` one `\n`-line at a time in `font`, wrapped to `width` when there is one.
 fn shape(
     text: &str,
     look: Look<'_>,
+    font: &(Font, Pixels),
     width: Option<Pixels>,
     line_height: Pixels,
     marked: Option<&Range<usize>>,
     window: &mut Window,
 ) -> Vec<DrawnLine> {
-    let style = window.text_style();
-    let font_size = style.font_size.to_pixels(window.rem_size());
-    let base = style.font();
+    let (base, font_size) = (&font.0, font.1);
     let underline = UnderlineStyle {
         color: Some(look.color),
         thickness: px(1.),
@@ -226,6 +232,7 @@ impl Element for TextElement {
             area.shown()
         };
         let line_height = window.line_height();
+        let font = field_font(window);
         let styles = area.styles();
         let wraps = !area.single_line;
         let mut style = Style::default();
@@ -243,6 +250,7 @@ impl Element for TextElement {
             let lines = shape(
                 &text,
                 look,
+                &font,
                 wraps.then_some(width),
                 line_height,
                 None,
@@ -294,6 +302,7 @@ impl Element for TextElement {
                 mark_color: placeholder_color,
                 styles: area.styles().as_deref(),
             },
+            &field_font(window),
             (!area.single_line).then_some(bounds.size.width),
             line_height,
             marked.as_ref(),
