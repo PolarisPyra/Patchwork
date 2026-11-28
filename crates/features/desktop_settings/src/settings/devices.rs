@@ -11,9 +11,10 @@ use gpui::component::button::ButtonVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::clipboard::Clipboard;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use gpui::{AnyElement, ClipboardItem, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::server::{CoreServer, Device, PairCode, ServerInfo, qr_modules};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, alert, switch, token_row};
@@ -25,9 +26,6 @@ const QR_MODULE: f32 = 3.;
 
 /// How wide the QR code's box is when there is no code to draw, matching the web's 200px.
 const QR_BOX: f32 = 200.;
-
-/// How long "Copied" shows on a copy button before it reads "Copy" again.
-const COPIED_FOR: Duration = Duration::from_millis(1500);
 
 /// Every how many seconds the devices are read again while a pairing code is shown.
 const RELOAD_EVERY: u32 = 3;
@@ -50,8 +48,6 @@ pub struct DevicesState {
     pairing: bool,
     /// The device whose Revoke was clicked once and now asks to be sure.
     confirm: Option<String>,
-    /// Which copy button says "Copied", by its id.
-    copied: Option<SharedString>,
     error: Option<String>,
 }
 
@@ -180,45 +176,15 @@ impl SettingsDialog {
             cx,
         );
     }
-
-    /// Copies `text` and has the button `id` say so for a moment.
-    fn copy(&mut self, id: SharedString, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.devices.copied = Some(id.clone());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = this.update(cx, |d, cx| {
-                if d.devices.copied.as_ref() == Some(&id) {
-                    d.devices.copied = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
 }
 
-/// A small Copy button that copies `text`, reading "Copied" just after.
-fn copy_button(
-    d: &SettingsDialog,
-    id: &str,
-    label: &str,
-    text: String,
-    cx: &mut Context<SettingsDialog>,
-) -> Button {
-    let id = SharedString::from(format!("devices-copy-{id}"));
-    let shown = if d.devices.copied.as_ref() == Some(&id) {
-        "Copied"
-    } else {
-        label
-    };
-    Button::new(id.clone())
+/// A small Copy button that copies `text`, showing a check just after.
+fn copy_button(id: &str, label: &str, text: String) -> Clipboard {
+    Clipboard::new(SharedString::from(format!("devices-copy-{id}")))
         .small()
+        .label(label.to_string())
         .accessibility_label(format!("{label} {text}"))
-        .flex_none()
-        .child(shown.to_string())
-        .on_click(cx.listener(move |d, _, _, cx| d.copy(id.clone(), text.clone(), cx)))
+        .value(text)
 }
 
 /// Text in the code font, cut short with an ellipsis when it does not fit.
@@ -301,7 +267,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             &t,
         ))
         .when(!info.token.is_empty(), |r| {
-            r.child(copy_button(d, "token", "Copy", info.token.clone(), cx))
+            r.child(copy_button("token", "Copy", info.token.clone()))
         });
     let network_row = token_row("Let devices on my network connect", &t).child(
         switch(
@@ -359,7 +325,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(code_text(url.clone(), &t)))
-                .child(copy_button(d, &format!("url-{i}"), "Copy", url.clone(), cx))
+                .child(copy_button(&format!("url-{i}"), "Copy", url.clone()))
         })
         .collect();
     let pairing = d.devices.pairing;
@@ -371,6 +337,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         })
         .small()
         .disabled(pairing)
+        .when(!pairing, gpui::Styled::cursor_pointer)
         .accessibility_label("Make a pairing code")
         .flex_none()
         .child(if pairing {
@@ -412,7 +379,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     });
     let copy_link = code
         .as_ref()
-        .map(|c| copy_button(d, "link", "Copy link", c.link.clone(), cx));
+        .map(|c| copy_button("link", "Copy link", c.link.clone()));
     let pair = Section::new("Pair a device").child(
         div().flex().gap(px(16.)).p(px(16.)).child(qr).child(
             div()
@@ -478,6 +445,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 token_row(device.name.clone(), &t)
                     .child(
                         Button::new(SharedString::from(format!("devices-revoke-{}", device.id)))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Revoke {}", device.name))
                             .text_color(t.danger)

@@ -6,6 +6,7 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::clipboard::Clipboard;
 use gpui::{
     AnyElement, Div, KeyDownEvent, Role, SharedString, Stateful, StyledText, Window, div,
     prelude::*, px, uniform_list,
@@ -128,6 +129,7 @@ impl QuiltsPage {
                     to: Option<u32>,
                     cx: &mut Context<Self>| {
             Button::new(id)
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(glyph)
@@ -192,6 +194,7 @@ impl QuiltsPage {
             .when(after.is_some(), |d| {
                 d.child(
                     Button::new("quilt-restore")
+                        .cursor_pointer()
                         .small()
                         .accessibility_label("Restore")
                         .ml(px(6.))
@@ -233,6 +236,7 @@ impl QuiltsPage {
             .when(!docked, |d| {
                 d.child(
                     Button::new("quilt-back")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowLeft)
@@ -245,6 +249,7 @@ impl QuiltsPage {
                 let id = id.clone();
                 d.child(
                     Button::new("quilt-rename")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::PencilSimple)
@@ -258,6 +263,7 @@ impl QuiltsPage {
                 let id = id.clone();
                 d.child(
                     Button::new("quilt-pin")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::PushPin)
@@ -272,16 +278,25 @@ impl QuiltsPage {
             .child(self.versions(t, cx))
             .child(self.tabs(quilt.kind.drawn(), t, cx))
             .when(!docked, |d| {
-                d.child(
-                    Button::new("quilt-copy")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Copy)
-                        .accessibility_label("Copy")
-                        .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
-                )
+                d.when(self.version().is_some(), |d| {
+                    let page = cx.entity().downgrade();
+                    d.child(
+                        Clipboard::new("quilt-copy")
+                            .small()
+                            .accessibility_label("Copy")
+                            .value_fn(move |_, cx| {
+                                page.upgrade()
+                                    .and_then(|page| {
+                                        page.read(cx).version().map(|v| v.content.clone())
+                                    })
+                                    .unwrap_or_default()
+                                    .into()
+                            }),
+                    )
+                })
                 .child(
                     Button::new("quilt-save")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Export)
@@ -290,6 +305,7 @@ impl QuiltsPage {
                 )
                 .child(
                     Button::new("quilt-chat")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ChatCircle)
@@ -300,6 +316,7 @@ impl QuiltsPage {
                 )
                 .child(
                     Button::new("quilt-delete")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
@@ -312,6 +329,7 @@ impl QuiltsPage {
             .when(quilt.kind == QuiltKind::Slides, |d| {
                 d.child(
                     Button::new("quilt-present")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Play)
@@ -323,6 +341,7 @@ impl QuiltsPage {
                 let picking = self.picking(cx);
                 d.child(
                     Button::new("quilt-pick")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Target)
@@ -335,6 +354,7 @@ impl QuiltsPage {
             .when(quilt.kind.drawn(), |d| {
                 d.child(
                     Button::new("quilt-open")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowSquareOut)
@@ -345,6 +365,7 @@ impl QuiltsPage {
             .when(docked, |d| {
                 d.child(
                     Button::new("quilt-full")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CodeBlock)
@@ -353,6 +374,7 @@ impl QuiltsPage {
                 )
                 .child(
                     Button::new("quilt-close")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)

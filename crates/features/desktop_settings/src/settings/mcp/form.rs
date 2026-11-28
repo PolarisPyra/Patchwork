@@ -414,6 +414,7 @@ pub fn render(
                         .primary()
                         .small()
                         .disabled(!can_save)
+                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy {
                             "Saving…"
@@ -430,6 +431,7 @@ pub fn render(
                     Button::new("mcp-form-cancel")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_mcp_form(cx)))

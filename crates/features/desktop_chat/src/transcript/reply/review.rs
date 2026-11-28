@@ -101,6 +101,7 @@ pub fn review_card<W: ChatWindow>(
 
     let child = review.chat_id.clone();
     let open_chat = Button::new(SharedString::from(format!("review-open-{id}")))
+        .cursor_pointer()
         .small()
         .accessibility_label("Open the reviewer's chat")
         .child("Open")

@@ -198,6 +198,7 @@ impl SettingsDialog {
                     Button::new("find-server")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label(format!("Find where {} moved", p.name))
                         .child(if busy {
                             Spinner::new()
@@ -223,6 +224,7 @@ impl SettingsDialog {
                     Button::new("change-address")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Change address")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(move |d, _, window, cx| {
@@ -263,6 +265,7 @@ impl SettingsDialog {
                     Button::new("address-save")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .when(busy, |b| {
                             b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
@@ -274,6 +277,7 @@ impl SettingsDialog {
                 )
                 .child(
                     Button::new("address-cancel")
+                        .cursor_pointer()
                         .small()
                         .label("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {

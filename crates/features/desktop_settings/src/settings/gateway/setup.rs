@@ -2,14 +2,12 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use gpui::component::clipboard::Clipboard;
 use gpui::component::Sizable as _;
-use gpui::{AnyElement, ClickEvent, ClipboardItem, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_model::platform::Platform;
 
 use crate::settings::SettingsDialog;
-use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, radius_sm, theme};
 use patchwork_design_components::button;
 
@@ -209,14 +207,10 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
                         .child(command),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("gw-{id}-copy-{number}")))
-                        .ghost()
+                    Clipboard::new(SharedString::from(format!("gw-{id}-copy-{number}")))
                         .small()
-                        .icon(IconName::Copy)
                         .accessibility_label(format!("Copy {command}"))
-                        .on_click(move |_: &ClickEvent, _: &mut Window, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()));
-                        }),
+                        .value(command.to_string()),
                 )
         });
         let link = step.link.map(|(label, url)| {

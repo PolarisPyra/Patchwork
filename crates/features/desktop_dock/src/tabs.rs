@@ -72,6 +72,7 @@ impl Dock {
         let t = *theme(cx);
         let tool = |id: &'static str, label: &'static str, name: IconName| {
             Button::new(id)
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(name)
@@ -108,6 +109,7 @@ impl Dock {
                 // New terminal, with its shell beside it, as VS Code's `+ ⌄` is.
                 let mut new = div().flex().items_center().child(
                     Button::new("terminal-new")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Plus)
@@ -145,6 +147,7 @@ impl Dock {
                 );
                 tools.push(
                     Button::new("terminal-more")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::DotsThree)
@@ -161,6 +164,7 @@ impl Dock {
                 let name = channel.as_ref().map(|c| c.name.clone());
                 let mut tools = vec![
                     Button::new("output-log")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .accessibility_label(format!("Log: {}", name.as_deref().unwrap_or("none")))
@@ -178,6 +182,7 @@ impl Dock {
                         .map_or("", |(_, label)| label);
                     tools.push(
                         Button::new("output-level")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .accessibility_label(format!("{} log level: {current}", channel.name))

@@ -138,6 +138,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         let label = format!("Unmute all ({muted})");
         token_row("Muted", &t).child(
             Button::new("notify-unmute")
+                .cursor_pointer()
                 .small()
                 .accessibility_label(label.clone())
                 .child(label)

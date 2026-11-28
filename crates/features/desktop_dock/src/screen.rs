@@ -150,6 +150,7 @@ impl Dock {
                         Button::new("screen-capture")
                             .small()
                             .disabled(busy)
+                            .when(!busy, gpui::Styled::cursor_pointer)
                             .accessibility_label("Capture")
                             .child(if busy {
                                 Spinner::new()
@@ -166,6 +167,7 @@ impl Dock {
                     )
                     .child(
                         Button::new("screen-live")
+                            .cursor_pointer()
                             .small()
                             .accessibility_label("Live")
                             .toggled(live)

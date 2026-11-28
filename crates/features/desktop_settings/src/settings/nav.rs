@@ -190,6 +190,7 @@ impl SettingsDialog {
             .when(typed, |d| {
                 d.child(
                     Button::new("settings-search-clear")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)

@@ -137,6 +137,7 @@ fn use_row(
             let restart = name.clone();
             row = row.child(
                 Button::new(SharedString::from(format!("mcp-restart-{name}")))
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
@@ -157,6 +158,7 @@ fn use_row(
         row = row
             .child(
                 Button::new(SharedString::from(format!("mcp-edit-{name}")))
+                    .cursor_pointer()
                     .small()
                     .accessibility_label(format!("Edit {name}"))
                     .child("Edit")
@@ -185,6 +187,7 @@ fn use_row(
         row = if status != "off" && status != "listing" && status != "unapproved" {
             row.child(
                 Button::new(SharedString::from(format!("mcp-refresh-{key}")))
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
@@ -251,6 +254,7 @@ pub fn render(
         .pt(px(12.))
         .child(
             Button::new("mcp-back")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
@@ -283,6 +287,7 @@ pub fn render(
         )
         .children(enable.map(|key| {
             Button::new("mcp-enable")
+                .cursor_pointer()
                 .primary()
                 .small()
                 .label("Enable in Patchwork")
@@ -457,11 +462,21 @@ pub fn render(
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(Button::new("mcp-all-on").small().label("All on").on_click(
-                                cx.listener(turn(true, o.clone(), off.clone(), names.clone())),
-                            ))
+                            .child(
+                                Button::new("mcp-all-on")
+                                    .cursor_pointer()
+                                    .small()
+                                    .label("All on")
+                                    .on_click(cx.listener(turn(
+                                        true,
+                                        o.clone(),
+                                        off.clone(),
+                                        names.clone(),
+                                    ))),
+                            )
                             .child(
                                 Button::new("mcp-all-off")
+                                    .cursor_pointer()
                                     .small()
                                     .label("All off")
                                     .on_click(cx.listener(turn(

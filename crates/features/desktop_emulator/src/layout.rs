@@ -163,6 +163,7 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("close-android")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
@@ -226,6 +227,7 @@ impl AndroidPanel {
                 .when(can_create, |row| {
                     row.child(
                         Button::new("android-new-device")
+                            .cursor_pointer()
                             .small()
                             .accessibility_label("New device")
                             .child(icon(IconName::Plus, 14.))
@@ -276,6 +278,7 @@ impl AndroidPanel {
             section("Connected devices", t)
                 .child(
                     Button::new("android-pair")
+                        .cursor_pointer()
                         .small()
                         .accessibility_label("Pair a phone over Wi-Fi")
                         .child(icon(IconName::PlugsConnected, 14.))
@@ -359,6 +362,7 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("android-sdk-save")
+                    .cursor_pointer()
                     .primary()
                     .small()
                     .accessibility_label("Use this SDK folder")
@@ -406,6 +410,7 @@ impl AndroidPanel {
                     .when_some(dismiss, |row, dismiss| {
                         row.child(
                             Button::new(SharedString::from(format!("android-dismiss-{id}")))
+                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::X)

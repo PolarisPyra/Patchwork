@@ -142,6 +142,7 @@ pub fn detail_header(
         .gap(px(12.))
         .child(
             Button::new(format!("{id}-back"))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
@@ -213,6 +214,7 @@ pub fn remove_button(
     Button::new(id)
         .small()
         .disabled(busy)
+        .when(!busy, gpui::Styled::cursor_pointer)
         .accessibility_label(label)
         .when(confirm, |b| b.text_color(t.danger))
         .child(label)

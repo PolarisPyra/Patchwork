@@ -30,6 +30,7 @@ impl Canvas {
             .map(|m| PathBuf::from(&m.absolute))
             .map(|file| {
                 Button::new("open-pdf")
+                    .cursor_pointer()
                     .small()
                     .accessibility_label(format!("Open {name} in the default app"))
                     .child("Open in default app")
@@ -128,6 +129,7 @@ impl Canvas {
                     .child(base_name(&path).to_string())
                     .child(
                         Button::new("play-video")
+                            .cursor_pointer()
                             .small()
                             .accessibility_label("Play")
                             .child(icon(IconName::Play, 14.))
@@ -307,6 +309,7 @@ impl Canvas {
                             Button::new("reject-file")
                                 .small()
                                 .disabled(busy)
+                                .when(!busy, gpui::Styled::cursor_pointer)
                                 .label("Reject")
                                 .when(!busy, |b| {
                                     b.on_click(
@@ -319,6 +322,7 @@ impl Canvas {
                                 .success()
                                 .small()
                                 .disabled(busy || unsettled)
+                                .when(!(busy || unsettled), gpui::Styled::cursor_pointer)
                                 .accessibility_label(accept)
                                 .child(icon(
                                     if conflicted {

@@ -115,6 +115,7 @@ impl AndroidPanel {
                 buttons()
                     .child(
                         Button::new("create-cancel")
+                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -127,6 +128,7 @@ impl AndroidPanel {
                             .primary()
                             .small()
                             .disabled(!ready)
+                            .when(ready, gpui::Styled::cursor_pointer)
                             .label("Next")
                             .when(ready, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| {
@@ -224,6 +226,7 @@ impl AndroidPanel {
             )
             .child(
                 Checkbox::new("android-every-abi")
+                    .cursor_pointer()
                     .label("Other architectures")
                     .checked(create.every_abi)
                     .text_size(px(fs_sm()))
@@ -239,6 +242,7 @@ impl AndroidPanel {
                 buttons()
                     .child(
                         Button::new("create-back")
+                            .cursor_pointer()
                             .small()
                             .label("Back")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -253,6 +257,7 @@ impl AndroidPanel {
                             .primary()
                             .small()
                             .disabled(!ready)
+                            .when(ready, gpui::Styled::cursor_pointer)
                             .label(action)
                             .when(ready, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| this.submit_create(cx)))
@@ -294,6 +299,7 @@ impl AndroidPanel {
                     buttons()
                         .child(
                             Button::new("license-decline")
+                                .cursor_pointer()
                                 .small()
                                 .label("Decline")
                                 .on_click(
@@ -302,6 +308,7 @@ impl AndroidPanel {
                         )
                         .child(
                             Button::new("license-accept")
+                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .accessibility_label("Accept the licence")

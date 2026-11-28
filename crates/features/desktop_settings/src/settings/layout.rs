@@ -218,6 +218,7 @@ impl Render for SettingsDialog {
                                         // Pulled up and out so the X sits in the corner, as on the web.
                                         div().mt(px(-4.)).mr(px(-12.)).child(
                                             Button::new("settings-close")
+                                                .cursor_pointer()
                                                 .ghost()
                                                 .small()
                                                 .icon(IconName::X)

@@ -275,6 +275,7 @@ pub fn tab_strip<W: ChatWindow>(
         )
         .child(
             Button::new(SharedString::from(format!("chat-tab-add-{pane}")))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::Plus)
@@ -308,6 +309,7 @@ pub fn tab_strip<W: ChatWindow>(
 /// The button at the right of the top-right pane's tabs that lays the panes out as a preset.
 fn layouts_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
     Button::new("chat-layouts")
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::SquareGridFour)
@@ -344,6 +346,7 @@ fn broadcast_pill<W: ChatWindow>(t: &Theme, cx: &mut Context<W>) -> impl IntoEle
 /// The button beside the layout button while one pane shows alone, that shows every pane again.
 fn restore_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
     Button::new("chat-restore-panes")
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::ArrowsInSimple)
@@ -449,6 +452,7 @@ fn tab<W: ChatWindow>(
     .child(div().flex_1().min_w_0().truncate().child(title.clone()))
     .child(
         Button::new(SharedString::from(format!("chat-tab-close-{}", chat.id)))
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::X)

@@ -106,6 +106,7 @@ fn env_editor(
                 .child(div().min_w_0().flex_1().child(value_field))
                 .child(
                     Button::new(SharedString::from(format!("term-env-remove-{i}")))
+                        .cursor_pointer()
                         .small()
                         .accessibility_label("Remove from shell")
                         .toggled(removed)
@@ -123,6 +124,7 @@ fn env_editor(
                 )
                 .child(
                     Button::new(SharedString::from(format!("term-env-delete-{i}")))
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -155,6 +157,7 @@ fn env_editor(
                 )
                 .child(
                     Button::new("term-env-add")
+                        .cursor_pointer()
                         .small()
                         .label("Add")
                         .on_click(cx.listener(|d, _, _, cx| {
@@ -391,6 +394,7 @@ pub fn sections(
     );
 
     let reset = Button::new("term-reset")
+        .cursor_pointer()
         .small()
         .label("Reset to defaults")
         .on_click(cx.listener(|d, _, _, cx| {

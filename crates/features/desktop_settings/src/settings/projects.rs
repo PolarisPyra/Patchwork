@@ -199,6 +199,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             )
             .child(
                 Button::new(SharedString::from(format!("project-remove-{}", p.id)))
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Trash)
@@ -233,6 +234,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     Button::new(SharedString::from(format!("import-{label}")))
                         .small()
                         .disabled(disabled)
+                        .when(!disabled, gpui::Styled::cursor_pointer)
                         .accessibility_label(format!("Import from {label}"))
                         .child(if busy == Some(source) {
                             "Importing…"
@@ -248,6 +250,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let imports: Vec<_> = imports.collect();
 
     let run_setup = Button::new("run-setup")
+        .cursor_pointer()
         .small()
         .label("Run setup again")
         .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.onboarded = false, cx)));

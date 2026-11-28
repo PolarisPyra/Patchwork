@@ -31,6 +31,25 @@ Run nothing the user already has running.
 
 # Patchwork: UI
 
+## Cursor
+
+- **Pointer on everything clickable.** An element that acts on a click (button, row, chip, tab,
+  link, icon, toggle, swatch) shows the pointing hand on hover: `.cursor_pointer()`. gpui-kit's
+  `Button` and `Checkbox` default to the arrow, so add it to them too.
+- **Only while it can act.** A disabled or busy control keeps the arrow:
+  `.when(enabled, gpui::Styled::cursor_pointer)`.
+- **Not a pointer:** text fields and selectable text (I-beam), resize handles (resize cursors),
+  and backdrops that close on an outside click.
+
+## Components
+
+- **gpui-kit first.** Build UI from gpui-kit's components (`gpui::component::*`): `Button`,
+  `Checkbox`, `Tag`, `Clipboard` and the rest. Don't hand-roll a div that redoes one of them.
+- **Copy buttons are `Clipboard`.** A button that copies text is
+  `gpui::component::clipboard::Clipboard` with `.value()`, or `.value_fn()` for text read at click
+  time. Copies from a menu row, a key or a text selection keep `cx.write_to_clipboard`.
+- **Lists of choices use the shared `Menu`** (see Context menus).
+
 ## Context menus
 
 - **One menu for all.** Right-click menus, chip dropdowns and pickers (model, agent, permissions,

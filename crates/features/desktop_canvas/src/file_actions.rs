@@ -2,8 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::time::Duration;
-use gpui::{ClipboardItem, PromptLevel, Window, prelude::*, px};
+use gpui::{PromptLevel, Window, prelude::*, px};
 use patchwork_client::local::core::source_control::HunkAction;
 use patchwork_design_text::base_name;
 use super::diff::{Review, review_message};
@@ -142,24 +141,6 @@ impl Canvas {
             }
         })
         .detach();
-    }
-
-    pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
-        let Some(Ok(content)) = &self.file else {
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(content.to_string()));
-        self.copied = true;
-        self.copied_seq += 1;
-        let seq = self.copied_seq;
-        // How long "Copied" shows before the button goes back to its icon.
-        patchwork_design_tasks::after(cx, Duration::from_millis(1500), move |this, cx| {
-            if this.copied_seq == seq {
-                this.copied = false;
-                cx.notify();
-            }
-        });
-        cx.notify();
     }
 
     /// Scrolls the next or previous change to the top of the view.

@@ -462,6 +462,7 @@ fn change_summary<W: ChatWindow>(
                 .child(div().flex_1())
                 .child(
                     Button::new(SharedString::from(format!("show-changes-{}", m.id)))
+                        .cursor_pointer()
                         .small()
                         .label("Show changes")
                         .on_click(cx.listener(move |w, _, _, cx| w.show_changes(&id, cx))),

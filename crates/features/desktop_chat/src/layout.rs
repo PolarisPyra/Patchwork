@@ -163,6 +163,7 @@ pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<
     let chat = w.chat.as_ref()?;
     if w.peeking && chat.parent.is_none() {
         let back = Button::new("peek-back")
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)
@@ -202,6 +203,7 @@ pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<
     let parent_id = found.map(|p| p.id.clone());
     let back = (w.can_go_back() || parent_id.is_some()).then(|| {
         Button::new("subagent-back")
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)

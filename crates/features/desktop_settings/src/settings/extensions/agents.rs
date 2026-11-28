@@ -164,6 +164,7 @@ pub fn render(
         .child(search)
         .child(
             Button::new("agent-new")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("New agent")
                 .px(px(10.))
@@ -208,6 +209,7 @@ pub fn render(
                     Button::new("agent-create")
                         .small()
                         .disabled(name.is_empty())
+                        .when(!name.is_empty(), gpui::Styled::cursor_pointer)
                         .label("Create")
                         .when(!name.is_empty(), |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.create_agent(cx)))
@@ -215,6 +217,7 @@ pub fn render(
                 )
                 .child(
                     Button::new("agent-cancel")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -273,6 +276,7 @@ pub fn render(
                 }))
                 .child(
                     Button::new(SharedString::from(format!("agent-edit-{}", agent.path)))
+                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Edit {}", agent.name))
                         .child("Edit")

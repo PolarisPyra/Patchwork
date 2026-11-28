@@ -109,6 +109,7 @@ impl Render for DevicesView {
             .child("Devices")
             .child(
                 Button::new("refresh-devices")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)

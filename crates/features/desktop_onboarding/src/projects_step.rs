@@ -217,6 +217,7 @@ pub fn projects_step(
             .primary()
             .small()
             .disabled(off)
+            .when(!off, gpui::Styled::cursor_pointer)
             .label("Create in…");
         let go = if off {
             go

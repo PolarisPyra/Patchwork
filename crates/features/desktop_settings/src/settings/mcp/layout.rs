@@ -137,6 +137,7 @@ pub fn render(
         .child(search_box(search, &t).min_w_0().w(px(208.)))
         .child(
             Button::new("mcp-add")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Add server")
                 .px(px(10.))

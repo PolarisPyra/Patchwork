@@ -77,6 +77,7 @@ impl Dock {
         // Maximized, the close button gives the panel its own height back instead.
         let close = if self.maximized {
             Button::new("panel-restore")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::CaretUp)
@@ -85,6 +86,7 @@ impl Dock {
                 .on_click(cx.listener(|this, _, _, cx| this.set_maximized(false, cx)))
         } else {
             Button::new("panel-close")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::X)

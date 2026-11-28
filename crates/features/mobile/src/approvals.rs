@@ -103,6 +103,7 @@ fn row(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + us
                         "approvals.allow:{}",
                         approval.id
                     )))
+                    .cursor_pointer()
                     .success()
                     .small()
                     .accessibility_label("Allow")
@@ -113,6 +114,7 @@ fn row(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + us
                         "approvals.deny:{}",
                         approval.id
                     )))
+                    .cursor_pointer()
                     .small()
                     .accessibility_label("Deny")
                     .on_click(move |_, _, cx| Session::answer(&denied, false, cx)),

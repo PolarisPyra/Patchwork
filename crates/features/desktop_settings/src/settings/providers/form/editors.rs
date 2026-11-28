@@ -280,6 +280,7 @@ impl SettingsDialog {
                         Button::new("fetch-models")
                             .small()
                             .disabled(loading || base_empty)
+                            .when(!(loading || base_empty), gpui::Styled::cursor_pointer)
                             .accessibility_label("Fetch models")
                             .child(if loading {
                                 Spinner::new()
@@ -381,6 +382,7 @@ impl SettingsDialog {
                     .child(value)
                     .child(
                         Button::new(SharedString::from(format!("remove-header-{i}")))
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -399,6 +401,7 @@ impl SettingsDialog {
         div().flex().flex_col().gap(px(6.)).children(rows).child(
             div().flex().child(
                 Button::new("add-header")
+                    .cursor_pointer()
                     .small()
                     .accessibility_label("Add header")
                     .child(icon(IconName::Plus, 13.))

@@ -294,6 +294,7 @@ pub fn render(
                         .when(!use_env, |r| {
                             r.child(
                                 Button::new("show-key")
+                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(if show_key {
@@ -310,6 +311,7 @@ pub fn render(
                                 |r| {
                                     r.child(
                                         Button::new("clear-key")
+                                            .cursor_pointer()
                                             .ghost()
                                             .small()
                                             .icon(IconName::X)
@@ -362,6 +364,7 @@ pub fn render(
                         .primary()
                         .small()
                         .disabled(!can_save)
+                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy { "Saving…" } else { "Save" })
                         .when(can_save, |b| {
@@ -372,6 +375,7 @@ pub fn render(
                     Button::new("form-cancel")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_form(false, cx)))

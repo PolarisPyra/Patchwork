@@ -151,6 +151,7 @@ impl Canvas {
                 )
                 .child(
                     Button::new("previous-conflict")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CaretUp)
@@ -159,6 +160,7 @@ impl Canvas {
                 )
                 .child(
                     Button::new("next-conflict")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CaretDown)

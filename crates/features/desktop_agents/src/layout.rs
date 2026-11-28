@@ -330,6 +330,7 @@ impl AgentPage {
                     )
                     .child(
                         Button::new("agent-start-close")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)

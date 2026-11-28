@@ -72,6 +72,7 @@ impl Render for InterruptedCard {
             )
             .child(
                 Button::new("resume-interrupted")
+                    .cursor_pointer()
                     .primary()
                     .small()
                     .accessibility_label("Resume the interrupted replies")

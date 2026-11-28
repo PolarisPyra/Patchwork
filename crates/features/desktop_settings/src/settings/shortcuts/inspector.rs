@@ -187,6 +187,7 @@ fn command_card(
             .when(!other.fixed, |r| {
                 r.child(
                     Button::new(("unbind-there", at))
+                        .cursor_pointer()
                         .small()
                         .accessibility_label("Unbind there")
                         .flex_none()
@@ -264,6 +265,7 @@ fn command_card(
                         Button::new("add-key")
                             .small()
                             .disabled(recording)
+                            .when(!recording, gpui::Styled::cursor_pointer)
                             .accessibility_label("Add a key")
                             .child(icon(IconName::Plus, 12.))
                             .child("Add a key")
@@ -274,15 +276,20 @@ fn command_card(
                             }),
                     )
                     .when(recording, |r| {
-                        r.child(Button::new("cancel-key").small().label("Cancel").on_click(
-                            cx.listener(move |d, _, _, cx| {
-                                d.show_spot(Spot::Command(id), cx);
-                            }),
-                        ))
+                        r.child(
+                            Button::new("cancel-key")
+                                .cursor_pointer()
+                                .small()
+                                .label("Cancel")
+                                .on_click(cx.listener(move |d, _, _, cx| {
+                                    d.show_spot(Spot::Command(id), cx);
+                                })),
+                        )
                     })
                     .when(changed && !recording, |r| {
                         r.child(
                             Button::new("reset-key")
+                                .cursor_pointer()
                                 .small()
                                 .accessibility_label("Reset to default")
                                 .child(icon(IconName::ArrowCounterClockwise, 12.))

@@ -92,6 +92,7 @@ impl Render for BackgroundDialog {
                     dialog::title_row(
                         self.title.clone(),
                         Button::new("background-dialog-close")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)

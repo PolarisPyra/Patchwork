@@ -229,6 +229,7 @@ pub fn checks_card<W: ChatWindow>(
         let b = Button::new(SharedString::from(format!("checks-rerun-{id}")))
             .small()
             .disabled(rerunning)
+            .when(!rerunning, gpui::Styled::cursor_pointer)
             .accessibility_label(label)
             .when(rerunning, |b| {
                 b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))

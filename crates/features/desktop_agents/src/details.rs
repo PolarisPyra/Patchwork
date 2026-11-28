@@ -122,6 +122,7 @@ impl AgentPage {
                     .pt(px(8.))
                     .child(
                         Button::new("agent-background")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::Image)
@@ -132,6 +133,7 @@ impl AgentPage {
                     )
                     .child(
                         Button::new("agent-details-close")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -397,6 +399,7 @@ impl AgentPage {
                             "agent-file-remove-{}",
                             file.name
                         )))
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
@@ -411,6 +414,7 @@ impl AgentPage {
             .child(
                 div().pt(px(16.)).pb(px(8.)).child(
                     Button::new("agent-add-files")
+                        .cursor_pointer()
                         .small()
                         .label("Add files")
                         .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
@@ -450,6 +454,7 @@ impl AgentPage {
             let click = project.id.clone();
             projects = projects.child(
                 Checkbox::new(SharedString::from(format!("agent-project-{}", project.id)))
+                    .cursor_pointer()
                     .label(project.name.clone())
                     .checked(on)
                     .text_size(px(fs_md()))
@@ -484,6 +489,7 @@ impl AgentPage {
             let on = !self.agent.blocked.kinds.contains(&kind);
             list = list.child(
                 Checkbox::new(SharedString::from(format!("agent-tool-{label}")))
+                    .cursor_pointer()
                     .label(label)
                     .checked(on)
                     .text_size(px(fs_md()))
@@ -502,6 +508,7 @@ impl AgentPage {
             let click = name.clone();
             list = list.child(
                 Checkbox::new(SharedString::from(format!("agent-mcp-{name}")))
+                    .cursor_pointer()
                     .label(format!("MCP: {name}"))
                     .checked(on)
                     .text_size(px(fs_md()))

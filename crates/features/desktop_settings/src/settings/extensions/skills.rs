@@ -199,6 +199,7 @@ pub fn render(
         .child(search)
         .child(
             Button::new("skills-open")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Open folder")
                 .px(px(10.))
@@ -231,6 +232,7 @@ pub fn render(
                 )
                 .child(
                     Button::new(SharedString::from(format!("skill-edit-{}", skill.path)))
+                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Edit {}", skill.name))
                         .child("Edit")
@@ -270,6 +272,7 @@ pub fn render(
         .when(custom_dir, |row| {
             row.child(
                 Button::new("skills-default")
+                    .cursor_pointer()
                     .small()
                     .label("Use default")
                     .on_click(cx.listener(|d, _, _, cx| d.choose_skills_dir(None, cx))),
@@ -277,6 +280,7 @@ pub fn render(
         })
         .child(
             Button::new("skills-change")
+                .cursor_pointer()
                 .small()
                 .label("Change…")
                 .on_click(cx.listener(|d, _, _, cx| d.pick_skills_dir(cx))),

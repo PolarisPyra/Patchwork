@@ -165,6 +165,7 @@ impl GranularDialog {
             "granular-reset-{}",
             main.name()
         )))
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::ArrowCounterClockwise)
@@ -247,6 +248,7 @@ impl Render for GranularDialog {
                 "Make default"
             };
             Button::new("granular-default")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Default for new chats")
                 .toggled(is_default)
@@ -265,6 +267,7 @@ impl Render for GranularDialog {
             .gap(px(8.))
             .child(
                 Button::new("granular-cancel")
+                    .cursor_pointer()
                     .small()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -277,6 +280,7 @@ impl Render for GranularDialog {
                     .primary()
                     .small()
                     .disabled(dialog.saving)
+                    .when(!dialog.saving, gpui::Styled::cursor_pointer)
                     .label(save)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.save(window, cx);
@@ -298,6 +302,7 @@ impl Render for GranularDialog {
             .child(dialog::title_row(
                 dialog.title.clone(),
                 Button::new("granular-close")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)

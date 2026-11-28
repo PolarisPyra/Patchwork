@@ -171,11 +171,13 @@ pub fn secret_card<W: ChatWindow>(
     let decline = Button::new(SharedString::from(format!("secret-decline-{id}")))
         .small()
         .disabled(busy)
+        .when(!busy, gpui::Styled::cursor_pointer)
         .label("Decline");
     let save = Button::new(SharedString::from(format!("secret-save-{id}")))
         .primary()
         .small()
         .disabled(busy || empty)
+        .when(!(busy || empty), gpui::Styled::cursor_pointer)
         .label("Save securely");
     div()
         .id(SharedString::from(format!("secret-{id}")))

@@ -4,8 +4,8 @@
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::clipboard::Clipboard;
 use gpui::component::tag::Tag;
 use gpui::{FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_model::chats::Message;
@@ -39,7 +39,6 @@ impl Canvas {
         let review = cx
             .try_global::<Review>()
             .map_or(0, |r| r.notes(&self.project_id).len());
-        let has_content = matches!(self.file, Some(Ok(_)));
         div()
             .flex()
             .items_center()
@@ -90,6 +89,7 @@ impl Canvas {
                     .when(review > 0, |d| {
                         d.child(
                             Button::new("send-review")
+                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .accessibility_label(format!("Send review ({review})"))
@@ -103,6 +103,7 @@ impl Canvas {
                         |d| {
                             d.child(
                                 Button::new("open-in-editor")
+                                    .cursor_pointer()
                                     .small()
                                     .accessibility_label("Open in editor")
                                     .child(icon(IconName::ArrowSquareOut, 14.))
@@ -111,29 +112,23 @@ impl Canvas {
                                         cx.listener(|this, _, _, cx| this.open_in_editor(cx)),
                                     ),
                             )
-                            .child({
-                                let label = if self.copied { "Copied" } else { "Copy" };
-                                Button::new("copy-file")
-                                    .small()
-                                    .disabled(!has_content)
-                                    .accessibility_label(label)
-                                    .child(icon(
-                                        if self.copied {
-                                            IconName::Check
-                                        } else {
-                                            IconName::Copy
-                                        },
-                                        14.,
-                                    ))
-                                    .child(label)
-                                    .when(has_content, |b| {
-                                        b.on_click(cx.listener(|this, _, _, cx| this.copy(cx)))
-                                    })
-                            })
+                            .when_some(
+                                self.file.as_ref().and_then(|f| f.as_ref().ok()).cloned(),
+                                |d, content| {
+                                    d.child(
+                                        Clipboard::new("copy-file")
+                                            .small()
+                                            .label("Copy")
+                                            .accessibility_label("Copy")
+                                            .value(content),
+                                    )
+                                },
+                            )
                         },
                     )
                     .child(
                         Button::new("close-canvas")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -247,6 +242,7 @@ impl Canvas {
                 d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
                     .child(
                         Button::new("toggle-blame")
+                            .cursor_pointer()
                             .small()
                             .accessibility_label("Blame")
                             .toggled(on)
@@ -265,6 +261,7 @@ impl Canvas {
                         .gap(px(4.))
                         .child(
                             Button::new("previous-change")
+                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretUp)
@@ -275,6 +272,7 @@ impl Canvas {
                         )
                         .child(
                             Button::new("next-change")
+                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretDown)

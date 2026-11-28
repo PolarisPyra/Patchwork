@@ -104,6 +104,7 @@ impl AndroidPanel {
         }
         let key = key.to_string();
         Button::new(id)
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::Play)
@@ -182,6 +183,7 @@ impl AndroidPanel {
         let open = self.menu_open(&device_menu(&device.serial));
         let device = device.clone();
         Button::new(id)
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::DotsThree)
@@ -233,6 +235,7 @@ impl AndroidPanel {
                 }
                 controls.push(
                     Button::new(("avd-stop", i))
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Stop)
@@ -250,6 +253,7 @@ impl AndroidPanel {
                 controls.push(self.run_button(("avd-run", i), &name, &avd.display_name, cx));
                 controls.push(
                     Button::new(("avd-more", i))
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::DotsThree)
@@ -319,6 +323,7 @@ impl AndroidPanel {
                     .child(div().flex_1().min_w_0().child(question))
                     .child(
                         Button::new(("avd-wipe-cancel", i))
+                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -328,6 +333,7 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("avd-wipe-confirm", i))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(action)
                             .text_color(t.danger)
@@ -381,6 +387,7 @@ impl AndroidPanel {
         let stop = (device.emulator && !stopping).then(|| {
             let (key, serial) = (key.clone(), device.serial.clone());
             Button::new(("device-stop", i))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::Stop)

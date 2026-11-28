@@ -300,12 +300,14 @@ pub(super) fn generator(
         .primary()
         .small()
         .disabled(busy)
+        .when(!busy, gpui::Styled::cursor_pointer)
         .accessibility_label(format!("Generate a {noun}"))
         .child("Generate")
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
         });
     let open_folder = Button::new(SharedString::from(format!("folder-{}", kind.field())))
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::FolderOpen)

@@ -222,6 +222,7 @@ pub fn worktree_told_line<W: ChatWindow>(
             )
             .child(
                 Button::new("worktree-told-close")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
