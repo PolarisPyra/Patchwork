@@ -378,6 +378,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .gap(px(8.))
         .child(
             Button::new("hooks-refresh")
+                .cursor_pointer()
                 .small()
                 .label("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| {
@@ -387,6 +388,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         )
         .child(
             Button::new("hooks-open")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Open folder")
                 .px(px(10.))
@@ -413,6 +415,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             Section::new("Where they live").child(
                 token_row("Folder", &t).child(
                     Button::new("hooks-open-row")
+                        .cursor_pointer()
                         .small()
                         .label("Open")
                         .on_click(

@@ -72,6 +72,7 @@ impl QuiltsPage {
             )
             .child(
                 Button::new("quilts-layout")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(if grid {

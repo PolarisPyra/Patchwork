@@ -186,6 +186,7 @@ fn credential_actions(
         .children(done)
         .child(
             Button::new(SharedString::from(format!("gw-{id}-{key}-clear")))
+                .cursor_pointer()
                 .small()
                 .accessibility_label(format!("Clear {name}"))
                 .child("Clear")
@@ -202,6 +203,7 @@ fn credential_actions(
         )
         .child(
             Button::new(SharedString::from(format!("gw-{id}-{key}-save")))
+                .cursor_pointer()
                 .primary()
                 .small()
                 .accessibility_label(format!("Save {name}"))

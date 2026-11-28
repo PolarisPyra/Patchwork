@@ -125,6 +125,7 @@ impl Render for CredentialDialog {
         };
         let field = asked.field.clone();
         let decline = Button::new("credential-decline")
+            .cursor_pointer()
             .small()
             .label(no)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -137,6 +138,7 @@ impl Render for CredentialDialog {
                 this.answer(said, window, cx);
             }));
         let accept = Button::new("credential-accept")
+            .cursor_pointer()
             .primary()
             .small()
             .label(yes)
@@ -164,6 +166,7 @@ impl Render for CredentialDialog {
             .child(dialog::title_row(
                 title,
                 Button::new("credential-close")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)

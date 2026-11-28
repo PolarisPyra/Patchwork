@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Entity, EventEmitter, FocusHandle, Pixels, Point, ScrollHandle,
+    App, Bounds, Entity, EventEmitter, FocusHandle, Pixels, Point, ScrollHandle,
     UniformListScrollHandle, prelude::*,
 };
 use patchwork_client::local::core::Core;
@@ -603,13 +603,6 @@ impl QuiltsPage {
                 cx.notify();
             },
         );
-    }
-
-    /// Puts the version shown on the clipboard.
-    pub(super) fn copy(&self, cx: &mut Context<Self>) {
-        if let Some(version) = self.version() {
-            cx.write_to_clipboard(ClipboardItem::new_string(version.content.clone()));
-        }
     }
 
     /// Opens the version shown in the system's browser.

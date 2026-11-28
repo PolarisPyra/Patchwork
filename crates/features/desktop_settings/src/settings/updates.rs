@@ -4,6 +4,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -11,8 +12,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Div, ElementId, FontWeight, Role, SharedString, Stateful, div,
-    prelude::*, px,
+    AnyElement, App, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
 };
 use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateState, UpdateStatus};
 
@@ -193,10 +193,12 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let failed = matches!(status.state, UpdateState::Failed { .. });
     let action = match &status.state {
         UpdateState::Ready { .. } => Button::new("update-action")
+            .cursor_pointer()
             .small()
             .label("Restart to update")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
         UpdateState::Available { .. } => Button::new("update-action")
+            .cursor_pointer()
             .small()
             .label("Download")
             .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
@@ -217,6 +219,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             Button::new("update-action")
                 .small()
                 .disabled(working)
+                .when(!working, gpui::Styled::cursor_pointer)
                 .label(label)
                 .when(!working, |b| {
                     b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
@@ -256,16 +259,15 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             token_row("Data folder", &t)
                 .child(mono(data))
                 .child(
-                    Button::new("about-copy-data")
+                    Clipboard::new("about-copy-data")
                         .small()
+                        .label("Copy")
                         .accessibility_label("Copy the data folder")
-                        .child("Copy")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_data.clone()));
-                        }),
+                        .value(copy_data),
                 )
                 .child(
                     Button::new("about-open-data")
+                        .cursor_pointer()
                         .small()
                         .accessibility_label("Open the data folder")
                         .child("Open")

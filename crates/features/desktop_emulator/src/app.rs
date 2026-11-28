@@ -310,6 +310,7 @@ impl AndroidPanel {
         }
         let variant = (self.variants.len() > 1).then(|| {
             Button::new("android-variant")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .accessibility_label(format!("Build variant: {}", self.variant.name()))
@@ -322,6 +323,7 @@ impl AndroidPanel {
         if self.attached() {
             controls.push(
                 Button::new("android-reload")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
@@ -332,6 +334,7 @@ impl AndroidPanel {
             if self.project.framework.restart().is_some() {
                 controls.push(
                     Button::new("android-restart")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowClockwise)
@@ -342,6 +345,7 @@ impl AndroidPanel {
             }
             controls.push(
                 Button::new("android-stop-run")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Stop)
@@ -353,6 +357,7 @@ impl AndroidPanel {
         let log_open = self.log.is_some();
         controls.push(
             Button::new("android-log")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::ListBullets)
@@ -406,6 +411,7 @@ impl AndroidPanel {
                 .child(div().flex_1().min_w_0().truncate().child(done.clone()))
                 .child(
                     Button::new("android-notice-dismiss")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)

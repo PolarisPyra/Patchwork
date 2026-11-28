@@ -7,7 +7,8 @@ use patchwork_client::AppState;
 use patchwork_platform::now_ms;
 use super::pieces::is_open;
 use super::pieces::action_button;
-use gpui::{AnyElement, ClipboardItem, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::component::clipboard::Clipboard;
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, fs_xs, radius, Theme};
@@ -131,15 +132,18 @@ pub(super) fn foot<W: ChatWindow>(
                 .flex()
                 .items_center()
                 .when(streaming, gpui::Styled::invisible)
-                .child(
-                    action_button(format!("copy-{}", m.id), "Copy", IconName::Copy, t).on_click(
-                        cx.listener(move |w, _, _, cx| {
-                            if let Some(m) = w.message(&copy_id) {
-                                cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone()));
-                            }
-                        }),
-                    ),
-                )
+                .child({
+                    let window = cx.entity().downgrade();
+                    Clipboard::new(SharedString::from(format!("copy-{}", m.id)))
+                        .label("Copy")
+                        .value_fn(move |_, cx| {
+                            window
+                                .upgrade()
+                                .and_then(|w| w.read(cx).message(&copy_id).map(|m| m.text.clone()))
+                                .unwrap_or_default()
+                                .into()
+                        })
+                })
                 .children(retry.map(|retry_id| {
                     action_button(
                         format!("retry-{}", m.id),

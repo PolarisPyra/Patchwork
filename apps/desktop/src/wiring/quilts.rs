@@ -282,6 +282,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("quilt-chat-close")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)

@@ -14,17 +14,15 @@ use crate::links::clickable;
 use super::layout::LIST_INDENT;
 use super::layout::Markdown;
 use gpui::{
-    ClipboardItem, Div, FontStyle, Image, ImageFormat, Role, img, FontWeight, HighlightStyle,
-    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, div, prelude::*, px, relative,
+    Div, FontStyle, Image, ImageFormat, Role, img, FontWeight, HighlightStyle, SharedString,
+    StrikethroughStyle, StyledText, UnderlineStyle, div, prelude::*, px, relative,
 };
+use gpui::component::clipboard::Clipboard;
 use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
-use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_lg, fs_md, fs_sm, fs_xs, radius, radius_sm, Theme};
 use crate::selection::{Kind, Selectable, selectable, text_id};
-use patchwork_design_components::button;
-use patchwork_design_icons::icon;
 
 impl Markdown<'_> {
     /// The open run as text, with find's matches marked: the current one solid, the rest faint.
@@ -448,7 +446,6 @@ impl Markdown<'_> {
         let code = SharedString::from(code);
         self.code_blocks += 1;
         let id = SharedString::from(format!("{}-code-{}", self.key, self.code_blocks));
-        let (hover, fg) = (t.bg_hover, t.text);
         let copy = code.clone();
         let text = highlighted(code, &lang, t);
         let text = self.selectable(text, Kind::Code(lang.clone().into()));
@@ -484,16 +481,9 @@ impl Markdown<'_> {
                         lang
                     }))
                     .child(
-                        button(id, "Copy code")
-                            .h(px(24.))
-                            .px(px(6.))
-                            .rounded(px(radius_sm()))
-                            .text_color(t.text_muted)
-                            .hover(move |s| s.bg(hover).text_color(fg))
-                            .child(icon(IconName::Copy, 13.))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()));
-                            }),
+                        Clipboard::new(id)
+                            .value(copy)
+                            .accessibility_label("Copy code"),
                     ),
             )
             .child(

@@ -121,6 +121,7 @@ impl Composer {
             let find = Button::new("find-server")
                 .small()
                 .disabled(finding)
+                .when(!finding, gpui::Styled::cursor_pointer)
                 .accessibility_label("Find server")
                 .map(|b| {
                     if finding {
@@ -148,6 +149,7 @@ impl Composer {
                 .map(|m| {
                     let pick = format!("{provider}/{m}");
                     Button::new(format!("use-model-{m}"))
+                        .cursor_pointer()
                         .small()
                         .label(format!("Use {m}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -194,6 +196,7 @@ impl Composer {
             .children(actions)
             .child(
                 Button::new("choose-model")
+                    .cursor_pointer()
                     .small()
                     .label("Choose model")
                     .on_click(cx.listener(|this, e, window, cx| {

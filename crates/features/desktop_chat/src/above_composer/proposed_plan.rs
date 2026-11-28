@@ -10,30 +10,32 @@ use crate::prelude::*;
 use patchwork_client::AppState;
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    ClipboardItem, Div, FontWeight, Role, SharedString, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    ClickEvent, ClipboardItem, Div, Entity, FontWeight, Pixels, Point, SharedString, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use patchwork_design_text::markdown::markdown;
 use super::plan_steps::plan_title;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_md, fs_sm, radius, radius_sm, Theme};
-use patchwork_design_components::{button, popup_shadow};
+use patchwork_design_theme::{fs_md, radius_sm, Theme};
+use patchwork_design_components::button;
+use patchwork_design_components::menu::{Dismissed, Menu, MenuItem};
 use patchwork_design_icons::icon;
 use patchwork_design_text::slug_file_name;
 
 /// How tall a collapsed plan is drawn.
 const COLLAPSED_HEIGHT: f32 = 416.;
 
-/// The plans expanded, the one whose menu is open, and the one just copied, by card.
+/// The plans expanded and the open plan menu, by card.
 #[derive(Default)]
 pub struct ProposedPlans {
     expanded: HashSet<String>,
-    menu: Option<String>,
-    copied: Option<String>,
+    /// The card whose menu is open, the menu, and where it opened.
+    menu: Option<(String, Entity<Menu>, Point<Pixels>)>,
+    /// Where the press that closed the menu landed, so it doesn't open the menu again.
+    menu_dismissed: Option<Point<Pixels>>,
 }
 
 /// The plan without its title heading, and without a "Summary" heading right after it.
@@ -64,16 +66,43 @@ fn plan_body(markdown: &str) -> String {
 
 /// The window's proposed plan methods, for any [`ChatWindow`].
 pub trait ProposedPlanExt: ChatWindow {
-    fn copy_plan(&mut self, key: String, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.proposed.copied = Some(key.clone());
-        // How long "Copied" shows before the button goes back to its icon.
-        patchwork_design_tasks::after(cx, Duration::from_millis(1500), move |this, cx| {
-            if this.proposed.copied.as_ref() == Some(&key) {
-                this.proposed.copied = None;
-                cx.notify();
-            }
-        });
+    /// Opens or closes a plan's menu: copy it, or save it as Markdown.
+    fn toggle_plan_menu(
+        &mut self,
+        key: String,
+        title: String,
+        text: String,
+        e: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let closing_press = matches!(e, ClickEvent::Mouse(click)
+            if self.proposed.menu_dismissed.take() == Some(click.down.position));
+        if closing_press || self.proposed.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let copy = text.clone();
+        let this = cx.entity().downgrade();
+        let items = vec![
+            MenuItem::new("Copy", move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+            })
+            .icon(IconName::Copy),
+            MenuItem::new("Download as Markdown", move |_, cx| {
+                let _ = this.update(cx, |w, cx| w.download_plan(&title, text.clone(), cx));
+            })
+            .icon(IconName::Export),
+        ];
+        let menu = Menu::open("Plan actions", items, window, cx);
+        cx.subscribe_in(&menu, window, |this, _, e: &Dismissed, window, cx| {
+            this.proposed.menu_dismissed = e.0;
+            this.proposed.menu = None;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        })
+        .detach();
+        self.proposed.menu = Some((key, menu, e.position()));
         cx.notify();
     }
 
@@ -128,80 +157,17 @@ pub fn proposed_plan<W: ChatWindow>(
     } else {
         body
     };
-    let menu_open = w.proposed.menu.as_ref() == Some(&key);
-    let copied = w.proposed.copied.as_ref() == Some(&key);
+    let menu = w
+        .proposed
+        .menu
+        .as_ref()
+        .filter(|(k, ..)| *k == key)
+        .map(|(_, menu, at)| Menu::view(menu, *at));
+    let menu_open = menu.is_some();
     let full = format!("{}\n", source.trim_end());
     let (hover, fg) = (t.bg_hover, t.text);
-
-    let item = |id: &str, label: &'static str| {
-        div()
-            .id(SharedString::from(format!("{id}-{key}")))
-            .role(Role::MenuItem)
-            .aria_label(label)
-            .tab_index(0)
-            .focus_visible(patchwork_design_components::focus_ring)
-            .cursor_pointer()
-            .flex()
-            .w_full()
-            .items_center()
-            .rounded(px(radius_sm()))
-            .px(px(8.))
-            .py(px(5.))
-            .whitespace_nowrap()
-            .text_color(fg)
-            .hover(move |s| s.bg(hover))
-            .child(label)
-    };
-    let menu = menu_open.then(|| {
-        let copy = {
-            let (key, text) = (key.clone(), full.clone());
-            item(
-                "plan-copy",
-                if copied {
-                    "Copied!"
-                } else {
-                    "Copy to clipboard"
-                },
-            )
-            .on_click(cx.listener(move |w, _, _, cx| w.copy_plan(key.clone(), text.clone(), cx)))
-        };
-        let download = {
-            let (title, text) = (title.clone(), full.clone());
-            item("plan-download", "Download as markdown")
-                .on_click(cx.listener(move |w, _, _, cx| w.download_plan(&title, text.clone(), cx)))
-        };
-        div()
-            .id(SharedString::from(format!("plan-menu-{key}")))
-            .role(Role::Menu)
-            .aria_label("Plan actions")
-            .absolute()
-            .top(px(28.))
-            .right_0()
-            .flex()
-            .flex_col()
-            .min_w(px(180.))
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.bg_panel)
-            .p(px(4.))
-            .text_size(px(fs_sm()))
-            .shadow(popup_shadow(t))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.proposed.menu = None;
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(|w, e: &gpui::KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    w.proposed.menu = None;
-                    cx.notify();
-                }
-            }))
-            .child(copy)
-            .child(download)
-    });
     let actions = {
-        let key = key.clone();
+        let (key, title) = (key.clone(), title.clone());
         button(
             SharedString::from(format!("plan-actions-{key}")),
             "Plan actions",
@@ -215,13 +181,8 @@ pub fn proposed_plan<W: ChatWindow>(
         .text_color(t.text_muted)
         .hover(move |s| s.bg(hover).text_color(fg))
         .child(icon(IconName::DotsThree, 14.))
-        .on_click(cx.listener(move |w, _, _, cx| {
-            w.proposed.menu = if w.proposed.menu.as_ref() == Some(&key) {
-                None
-            } else {
-                Some(key.clone())
-            };
-            cx.notify();
+        .on_click(cx.listener(move |w, e, window, cx| {
+            w.toggle_plan_menu(key.clone(), title.clone(), full.clone(), e, window, cx);
         }))
     };
     let panel = t.bg_panel;
@@ -282,6 +243,7 @@ pub fn proposed_plan<W: ChatWindow>(
             d.child(
                 div().mt(px(12.)).flex().justify_center().child(
                     Button::new(SharedString::from(format!("plan-expand-{key}")))
+                        .cursor_pointer()
                         .small()
                         .accessibility_label(label)
                         .aria_expanded(expanded)

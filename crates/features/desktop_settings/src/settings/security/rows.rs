@@ -3,19 +3,18 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::platform_logo;
-use gpui::{AnyElement, ClipboardItem, Focusable, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Focusable, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::gateway::ChatAppCall;
 use patchwork_client::local::core::vault::{Method, VaultTimeout};
 
 use crate::settings::security::{ASK, Change, FIELD_WIDTH, password_field, reveal_button};
 use crate::settings::controls::{choices, list_box, select_box, token_row};
 use crate::settings::dialog::SettingsDialog;
-use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_mono, fs_sm, radius_sm, theme};
 use patchwork_design_components::input_box;
 use patchwork_design_text::format_relative;
@@ -55,6 +54,7 @@ pub(super) fn protected_row(
         Button::new("security-lock")
             .small()
             .disabled(busy)
+            .when(!busy, gpui::Styled::cursor_pointer)
             .label("Lock now")
             .when(!busy, |b| {
                 b.on_click(cx.listener(|d, _, _, cx| d.change_password(Change::Lock, cx)))
@@ -123,6 +123,7 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
                 Button::new("security-new-key")
                     .small()
                     .disabled(busy)
+                    .when(!busy, gpui::Styled::cursor_pointer)
                     .label("New recovery key")
                     .when(!busy, |b| {
                         b.on_click(cx.listener(|d, _, _, cx| {
@@ -136,17 +137,14 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
     token_row("Recovery key", &t)
         .flex_wrap()
         .child(
-            Button::new("security-copy-key")
-                .ghost()
+            Clipboard::new("security-copy-key")
                 .small()
-                .icon(IconName::Copy)
                 .accessibility_label("Copy recovery key")
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
-                })),
+                .value(copied),
         )
         .child(
             Button::new("security-download-key")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Download recovery key")
                 .child("Download")
@@ -154,6 +152,7 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
         )
         .child(
             Button::new("security-key-done")
+                .cursor_pointer()
                 .small()
                 .label("Done")
                 .on_click(cx.listener(|d, _, _, cx| {
@@ -217,6 +216,7 @@ pub(super) fn saved_rows(
                     Button::new("security-clean")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label("Remove old copies")
                         .child("Remove")
                         .when(!busy, |b| {
@@ -269,22 +269,22 @@ fn secret_field(
         )
         // A value can be copied only while it is shown, so the password is asked for first.
         .when(shown, |b| {
-            let name = name.clone();
+            let (name, dialog) = (name.clone(), cx.entity().downgrade());
             b.child(
-                Button::new(SharedString::from(format!("security-copy-{name}")))
-                    .ghost()
+                Clipboard::new(SharedString::from(format!("security-copy-{name}")))
                     .small()
-                    .icon(IconName::Copy)
                     .accessibility_label(format!("Copy {label}"))
-                    .size(px(22.))
-                    .flex_none()
-                    .on_click(cx.listener(move |d, _, _, cx| {
-                        if let Some(value) = d.security.revealed.get(&name) {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                value.as_str().to_string(),
-                            ));
-                        }
-                    })),
+                    .value_fn(move |_, cx| {
+                        dialog
+                            .upgrade()
+                            .and_then(|d| {
+                                let revealed = &d.read(cx).security.revealed;
+                                revealed
+                                    .get(&name)
+                                    .map(|v| SharedString::from(v.as_str().to_string()))
+                            })
+                            .unwrap_or_default()
+                    }),
             )
         })
         .child(

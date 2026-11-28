@@ -258,6 +258,7 @@ fn chip(
     let title = format!("{name} that generates themes and backgrounds");
     let open = d.menu_open(&key);
     Button::new(key.clone())
+        .cursor_pointer()
         .ghost()
         .small()
         .accessibility_label(format!("{title}: {current}"))

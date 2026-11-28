@@ -7,13 +7,13 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
+use gpui::component::clipboard::Clipboard;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, FocusHandle, FontWeight, KeyDownEvent, Role,
-    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, ClickEvent, FocusHandle, FontWeight, KeyDownEvent, Role, ScrollStrategy,
+    SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use patchwork_client::local::core::android::{LogLevel, LogLine, Logcat};
 
@@ -225,6 +225,7 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("android-log-level")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .accessibility_label(format!("Lowest level shown: {}", level_name(log.level)))
@@ -233,22 +234,27 @@ impl AndroidPanel {
                     .selected(self.menu_open("Lowest level shown"))
                     .on_click(cx.listener(Self::open_level_menu)),
             )
-            .child(
-                Button::new("android-log-copy")
-                    .ghost()
+            .child({
+                let panel = cx.entity().downgrade();
+                Clipboard::new("android-log-copy")
                     .small()
-                    .icon(IconName::Copy)
                     .accessibility_label("Copy the log")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(log) = &this.log {
-                            let text: Vec<&str> =
-                                log.lines.iter().map(|line| line.text.as_str()).collect();
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
-                        }
-                    })),
-            )
+                    .value_fn(move |_, cx| {
+                        panel
+                            .upgrade()
+                            .and_then(|panel| {
+                                let log = panel.read(cx).log.as_ref()?;
+                                let text: Vec<&str> =
+                                    log.lines.iter().map(|line| line.text.as_str()).collect();
+                                Some(text.join("\n"))
+                            })
+                            .unwrap_or_default()
+                            .into()
+                    })
+            })
             .child(
                 Button::new("android-log-clear")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Prohibit)
@@ -262,6 +268,7 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("android-log-close")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)

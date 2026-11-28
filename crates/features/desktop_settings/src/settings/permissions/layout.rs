@@ -88,6 +88,7 @@ pub fn render(
                 Button::new("perm-restore")
                     .small()
                     .disabled(!restorable)
+                    .when(restorable, gpui::Styled::cursor_pointer)
                     .accessibility_label("Restore defaults")
                     .px(px(10.))
                     .gap(px(6.))

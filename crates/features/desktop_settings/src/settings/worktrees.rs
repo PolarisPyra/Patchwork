@@ -153,6 +153,7 @@ fn stale_row(t: &Theme, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
             Button::new("worktrees-stale")
                 .small()
                 .disabled(running)
+                .when(!running, gpui::Styled::cursor_pointer)
                 .accessibility_label(title)
                 .child(if running { "Deleting…" } else { "Delete" })
                 .when(!running, |b| {

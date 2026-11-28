@@ -302,6 +302,7 @@ pub(super) fn editor(
     );
     let mixed = (!entry.anchor && named.is_some()).then(|| {
         Button::new("edit-mixed")
+            .cursor_pointer()
             .small()
             .label("Use the mixed color")
             .on_click(cx.listener(|d, _, _, cx| {
@@ -360,6 +361,7 @@ pub(super) fn editor(
         })
         .collect();
     let done = Button::new("edit-done")
+        .cursor_pointer()
         .small()
         .accessibility_label("Done editing")
         .child("Done")

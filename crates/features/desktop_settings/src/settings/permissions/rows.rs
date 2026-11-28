@@ -66,6 +66,7 @@ pub(super) fn rule_row(
     let open = d.menu_open(&menu_key);
     let targets = targets.to_vec();
     let move_button = Button::new(menu_key.clone())
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::DotsThree)
@@ -91,6 +92,7 @@ pub(super) fn rule_row(
             cx,
         ));
     let delete = Button::new(SharedString::from(format!("perm-delete-{id}")))
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::X)
@@ -175,6 +177,7 @@ pub(super) fn add_rule_row(
             Button::new("perm-add-rule")
                 .small()
                 .disabled(empty)
+                .when(!empty, gpui::Styled::cursor_pointer)
                 .label("Add rule")
                 .when(!empty, |b| {
                     b.on_click(cx.listener(|d, _, _, cx| d.add_rule(cx)))

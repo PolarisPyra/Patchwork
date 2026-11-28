@@ -436,6 +436,7 @@ impl AndroidPanel {
                         .gap(px(8.))
                         .child(
                             Button::new("android-sheet-close")
+                                .cursor_pointer()
                                 .small()
                                 .label("Close")
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -447,6 +448,7 @@ impl AndroidPanel {
                                 .primary()
                                 .small()
                                 .disabled(busy)
+                                .when(!busy, gpui::Styled::cursor_pointer)
                                 .label(action)
                                 .when(!busy, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| this.submit_sheet(cx)))
@@ -510,6 +512,7 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("android-state-load", i))
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::ArrowCounterClockwise)
@@ -523,6 +526,7 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("android-state-delete", i))
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::Trash)

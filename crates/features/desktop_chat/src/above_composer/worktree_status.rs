@@ -583,6 +583,7 @@ pub fn worktree_strip<W: ChatWindow>(
             cx.notify();
         }));
     let more = Button::new("worktree-menu")
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::DotsThree)

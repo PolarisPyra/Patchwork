@@ -158,6 +158,7 @@ impl Render for AddProject {
                         .when(!hosts.is_empty(), |bar| {
                             bar.child(
                                 Button::new("add-project-back")
+                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(IconName::CaretLeft)
@@ -169,6 +170,7 @@ impl Render for AddProject {
                         })
                         .child(
                             Button::new("add-project-up")
+                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::ArrowUp)
@@ -242,6 +244,7 @@ impl Render for AddProject {
                                 .primary()
                                 .small()
                                 .disabled(disabled)
+                                .when(!disabled, gpui::Styled::cursor_pointer)
                                 .accessibility_label("Add project")
                                 .ml_auto()
                                 .when(self.adding, |b| {

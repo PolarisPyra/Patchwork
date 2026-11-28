@@ -228,6 +228,7 @@ impl SettingsDialog {
                     .child("Starting Antigravity ACP Google sign-in…")
                     .child(
                         Button::new("agy-auth-cancel")
+                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|d, _, _, cx| {
@@ -255,17 +256,17 @@ impl SettingsDialog {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                Button::new("agy-auth-open").small().label("Open Google Sign-in")
+                                Button::new("agy-auth-open").cursor_pointer().small().label("Open Google Sign-in")
                                     .on_click(move |_, _, cx| cx.open_url(&open_url)),
                             )
                             .child(
-                                Button::new("agy-auth-cancel").small().label("Cancel")
+                                Button::new("agy-auth-cancel").cursor_pointer().small().label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| {
                                         d.cancel_antigravity_auth(cx);
                                     })),
                             )
                             .child(
-                                Button::new("agy-auth-submit").primary().small().disabled(empty).label("Complete Sign-in")
+                                Button::new("agy-auth-submit").primary().small().disabled(empty).when(!empty, gpui::Styled::cursor_pointer).label("Complete Sign-in")
                                 .when(!empty, |b| {
                                     b.on_click(cx.listener(|d, _, _, cx| {
                                         d.submit_antigravity_code(cx);
@@ -307,6 +308,7 @@ impl SettingsDialog {
                         .gap(px(8.))
                         .child(
                             Button::new("agy-auth-dismiss")
+                                .cursor_pointer()
                                 .small()
                                 .label("Dismiss")
                                 .on_click(cx.listener(|d, _, _, cx| {
@@ -315,6 +317,7 @@ impl SettingsDialog {
                         )
                         .child(
                             Button::new("agy-auth-retry")
+                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .label("Try again")

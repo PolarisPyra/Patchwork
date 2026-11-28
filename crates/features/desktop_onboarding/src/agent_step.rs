@@ -290,6 +290,7 @@ fn download_button(
     Button::new(key_id("setup-download", kind))
         .small()
         .disabled(installing)
+        .when(!installing, gpui::Styled::cursor_pointer)
         .accessibility_label(if installing {
             format!("Installing {name}")
         } else {

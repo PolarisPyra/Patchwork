@@ -137,11 +137,13 @@ impl ChatScreen {
         };
         let button = if running {
             Button::new("composer.stop")
+                .cursor_pointer()
                 .small()
                 .accessibility_label("Stop")
                 .on_click(cx.listener(|_, _, _, cx| Session::stop(cx)))
         } else {
             Button::new("composer.send")
+                .cursor_pointer()
                 .primary()
                 .small()
                 .accessibility_label("Send")

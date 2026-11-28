@@ -56,6 +56,7 @@ pub(super) fn pairing_row(
     });
     let pairing = token_row("Pairing code", &t).children(shown).child(
         Button::new("gw-new-code")
+            .cursor_pointer()
             .small()
             .label("New code")
             .on_click(cx.listener(|d, _, _, cx| {
@@ -118,6 +119,7 @@ pub(super) fn paired(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> An
                         platform.id(),
                         paired.id
                     )))
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)

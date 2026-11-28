@@ -214,6 +214,7 @@ impl Canvas {
                 )
                 .child(
                     Button::new("close-revision")
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)

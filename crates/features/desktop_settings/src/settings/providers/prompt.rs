@@ -181,6 +181,7 @@ impl SettingsDialog {
                         Button::new("prompt-clear")
                             .small()
                             .disabled(busy || empty)
+                            .when(!(busy || empty), gpui::Styled::cursor_pointer)
                             .label("Clear")
                             .when(!busy && !empty, |b| {
                                 b.on_click(cx.listener(|d, _, _, cx| {
@@ -198,6 +199,7 @@ impl SettingsDialog {
                         Button::new("prompt-cancel")
                             .small()
                             .disabled(busy)
+                            .when(!busy, gpui::Styled::cursor_pointer)
                             .label("Cancel")
                             .when(!busy, |b| {
                                 b.on_click(cx.listener(|d, _, _, cx| {
@@ -212,6 +214,7 @@ impl SettingsDialog {
                             .primary()
                             .small()
                             .disabled(busy || unchanged)
+                            .when(!(busy || unchanged), gpui::Styled::cursor_pointer)
                             .accessibility_label("Save")
                             .child(if busy { "Saving…" } else { "Save" })
                             .when(!busy && !unchanged, |b| {

@@ -181,6 +181,7 @@ impl Tool {
         let act = Rc::clone(&self.act);
         let key = SharedString::from(self.key.clone());
         Button::new(key)
+            .cursor_pointer()
             .ghost()
             .small()
             .icon(self.icon)

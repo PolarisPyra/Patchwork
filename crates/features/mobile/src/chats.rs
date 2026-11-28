@@ -46,6 +46,7 @@ impl Render for ChatsScreen {
         let waiting = Session::get(cx).approvals.list.len();
         let approvals = (waiting > 0).then(|| {
             Button::new("chats.approvals")
+                .cursor_pointer()
                 .primary()
                 .small()
                 .accessibility_label(format!("{waiting} waiting"))

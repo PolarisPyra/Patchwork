@@ -187,6 +187,7 @@ impl Render for Onboarding {
                     .gap(px(8.))
                     .child(
                         Button::new("setup-theme")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(if light { IconName::Sun } else { IconName::Moon })
@@ -198,6 +199,7 @@ impl Render for Onboarding {
                     )
                     .child(
                         Button::new("setup-skip")
+                            .cursor_pointer()
                             .small()
                             .accessibility_label("Skip setup")
                             .bg(gpui::transparent_black())
@@ -289,6 +291,7 @@ impl Render for Onboarding {
                                 row.child(
                                     large(
                                         Button::new("setup-back")
+                                            .cursor_pointer()
                                             .small()
                                             .accessibility_label("Back"),
                                     )
@@ -307,6 +310,7 @@ impl Render for Onboarding {
                                     Button::new("setup-skip-step")
                                         .small()
                                         .disabled(self.saving)
+                                        .when(!self.saving, gpui::Styled::cursor_pointer)
                                         .accessibility_label("Skip"),
                                 )
                                 .child("Skip");
@@ -324,6 +328,7 @@ impl Render for Onboarding {
                                         .primary()
                                         .small()
                                         .disabled(!can_continue)
+                                        .when(can_continue, gpui::Styled::cursor_pointer)
                                         .accessibility_label(continue_label),
                                 )
                                 .min_w(px(190.))

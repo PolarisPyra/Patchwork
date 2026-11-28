@@ -440,15 +440,20 @@ impl Canvas {
                     .justify_end()
                     .gap(px(8.))
                     .child(
-                        Button::new("note-cancel").small().label("Cancel").on_click(
-                            cx.listener(|this, _, window, cx| this.cancel_note(window, cx)),
-                        ),
+                        Button::new("note-cancel")
+                            .cursor_pointer()
+                            .small()
+                            .label("Cancel")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cancel_note(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("note-save")
                             .primary()
                             .small()
                             .disabled(!has_text)
+                            .when(has_text, gpui::Styled::cursor_pointer)
                             .label(save)
                             .when(has_text, |b| {
                                 b.on_click(

@@ -2,6 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -9,10 +10,7 @@ use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::{
-    AnyElement, ClipboardItem, Div, FontWeight, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
 use patchwork_model::provider::api::{ApiProvider, ProviderView};
 use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
 use crate::settings::SettingsDialog;
@@ -158,6 +156,7 @@ impl SettingsDialog {
                             Button::new(SharedString::from(format!("update-{key}")))
                                 .small()
                                 .disabled(running)
+                                .when(!running, gpui::Styled::cursor_pointer)
                                 .accessibility_label(format!(
                                     "Update {label} from {} to {}",
                                     release.installed, release.latest
@@ -178,18 +177,20 @@ impl SettingsDialog {
                                 })
                         }
                         UpdateMethod::Manual(command) => {
-                            let copied = command.clone();
-                            Button::new(SharedString::from(format!("update-{key}")))
-                                .small()
-                                .accessibility_label(format!(
-                                    "Copy the command that updates {label}: {command}"
-                                ))
-                                .child("Copy Update")
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copied.clone(),
-                                    ));
-                                }))
+                            return div()
+                                .flex()
+                                .justify_center()
+                                .min_w(px(fs(ACTION_W)))
+                                .child(
+                                    Clipboard::new(SharedString::from(format!("update-{key}")))
+                                        .small()
+                                        .label("Copy Update")
+                                        .accessibility_label(format!(
+                                            "Copy the command that updates {label}: {command}"
+                                        ))
+                                        .value(command.clone()),
+                                )
+                                .into_any_element();
                         }
                     };
                     button.min_w(px(fs(ACTION_W))).into_any_element()
@@ -199,6 +200,7 @@ impl SettingsDialog {
                         Button::new(SharedString::from(format!("install-{key}")))
                             .small()
                             .disabled(installing)
+                            .when(!installing, gpui::Styled::cursor_pointer)
                             .accessibility_label(if installing {
                                 format!("Installing {label}")
                             } else {
@@ -229,6 +231,7 @@ impl SettingsDialog {
                 .map(|r| match &path {
                     Some(_) => r.child(
                         Button::new(SharedString::from(format!("auto-{key}")))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Auto-detect {label} path"))
                             .min_w(px(fs(ACTION_W)))
@@ -239,6 +242,7 @@ impl SettingsDialog {
                     ),
                     None if !checking && !installed => r.child(
                         Button::new(SharedString::from(format!("locate-{key}")))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Locate {label}"))
                             .min_w(px(fs(ACTION_W)))
@@ -250,6 +254,7 @@ impl SettingsDialog {
                 .when(installed && cli::has_details(kind), |r| {
                     r.child(
                         Button::new(SharedString::from(format!("details-{key}")))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("{label} details"))
                             .min_w(px(fs(ACTION_W)))
@@ -265,6 +270,7 @@ impl SettingsDialog {
                                 Button::new("agy-sign-out")
                                     .small()
                                     .disabled(agy_auth_busy)
+                                    .when(!agy_auth_busy, gpui::Styled::cursor_pointer)
                                     .accessibility_label("Sign out of Antigravity")
                                     .min_w(px(fs(ACTION_W)))
                                     .child("Sign out")
@@ -280,6 +286,7 @@ impl SettingsDialog {
                                     .primary()
                                     .small()
                                     .disabled(agy_auth_busy)
+                                    .when(!agy_auth_busy, gpui::Styled::cursor_pointer)
                                     .accessibility_label("Sign in to Antigravity")
                                     .min_w(px(fs(ACTION_W)))
                                     .child(if agy_auth_busy {
@@ -301,6 +308,7 @@ impl SettingsDialog {
                 .when(kind.takes_persona() && (installed || prompting), |row| {
                     row.child(
                         Button::new(SharedString::from(format!("prompt-{key}")))
+                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("{label} system prompt"))
                             .aria_expanded(prompting)
@@ -423,6 +431,7 @@ pub(super) fn provider_actions(
     let saved_prompt = p.system_prompt.clone();
     [
         Button::new(SharedString::from(format!("edit-{ids}{id}")))
+            .cursor_pointer()
             .small()
             .accessibility_label(format!("Edit {}", p.name))
             .min_w(px(fs(ACTION_W)))
@@ -432,6 +441,7 @@ pub(super) fn provider_actions(
             }))
             .into_any_element(),
         Button::new(SharedString::from(format!("prompt-{ids}{id}")))
+            .cursor_pointer()
             .small()
             .accessibility_label(format!("{} system prompt", p.name))
             .aria_expanded(prompting)

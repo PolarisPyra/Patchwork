@@ -43,5 +43,5 @@ fn top_bar(back: Option<Button>, title: impl IntoElement, t: &Theme) -> Div {
 
 /// A Back button with `id`.
 fn back_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).small().label("Back")
+    Button::new(id).cursor_pointer().small().label("Back")
 }

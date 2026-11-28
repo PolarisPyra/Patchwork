@@ -2,12 +2,13 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
-use gpui::{ClickEvent, ClipboardItem, Div, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{ClickEvent, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::scheduled::{Schedule, Trigger, Weekday};
 
 use crate::settings::controls::{FieldKind, chip, form_footer, select_box, switch};
@@ -155,16 +156,10 @@ pub(super) fn editor(
                                         .child(url),
                                 )
                                 .child(
-                                    Button::new("sched-webhook-copy")
-                                        .ghost()
+                                    Clipboard::new("sched-webhook-copy")
                                         .small()
-                                        .icon(IconName::Copy)
                                         .accessibility_label("Copy webhook address")
-                                        .on_click(move |_: &ClickEvent, _: &mut Window, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copied.clone(),
-                                            ));
-                                        }),
+                                        .value(copied),
                                 ),
                         )
                         .into_any_element()
@@ -531,6 +526,7 @@ pub(super) fn editor(
                             .gap(px(6.))
                             .child(
                                 Button::new("sched-cancel")
+                                    .cursor_pointer()
                                     .small()
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
@@ -540,6 +536,7 @@ pub(super) fn editor(
                                     .primary()
                                     .small()
                                     .disabled(!ready)
+                                    .when(ready, gpui::Styled::cursor_pointer)
                                     .label("Save task")
                                     .map(|b| {
                                         if ready {

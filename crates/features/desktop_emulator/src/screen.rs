@@ -451,6 +451,7 @@ impl Render for DeviceScreen {
                 ]
                 .map(|(id, label, glyph, key)| {
                     Button::new(id)
+                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(glyph)

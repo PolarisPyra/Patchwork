@@ -230,6 +230,7 @@ impl AgentPage {
                     .ml(px(-6.))
                     .child(
                         Button::new("agent-drill-back")
+                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::CaretLeft)

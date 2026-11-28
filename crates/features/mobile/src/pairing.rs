@@ -155,6 +155,7 @@ impl Render for PairingScreen {
             .child(self.field(Field::Code, focused, &t, cx))
             .child(
                 Button::new("pairing.pair")
+                    .cursor_pointer()
                     .primary()
                     .small()
                     .label("Pair")

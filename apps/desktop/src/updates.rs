@@ -174,7 +174,7 @@ impl Workspace {
                             .child(label),
                     )
                     .child(
-                        Button::new("update-card-action").primary().small().label(action)
+                        Button::new("update-card-action").cursor_pointer().primary().small().label(action)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if ready {
                                     restart_to_update(&this.core, window, cx);

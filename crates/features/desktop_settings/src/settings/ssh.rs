@@ -129,6 +129,7 @@ fn add_device(
     let t = *theme(cx);
     let Some(draft) = d.ssh.adding.as_ref() else {
         return Button::new("ssh-add-device")
+            .cursor_pointer()
             .small()
             .accessibility_label("Add a host")
             .gap(px(6.))
@@ -220,6 +221,7 @@ fn add_device(
                         .primary()
                         .small()
                         .disabled(!can_save)
+                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy { "Saving…" } else { "Save" })
                         .when(can_save, |b| {
@@ -230,6 +232,7 @@ fn add_device(
                     Button::new("ssh-form-cancel")
                         .small()
                         .disabled(busy)
+                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_add_device(cx)))
@@ -306,6 +309,7 @@ pub fn render(
                 Button::new(SharedString::from(format!("ssh-test-{}", h.name)))
                     .small()
                     .disabled(busy)
+                    .when(!busy, gpui::Styled::cursor_pointer)
                     .accessibility_label(format!("Test {}", h.name))
                     .gap(px(6.))
                     .when(busy, |b| {

@@ -193,6 +193,7 @@ pub fn render(
         Button::new(id)
             .small()
             .disabled(busy)
+            .when(!busy, gpui::Styled::cursor_pointer)
             .label("Read again")
             .when(!busy, |b| {
                 b.on_click(cx.listener(|d, _, _, cx| d.read_details(cx)))
@@ -270,6 +271,7 @@ pub fn render(
             Button::new(SharedString::from(format!("cmd-{label}")))
                 .small()
                 .disabled(busy)
+                .when(!busy, gpui::Styled::cursor_pointer)
                 .accessibility_label(label)
                 .when(command == InfoCommand::Doctor, |b| {
                     b.child(icon(IconName::Stethoscope, 13.))
@@ -359,14 +361,18 @@ pub fn render(
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(title)
-                    .child(Button::new("output-close").small().label("Close").on_click(
-                        cx.listener(|d, _, _, cx| {
-                            if let Some(x) = &mut d.providers.details {
-                                x.output = None;
-                            }
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        Button::new("output-close")
+                            .cursor_pointer()
+                            .small()
+                            .label("Close")
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(x) = &mut d.providers.details {
+                                    x.output = None;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 div()

@@ -108,7 +108,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 "Log folder",&t,
             )
             .child(
-                Button::new("export-logs").small().disabled(exporting).accessibility_label("Export…")
+                Button::new("export-logs").small().disabled(exporting).when(!exporting, gpui::Styled::cursor_pointer).accessibility_label("Export…")
                     .child(if exporting {
                         "Exporting…"
                     } else {
@@ -119,7 +119,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     }),
             )
             .child(
-                Button::new("open-logs").small().label("Open")
+                Button::new("open-logs").cursor_pointer().small().label("Open")
                     .on_click(|_, _, cx| match patchwork_client::local::core::logging::logs_folder() {
                         Ok(folder) => cx.open_with_system(&folder),
                         Err(e) => {

@@ -112,6 +112,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         )
         .child(
             Button::new("open-folder")
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::FolderPlus)

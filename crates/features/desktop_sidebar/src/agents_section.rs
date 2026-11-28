@@ -39,6 +39,7 @@ pub(crate) fn agents_section(
     let t = *theme(cx);
     let agent_shown = w.host.agent_shown(cx);
     let new_agent = Button::new("new-agent")
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::Plus)

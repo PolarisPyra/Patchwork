@@ -129,6 +129,7 @@ fn cut_off_row<W: ChatWindow>(
         )
         .child(
             Button::new(SharedString::from(format!("dismiss-cut-off-{i}")))
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::X)

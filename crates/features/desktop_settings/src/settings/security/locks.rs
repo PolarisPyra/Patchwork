@@ -79,6 +79,7 @@ pub(super) fn password_field(
 /// The eye at the end of a secret's field that shows or hides what is typed.
 pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
     Button::new(SharedString::from(id))
+        .cursor_pointer()
         .ghost()
         .small()
         .icon(if shown {
@@ -119,6 +120,7 @@ fn plain(
     Button::new(id)
         .small()
         .disabled(busy)
+        .when(!busy, gpui::Styled::cursor_pointer)
         .label(label)
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| click(d, cx)))
@@ -172,6 +174,7 @@ fn actions(
                 .primary()
                 .small()
                 .disabled(busy)
+                .when(!busy, gpui::Styled::cursor_pointer)
                 .label(label)
                 .when(!busy, |b| {
                     b.on_click(cx.listener(move |d, _, _, cx| d.change_password(change, cx)))

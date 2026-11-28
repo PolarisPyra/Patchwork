@@ -423,6 +423,7 @@ pub fn render(
     let reset_all = Button::new("reset-all-shortcuts")
         .small()
         .disabled(none_changed)
+        .when(!none_changed, gpui::Styled::cursor_pointer)
         .accessibility_label("Reset all shortcuts")
         .h(px(FIELD_H))
         .child("Reset all")

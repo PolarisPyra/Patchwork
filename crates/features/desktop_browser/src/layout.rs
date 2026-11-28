@@ -25,6 +25,7 @@ impl BrowserView {
         let focused = gpui::Focusable::focus_handle(self.address.read(cx), cx).is_focused(window);
         let nav = |id: &'static str, label: &'static str, glyph: IconName, on: bool| {
             Button::new(id)
+                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(glyph)
@@ -81,6 +82,7 @@ impl BrowserView {
             )
             .child(
                 Button::new("browser-external")
+                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowSquareOut)
@@ -114,6 +116,7 @@ impl BrowserView {
                     .gap(px(8.))
                     .child(
                         Button::new("browser-install")
+                            .cursor_pointer()
                             .primary()
                             .small()
                             .label("Get Google Chrome")
@@ -121,6 +124,7 @@ impl BrowserView {
                     )
                     .child(
                         Button::new("browser-retry")
+                            .cursor_pointer()
                             .small()
                             .label("Try again")
                             .on_click(cx.listener(|this, _, _, cx| {
