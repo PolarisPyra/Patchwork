@@ -27,7 +27,7 @@ impl Workspace {
         }
         let focused = window.focused(cx);
         self.dialogs_mut(cx, |d| d.palette_return = focused);
-        let items = crate::wiring::search::items(self, cx);
+        let items = crate::screens::search::items(self, cx);
         let palette = cx.new(|cx| Palette::new(items, window, cx));
         cx.subscribe_in(&palette, window, |this, _, closed: &Closed, window, cx| {
             this.close_palette(closed.0.clone(), window, cx);
