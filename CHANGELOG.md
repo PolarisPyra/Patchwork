@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.164] - 2026-11-28
+
+## What's Changed
+* feat(usage): redesign the usage popover by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/393
+* fix(composer): let the footer's model and agent chips shrink instead of overlapping by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/391
+* fix(settings): show the theme generator's picks as radio menus with an Older models submenu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/390
+* fix(editor): measure the draft's height in the field's own font by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/392
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.163...26.11.164
+
 ## [26.11.163] - 2026-11-28
 
 ## What's Changed
