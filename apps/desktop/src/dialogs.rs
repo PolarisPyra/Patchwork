@@ -15,7 +15,7 @@ use patchwork_desktop_settings::settings::SettingsDialog;
 use patchwork_design_components::menu::Menu;
 
 use crate::bars::machine_menu_at;
-use crate::wiring::background::Owner;
+use crate::screens::background::Owner;
 
 /// The dialogs and menus over the window, each while it is open.
 ///

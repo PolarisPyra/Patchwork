@@ -43,7 +43,7 @@ depends only on the ones above it in this list.
 
 - A feature takes an `Rc<dyn …Host>` for what only the shell can give, and emits an event enum
   (`SidebarEvent`, `ChatEvent`, `ChatsEvent`, …) for what it asks the shell to do.
-- A feature never names another feature. The shell's `wiring/<area>.rs` makes the view,
+- A feature never names another feature. The shell's `screens/<area>.rs` makes the view,
   implements its host, subscribes, and does what its events ask.
 - The chat is the one feature drawn by the window itself. `desktop_chat` holds its state in
   `ChatUi` (the transcript's view state, the panes and tabs, the strips above the composer) and
@@ -56,7 +56,7 @@ depends only on the ones above it in this list.
 ## Shell
 
 - Desktop: `window.rs` holds the `Workspace`; `nav/` the page, place and history; `panels/` the
-  frame and its panels (`panels.home`, `panels.chat`, `panels.details`, `panels.dock`); `wiring/`
+  frame and its panels (`panels.home`, `panels.chat`, `panels.details`, `panels.dock`); `screens/`
   one file per feature crate.
 - Android: `app.rs` loads the fonts and theme from the design crates; `nav.rs` switches between the
   `mobile` crate's `chats`, `chat`, `approvals` and `pairing` screens.

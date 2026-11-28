@@ -19,7 +19,7 @@ from crates.io through Longbridge's `gpui-kit`, which bundles GPUI, gpui-base an
     launch (`history.rs`); opening a chat, a chat looked in on, or a page (`open.rs`)
   - `src/panels/` — the window's frame and keys, and its panels: `panels.home`, `panels.chat`,
     `panels.details` and `panels.dock`
-  - `src/wiring/` — one file per feature crate (`sidebar.rs`, `chat.rs`, `agents.rs`, `canvas.rs`,
+  - `src/screens/` — one file per feature crate (`sidebar.rs`, `chat.rs`, `agents.rs`, `canvas.rs`,
     `orchestrator.rs`, `source_control.rs`, `usage.rs`, `quilts.rs`, …) that makes its view,
     implements its host trait over the `Workspace`, and does what its events ask
   - `src/bars.rs`, `src/dialogs.rs`, `src/shortcuts.rs`, `src/updates.rs`, `src/hot_reload.rs` —

@@ -19,7 +19,7 @@ mod shortcuts;
 mod row_menu;
 mod updates;
 mod window;
-mod wiring;
+mod screens;
 
 use patchwork_desktop_chat::prelude::*;
 use std::sync::Arc;
