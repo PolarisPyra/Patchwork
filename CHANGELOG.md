@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.166] - 2026-11-28
+
+## What's Changed
+* fix(ui): use gpui-kit's Clipboard for copy buttons and show the pointer on clickable controls by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/395
+* refactor(desktop): rename the wiring folder to screens by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/396
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.165...26.11.166
+
 ## [26.11.165] - 2026-11-28
 
 ## What's Changed
