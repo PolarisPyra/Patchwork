@@ -314,9 +314,13 @@ pub(super) fn chip(
     t: &Theme,
 ) -> Stateful<Div> {
     trigger(id, aria, t)
-        .child(lead)
+        .child(div().flex_none().child(lead))
         .child(div().min_w_0().max_w(px(180.)).truncate().child(label))
-        .child(icon(IconName::CaretDown, 12.).text_color(t.text_muted))
+        .child(
+            icon(IconName::CaretDown, 12.)
+                .flex_none()
+                .text_color(t.text_muted),
+        )
 }
 
 /// The bare button a picker opens from, for a caller to fill.

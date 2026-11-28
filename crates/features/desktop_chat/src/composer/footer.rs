@@ -69,8 +69,15 @@ impl Composer {
             if let Some(effort) = &s.effort {
                 aria = format!("{aria}, effort {effort}");
             }
+            // The model and the agent role give way first when the row runs short, as the
+            // send button does when a draft is typed while a reply runs; their names cut short.
             let button = trigger("model", aria, t)
-                .child(agent_logo(picks.agent, picks.model.as_deref(), 14.))
+                .flex_shrink(1.)
+                .child(div().flex_none().child(agent_logo(
+                    picks.agent,
+                    picks.model.as_deref(),
+                    14.,
+                )))
                 .child(
                     div()
                         .min_w_0()
@@ -83,7 +90,11 @@ impl Composer {
                         .clone()
                         .map(|effort| div().flex_none().text_color(t.text_muted).child(effort)),
                 )
-                .child(icon(IconName::CaretDown, 12.).text_color(t.text_muted));
+                .child(
+                    icon(IconName::CaretDown, 12.)
+                        .flex_none()
+                        .text_color(t.text_muted),
+                );
             self.chip_with_menu(Menu::Model, button, picks, s.can_compact, t, window, cx)
         };
         // The agent role the chat runs as: Rust's own, kept beside the model.
@@ -99,7 +110,8 @@ impl Composer {
                 icon(IconName::Robot, 14.).into_any_element(),
                 role.unwrap_or_else(|| "Agent".into()),
                 t,
-            ),
+            )
+            .flex_shrink(1.),
             picks,
             s.can_compact,
             t,
