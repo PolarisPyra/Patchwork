@@ -250,6 +250,15 @@ fn main() {
                     return;
                 }
             };
+            // A click on a file a reply links opens it in the file panel. The click lands while the
+            // window is being handled, so the panel opens just after.
+            patchwork_design_text::links::on_file_link(cx, move |path, _, cx| {
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |workspace, window, cx| {
+                        workspace.open_linked_file(&path, window, cx);
+                    });
+                });
+            });
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

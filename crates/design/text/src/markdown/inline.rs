@@ -134,14 +134,6 @@ pub fn find_in(text: &str, needle: &str) -> Vec<usize> {
     found
 }
 
-/// Whether a click may hand `url` to the browser or mail client.
-pub(super) fn opens_outside(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-}
-
 /// Where bare `http://` and `https://` addresses sit in `text`, without the punctuation that ends
 /// the sentence around them or a closing bracket they did not open.
 pub(super) fn urls_in(text: &str) -> Vec<Range<usize>> {
