@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.165] - 2026-11-28
+
+## What's Changed
+* fix(chat): open files a reply links in the file panel by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/394
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.164...26.11.165
+
 ## [26.11.164] - 2026-11-28
 
 ## What's Changed
