@@ -7,7 +7,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::separator::Separator;
@@ -424,7 +423,7 @@ pub fn render(
         directory(d, &items, &index, sigil_rows, &t, cx)
     };
     let inspector = super::inspector::render(d, &index, &t, cx);
-    let reset_all = Button::new("reset-all-shortcuts")
+    let reset_all = patchwork_design_theme::button("reset-all-shortcuts")
         .small()
         .disabled(none_changed)
         .accessibility_label("Reset all shortcuts")

@@ -64,7 +64,7 @@ fn goal_key(chat_id: &str, goal: &Goal) -> String {
 #[must_use]
 pub fn strip_action(id: &'static str, label: &'static str, t: &Theme) -> Button {
     // The default variant hovers in the strip's hover fill and keeps its border.
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .accessibility_label(label)
         .flex_none()
         .h_6()
@@ -135,7 +135,7 @@ pub fn goal_banner<W: ChatWindow>(
     let (muted, fg) = (t.text_muted, t.text);
     let started = goal.started_at;
     let objective: SharedString = goal.objective.clone().into();
-    let toggle = Button::new("goal-toggle")
+    let toggle = patchwork_design_theme::button("goal-toggle")
         .custom(ButtonCustomVariant::new(cx).foreground(fg))
         .accessibility_label(label.clone())
         .aria_expanded(open)

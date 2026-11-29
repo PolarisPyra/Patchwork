@@ -22,7 +22,7 @@ use patchwork_views_chat::turn_contents::is_running;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, fs_xs, radius_lg, radius_sm};
 
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 /// The card's height, fixed so the transcript never measures it again.
@@ -174,7 +174,7 @@ pub(super) fn quilt_card<W: ChatWindow>(
         Some((quilt, n)) => {
             let id = quilt.id.clone();
             let hover = t.bg_hover;
-            Button::new(SharedString::from(format!("quilt-{}", tool.id)))
+            patchwork_design_theme::button(SharedString::from(format!("quilt-{}", tool.id)))
                 .custom(ButtonCustomVariant::new(cx).foreground(t.text))
                 .accessibility_label(format!("Open {title}"))
                 .h_auto()

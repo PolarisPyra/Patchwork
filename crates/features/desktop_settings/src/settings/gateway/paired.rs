@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -56,7 +55,7 @@ pub(super) fn pairing_row(
             )
     });
     let pairing = token_row("Pairing code", &t).children(shown).child(
-        Button::new("gw-new-code")
+        patchwork_design_theme::button("gw-new-code")
             .small()
             .label("New code")
             .on_click(cx.listener(|d, _, _, cx| {
@@ -114,7 +113,7 @@ pub(super) fn paired(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> An
                 .py_2()
                 .child(div().min_w_0().flex_1().truncate().child(name.clone()))
                 .child(
-                    Button::new(SharedString::from(format!(
+                    patchwork_design_theme::button(SharedString::from(format!(
                         "gw-unpair-{}-{}",
                         platform.id(),
                         paired.id

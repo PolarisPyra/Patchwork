@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -72,7 +72,7 @@ fn command_card(
     let clash = index.conflicts(id);
     let muted = t.text_muted;
     let small = |name: &str, at: usize, label: String, glyph: IconName| {
-        Button::new(SharedString::from(format!("{name}-{at}")))
+        patchwork_design_theme::button(SharedString::from(format!("{name}-{at}")))
             .ghost()
             .accessibility_label(label)
             .size_6()
@@ -189,7 +189,7 @@ fn command_card(
             )
             .when(!other.fixed, |r| {
                 r.child(
-                    Button::new(("unbind-there", at))
+                    patchwork_design_theme::button(("unbind-there", at))
                         .small()
                         .accessibility_label("Unbind there")
                         .flex_none()
@@ -264,7 +264,7 @@ fn command_card(
                     .flex_wrap()
                     .gap_1p5()
                     .child(
-                        Button::new("add-key")
+                        patchwork_design_theme::button("add-key")
                             .small()
                             .disabled(recording)
                             .accessibility_label("Add a key")
@@ -277,15 +277,18 @@ fn command_card(
                             }),
                     )
                     .when(recording, |r| {
-                        r.child(Button::new("cancel-key").small().label("Cancel").on_click(
-                            cx.listener(move |d, _, _, cx| {
-                                d.show_spot(Spot::Command(id), cx);
-                            }),
-                        ))
+                        r.child(
+                            patchwork_design_theme::button("cancel-key")
+                                .small()
+                                .label("Cancel")
+                                .on_click(cx.listener(move |d, _, _, cx| {
+                                    d.show_spot(Spot::Command(id), cx);
+                                })),
+                        )
                     })
                     .when(changed && !recording, |r| {
                         r.child(
-                            Button::new("reset-key")
+                            patchwork_design_theme::button("reset-key")
                                 .small()
                                 .accessibility_label("Reset to default")
                                 .child(icon(IconName::ArrowCounterClockwise, 12.))

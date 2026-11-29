@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -239,7 +239,7 @@ impl DeviceScreen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pressed: gpui::Hsla = rgb(KEY_HOVER).into();
-        Button::new(id)
+        patchwork_design_theme::button(id)
             .custom(ButtonCustomVariant::new(cx).hover(pressed).active(pressed))
             .accessibility_label(label)
             .tooltip(label)
@@ -271,7 +271,7 @@ impl DeviceScreen {
                 .text_color(rgb(0xd0_d0_d6))
                 .child(format!("Couldn't show the screen. {e}"))
                 .child(
-                    Button::new("screen-retry")
+                    patchwork_design_theme::button("screen-retry")
                         .small()
                         .outline()
                         .label("Retry")
@@ -500,7 +500,7 @@ impl Render for DeviceScreen {
                     ),
                 ]
                 .map(|(id, label, glyph, key)| {
-                    Button::new(id)
+                    patchwork_design_theme::button(id)
                         .ghost()
                         .small()
                         .icon(glyph)

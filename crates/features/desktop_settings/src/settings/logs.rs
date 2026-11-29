@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::sync::Arc;
@@ -108,13 +107,13 @@ pub fn render(
             .child(
                 // The label stays while exporting, so the row doesn't shift; the spinner says it's
                 // working.
-                Button::new("export-logs").small().loading(exporting).disabled(exporting).label("Export…")
+                patchwork_design_theme::button("export-logs").small().loading(exporting).disabled(exporting).label("Export…")
                     .when(!exporting, |b| {
                         b.on_click(cx.listener(|d, _, _, cx| d.export_logs(cx)))
                     }),
             )
             .child(
-                Button::new("open-logs").small().label("Open")
+                patchwork_design_theme::button("open-logs").small().label("Open")
                     .on_click(cx.listener(|d, _, _, cx| {
                         match patchwork_client::local::core::logging::logs_folder() {
                             Ok(folder) => {

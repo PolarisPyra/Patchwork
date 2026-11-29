@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
@@ -152,7 +152,7 @@ fn hook_row(
     let when = when_text(hook.event, shell);
     let key = (bundle.to_string(), at);
     let command = matches!(hook.handler, HookHandler::Command { .. });
-    let summary = Button::new(SharedString::from(format!("hook-{bundle}-{at}")))
+    let summary = patchwork_design_theme::button(SharedString::from(format!("hook-{bundle}-{at}")))
         .ghost()
         .accessibility_label(when.clone())
         .aria_expanded(open)
@@ -384,7 +384,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .items_center()
         .gap_2()
         .child(
-            Button::new("hooks-refresh")
+            patchwork_design_theme::button("hooks-refresh")
                 .small()
                 .label("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| {
@@ -393,7 +393,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 })),
         )
         .child(
-            Button::new("hooks-open")
+            patchwork_design_theme::button("hooks-open")
                 .small()
                 .accessibility_label("Open folder")
                 .px_2p5()
@@ -420,7 +420,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .child(
             Section::new("Where they live").child(
                 token_row("Folder", &t).child(
-                    Button::new("hooks-open-row")
+                    patchwork_design_theme::button("hooks-open-row")
                         .small()
                         .label("Open")
                         .on_click(

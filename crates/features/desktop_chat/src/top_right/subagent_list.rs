@@ -5,7 +5,7 @@
 
 use gpui::component::collapsible::Collapsible;
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::Spinner;
 use gpui::component::menu::DropdownMenu as _;
 use crate::composer::choices::{self, Choice};
@@ -469,7 +469,7 @@ pub fn lineage_card<W: ChatWindow>(
                 )
                 .child(
                     div().child(
-                        Button::new("lineage-actions")
+                        patchwork_design_theme::button("lineage-actions")
                             .custom(
                                 ButtonCustomVariant::new(cx)
                                     .foreground(fg)
@@ -497,7 +497,7 @@ pub fn lineage_card<W: ChatWindow>(
                     .border_t_1()
                     .border_color(t.border)
                     .child(
-                        Button::new("lineage-previous")
+                        patchwork_design_theme::button("lineage-previous")
                             .custom(prev_look)
                             .accessibility_label("Previous agents")
                             .aria_expanded(previous_open)

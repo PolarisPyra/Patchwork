@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
@@ -108,7 +107,7 @@ impl Render for DevicesView {
             .font_weight(FontWeight::SEMIBOLD)
             .child("Devices")
             .child(
-                Button::new("refresh-devices")
+                patchwork_design_theme::button("refresh-devices")
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
@@ -131,7 +130,7 @@ impl Render for DevicesView {
                         .color(t.text_muted)
                         .into_any_element(),
                 };
-                Button::new(SharedString::from(format!("device-{i}")))
+                patchwork_design_theme::button(SharedString::from(format!("device-{i}")))
                     .ghost()
                     .accessibility_label(name.clone())
                     .role(Role::ListItem)

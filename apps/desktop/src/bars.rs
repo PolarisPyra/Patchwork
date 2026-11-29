@@ -154,7 +154,7 @@ impl Workspace {
             .pr_2()
             .pl(px(TOOLBAR_PL))
             .content(
-                Button::new("machine")
+                patchwork_design_theme::button("machine")
                     .ghost()
                     .accessibility_label(format!("Machine: {name}"))
                     .h(px(MACHINE_BUTTON))
@@ -392,7 +392,7 @@ impl Workspace {
             } else {
                 format!("{changes} changes")
             };
-            Button::new("status-changes")
+            patchwork_design_theme::button("status-changes")
                 .text()
                 .accessibility_label(label.clone())
                 .text_color(t.text_muted)
@@ -465,7 +465,7 @@ fn activity_button(
     t: &Theme,
     active: bool,
 ) -> Button {
-    let base = Button::new(id)
+    let base = patchwork_design_theme::button(id)
         .ghost()
         .tooltip_with_action(id, action, None)
         .accessibility_label(label)

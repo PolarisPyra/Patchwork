@@ -6,7 +6,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;
@@ -171,7 +171,7 @@ pub fn checks_card<W: ChatWindow>(
     let auto_on = AppState::get(cx).settings.checks.on(&project_id);
     let (title, tone) = say(checks, t);
 
-    let summary = Button::new(SharedString::from(format!("checks-{id}")))
+    let summary = patchwork_design_theme::button(SharedString::from(format!("checks-{id}")))
         .custom(ButtonCustomVariant::new(cx).foreground(t.text))
         .accessibility_label(if open { "Hide details" } else { "Show details" })
         .aria_expanded(open)
@@ -235,7 +235,7 @@ pub fn checks_card<W: ChatWindow>(
         } else {
             "Run again"
         };
-        let b = Button::new(SharedString::from(format!("checks-rerun-{id}")))
+        let b = patchwork_design_theme::button(SharedString::from(format!("checks-rerun-{id}")))
             .small()
             .disabled(rerunning)
             .accessibility_label(label)
@@ -292,37 +292,38 @@ pub fn checks_card<W: ChatWindow>(
         };
         let output = checks.output.clone().map(|output| {
             let shown = w.transcript.checks.output_open.contains(&id);
-            let toggle = Button::new(SharedString::from(format!("checks-output-{id}")))
-                .text()
-                .accessibility_label("Output")
-                .aria_expanded(shown)
-                .text_color(t.text_muted)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(px(fs_xs()))
-                        .child(icon(
-                            if shown {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            11.,
-                        ))
-                        .child("Output"),
-                )
-                .on_click(cx.listener({
-                    let id = id.clone();
-                    move |w, _, _, cx| {
-                        if !w.transcript.checks.output_open.remove(&id) {
-                            w.transcript.checks.output_open.insert(id.clone());
+            let toggle =
+                patchwork_design_theme::button(SharedString::from(format!("checks-output-{id}")))
+                    .text()
+                    .accessibility_label("Output")
+                    .aria_expanded(shown)
+                    .text_color(t.text_muted)
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(fs_xs()))
+                            .child(icon(
+                                if shown {
+                                    IconName::CaretDown
+                                } else {
+                                    IconName::CaretRight
+                                },
+                                11.,
+                            ))
+                            .child("Output"),
+                    )
+                    .on_click(cx.listener({
+                        let id = id.clone();
+                        move |w, _, _, cx| {
+                            if !w.transcript.checks.output_open.remove(&id) {
+                                w.transcript.checks.output_open.insert(id.clone());
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
-                    }
-                }));
+                    }));
             div().flex().flex_col().child(toggle).when(shown, |d| {
                 d.child(
                     div()
@@ -352,7 +353,7 @@ pub fn checks_card<W: ChatWindow>(
             "Run after every task"
         };
         let auto_group = SharedString::from(format!("checks-auto-{id}"));
-        let auto = Button::new(auto_group.clone())
+        let auto = patchwork_design_theme::button(auto_group.clone())
             .text()
             .accessibility_label(auto_label)
             .group(auto_group.clone())

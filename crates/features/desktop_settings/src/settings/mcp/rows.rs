@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::agent_logo;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::provider::mcp::ToolInfo;
@@ -103,7 +103,7 @@ pub(super) fn server_row(
         }
     };
     let id = card.id.clone();
-    Button::new(SharedString::from(format!("mcp-{}", card.id)))
+    patchwork_design_theme::button(SharedString::from(format!("mcp-{}", card.id)))
         .ghost()
         .accessibility_label(card.name.clone())
         .w_full()

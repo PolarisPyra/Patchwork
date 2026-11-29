@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::base::Dialog;
@@ -216,7 +215,7 @@ impl Render for SettingsDialog {
                                     .child(
                                         // Pulled up and out so the X sits in the corner, as on the web.
                                         div().mt(px(-4.)).mr(px(-12.)).child(
-                                            Button::new("settings-close")
+                                            patchwork_design_theme::button("settings-close")
                                                 .ghost()
                                                 .small()
                                                 .icon(IconName::X)

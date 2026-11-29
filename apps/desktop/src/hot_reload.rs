@@ -272,7 +272,7 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
 
 /// One of the bar's icon buttons; `lit` colours it while its setting is off.
 fn ghost(id: &'static str, label: &'static str, name: IconName, lit: bool, t: &Theme) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         .tooltip(label)

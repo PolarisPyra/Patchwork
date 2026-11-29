@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -118,7 +117,7 @@ impl Composer {
             .any(|a| a.kind == AttachmentKind::Image);
         let (text, actions): (String, Vec<AnyElement>) = if !health.reachable {
             let finding = self.health.finding;
-            let find = Button::new("find-server")
+            let find = patchwork_design_theme::button("find-server")
                 .small()
                 .disabled(finding)
                 .accessibility_label("Find server")
@@ -147,7 +146,7 @@ impl Composer {
                 .take(MAX_OFFERED)
                 .map(|m| {
                     let pick = format!("{provider}/{m}");
-                    Button::new(format!("use-model-{m}"))
+                    patchwork_design_theme::button(format!("use-model-{m}"))
                         .small()
                         .label(format!("Use {m}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -194,7 +193,7 @@ impl Composer {
             )
             .children(actions)
             .child(
-                Button::new("choose-model")
+                patchwork_design_theme::button("choose-model")
                     .small()
                     .label("Choose model")
                     .on_click(cx.listener(|this, e, window, cx| {

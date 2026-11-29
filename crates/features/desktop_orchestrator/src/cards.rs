@@ -5,7 +5,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::tooltip::Tooltip;
 use patchwork_design_icons::Spinner;
 use std::sync::Arc;
@@ -211,7 +211,7 @@ impl Orchestrator {
                 let label = format!("{}, {state}: {text}. Open the chat", chat.name);
                 let note = (SharedString::from(chat.name.clone()), ink(0.6));
                 plate(
-                    Button::new(row_id)
+                    patchwork_design_theme::button(row_id)
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .foreground(ink(0.9))
@@ -258,7 +258,7 @@ impl Orchestrator {
                 let rows = chats.iter().enumerate().map(|(index, chat)| {
                     let label = format!("{}, {}. Open the chat", chat.name, word(chat.standing));
                     let said = chat.line.clone().map(|line| (line.into(), ink(0.5)));
-                    Button::new(("orchestrator-child", request.id * 64 + index))
+                    patchwork_design_theme::button(("orchestrator-child", request.id * 64 + index))
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .foreground(ink(0.75))

@@ -57,7 +57,7 @@ pub fn send_button(
     };
     let fg = if ready { paper } else { ink.opacity(0.5) };
     let label: SharedString = label.into();
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(
             ButtonCustomVariant::new(cx)
                 .foreground(fg)
@@ -84,7 +84,7 @@ pub fn pill_chip(
     cx: &App,
 ) -> Button {
     let shade = ink.opacity(0.08);
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(
             ButtonCustomVariant::new(cx)
                 .foreground(ink)

@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 
 use gpui::component::Disableable as _;
 use gpui::component::button::ButtonVariants as _;
@@ -104,7 +104,7 @@ impl QuiltsPage {
                     glyph: IconName,
                     to: Option<u32>,
                     cx: &mut Context<Self>| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .ghost()
                 .small()
                 .icon(glyph)
@@ -169,7 +169,7 @@ impl QuiltsPage {
             ))
             .when(after.is_some(), |d| {
                 d.child(
-                    Button::new("quilt-restore")
+                    patchwork_design_theme::button("quilt-restore")
                         .small()
                         .label("Restore")
                         .ml_1p5()
@@ -210,7 +210,7 @@ impl QuiltsPage {
             .border_color(t.border)
             .when(!docked, |d| {
                 d.child(
-                    Button::new("quilt-back")
+                    patchwork_design_theme::button("quilt-back")
                         .ghost()
                         .small()
                         .icon(IconName::ArrowLeft)
@@ -223,7 +223,7 @@ impl QuiltsPage {
             .when(!docked && self.renaming.is_none(), |d| {
                 let id = id.clone();
                 d.child(
-                    Button::new("quilt-rename")
+                    patchwork_design_theme::button("quilt-rename")
                         .ghost()
                         .small()
                         .icon(IconName::PencilSimple)
@@ -237,7 +237,7 @@ impl QuiltsPage {
             .when(!docked, |d| {
                 let id = id.clone();
                 d.child(
-                    Button::new("quilt-pin")
+                    patchwork_design_theme::button("quilt-pin")
                         .ghost()
                         .small()
                         .icon(IconName::PushPin)
@@ -270,7 +270,7 @@ impl QuiltsPage {
                     )
                 })
                 .child(
-                    Button::new("quilt-save")
+                    patchwork_design_theme::button("quilt-save")
                         .ghost()
                         .small()
                         .icon(IconName::Export)
@@ -279,7 +279,7 @@ impl QuiltsPage {
                         .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
                 )
                 .child(
-                    Button::new("quilt-chat")
+                    patchwork_design_theme::button("quilt-chat")
                         .ghost()
                         .small()
                         .icon(IconName::ChatCircle)
@@ -290,7 +290,7 @@ impl QuiltsPage {
                         .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
                 )
                 .child(
-                    Button::new("quilt-delete")
+                    patchwork_design_theme::button("quilt-delete")
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
@@ -303,7 +303,7 @@ impl QuiltsPage {
             })
             .when(quilt.kind == QuiltKind::Slides, |d| {
                 d.child(
-                    Button::new("quilt-present")
+                    patchwork_design_theme::button("quilt-present")
                         .ghost()
                         .small()
                         .icon(IconName::Play)
@@ -315,7 +315,7 @@ impl QuiltsPage {
             .when(quilt.kind.drawn() && self.show == Show::Preview, |d| {
                 let picking = self.picking(cx);
                 d.child(
-                    Button::new("quilt-pick")
+                    patchwork_design_theme::button("quilt-pick")
                         .ghost()
                         .small()
                         .icon(IconName::Target)
@@ -328,7 +328,7 @@ impl QuiltsPage {
             })
             .when(quilt.kind.drawn(), |d| {
                 d.child(
-                    Button::new("quilt-open")
+                    patchwork_design_theme::button("quilt-open")
                         .ghost()
                         .small()
                         .icon(IconName::ArrowSquareOut)
@@ -339,7 +339,7 @@ impl QuiltsPage {
             })
             .when(docked, |d| {
                 d.child(
-                    Button::new("quilt-full")
+                    patchwork_design_theme::button("quilt-full")
                         .ghost()
                         .small()
                         .icon(IconName::CodeBlock)
@@ -348,7 +348,7 @@ impl QuiltsPage {
                         .on_click(cx.listener(|this, _, _, cx| this.open_full(cx))),
                 )
                 .child(
-                    Button::new("quilt-close")
+                    patchwork_design_theme::button("quilt-close")
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -392,7 +392,7 @@ impl QuiltsPage {
                         }),
                 )
                 .child(
-                    Button::new("quilt-ask-fix")
+                    patchwork_design_theme::button("quilt-ask-fix")
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .foreground(fg)

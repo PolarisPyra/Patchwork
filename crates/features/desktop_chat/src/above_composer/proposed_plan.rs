@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::Sizable as _;
 use gpui::component::tag::Tag;
@@ -121,7 +121,7 @@ pub fn proposed_plan<W: ChatWindow>(
             .hover(t.bg_hover)
             .active(t.bg_hover);
         let items = plan_menu(title.clone(), full, cx);
-        Button::new(SharedString::from(format!("plan-actions-{key}")))
+        patchwork_design_theme::button(SharedString::from(format!("plan-actions-{key}")))
             .custom(look)
             .accessibility_label("Plan actions")
             .tooltip("Plan actions")
@@ -188,17 +188,19 @@ pub fn proposed_plan<W: ChatWindow>(
             };
             d.child(
                 div().mt_3().flex().justify_center().child(
-                    Button::new(SharedString::from(format!("plan-expand-{key}")))
-                        .small()
-                        .accessibility_label(label)
-                        .aria_expanded(expanded)
-                        .child(label)
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            if !w.proposed.expanded.remove(&key) {
-                                w.proposed.expanded.insert(key.clone());
-                            }
-                            cx.notify();
-                        })),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "plan-expand-{key}"
+                    )))
+                    .small()
+                    .accessibility_label(label)
+                    .aria_expanded(expanded)
+                    .child(label)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        if !w.proposed.expanded.remove(&key) {
+                            w.proposed.expanded.insert(key.clone());
+                        }
+                        cx.notify();
+                    })),
                 ),
             )
         })

@@ -13,7 +13,7 @@ use gpui::component::separator::Separator;
 use crate::composer::choices::{self, Choice};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use patchwork_design_icons::icon;
 
 /// The window's approval banner methods, for any [`ChatWindow`].
@@ -57,7 +57,7 @@ pub trait ApprovalBannerExt: ChatWindow {
         let kind = a.kind;
 
         let btn = |id: &str, label: SharedString| {
-            Button::new(SharedString::from(id.to_string()))
+            patchwork_design_theme::button(SharedString::from(id.to_string()))
                 .accessibility_label(label.clone())
                 .h_7()
                 .px_3p5()
@@ -125,22 +125,25 @@ pub trait ApprovalBannerExt: ChatWindow {
             div()
                 .relative()
                 .child(
-                    Button::new(SharedString::from(format!("approval-more-{}", a.id)))
-                        .primary()
-                        .accessibility_label("More ways to allow")
-                        .tooltip("More ways to allow")
-                        .h_7()
-                        .px_1p5()
-                        .rounded(px(0.))
-                        .rounded_r(px(radius_sm()))
-                        .border_1()
-                        .border_color(t.accent)
-                        .bg(t.accent)
-                        .text_color(t.text_on_accent)
-                        .child(icon(IconName::CaretDown, 12.))
-                        .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
-                            choices::fill(m.min_w(px(200.)), &items, window, cx)
-                        }),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "approval-more-{}",
+                        a.id
+                    )))
+                    .primary()
+                    .accessibility_label("More ways to allow")
+                    .tooltip("More ways to allow")
+                    .h_7()
+                    .px_1p5()
+                    .rounded(px(0.))
+                    .rounded_r(px(radius_sm()))
+                    .border_1()
+                    .border_color(t.accent)
+                    .bg(t.accent)
+                    .text_color(t.text_on_accent)
+                    .child(icon(IconName::CaretDown, 12.))
+                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
+                        choices::fill(m.min_w(px(200.)), &items, window, cx)
+                    }),
                 )
                 // The split line between Allow and its menu, over the button's left edge.
                 .child(

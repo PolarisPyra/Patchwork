@@ -5,7 +5,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -123,7 +122,7 @@ fn cut_off_row<W: ChatWindow>(
         )
         .child(
             // The kit's default button: a `border_strong` edge on `bg_editor`, `bg_hover` on hover.
-            Button::new(SharedString::from(format!("run-again-{i}")))
+            patchwork_design_theme::button(SharedString::from(format!("run-again-{i}")))
                 .small()
                 .accessibility_label(format!("Run {description} again"))
                 .flex_none()
@@ -134,7 +133,7 @@ fn cut_off_row<W: ChatWindow>(
                 .on_click(cx.listener(move |w, _, _, cx| w.run_cut_off_again(&task, cx))),
         )
         .child(
-            Button::new(SharedString::from(format!("dismiss-cut-off-{i}")))
+            patchwork_design_theme::button(SharedString::from(format!("dismiss-cut-off-{i}")))
                 .ghost()
                 .small()
                 .icon(IconName::X)
@@ -222,7 +221,7 @@ pub fn background_tasks<W: ChatWindow>(
             )
             // Only a task the agent gave an id can be stopped on its own.
             .children(task.task_id.clone().map(|task_id| {
-                Button::new(SharedString::from(format!("stop-task-{i}")))
+                patchwork_design_theme::button(SharedString::from(format!("stop-task-{i}")))
                     .ghost()
                     .small()
                     .icon(IconName::StopFill)

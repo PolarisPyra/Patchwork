@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -63,23 +62,26 @@ fn use_row(
             .text_color(muted)
             .child(
                 // The kit's text button brightens to the text colour on hover.
-                Button::new(SharedString::from(format!("mcp-file-{client}-{}", u.name)))
-                    .text()
-                    .accessibility_label("Open in editor")
-                    .group("mcp-file")
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .text_color(muted)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(font_mono())
-                            .text_size(px(fs_xs()))
-                            .group_hover("mcp-file", gpui::Styled::underline)
-                            .child(tildify(&u.file)),
-                    )
-                    .on_click(cx.listener(move |d, _, _, cx| d.open_mcp_config(file.clone(), cx))),
+                patchwork_design_theme::button(SharedString::from(format!(
+                    "mcp-file-{client}-{}",
+                    u.name
+                )))
+                .text()
+                .accessibility_label("Open in editor")
+                .group("mcp-file")
+                .flex_shrink(1.)
+                .min_w_0()
+                .text_color(muted)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(font_mono())
+                        .text_size(px(fs_xs()))
+                        .group_hover("mcp-file", gpui::Styled::underline)
+                        .child(tildify(&u.file)),
+                )
+                .on_click(cx.listener(move |d, _, _, cx| d.open_mcp_config(file.clone(), cx))),
             )
             .when(u.cli.as_ref().is_some_and(|(_, relayed)| *relayed), |d| {
                 d.child(div().flex_none().child("· runs Patchwork's copy"))
@@ -143,7 +145,7 @@ fn use_row(
         if status == "error" || status == "ready" {
             let restart = name.clone();
             row = row.child(
-                Button::new(SharedString::from(format!("mcp-restart-{name}")))
+                patchwork_design_theme::button(SharedString::from(format!("mcp-restart-{name}")))
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
@@ -164,7 +166,7 @@ fn use_row(
         let edit = own.clone();
         row = row
             .child(
-                Button::new(SharedString::from(format!("mcp-edit-{name}")))
+                patchwork_design_theme::button(SharedString::from(format!("mcp-edit-{name}")))
                     .small()
                     .accessibility_label(format!("Edit {name}"))
                     .child("Edit")
@@ -192,7 +194,7 @@ fn use_row(
     if let Some((key, _)) = u.cli.clone() {
         row = if status != "off" && status != "listing" && status != "unapproved" {
             row.child(
-                Button::new(SharedString::from(format!("mcp-refresh-{key}")))
+                patchwork_design_theme::button(SharedString::from(format!("mcp-refresh-{key}")))
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
@@ -259,7 +261,7 @@ pub fn render(
         .gap_3()
         .pt_3()
         .child(
-            Button::new("mcp-back")
+            patchwork_design_theme::button("mcp-back")
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
@@ -292,7 +294,7 @@ pub fn render(
                 ),
         )
         .children(enable.map(|key| {
-            Button::new("mcp-enable")
+            patchwork_design_theme::button("mcp-enable")
                 .primary()
                 .small()
                 .label("Enable in Patchwork")
@@ -468,11 +470,19 @@ pub fn render(
                         div()
                             .flex()
                             .gap_2()
-                            .child(Button::new("mcp-all-on").small().label("All on").on_click(
-                                cx.listener(turn(true, o.clone(), off.clone(), names.clone())),
-                            ))
                             .child(
-                                Button::new("mcp-all-off")
+                                patchwork_design_theme::button("mcp-all-on")
+                                    .small()
+                                    .label("All on")
+                                    .on_click(cx.listener(turn(
+                                        true,
+                                        o.clone(),
+                                        off.clone(),
+                                        names.clone(),
+                                    ))),
+                            )
+                            .child(
+                                patchwork_design_theme::button("mcp-all-off")
                                     .small()
                                     .label("All off")
                                     .on_click(cx.listener(turn(

@@ -14,7 +14,7 @@ use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, C
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, fs_xs, radius, Theme};
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use patchwork_design_text::{format_clock, full_elapsed};
 use patchwork_design_icons::icon;
 use crate::window::{ReplyNotice};
@@ -114,18 +114,23 @@ pub(super) fn foot<W: ChatWindow>(
                         })
                         .map(|p| {
                             let retry_id = p.id.clone();
-                            Button::new(SharedString::from(format!("error-retry-{}", m.id)))
-                                .label("Retry")
-                                .small()
-                                .outline()
-                                .flex_none()
-                                .on_click(cx.listener(move |w, _, _, cx| {
+                            patchwork_design_theme::button(SharedString::from(format!(
+                                "error-retry-{}",
+                                m.id
+                            )))
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .flex_none()
+                            .on_click(cx.listener(
+                                move |w, _, _, cx| {
                                     if let Some(p) = w.message(&retry_id) {
                                         let (text, attachments) =
                                             (p.text.clone(), p.attachments.clone());
                                         w.send(text, attachments, None, None, cx);
                                     }
-                                }))
+                                },
+                            ))
                         }),
                 )
                 .into_any_element(),
@@ -270,7 +275,7 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
         let head = fold_head_of(m, layout.actions, open);
         let id = m.id.clone();
         head_box(
-            Button::new(SharedString::from(format!("fold-{}", m.id)))
+            patchwork_design_theme::button(SharedString::from(format!("fold-{}", m.id)))
                 .text()
                 .accessibility_label(head.label.clone())
                 .aria_expanded(open)

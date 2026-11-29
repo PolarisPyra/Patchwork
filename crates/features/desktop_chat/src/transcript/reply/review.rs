@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
 use gpui::component::collapsible::Collapsible;
@@ -63,7 +63,7 @@ pub fn review_card<W: ChatWindow>(
     let (title, tone) = say(review, t);
     let shown = if open { "Hide review" } else { "Show review" };
 
-    let summary = Button::new(SharedString::from(format!("review-{id}")))
+    let summary = patchwork_design_theme::button(SharedString::from(format!("review-{id}")))
         .custom(ButtonCustomVariant::new(cx).foreground(t.text))
         .accessibility_label(shown)
         .aria_expanded(open && has_text)
@@ -112,7 +112,7 @@ pub fn review_card<W: ChatWindow>(
         }));
 
     let child = review.chat_id.clone();
-    let open_chat = Button::new(SharedString::from(format!("review-open-{id}")))
+    let open_chat = patchwork_design_theme::button(SharedString::from(format!("review-open-{id}")))
         .small()
         .accessibility_label("Open the reviewer's chat")
         .child("Open")

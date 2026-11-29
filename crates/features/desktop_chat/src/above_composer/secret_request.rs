@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -174,11 +173,12 @@ pub fn secret_card<W: ChatWindow>(
     let busy = w.secrets.busy.contains(&a.id);
     let empty = field.read(cx).value().is_empty();
     let id = a.id.clone();
-    let decline = Button::new(SharedString::from(format!("secret-decline-{id}")))
-        .small()
-        .disabled(busy)
-        .label("Decline");
-    let save = Button::new(SharedString::from(format!("secret-save-{id}")))
+    let decline =
+        patchwork_design_theme::button(SharedString::from(format!("secret-decline-{id}")))
+            .small()
+            .disabled(busy)
+            .label("Decline");
+    let save = patchwork_design_theme::button(SharedString::from(format!("secret-save-{id}")))
         .primary()
         .small()
         .disabled(busy || empty)

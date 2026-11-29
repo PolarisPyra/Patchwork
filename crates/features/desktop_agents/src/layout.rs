@@ -30,7 +30,7 @@ fn start_key(index: usize) -> char {
 
 /// One of the header's buttons: a bordered panel-coloured surface with the header's shadow.
 fn header_button(id: &'static str, label: &'static str, t: &Theme, cx: &gpui::App) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(t.border)
@@ -288,7 +288,7 @@ impl AgentPage {
         for (index, point) in STARTING_POINTS.iter().enumerate() {
             let key = start_key(index);
             list = list.child(
-                Button::new(SharedString::from(format!("agent-start-{index}")))
+                patchwork_design_theme::button(SharedString::from(format!("agent-start-{index}")))
                     .ghost()
                     .accessibility_label(format!("{}, {key}", point.label))
                     .role(Role::ListItem)
@@ -342,7 +342,7 @@ impl AgentPage {
                             .child("Pick a starting point"),
                     )
                     .child(
-                        Button::new("agent-start-close")
+                        patchwork_design_theme::button("agent-start-close")
                             .ghost()
                             .small()
                             .icon(IconName::X)

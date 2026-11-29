@@ -23,7 +23,7 @@ use patchwork_views_chat::{sigils::SigilKind, sigils::Sigils};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_mono, fs_xs};
 use gpui::component::Selectable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use crate::composer::choices::{self, Choice};
 use gpui::component::ThemeStyled as _;
 use gpui::component::scroll::ScrollableElement as _;
@@ -208,7 +208,7 @@ impl Composer {
                     )
             };
             // The highlighted row keeps its fill and skips the hover one.
-            Button::new(SharedString::from(format!("sigil-item-{i}")))
+            patchwork_design_theme::button(SharedString::from(format!("sigil-item-{i}")))
                 .custom(look)
                 .accessibility_label(aria)
                 .role(Role::ListBoxOption)

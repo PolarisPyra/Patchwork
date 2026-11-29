@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use gpui::component::Colorize as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
     SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
@@ -384,7 +384,7 @@ pub fn section(
                     .child(e.clone()),
             )
             .child(
-                Button::new("graph-retry")
+                patchwork_design_theme::button("graph-retry")
                     .small()
                     .label("Retry")
                     .on_click(cx.listener(|this, _, _, cx| this.load_log(cx))),
@@ -467,7 +467,7 @@ pub fn section(
                 let label = format!("Committed from {}", th.title);
                 let id = th.id.clone();
                 let view = cx.weak_entity();
-                Button::new(SharedString::from(format!("from:{}", commit.hash)))
+                patchwork_design_theme::button(SharedString::from(format!("from:{}", commit.hash)))
                     .ghost()
                     .accessibility_label(label.clone())
                     .tooltip(label.clone())
@@ -500,7 +500,7 @@ pub fn section(
         let undo = undoable.then(|| {
             let (hash, chat) = (commit.hash.clone(), chat_id.clone().unwrap_or_default());
             let replies = commit.clone();
-            Button::new(SharedString::from(format!("undo:{hash}")))
+            patchwork_design_theme::button(SharedString::from(format!("undo:{hash}")))
                 .ghost()
                 .accessibility_label("Undo a reply")
                 .tooltip("Undo a reply")
@@ -547,7 +547,7 @@ pub fn section(
             }
         };
         let more = {
-            Button::new(SharedString::from(format!("more:{}", commit.hash)))
+            patchwork_design_theme::button(SharedString::from(format!("more:{}", commit.hash)))
                 .ghost()
                 .accessibility_label("Commit actions")
                 .tooltip("Commit actions")
@@ -608,26 +608,27 @@ pub fn section(
                 .child(row_graph(row, t.bg_panel))
                 .children(mark)
                 .child(
-                    Button::new(SharedString::from(format!("subject:{}", commit.hash)))
-                        .ghost()
-                        .accessibility_label(commit.subject.clone())
-                        .h_auto()
-                        .p_0()
-                        .min_w_0()
-                        .flex_shrink(1.)
-                        .text_color(t.text)
-                        .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .aria_expanded(detail_open)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(fs_md()))
-                                .child(commit.subject.clone()),
-                        )
-                        .on_click(
-                            cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx)),
-                        ),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "subject:{}",
+                        commit.hash
+                    )))
+                    .ghost()
+                    .accessibility_label(commit.subject.clone())
+                    .h_auto()
+                    .p_0()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_color(t.text)
+                    .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .aria_expanded(detail_open)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(fs_md()))
+                            .child(commit.subject.clone()),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx))),
                 )
                 .child(
                     div()
@@ -648,7 +649,7 @@ pub fn section(
     if view.more {
         list = list.child(
             div().h(px(ROW)).flex().items_center().px_2().child(
-                Button::new("load-more")
+                patchwork_design_theme::button("load-more")
                     .ghost()
                     .accessibility_label("Load more")
                     .h_auto()

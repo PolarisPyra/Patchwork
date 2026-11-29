@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::agent_label;
@@ -160,7 +159,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 .items_center()
                 .gap_1p5()
                 .child(
-                    Button::new(SharedString::from(format!("sched-run-{id}")))
+                    patchwork_design_theme::button(SharedString::from(format!("sched-run-{id}")))
                         .small()
                         .accessibility_label(format!("Run {} now", task.name))
                         .px_2p5()
@@ -182,7 +181,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("sched-edit-{id}")))
+                    patchwork_design_theme::button(SharedString::from(format!("sched-edit-{id}")))
                         .small()
                         .accessibility_label(format!("Edit {}", task.name))
                         .px_2p5()
@@ -208,19 +207,21 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                     })),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("sched-delete-{id}")))
-                        .ghost()
-                        .small()
-                        .icon(IconName::Trash)
-                        .accessibility_label(format!("Delete {}", task.name))
-                        .tooltip(format!("Delete {}", task.name))
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            let (core, id) = (Arc::clone(&d.core), remove.clone());
-                            if d.scheduled.editing.as_ref().is_some_and(|e| e.id == id) {
-                                d.close_task(cx);
-                            }
-                            d.scheduled_run(move || core.remove_scheduled_task(&id), cx);
-                        })),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "sched-delete-{id}"
+                    )))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Trash)
+                    .accessibility_label(format!("Delete {}", task.name))
+                    .tooltip(format!("Delete {}", task.name))
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        let (core, id) = (Arc::clone(&d.core), remove.clone());
+                        if d.scheduled.editing.as_ref().is_some_and(|e| e.id == id) {
+                            d.close_task(cx);
+                        }
+                        d.scheduled_run(move || core.remove_scheduled_task(&id), cx);
+                    })),
                 ),
         )
         .into_any_element()
@@ -249,7 +250,7 @@ pub fn render(
         .items_center()
         .gap_2()
         .child(
-            Button::new("sched-refresh")
+            patchwork_design_theme::button("sched-refresh")
                 .small()
                 .accessibility_label("Refresh")
                 .px_2p5()
@@ -263,7 +264,7 @@ pub fn render(
                 .on_click(cx.listener(|d, _, _, cx| d.list_scheduled(cx))),
         )
         .child(
-            Button::new("sched-new")
+            patchwork_design_theme::button("sched-new")
                 .small()
                 .accessibility_label("New task")
                 .px_2p5()

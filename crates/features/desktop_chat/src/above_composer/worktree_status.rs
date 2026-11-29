@@ -5,7 +5,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use crate::prelude::*;
@@ -473,7 +473,7 @@ pub fn worktree_strip<W: ChatWindow>(
         .or_else(|| (pending || state.behind > 0).then(|| summary(&state)))
         .unwrap_or_else(|| "Worktree".to_owned())
         .into();
-    let toggle = Button::new("worktree-toggle")
+    let toggle = patchwork_design_theme::button("worktree-toggle")
         .custom(ButtonCustomVariant::new(cx).foreground(fg))
         .accessibility_label(label.clone())
         .when(can_open, |b| b.aria_expanded(open))
@@ -532,7 +532,7 @@ pub fn worktree_strip<W: ChatWindow>(
             cx.notify();
         }));
     let items = worktree_menu(&state.worktree.root, cx);
-    let more = Button::new("worktree-menu")
+    let more = patchwork_design_theme::button("worktree-menu")
         .ghost()
         .small()
         .icon(IconName::DotsThree)
@@ -619,40 +619,43 @@ pub fn worktree_strip<W: ChatWindow>(
                 let root = root.clone();
                 let counts = format!("+{} −{}", change.additions, change.deletions);
                 let name: SharedString = change.path.clone().into();
-                Button::new(SharedString::from(format!("worktree-file-{}", change.path)))
-                    .custom(file_look)
-                    .accessibility_label(format!("{} {counts}", change.path))
-                    .role(Role::ListItem)
-                    .w_full()
-                    .h_auto()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(0.))
-                    .child(
-                        div()
-                            .size_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_size(px(fs_sm()))
-                            .child(
-                                icon(IconName::GitDiff, 12.)
-                                    .flex_none()
-                                    .text_color(t.text_subtle),
-                            )
-                            .child(div().min_w_0().flex_1().truncate().child(name))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(fs_xs()))
-                                    .text_color(t.text_subtle)
-                                    .child(counts),
-                            ),
-                    )
-                    .on_click(cx.listener(move |w, _, window, cx| {
-                        w.open_file_at(&path, root.clone(), None, true, window, cx);
-                    }))
+                patchwork_design_theme::button(SharedString::from(format!(
+                    "worktree-file-{}",
+                    change.path
+                )))
+                .custom(file_look)
+                .accessibility_label(format!("{} {counts}", change.path))
+                .role(Role::ListItem)
+                .w_full()
+                .h_auto()
+                .px_2p5()
+                .py_1()
+                .rounded(px(0.))
+                .child(
+                    div()
+                        .size_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(fs_sm()))
+                        .child(
+                            icon(IconName::GitDiff, 12.)
+                                .flex_none()
+                                .text_color(t.text_subtle),
+                        )
+                        .child(div().min_w_0().flex_1().truncate().child(name))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(fs_xs()))
+                                .text_color(t.text_subtle)
+                                .child(counts),
+                        ),
+                )
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.open_file_at(&path, root.clone(), None, true, window, cx);
+                }))
             }))
     });
     let actions = (idle && off_branch.is_none()).then(|| {

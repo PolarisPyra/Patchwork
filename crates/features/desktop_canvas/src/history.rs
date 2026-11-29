@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::list::ListItem;
@@ -226,7 +226,7 @@ impl Canvas {
                         .child(subject)
                 })
                 .child(
-                    Button::new("close-revision")
+                    patchwork_design_theme::button("close-revision")
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -273,7 +273,7 @@ impl Canvas {
                     .child("Couldn't read this file's history.")
                     .child(div().text_color(t.text_muted).child(e.clone()))
                     .child(
-                        Button::new("canvas-history-retry")
+                        patchwork_design_theme::button("canvas-history-retry")
                             .label("Retry")
                             .small()
                             .outline()
@@ -360,7 +360,7 @@ impl Canvas {
             .children(rows)
             .when(self.history_more, |d| {
                 d.child(
-                    Button::new("more-history")
+                    patchwork_design_theme::button("more-history")
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .foreground(t.text_muted)

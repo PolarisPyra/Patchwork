@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
@@ -223,7 +222,7 @@ impl AndroidPanel {
                     .children(log.logcat.package().map(str::to_string)),
             )
             .child(
-                Button::new("android-log-level")
+                patchwork_design_theme::button("android-log-level")
                     .ghost()
                     .small()
                     .accessibility_label(format!("Lowest level shown: {}", level_name(log.level)))
@@ -250,7 +249,7 @@ impl AndroidPanel {
                     })
             })
             .child(
-                Button::new("android-log-clear")
+                patchwork_design_theme::button("android-log-clear")
                     .ghost()
                     .small()
                     .icon(IconName::Prohibit)
@@ -264,7 +263,7 @@ impl AndroidPanel {
                     })),
             )
             .child(
-                Button::new("android-log-close")
+                patchwork_design_theme::button("android-log-close")
                     .ghost()
                     .small()
                     .icon(IconName::X)

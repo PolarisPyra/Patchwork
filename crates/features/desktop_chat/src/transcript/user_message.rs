@@ -22,7 +22,7 @@ use patchwork_design_text::markdown::user_markdown;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use patchwork_design_text::format_clock;
 use patchwork_design_icons::icon;
 use patchwork_views_chat::image_markdown::without_image_markdown;
@@ -282,7 +282,7 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
     let text = shown_text(m, expanded);
     let working = w.chat.as_ref().is_some_and(is_working);
     let action = |id: String, label: SharedString, glyph: Option<IconName>| {
-        Button::new(SharedString::from(id))
+        patchwork_design_theme::button(SharedString::from(id))
             .ghost()
             .small()
             .accessibility_label(label.clone())

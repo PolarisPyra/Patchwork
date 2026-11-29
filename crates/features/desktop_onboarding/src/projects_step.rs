@@ -143,7 +143,7 @@ fn way_in(
     busy: bool,
     t: &Theme,
 ) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         .flex_1()
@@ -223,7 +223,7 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
     let create = this.creating.then(|| {
         let empty = this.name.read(cx).value().trim().is_empty();
         let off = busy || empty;
-        let go = Button::new("setup-create-in")
+        let go = patchwork_design_theme::button("setup-create-in")
             .primary()
             .small()
             .disabled(off)
@@ -260,56 +260,59 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
     let projects = this.settings.projects.iter().map(|p| {
         let is_active = active.as_deref() == Some(p.id.as_str());
         let id = p.id.clone();
-        let row = Button::new(SharedString::from(format!("setup-project-{}", p.id)))
-            .ghost()
-            .accessibility_label(p.name.clone())
-            .toggled(is_active)
-            .w_full()
-            .h_auto()
-            .rounded(px(radius_sm()))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .px_3()
-            .py_2()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .w_3p5()
-                            .flex_none()
-                            .text_color(t.text)
-                            .when(is_active, |d| d.child(icon(IconName::CheckBold, 14.))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w_1_2()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text)
-                            .child(p.name.clone()),
-                    )
-                    .child({
-                        // The path is cut to fit; the whole of it shows on hover.
-                        let full = p.path.clone();
-                        div()
-                            .id(SharedString::from(format!("setup-project-path-{}", p.id)))
-                            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_right()
-                            .font_family(font_mono())
-                            .text_size(px(fs_sm()))
-                            .text_color(t.text_muted)
-                            .child(p.path.clone())
-                    }),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.set_active(id.clone(), cx)));
+        let row =
+            patchwork_design_theme::button(SharedString::from(format!("setup-project-{}", p.id)))
+                .ghost()
+                .accessibility_label(p.name.clone())
+                .toggled(is_active)
+                .w_full()
+                .h_auto()
+                .rounded(px(radius_sm()))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .px_3()
+                .py_2()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w_3p5()
+                                .flex_none()
+                                .text_color(t.text)
+                                .when(is_active, |d| d.child(icon(IconName::CheckBold, 14.))),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w_1_2()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text)
+                                .child(p.name.clone()),
+                        )
+                        .child({
+                            // The path is cut to fit; the whole of it shows on hover.
+                            let full = p.path.clone();
+                            div()
+                                .id(SharedString::from(format!("setup-project-path-{}", p.id)))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(full.clone()).build(window, cx)
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_right()
+                                .font_family(font_mono())
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text_muted)
+                                .child(p.path.clone())
+                        }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.set_active(id.clone(), cx)));
         div()
             .id(SharedString::from(format!("setup-project-item-{}", p.id)))
             .role(Role::ListItem)

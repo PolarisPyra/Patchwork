@@ -1,15 +1,17 @@
-//! Patchwork's look: the palette, sizes and fonts, a child drawn in another scheme, and the files
-//! built into the binary that the window draws with.
+//! Patchwork's look: the palette, sizes, fonts and buttons, a child drawn in another scheme,
+//! and the files built into the binary that the window draws with.
 
 // Rust guideline compliant 2026-11-27
 
 mod assets;
+mod button;
 mod component_theme;
 mod in_scheme;
 mod palette;
 mod sizes;
 
 pub use assets::{Assets, asset, fonts};
+pub use button::button;
 pub use in_scheme::{InSchemeElement, in_scheme};
 #[doc(inline)]
 pub use palette::{

@@ -41,7 +41,7 @@ impl Field {
 
 /// A bordered dropdown named `label`, with its value at the left and a caret at the right.
 fn select(id: SharedString, label: String, field: Field, t: &Theme) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         .w_full()
@@ -153,7 +153,7 @@ impl GranularDialog {
             };
             dropdown(main, Part::Agent, main.name().to_string(), field)
         };
-        let reset = Button::new(SharedString::from(format!(
+        let reset = patchwork_design_theme::button(SharedString::from(format!(
             "granular-reset-{}",
             main.name()
         )))
@@ -239,7 +239,7 @@ impl Render for GranularDialog {
             } else {
                 "Make default"
             };
-            Button::new("granular-default")
+            patchwork_design_theme::button("granular-default")
                 .small()
                 .accessibility_label("Default for new chats")
                 .toggled(is_default)
@@ -257,7 +257,7 @@ impl Render for GranularDialog {
             .justify_end()
             .gap_2()
             .child(
-                Button::new("granular-cancel")
+                patchwork_design_theme::button("granular-cancel")
                     .small()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -266,7 +266,7 @@ impl Render for GranularDialog {
             )
             .children(make_default)
             .child(
-                Button::new("granular-save")
+                patchwork_design_theme::button("granular-save")
                     .primary()
                     .small()
                     .disabled(dialog.saving)

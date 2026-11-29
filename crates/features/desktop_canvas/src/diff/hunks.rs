@@ -7,7 +7,7 @@ use super::parse::{Kind, Parsed, Row};
 use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::diff::{
     Diff, DiffAnnotation, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffSide,
 };
@@ -308,12 +308,15 @@ impl Canvas {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("note-cancel").small().label("Cancel").on_click(
-                            cx.listener(|this, _, window, cx| this.cancel_note(window, cx)),
-                        ),
+                        patchwork_design_theme::button("note-cancel")
+                            .small()
+                            .label("Cancel")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cancel_note(window, cx)),
+                            ),
                     )
                     .child(
-                        Button::new("note-save")
+                        patchwork_design_theme::button("note-save")
                             .primary()
                             .small()
                             .disabled(!has_text)
@@ -340,7 +343,7 @@ impl Canvas {
         }
         let group = SharedString::from(format!("note-{}", note.id));
         let small = |id: String, label: String, name: IconName| {
-            Button::new(SharedString::from(id))
+            patchwork_design_theme::button(SharedString::from(id))
                 .ghost()
                 .xsmall()
                 .tooltip(label.clone())
@@ -425,7 +428,7 @@ fn undo_toast(project: String, canvas: WeakEntity<Canvas>, window: &mut Window, 
         .message("Note deleted")
         .action(move |_, _, _| {
             let (project, canvas) = (project.clone(), canvas.clone());
-            Button::new("undo-note-delete")
+            patchwork_design_theme::button("undo-note-delete")
                 .small()
                 .label("Undo")
                 .on_click(move |_, window, cx| {
@@ -449,7 +452,7 @@ fn hunk_menu(
     canvas: gpui::WeakEntity<Canvas>,
 ) -> impl IntoElement {
     let n = hunk + 1;
-    Button::new(SharedString::from(format!("hunk-menu-{hunk}")))
+    patchwork_design_theme::button(SharedString::from(format!("hunk-menu-{hunk}")))
         .ghost()
         .xsmall()
         .tooltip(label.clone())

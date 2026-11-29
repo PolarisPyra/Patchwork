@@ -17,7 +17,7 @@ use gpui::{
     MouseButton, MouseMoveEvent, MouseUpEvent, StyleRefinement, Window, div, prelude::*, px,
     relative,
 };
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
 use gpui::component::{Sizable as _, WindowExt as _};
 use patchwork_client::AppState;
@@ -193,7 +193,7 @@ impl Workspace {
         if error.starts_with("Failed to start agent") {
             note = note.action(move |_, _, _| {
                 let workspace = workspace.clone();
-                Button::new("save-logs")
+                patchwork_design_theme::button("save-logs")
                     .label("Save logs")
                     .small()
                     .ghost()

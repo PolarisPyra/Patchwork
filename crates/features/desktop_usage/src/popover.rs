@@ -6,7 +6,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::empty::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
 use gpui::component::popover::Popover;
 use gpui::component::progress::Progress;
@@ -81,7 +81,7 @@ fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
                 })
                 .trigger_style(StyleRefinement::default().w_full())
                 .trigger(
-                    Button::new("usage")
+                    patchwork_design_theme::button("usage")
                         .ghost()
                         .accessibility_label("Usage")
                         .w_full()
@@ -142,7 +142,7 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
         let retry = failed.then(|| {
             let kinds = shown.clone();
             EmptyContent::new().child(
-                Button::new("usage-retry")
+                patchwork_design_theme::button("usage-retry")
                     .small()
                     .outline()
                     .label("Retry")
@@ -236,7 +236,7 @@ fn agent_section(
     };
 
     let refresh = ready.then(|| {
-        Button::new(SharedString::from(format!("usage-refresh-{name}")))
+        patchwork_design_theme::button(SharedString::from(format!("usage-refresh-{name}")))
             .ghost()
             .accessibility_label(refresh_label.clone())
             .tooltip(refresh_label.clone())

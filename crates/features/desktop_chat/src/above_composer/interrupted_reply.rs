@@ -7,7 +7,6 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use crate::prelude::*;
@@ -85,7 +84,7 @@ pub fn resume_row<W: ChatWindow>(
             .items_center()
             .gap_2()
             .child(
-                Button::new("resume-turn")
+                patchwork_design_theme::button("resume-turn")
                     .primary()
                     .small()
                     .accessibility_label("Resume this reply where it stopped")
@@ -94,7 +93,7 @@ pub fn resume_row<W: ChatWindow>(
             )
             .children(reset.map(|at| {
                 let label = format!("Resume when the limit resets, {}", resets_in(at, now));
-                Button::new("resume-at-reset")
+                patchwork_design_theme::button("resume-at-reset")
                     .small()
                     .accessibility_label(label.clone())
                     .child(label)
@@ -109,7 +108,7 @@ pub fn resume_row<W: ChatWindow>(
                     .child(format!("Resumes {}", resets_in(at, now)))
             }))
             .children(waiting.map(|_| {
-                Button::new("resume-at-reset-cancel")
+                patchwork_design_theme::button("resume-at-reset-cancel")
                     .small()
                     .accessibility_label("Do not resume when the limit resets")
                     .child("Cancel")

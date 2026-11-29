@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::component::{ActiveTheme as _, IconName};
@@ -415,7 +415,7 @@ fn jump_to_latest<W: ChatWindow>(list: &ListState, cx: &mut Context<W>) -> Optio
             .flex()
             .justify_center()
             .child(
-                Button::new("transcript-jump-to-latest")
+                patchwork_design_theme::button("transcript-jump-to-latest")
                     .secondary()
                     .icon(IconName::ArrowDown)
                     .tooltip("Jump to latest")

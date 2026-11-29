@@ -17,7 +17,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{empty, list_box, section_heading, segmented};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius_lg, radius_sm, tabular_figures, theme};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::format_tokens;
 use patchwork_design_icons::icon;
 
@@ -57,7 +57,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         SettingsDialog::set_cost_metric,
         cx,
     );
-    let export = Button::new("costs-export")
+    let export = patchwork_design_theme::button("costs-export")
         .accessibility_label("Export CSV")
         .flex_none()
         .h_6()
@@ -85,7 +85,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             ),
             CostFilter::Project(name) => name.clone().unwrap_or_else(|| "No project".into()),
         };
-        Button::new("costs-filter")
+        patchwork_design_theme::button("costs-filter")
             .custom(
                 ButtonCustomVariant::new(cx)
                     .foreground(t.text)

@@ -5,7 +5,7 @@
 use gpui::{
     AnyElement, Axis, Div, ExternalPaths, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
 };
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use gpui::component::resizable::{HandleEdge, resize_handle};
@@ -97,7 +97,7 @@ pub(crate) fn render(
         )
         .when(matches!(view, View::Tasks | View::Archived), |s| {
             s.child(
-                Button::new("search")
+                patchwork_design_theme::button("search")
                     .ghost()
                     .accessibility_label("Search…")
                     .mx_2()

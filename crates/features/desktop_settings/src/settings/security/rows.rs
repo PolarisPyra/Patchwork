@@ -4,7 +4,6 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::clipboard::Clipboard;
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::Sizable as _;
@@ -51,7 +50,7 @@ pub(super) fn protected_row(
         n => format!("{by} · {n} secrets"),
     };
     let lock = (method == Method::Password).then(|| {
-        Button::new("security-lock")
+        patchwork_design_theme::button("security-lock")
             .small()
             .disabled(busy)
             .label("Lock now")
@@ -123,7 +122,7 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
     let Some(key) = d.security.new_key.as_ref() else {
         return token_row("Recovery key", &t)
             .child(
-                Button::new("security-new-key")
+                patchwork_design_theme::button("security-new-key")
                     .small()
                     .disabled(busy)
                     .label("New recovery key")
@@ -145,14 +144,14 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
                 .value(copied),
         )
         .child(
-            Button::new("security-download-key")
+            patchwork_design_theme::button("security-download-key")
                 .small()
                 .accessibility_label("Download recovery key")
                 .child("Download")
                 .on_click(cx.listener(|d, _, _, cx| d.download_key(cx))),
         )
         .child(
-            Button::new("security-key-done")
+            patchwork_design_theme::button("security-key-done")
                 .small()
                 .label("Done")
                 .on_click(cx.listener(|d, _, _, cx| {
@@ -213,7 +212,7 @@ pub(super) fn saved_rows(
         rows.push(
             token_row("Old copies", &t)
                 .child(
-                    Button::new("security-clean")
+                    patchwork_design_theme::button("security-clean")
                         .small()
                         .disabled(busy)
                         .accessibility_label("Remove old copies")

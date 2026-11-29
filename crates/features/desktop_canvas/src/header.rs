@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
@@ -89,7 +88,7 @@ impl Canvas {
                     .flex_none()
                     .when(review > 0, |d| {
                         d.child(
-                            Button::new("send-review")
+                            patchwork_design_theme::button("send-review")
                                 .primary()
                                 .small()
                                 .accessibility_label(format!("Send review ({review})"))
@@ -102,7 +101,7 @@ impl Canvas {
                         self.path.is_some() && !patchwork_platform::ssh::is_remote(&self.root),
                         |d| {
                             d.child(
-                                Button::new("open-in-editor")
+                                patchwork_design_theme::button("open-in-editor")
                                     .small()
                                     .accessibility_label("Open in editor")
                                     .child(icon(IconName::ArrowSquareOut, 14.))
@@ -126,7 +125,7 @@ impl Canvas {
                         },
                     )
                     .child(
-                        Button::new("close-canvas")
+                        patchwork_design_theme::button("close-canvas")
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -220,7 +219,7 @@ impl Canvas {
                 let on = self.blame_on;
                 d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
                     .child(
-                        Button::new("toggle-blame")
+                        patchwork_design_theme::button("toggle-blame")
                             .small()
                             .accessibility_label("Blame")
                             .toggled(on)
@@ -238,7 +237,7 @@ impl Canvas {
                         .flex_none()
                         .gap_1()
                         .child(
-                            Button::new("previous-change")
+                            patchwork_design_theme::button("previous-change")
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretUp)
@@ -249,7 +248,7 @@ impl Canvas {
                                 ),
                         )
                         .child(
-                            Button::new("next-change")
+                            patchwork_design_theme::button("next-change")
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretDown)

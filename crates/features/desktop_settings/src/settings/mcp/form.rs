@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -410,7 +409,7 @@ pub fn render(
         .child(
             form_footer(&t)
                 .child(
-                    Button::new("mcp-form-save")
+                    patchwork_design_theme::button("mcp-form-save")
                         .primary()
                         .small()
                         .disabled(!can_save)
@@ -422,7 +421,7 @@ pub fn render(
                         }),
                 )
                 .child(
-                    Button::new("mcp-form-cancel")
+                    patchwork_design_theme::button("mcp-form-cancel")
                         .small()
                         .disabled(busy)
                         .label("Cancel")

@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -299,24 +298,26 @@ pub(super) fn generator(
     let writing = d.themes.writing[kind as usize].clone();
     let busy = writing.is_some();
     let describe = div().flex_1().min_w_0().child(describe);
-    let generate = Button::new(SharedString::from(format!("generate-{}", kind.field())))
-        .primary()
-        .small()
-        .disabled(busy)
-        .accessibility_label(format!("Generate a {noun}"))
-        .child("Generate")
-        .when(!busy, |b| {
-            b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
-        });
-    let open_folder = Button::new(SharedString::from(format!("folder-{}", kind.field())))
-        .ghost()
-        .small()
-        .icon(IconName::FolderOpen)
-        .accessibility_label(format!("Open the {noun} folder"))
-        .tooltip(format!("Open the {noun} folder"))
-        .on_click(cx.listener(move |_, _, _, cx| {
-            SettingsDialog::open_themed_folder(folder.clone(), cx);
-        }));
+    let generate =
+        patchwork_design_theme::button(SharedString::from(format!("generate-{}", kind.field())))
+            .primary()
+            .small()
+            .disabled(busy)
+            .accessibility_label(format!("Generate a {noun}"))
+            .child("Generate")
+            .when(!busy, |b| {
+                b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
+            });
+    let open_folder =
+        patchwork_design_theme::button(SharedString::from(format!("folder-{}", kind.field())))
+            .ghost()
+            .small()
+            .icon(IconName::FolderOpen)
+            .accessibility_label(format!("Open the {noun} folder"))
+            .tooltip(format!("Open the {noun} folder"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                SettingsDialog::open_themed_folder(folder.clone(), cx);
+            }));
     let row = div()
         .pb_2p5()
         .flex()

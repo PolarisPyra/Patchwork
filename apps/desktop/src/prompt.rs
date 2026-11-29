@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use gpui::component::WindowExt as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 
 /// The dialog's width, as the kit's alert dialog draws it.
@@ -118,7 +118,7 @@ impl Render for Confirm {
         let mut buttons = DialogFooter::new();
         for &ix in &self.order {
             let action = &self.actions[ix];
-            let button = Button::new(ix)
+            let button = patchwork_design_theme::button(ix)
                 .label(action.label().clone())
                 .accessibility_label(action.label().clone())
                 .on_click(cx.listener(move |this, _, window, cx| {

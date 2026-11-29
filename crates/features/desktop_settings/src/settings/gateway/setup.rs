@@ -9,7 +9,7 @@ use patchwork_model::platform::Platform;
 
 use crate::settings::SettingsDialog;
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, radius_sm, theme};
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 
 /// One step: what to do, a command to run, and the page to do it on.
 struct Step {
@@ -215,7 +215,7 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
         });
         let link = step.link.map(|(label, url)| {
             let group = SharedString::from(format!("gw-{id}-link-{number}"));
-            Button::new(group.clone())
+            patchwork_design_theme::button(group.clone())
                 .text()
                 .cursor_pointer()
                 .role(Role::Link)

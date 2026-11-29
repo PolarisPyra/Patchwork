@@ -287,7 +287,7 @@ fn icon_action(
         .foreground(t.text)
         .hover(t.bg_hover)
         .active(t.bg_hover);
-    Button::new(SharedString::from(id))
+    patchwork_design_theme::button(SharedString::from(id))
         .custom(look)
         .accessibility_label(label)
         .disabled(!enabled)
@@ -338,7 +338,7 @@ fn queued_row<W: ChatWindow>(
         .hover(hover)
         .active(hover);
     let pressed = first && w.steer_pressed;
-    let steer = Button::new(SharedString::from(format!("queue-steer-{}", m.id)))
+    let steer = patchwork_design_theme::button(SharedString::from(format!("queue-steer-{}", m.id)))
         .custom(look)
         .small()
         .accessibility_label("Steer queued message")
@@ -435,7 +435,7 @@ pub fn queued_strip<W: ChatWindow>(
         .enumerate()
         .map(|(i, m)| queued_row(w, m, i == 0, working, t, cx))
         .collect();
-    let toggle = Button::new("queue-toggle")
+    let toggle = patchwork_design_theme::button("queue-toggle")
         .custom(ButtonCustomVariant::new(cx).foreground(fg))
         .accessibility_label("Queued messages")
         .aria_expanded(open)

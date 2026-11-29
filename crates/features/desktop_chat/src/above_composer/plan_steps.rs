@@ -14,7 +14,7 @@ use patchwork_client::local::core::chats::{PlanStep, Role as MessageRole, StepSt
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius, Theme};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
 
@@ -176,7 +176,7 @@ pub fn plan_panel<W: ChatWindow>(
             Collapsible::new()
                 .open(open)
                 .child(
-                    Button::new("plan-steps")
+                    patchwork_design_theme::button("plan-steps")
                         .custom(ButtonCustomVariant::new(cx).foreground(fg))
                         .accessibility_label("Tasks")
                         .aria_expanded(open)

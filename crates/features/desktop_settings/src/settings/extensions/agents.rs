@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -164,7 +163,7 @@ pub fn render(
         .child(filter)
         .child(search)
         .child(
-            Button::new("agent-new")
+            patchwork_design_theme::button("agent-new")
                 .small()
                 .accessibility_label("New agent")
                 .px_2p5()
@@ -210,7 +209,7 @@ pub fn render(
                 ))
                 .child(field.flex_1())
                 .child(
-                    Button::new("agent-create")
+                    patchwork_design_theme::button("agent-create")
                         .small()
                         .disabled(name.is_empty())
                         .label("Create")
@@ -219,7 +218,7 @@ pub fn render(
                         }),
                 )
                 .child(
-                    Button::new("agent-cancel")
+                    patchwork_design_theme::button("agent-cancel")
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -278,11 +277,14 @@ pub fn render(
                         .child(model)
                 }))
                 .child(
-                    Button::new(SharedString::from(format!("agent-edit-{}", agent.path)))
-                        .small()
-                        .accessibility_label(format!("Edit {}", agent.name))
-                        .child("Edit")
-                        .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "agent-edit-{}",
+                        agent.path
+                    )))
+                    .small()
+                    .accessibility_label(format!("Edit {}", agent.name))
+                    .child("Edit")
+                    .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
                 )
                 .into_any_element(),
         );

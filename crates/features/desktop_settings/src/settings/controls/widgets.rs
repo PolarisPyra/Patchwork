@@ -146,7 +146,7 @@ pub fn detail_header(
         .items_center()
         .gap_3()
         .child(
-            Button::new(format!("{id}-back"))
+            patchwork_design_theme::button(format!("{id}-back"))
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
@@ -269,7 +269,7 @@ pub fn remove_button(
     cx: &mut Context<SettingsDialog>,
 ) -> Button {
     let label = if confirm { sure } else { "Remove" };
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .small()
         .disabled(busy)
         .accessibility_label(label)
@@ -329,7 +329,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .children(options.iter().enumerate().map(|(i, (option, text))| {
             let text: SharedString = text.clone().into();
             let checked = *option == value;
-            Button::new(SharedString::from(format!("{id}-{i}")))
+            patchwork_design_theme::button(SharedString::from(format!("{id}-{i}")))
                 .label(text.clone())
                 .accessibility_label(text)
                 .selected(checked)
@@ -366,7 +366,7 @@ pub fn tile_grid(label: &'static str) -> Stateful<Div> {
 /// One tile of a grid: a mark over a name.
 pub fn tile(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Tile {
     Tile {
-        button: Button::new(id.into())
+        button: patchwork_design_theme::button(id.into())
             .ghost()
             .accessibility_label(label)
             .relative()
@@ -480,7 +480,7 @@ pub fn minutes_stepper(
     let change = Rc::new(change);
     let step = |id: &'static str, name: &'static str, glyph: IconName, to: Option<usize>| {
         let change = Rc::clone(&change);
-        Button::new(id)
+        patchwork_design_theme::button(id)
             .ghost()
             .xsmall()
             .icon(glyph)
@@ -609,7 +609,7 @@ pub fn chip(
     on: bool,
     t: &Theme,
 ) -> Button {
-    Button::new(ElementId::Name(id.into()))
+    patchwork_design_theme::button(ElementId::Name(id.into()))
         .outline()
         .small()
         .selected(on)

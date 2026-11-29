@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -27,7 +26,7 @@ impl BrowserView {
     fn toolbar(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let address = self.address_field(window, cx);
         let nav = |id: &'static str, label: &'static str, glyph: IconName, on: bool| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .ghost()
                 .icon(glyph)
                 .accessibility_label(label)
@@ -82,7 +81,7 @@ impl BrowserView {
                     .child(Input::new(&address).xsmall().aria_label("Address")),
             )
             .child(
-                Button::new("browser-external")
+                patchwork_design_theme::button("browser-external")
                     .ghost()
                     .icon(IconName::ArrowSquareOut)
                     .accessibility_label("Open in browser")
@@ -112,14 +111,14 @@ impl BrowserView {
                         .flex()
                         .gap_2()
                         .child(
-                            Button::new("browser-install")
+                            patchwork_design_theme::button("browser-install")
                                 .primary()
                                 .small()
                                 .label("Get Google Chrome")
                                 .on_click(|_, _, cx| cx.open_url(INSTALL_URL)),
                         )
                         .child(
-                            Button::new("browser-retry")
+                            patchwork_design_theme::button("browser-retry")
                                 .small()
                                 .label("Try again")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -148,7 +147,7 @@ impl BrowserView {
                 .text_color(t.text_muted)
                 .child(e.clone())
                 .child(
-                    Button::new("browser-error-reload")
+                    patchwork_design_theme::button("browser-error-reload")
                         .label("Reload")
                         .small()
                         .outline()

@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::Input;
@@ -111,7 +110,7 @@ impl AndroidPanel {
             .child(
                 buttons()
                     .child(
-                        Button::new("create-cancel")
+                        patchwork_design_theme::button("create-cancel")
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -120,7 +119,7 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        Button::new("create-next")
+                        patchwork_design_theme::button("create-next")
                             .primary()
                             .small()
                             .disabled(!ready)
@@ -228,7 +227,7 @@ impl AndroidPanel {
             .child(
                 buttons()
                     .child(
-                        Button::new("create-back")
+                        patchwork_design_theme::button("create-back")
                             .small()
                             .label("Back")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -239,7 +238,7 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        Button::new("create-submit")
+                        patchwork_design_theme::button("create-submit")
                             .primary()
                             .small()
                             .disabled(!ready)
@@ -281,7 +280,7 @@ impl AndroidPanel {
                 .child(
                     buttons()
                         .child(
-                            Button::new("license-decline")
+                            patchwork_design_theme::button("license-decline")
                                 .small()
                                 .label("Decline")
                                 .on_click(
@@ -289,7 +288,7 @@ impl AndroidPanel {
                                 ),
                         )
                         .child(
-                            Button::new("license-accept")
+                            patchwork_design_theme::button("license-accept")
                                 .primary()
                                 .small()
                                 .accessibility_label("Accept the licence")

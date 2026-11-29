@@ -282,7 +282,7 @@ fn small_button(
         .foreground(t.text)
         .hover(t.bg_hover)
         .active(t.bg_hover);
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(look)
         .accessibility_label(label)
         .disabled(!enabled)
@@ -299,7 +299,7 @@ fn small_button(
 pub fn find_field<W: ChatWindow>(v: &ChatView<W>, t: &Theme, cx: &mut Context<W>) -> Stateful<Div> {
     let open = v.find.open;
     let fg = t.text;
-    let toggle = Button::new("find-toggle")
+    let toggle = patchwork_design_theme::button("find-toggle")
         .custom(ButtonCustomVariant::new(cx).foreground(fg))
         .accessibility_label(if open {
             "Focus find field"

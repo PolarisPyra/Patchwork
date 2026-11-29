@@ -275,7 +275,7 @@ fn filter_row(
     cx: &mut Context<SettingsDialog>,
 ) -> Button {
     let on = on == Some(&filter);
-    Button::new(ElementId::Integer(ix as u64))
+    patchwork_design_theme::button(ElementId::Integer(ix as u64))
         .ghost()
         .accessibility_label(label)
         .toggled(on)
@@ -470,7 +470,7 @@ pub(super) fn chat_row(
             .into_any_element();
     }
     let id = chat.chat_id.clone();
-    Button::new(ElementId::Integer(ix as u64))
+    patchwork_design_theme::button(ElementId::Integer(ix as u64))
         .ghost()
         .accessibility_label(spoken_as(&format!("Open {name}")))
         .h_auto()

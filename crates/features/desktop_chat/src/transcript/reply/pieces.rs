@@ -22,7 +22,7 @@ use crate::transcript::message_list::Piece;
 
 /// `ACTION_CLASS`: a reply's small text buttons.
 pub(super) fn action_button(id: String, label: &'static str, name: IconName, t: &Theme) -> Button {
-    Button::new(SharedString::from(id))
+    patchwork_design_theme::button(SharedString::from(id))
         .ghost()
         .small()
         .accessibility_label(label)

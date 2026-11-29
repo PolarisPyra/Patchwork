@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::Sizable as _;
 use std::collections::BTreeMap;
 use gpui::{AnyElement, Window, div, prelude::*, px};
@@ -137,7 +136,7 @@ pub fn render(
         .child(picker)
         .child(search_box(search, &t).min_w_0().w(px(208.)))
         .child(
-            Button::new("mcp-add")
+            patchwork_design_theme::button("mcp-add")
                 .small()
                 .accessibility_label("Add server")
                 .px_2p5()

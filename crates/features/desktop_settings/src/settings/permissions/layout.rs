@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use super::rows::add_rule_row;
@@ -80,7 +79,7 @@ pub fn render(
         .child(scope_chip)
         .when(everywhere, |row| {
             row.child(
-                Button::new("perm-restore")
+                patchwork_design_theme::button("perm-restore")
                     .small()
                     .disabled(!restorable)
                     .accessibility_label("Restore defaults")

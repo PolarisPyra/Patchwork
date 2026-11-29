@@ -11,7 +11,7 @@ use patchwork_client::local::core::agents::Agent;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
 use gpui::component::avatar::Avatar;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_text::display_title;
 use patchwork_views_logos::{agent_label, agent_logo};
@@ -75,7 +75,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .child("Archived")
         .when(!empty, |s| {
             s.child(
-                Button::new("archived-collapse-all")
+                patchwork_design_theme::button("archived-collapse-all")
                     .text()
                     .small()
                     .accessibility_label("Collapse all")
@@ -355,18 +355,21 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
                     .child(agent.name.clone()),
             )
             .child(
-                Button::new(SharedString::from(format!("restore-agent:{}", agent.id)))
-                    .ghost()
-                    .accessibility_label(format!("Restore {}", agent.name))
-                    .tooltip("Restore")
-                    .size_5()
-                    .p_0()
-                    .rounded(px(radius_sm()))
-                    .text_color(t.text_muted)
-                    .child(icon(IconName::ArrowCounterClockwise, 16.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_agent_archived(&restore, false, cx);
-                    })),
+                patchwork_design_theme::button(SharedString::from(format!(
+                    "restore-agent:{}",
+                    agent.id
+                )))
+                .ghost()
+                .accessibility_label(format!("Restore {}", agent.name))
+                .tooltip("Restore")
+                .size_5()
+                .p_0()
+                .rounded(px(radius_sm()))
+                .text_color(t.text_muted)
+                .child(icon(IconName::ArrowCounterClockwise, 16.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_agent_archived(&restore, false, cx);
+                })),
             );
         w.with_menu(row, target, false, cx)
     });
@@ -427,7 +430,7 @@ fn archived_row(
         .hover(move |s| s.bg(hover))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(
-            Button::new(SharedString::from(format!("restore:{}", th.id)))
+            patchwork_design_theme::button(SharedString::from(format!("restore:{}", th.id)))
                 .ghost()
                 .accessibility_label(format!("Restore {title}"))
                 .tooltip("Restore")

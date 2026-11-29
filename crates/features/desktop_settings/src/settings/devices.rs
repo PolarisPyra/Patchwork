@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -349,7 +348,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         })
         .collect();
     let pairing = d.devices.pairing;
-    let make = Button::new("devices-make-code")
+    let make = patchwork_design_theme::button("devices-make-code")
         .with_variant(if code.is_some() {
             ButtonVariant::Secondary
         } else {
@@ -451,21 +450,24 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 let id = device.id.clone();
                 token_row(device.name.clone(), &t)
                     .child(
-                        Button::new(SharedString::from(format!("devices-revoke-{}", device.id)))
-                            .small()
-                            .accessibility_label(format!("Revoke {}", device.name))
-                            .danger()
-                            // Wide enough for either label, so asking doesn't shift the row.
-                            .min_w(px(72.))
-                            .label(if sure { "Revoke?" } else { "Revoke" })
-                            .on_click(cx.listener(move |d, _, _, cx| {
-                                if sure {
-                                    d.revoke(id.clone(), cx);
-                                } else {
-                                    d.devices.confirm = Some(id.clone());
-                                    cx.notify();
-                                }
-                            })),
+                        patchwork_design_theme::button(SharedString::from(format!(
+                            "devices-revoke-{}",
+                            device.id
+                        )))
+                        .small()
+                        .accessibility_label(format!("Revoke {}", device.name))
+                        .danger()
+                        // Wide enough for either label, so asking doesn't shift the row.
+                        .min_w(px(72.))
+                        .label(if sure { "Revoke?" } else { "Revoke" })
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            if sure {
+                                d.revoke(id.clone(), cx);
+                            } else {
+                                d.devices.confirm = Some(id.clone());
+                                cx.notify();
+                            }
+                        })),
                     )
                     .into_any_element()
             })

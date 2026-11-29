@@ -78,7 +78,7 @@ pub(super) fn password_field(
 
 /// The eye at the end of a secret's field that shows or hides what is typed.
 pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
-    Button::new(SharedString::from(id))
+    patchwork_design_theme::button(SharedString::from(id))
         .ghost()
         .small()
         .icon(if shown {
@@ -117,7 +117,7 @@ fn plain(
     click: impl Fn(&mut SettingsDialog, &mut Context<SettingsDialog>) + 'static,
 ) -> AnyElement {
     let busy = d.security.busy;
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .small()
         .disabled(busy)
         .label(label)
@@ -169,7 +169,7 @@ fn actions(
         .children(done)
         .children(others)
         .child(
-            Button::new("security-save")
+            patchwork_design_theme::button("security-save")
                 .primary()
                 .small()
                 .disabled(busy)

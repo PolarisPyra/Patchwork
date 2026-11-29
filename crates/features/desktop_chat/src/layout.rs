@@ -182,7 +182,7 @@ pub fn focused_chat<W: ChatWindow>(
 pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Option<Div> {
     let chat = w.chat.as_ref()?;
     if w.peeking && chat.parent.is_none() {
-        let back = Button::new("peek-back")
+        let back = patchwork_design_theme::button("peek-back")
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)
@@ -211,7 +211,7 @@ pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<
     // Back to the chat shown before, or to the parent when the subagent was opened first.
     let parent_id = found.map(|p| p.id.clone());
     let back = (w.can_go_back() || parent_id.is_some()).then(|| {
-        Button::new("subagent-back")
+        patchwork_design_theme::button("subagent-back")
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)
@@ -268,7 +268,7 @@ fn bar_link(id: &'static str, label: SharedString, enabled: bool, t: &Theme, cx:
         .foreground(t.text)
         .hover(t.bg_hover)
         .active(t.bg_hover);
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(look)
         .accessibility_label(label.clone())
         .disabled(!enabled)
@@ -347,7 +347,7 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
                     let composer = w.composer.clone();
                     // Written into the composer to finish or send, with what is attached kept.
                     let text = s.trim_end_matches('…');
-                    Button::new(SharedString::from(*s))
+                    patchwork_design_theme::button(SharedString::from(*s))
                         .custom(look)
                         .accessibility_label(*s)
                         .on_click(move |_, window, cx| {

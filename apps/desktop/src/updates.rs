@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::agent_label;
@@ -153,7 +152,7 @@ impl Workspace {
             .autohide(false)
             .action(move |_, _, _| {
                 let acting = acting.clone();
-                Button::new("update-action")
+                patchwork_design_theme::button("update-action")
                     .primary()
                     .small()
                     .label(UpdateNotice::action(ready))

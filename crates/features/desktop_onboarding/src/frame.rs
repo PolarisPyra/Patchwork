@@ -106,7 +106,7 @@ impl Render for Onboarding {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("setup-theme")
+                        patchwork_design_theme::button("setup-theme")
                             .ghost()
                             .small()
                             .icon(if light { IconName::Sun } else { IconName::Moon })
@@ -118,7 +118,7 @@ impl Render for Onboarding {
                             ),
                     )
                     .child(
-                        Button::new("setup-skip")
+                        patchwork_design_theme::button("setup-skip")
                             .small()
                             .accessibility_label("Skip setup")
                             .bg(gpui::transparent_black())
@@ -220,7 +220,7 @@ impl Render for Onboarding {
                             .when(step > 0, |row| {
                                 row.child(
                                     large(
-                                        Button::new("setup-back")
+                                        patchwork_design_theme::button("setup-back")
                                             .small()
                                             .accessibility_label("Back"),
                                     )
@@ -236,7 +236,7 @@ impl Render for Onboarding {
                             // without adding a project.
                             .when(step == IMPORTS_STEP || step == PROJECTS_STEP, |row| {
                                 let skip = large(
-                                    Button::new("setup-skip-step")
+                                    patchwork_design_theme::button("setup-skip-step")
                                         .small()
                                         .disabled(self.saving)
                                         .accessibility_label("Skip"),
@@ -252,7 +252,7 @@ impl Render for Onboarding {
                             })
                             .child({
                                 let go = large(
-                                    Button::new("setup-continue")
+                                    patchwork_design_theme::button("setup-continue")
                                         .primary()
                                         .small()
                                         .disabled(!can_continue)

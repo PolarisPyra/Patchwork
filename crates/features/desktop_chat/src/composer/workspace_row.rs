@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Div, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_xs};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 use super::chips::TRIGGER_H;
@@ -37,7 +37,7 @@ impl Composer {
             Some((name, _)) => name.clone(),
             None => "No project".to_owned(),
         };
-        let project = Button::new("project")
+        let project = patchwork_design_theme::button("project")
             .custom(ButtonCustomVariant::new(cx).foreground(fg))
             .accessibility_label(format!("Select project, current: {name}"))
             .h(px(TRIGGER_H))
@@ -63,7 +63,7 @@ impl Composer {
             .picks_project(cx)
             .then(|| self.chip_with_menu(Menu::Project, project, picks, false, t, window, cx));
         // Muted at rest, the full text on hover, with no fill.
-        let machine = Button::new("machine")
+        let machine = patchwork_design_theme::button("machine")
             .custom(ButtonCustomVariant::new(cx).foreground(fg))
             .accessibility_label("Machine")
             .tooltip("Machine")

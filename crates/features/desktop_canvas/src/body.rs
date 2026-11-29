@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Colorize as _;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -33,7 +32,7 @@ impl Canvas {
             .as_ref()
             .map(|m| PathBuf::from(&m.absolute))
             .map(|file| {
-                Button::new("open-pdf")
+                patchwork_design_theme::button("open-pdf")
                     .small()
                     .accessibility_label(format!("Open {name} in the default app"))
                     .child("Open in default app")
@@ -70,14 +69,17 @@ impl Canvas {
                     div()
                         .flex()
                         .gap_2()
-                        .child(Button::new("pdf-retry").small().label("Retry").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                // The spinner holds the place while the pages are drawn again.
-                                this.pdf = None;
-                                this.load_now(cx);
-                                cx.notify();
-                            }),
-                        ))
+                        .child(
+                            patchwork_design_theme::button("pdf-retry")
+                                .small()
+                                .label("Retry")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    // The spinner holds the place while the pages are drawn again.
+                                    this.pdf = None;
+                                    this.load_now(cx);
+                                    cx.notify();
+                                })),
+                        )
                         .children(open),
                 )
                 .into_any_element(),
@@ -164,7 +166,7 @@ impl Canvas {
                     .child(icon(IconName::Play, 32.))
                     .child(base_name(&path).to_string())
                     .child(
-                        Button::new("play-video")
+                        patchwork_design_theme::button("play-video")
                             .small()
                             .accessibility_label("Play")
                             .child(icon(IconName::Play, 14.))
@@ -202,7 +204,7 @@ impl Canvas {
                 })
                 .child(div().text_color(t.text_muted).child(e.clone()))
                 .child(
-                    Button::new("canvas-retry")
+                    patchwork_design_theme::button("canvas-retry")
                         .label("Retry")
                         .small()
                         .outline()
@@ -353,7 +355,7 @@ impl Canvas {
                         .flex_none()
                         .gap_2()
                         .child(
-                            Button::new("reject-file")
+                            patchwork_design_theme::button("reject-file")
                                 .danger()
                                 .small()
                                 .disabled(busy)
@@ -365,7 +367,7 @@ impl Canvas {
                                 }),
                         )
                         .child(
-                            Button::new("stage-file")
+                            patchwork_design_theme::button("stage-file")
                                 .success()
                                 .small()
                                 .disabled(busy || unsettled)

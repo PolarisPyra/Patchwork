@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::base::Dialog;
@@ -103,7 +102,7 @@ impl Render for BackgroundDialog {
                                     .child(self.title.clone()),
                             )
                             .child(
-                                Button::new("background-dialog-close")
+                                patchwork_design_theme::button("background-dialog-close")
                                     .ghost()
                                     .small()
                                     .icon(IconName::X)

@@ -18,7 +18,7 @@ use patchwork_platform::new_id;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, Message};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use patchwork_client::local::core::Core;
 
@@ -283,7 +283,7 @@ pub fn rule_menu<W: ChatWindow>(
     div()
         .flex()
         .child(
-            Button::new(group.clone())
+            patchwork_design_theme::button(group.clone())
                 .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
                 .accessibility_label(label.clone())
                 .group(group.clone())

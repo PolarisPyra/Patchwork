@@ -12,7 +12,7 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::Sizable as _;
@@ -257,7 +257,7 @@ pub fn tab_strip<W: ChatWindow>(
         .position(|c| open.as_deref() == Some(c.id.as_str()));
     let broadcast = focused && w.broadcasting && !alone;
     let maximized = layout.maximized.is_some();
-    let add = Button::new(SharedString::from(format!("chat-tab-add-{pane}")))
+    let add = patchwork_design_theme::button(SharedString::from(format!("chat-tab-add-{pane}")))
         .ghost()
         .xsmall()
         .icon(IconName::Plus)
@@ -332,7 +332,7 @@ fn menu_of<W: ChatWindow>(
 
 /// The button at the right of the top-right pane's tabs that lays the panes out as a preset.
 fn layouts_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
-    Button::new("chat-layouts")
+    patchwork_design_theme::button("chat-layouts")
         .ghost()
         .xsmall()
         .icon(IconName::SquareGridFour)
@@ -349,7 +349,7 @@ fn broadcast_pill<W: ChatWindow>(t: &Theme, cx: &mut Context<W>) -> impl IntoEle
         .foreground(t.accent_text)
         .hover(t.bg_hover)
         .active(t.bg_hover);
-    Button::new("chat-broadcast")
+    patchwork_design_theme::button("chat-broadcast")
         .custom(look)
         .accessibility_label("Sending to every pane. Stop")
         .h_6()
@@ -374,7 +374,7 @@ fn broadcast_pill<W: ChatWindow>(t: &Theme, cx: &mut Context<W>) -> impl IntoEle
 
 /// The button beside the layout button while one pane shows alone, that shows every pane again.
 fn restore_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
-    Button::new("chat-restore-panes")
+    patchwork_design_theme::button("chat-restore-panes")
         .ghost()
         .xsmall()
         .icon(IconName::ArrowsInSimple)
@@ -461,22 +461,23 @@ fn tab<W: ChatWindow>(
         );
     // Shown on the open tab, and on another while the pointer is over it, at one place so the
     // tab keeps its width.
-    let close = Button::new(SharedString::from(format!("chat-tab-close-{}", chat.id)))
-        .ghost()
-        .xsmall()
-        .icon(IconName::X)
-        .tooltip("Close tab")
-        .accessibility_label(format!("Close tab {title}"))
-        .mr_1()
-        .when(!on, |b| {
-            b.opacity(0.)
-                .group_hover("chat-tab", |s| s.opacity(1.))
-                .focus(|s| s.opacity(1.))
-        })
-        .on_click(cx.listener(move |w, _, _, cx| {
-            cx.stop_propagation();
-            w.close_tab(&close_id, cx);
-        }));
+    let close =
+        patchwork_design_theme::button(SharedString::from(format!("chat-tab-close-{}", chat.id)))
+            .ghost()
+            .xsmall()
+            .icon(IconName::X)
+            .tooltip("Close tab")
+            .accessibility_label(format!("Close tab {title}"))
+            .mr_1()
+            .when(!on, |b| {
+                b.opacity(0.)
+                    .group_hover("chat-tab", |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
+            })
+            .on_click(cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                w.close_tab(&close_id, cx);
+            }));
     Tab::new()
         .label(title.clone())
         .aria_label(format!("{title}, tab {} of {count}", i + 1))
