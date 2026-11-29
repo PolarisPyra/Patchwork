@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.178] - 2026-11-29
+
+## What's Changed
+* fix(chat): keep Resume after a usage-limit error by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/421
+* feat(ui): blue resize edges and slimmer scrollbars by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/423
+* fix(chat): stop the turn rail flickering at the end of a chat by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/422
+* feat(ui): context menus, empty states and rounded rows by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/424
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.177...26.11.178
+
 ## [26.11.177] - 2026-11-29
 
 ## What's Changed
