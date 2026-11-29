@@ -73,6 +73,9 @@ impl Composer {
         let picks = self.picks(cx);
         let footer_access = picks.access;
         let folder_missing = host.folder_missing(cx);
+        let command_running = host
+            .chat(cx)
+            .is_some_and(patchwork_client::local::core::chats::Chat::running_command);
         let provider_commands = host
             .chat(cx)
             .map(|t| t.slash_commands.clone())
@@ -180,6 +183,7 @@ impl Composer {
             editing,
             empty,
             folder_missing,
+            command_running,
             queue_next,
             can_compact,
         };

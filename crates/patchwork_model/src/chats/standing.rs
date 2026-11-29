@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalStatus, Chat, Message, MessageStatus, Role, StepStatus};
+use super::{ApprovalStatus, BackgroundTask, Chat, Message, MessageStatus, Role, StepStatus};
 
 /// Whether a chat is working, failed or waiting for the person, as clients show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +123,15 @@ impl Chat {
                 .messages
                 .iter()
                 .any(|m| m.background.iter().any(|task| task.status.is_live()))
+    }
+
+    /// Whether a command a reply left running in the background still runs. No message can be
+    /// sent while one does.
+    #[must_use]
+    pub fn running_command(&self) -> bool {
+        self.messages
+            .iter()
+            .any(|m| m.background.iter().any(BackgroundTask::is_running_command))
     }
 
     /// The newest reply still being written.
