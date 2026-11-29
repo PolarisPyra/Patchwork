@@ -1,6 +1,6 @@
 //! The Settings dialog drawn: the list at the left, and the open page with its header.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -35,8 +35,8 @@ use super::tokens;
 use super::updates;
 use super::worktrees;
 
-/// The list of pages' width, as on the web.
-pub(super) const NAV_WIDTH: f32 = 236.;
+/// The list of pages' width, with room on the right for its scrollbar beside the rows.
+pub(super) const NAV_WIDTH: f32 = 252.;
 
 /// The page's padding at its sides and foot, as on the web, so sections sit well in from the
 /// list and the dialog's edge.
@@ -157,7 +157,7 @@ impl Render for SettingsDialog {
                             .border_r_1()
                             .border_color(t.border)
                             .bg(t.bg_app)
-                            .child(div().flex_none().p_2p5().pb_1().child(field))
+                            .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
                             .child(
                                 div()
                                     .id("settings-page-list")

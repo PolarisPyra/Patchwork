@@ -1,7 +1,7 @@
 //! The Settings list: its search at the top, then either the pages under their group headers or
 //! what the search finds.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -364,7 +364,8 @@ impl SettingsDialog {
                             .text_size(px(fs_md()))
                             .child(
                                 div()
-                                    .text_color(if on { t.accent_text } else { subtle })
+                                    // The row's fill marks the page open; the icon keeps its colour.
+                                    .text_color(subtle)
                                     .child(icon(if on { page.icon_on } else { page.icon }, 16.)),
                             )
                             .child(div().flex_1().min_w_0().truncate().child(page.label)),
