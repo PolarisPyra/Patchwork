@@ -14,8 +14,8 @@ use gpui::component::questionnaire::{
 };
 use gpui::component::Sizable as _;
 use gpui::{
-    Div, Entity, Focusable, FontWeight, Keystroke, Stateful, Subscription, Window, div, prelude::*,
-    px,
+    Div, Entity, Focusable, FontWeight, Keystroke, Stateful, StyleRefinement, Subscription, Window,
+    div, prelude::*, px,
 };
 use patchwork_client::local::core::chats::{ApprovalStatus, MessageStatus, Role as MessageRole};
 
@@ -390,8 +390,13 @@ pub fn choice_panel<W: ChatWindow>(
 ) -> Stateful<Div> {
     let state = w.choice_form_for(&prompt, window, cx);
     let rows = prompt.options.len() + 1;
-    let row =
-        |i: usize| QuestionnaireChoice::new(&state, ITEM, value(i, rows)).rounded(px(radius_sm()));
+    // The label and description may shrink below their one-line width, so a long description
+    // wraps inside its card instead of running past it.
+    let row = |i: usize| {
+        QuestionnaireChoice::new(&state, ITEM, value(i, rows))
+            .rounded(px(radius_sm()))
+            .content_style(StyleRefinement::default().min_w_0())
+    };
     let choices = (0..prompt.options.len())
         .map(row)
         .chain(std::iter::once(row(rows - 1)))

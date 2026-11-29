@@ -357,6 +357,7 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
         div()
             .group(group)
             .max_w(relative(0.75))
+            .min_w_0()
             .flex()
             .flex_col()
             .items_end()
@@ -379,6 +380,12 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
             .when(full_len > 0, |d| {
                 d.child(
                     div()
+                        // At most the column's width, so a wide code block or table in the
+                        // message scrolls inside the bubble instead of pushing it past the
+                        // transcript's left edge.
+                        .max_w_full()
+                        .min_w_0()
+                        .overflow_hidden()
                         .rounded(px(16.))
                         .bg(t.bubble)
                         .px_4()
