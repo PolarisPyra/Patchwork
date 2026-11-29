@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{App, ListAlignment, ListState, Pixels, px};
+use gpui::{App, ListAlignment, ListState, px};
 
 use crate::transcript::message_list::{Pieces, Row};
 use crate::transcript::reply::checks::ChecksState;
@@ -22,8 +22,6 @@ pub struct TranscriptView {
     pub rows: (Option<String>, Vec<Row>),
     /// The pieces each shown message was last cut into, so a frame cuts only what changed.
     pub pieces: Vec<Pieces>,
-    /// The transcript's width last laid out.
-    pub width: Pixels,
     /// Replies seen streaming, whose steps start open once they settle.
     pub streamed: HashSet<String>,
     /// Replies whose folded steps are open, and steps whose details are.
@@ -42,11 +40,10 @@ impl TranscriptView {
     /// Nothing laid out, scrolled, or opened yet.
     pub fn new(cx: &mut App) -> Self {
         Self {
-            // Every row is measured up front, or the scrollbar thumb jumps as rows scroll in.
-            list: ListState::new(0, ListAlignment::Top, px(800.)).measure_all(),
+            // Only rows in reach are laid out, so opening or resizing a long chat costs one screen.
+            list: ListState::new(0, ListAlignment::Top, px(800.)),
             rows: (None, Vec::new()),
             pieces: Vec::new(),
-            width: px(0.),
             streamed: HashSet::new(),
             open_folds: HashSet::new(),
             open_steps: HashSet::new(),

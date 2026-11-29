@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, FocusHandle, ScrollHandle, Task, Window};
+use gpui::{App, Context, Entity, FocusHandle, ScrollHandle, Window};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::agents::Agent;
@@ -149,10 +149,10 @@ pub struct ChatUi {
     pub secrets: SecretState,
     /// The project folder last looked for, and whether it was found once the look is done.
     pub folder_check: Option<(String, Option<bool>)>,
-    /// While the transcript's width keeps changing, the wait for it to hold.
-    pub transcript_settle: Option<Task<()>>,
     /// When the open chat was chosen, which its transcript waits on for at most `OPEN_HOLD`.
     pub opened_at: Instant,
+    /// The open chat while its tool outputs are read in off the UI thread.
+    pub outputs_loading: Option<String>,
     pub focus: FocusHandle,
     /// A reload of the chats is already on its way.
     pub reload_queued: bool,
@@ -216,8 +216,8 @@ impl ChatUi {
             backgrounds: Backgrounds::default(),
             secrets: SecretState::default(),
             folder_check: None,
-            transcript_settle: None,
             opened_at: Instant::now(),
+            outputs_loading: None,
             focus,
             reload_queued: false,
         }
