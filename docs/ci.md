@@ -125,8 +125,3 @@ seconds. All run on GitHub's standard runners, which are free for a public repos
 
 The CI cache was found in each of the 15 runs sampled. Two of the 150 runs compiled every
 dependency, and took 780 and 811 seconds.
-
-## Before a push
-
-The `pre-push` hook runs the format and lint checks locally; see
-[Development](development.md#git-hooks).

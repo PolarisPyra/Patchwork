@@ -112,18 +112,6 @@ rustup target add x86_64-linux-android aarch64-linux-android
 Start emulators yourself with `-gpu host`, or set `hw.gpu.mode=host` in the AVD's `config.ini`:
 SwiftShader's Vulkan crashes the emulator on wgpu's shaders.
 
-## Git hooks
-
-```sh
-git config core.hooksPath scripts/hooks
-```
-
-The `pre-push` hook runs `cargo fmt --all -- --check`, clippy with `-D warnings` and
-`node --check` on the website's script before each push, on the files in the working tree. It
-takes a couple of seconds when nothing has changed since the last build and a few seconds after an
-incremental edit to `crates/patchwork_core` or a desktop crate. `git push --no-verify` skips it;
-CI runs the same checks either way ([CI and deploys](ci.md)).
-
 ## Checks
 
 | Check | Command |
