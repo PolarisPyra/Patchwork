@@ -7,12 +7,11 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
 use gpui::component::tab::{self, TabBar};
-use gpui::component::tag::Tag;
 use gpui::{FontWeight, div, prelude::*, px};
 use patchwork_model::chats::Message;
 use patchwork_design_text::highlight::file_label;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_lg, fs_sm, radius_lg, tabular_figures};
+use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius_lg, tabular_figures};
 use patchwork_design_text::{base_name, dir_name};
 use patchwork_design_icons::icon;
 use super::diff::Review;
@@ -165,14 +164,17 @@ impl Canvas {
         let tabs = tab_list(self.path.is_some(), self.preview(), plan, diff_count);
         let ids: Vec<CanvasTab> = tabs.iter().map(|(id, _, _)| *id).collect();
         let (fg, selected) = (t.text, t.bg_selected_muted);
+        // Holds its width while the controls beside it change with the tab, so the tabs and
+        // the sliding pill are never cut off.
         let bar = TabBar::new("canvas-tabs")
             .pill()
             .small()
+            .flex_none()
             .when_some(
                 ids.iter().position(|id| *id == active),
                 TabBar::selected_index,
             )
-            .children(tabs.into_iter().map(|(id, label, count)| {
+            .children(tabs.into_iter().map(|(_, label, count)| {
                 let aria = if count > 0 {
                     format!("{label} ({count})")
                 } else {
@@ -181,13 +183,17 @@ impl Canvas {
                 tab::Tab::new()
                     .label(label)
                     .aria_label(aria)
+                    // The count reads as part of the label, inside the tab's padding, and takes
+                    // the label's colour as the pill slides under it.
                     .when(count > 0, |tab| {
-                        let badge = Tag::secondary().small().child(count.to_string());
-                        tab.suffix(if id == active {
-                            badge.bg(t.border_strong).text_color(t.text)
-                        } else {
-                            badge
-                        })
+                        tab.child(
+                            div()
+                                .ml_1p5()
+                                .text_size(px(fs_xs()))
+                                .font_features(tabular_figures())
+                                .opacity(0.75)
+                                .child(count.to_string()),
+                        )
                     })
             }))
             .on_click(cx.listener(move |this, ix: &usize, _, cx| {
