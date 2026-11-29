@@ -238,14 +238,14 @@ pub fn background_tasks<W: ChatWindow>(
             .id("background-tasks")
             .role(Role::Region)
             .aria_label("Background tasks")
-            // In line with the agent's replies, whose commands they are.
+            // In line with the agent's replies, whose commands they are: flush with their start edge.
             .w_full()
             .max_w(px(crate::transcript::message_list::REPLY_MAX_W))
             .mb_1p5()
             .flex()
             .flex_col()
             .gap_0p5()
-            .px_2()
+            .pr_2()
             .text_size(px(fs_sm()))
             .children(rows)
             .children(cut_off),
