@@ -1,6 +1,6 @@
 //! A message and what it carries: its parts, tool calls, approvals, attachments and usage.
 
-// Rust guideline compliant 2026-11-23
+// Rust guideline compliant 2026-11-29
 
 use std::collections::HashMap;
 
@@ -465,6 +465,27 @@ pub struct Message {
     /// replies and older messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<crate::platform::Platform>,
+}
+
+impl Message {
+    /// A reply that finished having said and done nothing: no text, tool call, plan, edit,
+    /// approval, background command or error. An agent can start such a turn by itself, as
+    /// Claude Code does when a background task it ran ends, and the reply before it is still
+    /// the last one with anything in it.
+    #[must_use]
+    pub fn said_nothing(&self) -> bool {
+        self.role == Role::Assistant
+            && self.status == MessageStatus::Complete
+            && self.text.trim().is_empty()
+            && self.error.is_none()
+            && self.refusal.is_none()
+            && self.tools.is_empty()
+            && self.plan.is_empty()
+            && self.files.is_empty()
+            && self.approvals.is_empty()
+            && self.background.is_empty()
+            && self.parts.is_empty()
+    }
 }
 
 /// Snapshots of a project's files as git tree ids, kept alive by refs under `refs/patchwork`.
