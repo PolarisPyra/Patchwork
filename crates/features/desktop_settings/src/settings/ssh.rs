@@ -8,7 +8,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -313,12 +313,7 @@ pub fn render(
                     .accessibility_label(format!("Test {}", h.name))
                     .gap_1p5()
                     .when(busy, |b| {
-                        b.child(
-                            Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
-                                .with_size(gpui::px(13.))
-                                .color(t.text_muted),
-                        )
+                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
                     })
                     .child("Test")
                     .when(!busy, |b| {
@@ -349,12 +344,7 @@ pub fn render(
                     .px_4()
                     .py_2p5()
                     .text_color(t.text_muted)
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(14.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                     .child("Reading ~/.ssh/config…"),
             )
         })

@@ -6,7 +6,7 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -394,12 +394,7 @@ impl AndroidPanel {
         };
         let working = self.working.as_ref().map(|doing| {
             row("android-working", doing.clone())
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(14.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                 .child(div().flex_1().min_w_0().truncate().child(doing.clone()))
                 .into_any_element()
         });

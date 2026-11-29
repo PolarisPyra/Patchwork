@@ -10,7 +10,7 @@ use gpui::component::checkbox::Checkbox;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::input::Input;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::tab::{self, TabBar};
 use gpui::component::Sizable as _;
 use gpui::{
@@ -274,12 +274,7 @@ impl AgentPage {
                         .role(Role::Status)
                         .aria_label("Loading conversations")
                         .p_2()
-                        .child(
-                            Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
-                                .with_size(gpui::px(16.))
-                                .color(t.text_muted),
-                        ),
+                        .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted)),
                 )
                 .into_any_element();
         };

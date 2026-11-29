@@ -10,7 +10,7 @@ use gpui::component::Sizable as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::h_flex;
 use gpui::component::list::ListItem;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use super::folder_browser::AddProject;
 use gpui::{FocusHandle, Focusable, FontWeight, Role, SharedString, Window, div, point, prelude::*, px};
 use patchwork_design_icons::IconName;
@@ -200,12 +200,7 @@ impl Render for AddProject {
                                 ),
                         )
                         .when(self.loading, |bar| {
-                            bar.child(
-                                Spinner::new()
-                                    .icon(gpui::component::IconName::LoaderCircle)
-                                    .with_size(gpui::px(14.))
-                                    .color(t.text_subtle),
-                            )
+                            bar.child(Spinner::new().with_size(gpui::px(14.)).color(t.text_subtle))
                         }),
                 )
                 .child(
@@ -250,7 +245,6 @@ impl Render for AddProject {
                                 .when(self.adding, |b| {
                                     b.child(
                                         Spinner::new()
-                                            .icon(gpui::component::IconName::LoaderCircle)
                                             .with_size(gpui::px(13.))
                                             .color(t.text_on_accent),
                                     )

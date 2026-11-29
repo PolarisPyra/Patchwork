@@ -8,7 +8,7 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::prelude::*;
 use patchwork_platform::now_ms;
 use gpui::{Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px, relative};
@@ -162,12 +162,7 @@ pub fn background_tasks<W: ChatWindow>(
         let lead = if task.status == TaskStatus::Running {
             div()
                 .flex_none()
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(12.))
-                        .color(t.accent),
-                )
+                .child(Spinner::new().with_size(gpui::px(12.)).color(t.accent))
                 .into_any_element()
         } else {
             div()

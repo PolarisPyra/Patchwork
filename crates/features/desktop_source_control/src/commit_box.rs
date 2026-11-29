@@ -6,7 +6,7 @@ use gpui::component::Sizable as _;
 use gpui::component::Disableable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::Textarea;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{ClickEvent, Div, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, RepoAction};
 
@@ -135,7 +135,6 @@ impl ChangesView {
                                     .text_size(px(fs_md()))
                                     .child(if busy {
                                         Spinner::new()
-                                            .icon(gpui::component::IconName::LoaderCircle)
                                             .with_size(gpui::px(12.))
                                             .color(t.text_on_accent)
                                             .into_any_element()
@@ -298,7 +297,6 @@ impl ChangesView {
                                 "Send to agent",
                                 if busy {
                                     Spinner::new()
-                                        .icon(gpui::component::IconName::LoaderCircle)
                                         .with_size(gpui::px(12.))
                                         .color(t.text_subtle)
                                         .into_any_element()

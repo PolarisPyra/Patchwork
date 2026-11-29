@@ -8,7 +8,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use std::sync::Arc;
 use std::time::Duration;
@@ -476,12 +476,7 @@ impl AndroidPanel {
                 .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(14.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                 .child("Reading the saved states")
                 .into_any_element();
         };

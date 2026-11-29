@@ -6,7 +6,7 @@
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::{agent_label, agent_logo};
 use std::sync::Arc;
@@ -160,12 +160,7 @@ fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
     let wide = |b: Tag| b.min_w(px(112.)).justify_center().gap_1();
     let Some(probe) = probe.filter(|p| !p.checking) else {
         return wide(Tag::secondary().small().child(""))
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(12.))
-                    .color(t.text_muted),
-            )
+            .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
             .child("Checking…")
             .into_any_element();
     };
@@ -205,7 +200,6 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
                 .text_color(accent)
                 .child(if checking {
                     Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
                         .with_size(gpui::px(14.))
                         .color(accent)
                         .into_any_element()
@@ -310,12 +304,7 @@ fn download_button(
         })
         .when(installing, |b| {
             b.role(Role::Status)
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(12.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                 .child("Installing…")
         })
         .when(!installing, |b| {

@@ -9,7 +9,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::path::PathBuf;
 use gpui::{
     AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role, SharedString,
@@ -43,12 +43,7 @@ impl Canvas {
                 .id("pdf-loading")
                 .role(Role::Status)
                 .aria_label(format!("Drawing {name}"))
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(18.))
-                        .color(t.text_subtle),
-                )
+                .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
                 .into_any_element(),
             Some(Err(e)) => centered(div())
                 .flex_col()
@@ -162,12 +157,7 @@ impl Canvas {
         match result {
             None => centered(div())
                 .text_color(t.text_subtle)
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(18.))
-                        .color(t.text_subtle),
-                )
+                .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
                 .into_any_element(),
             Some(Err(_)) => centered(div())
                 .id("canvas-error")
@@ -401,7 +391,6 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
                             .text_color(t.accent_text)
                             .into_any_element(),
                         StepStatus::Running => Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
                             .with_size(gpui::px(14.))
                             .color(t.accent_text)
                             .into_any_element(),

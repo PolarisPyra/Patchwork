@@ -5,7 +5,7 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{AnyElement, ElementId, WeakEntity, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::android::{self as android, Avd, Boot, Device, DeviceState};
 
@@ -71,12 +71,7 @@ fn status(
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
         .when(turning, |d| {
-            d.child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(12.))
-                    .color(t.text_muted),
-            )
+            d.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
         })
         .child(text)
 }
@@ -102,12 +97,7 @@ impl AndroidPanel {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(14.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                 .into_any_element();
         }
         let key = key.to_string();

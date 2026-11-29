@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{Div, Role, SharedString, div, prelude::*, px};
 use patchwork_model::chats::{Message, StepStatus, ToolCall};
 
@@ -95,7 +95,6 @@ pub fn note_pill(m: &Message, i: usize, tool: &ToolCall, t: &Theme) -> Div {
     let color = if failed { t.danger } else { t.text_muted };
     let mark = if running {
         Spinner::new()
-            .icon(gpui::component::IconName::LoaderCircle)
             .with_size(gpui::px(11.))
             .color(color)
             .into_any_element()

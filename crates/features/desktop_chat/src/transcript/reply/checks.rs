@@ -10,7 +10,7 @@ use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::prelude::*;
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
@@ -90,7 +90,6 @@ fn status_icon(status: CheckStatus, t: &Theme) -> AnyElement {
     let (name, color) = match status {
         CheckStatus::Running => {
             return Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(14.))
                 .color(t.text_muted)
                 .into_any_element();
@@ -241,12 +240,7 @@ pub fn checks_card<W: ChatWindow>(
             .disabled(rerunning)
             .accessibility_label(label)
             .when(rerunning, |b| {
-                b.child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(13.))
-                        .color(t.text_muted),
-                )
+                b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
             })
             .child(label);
         if rerunning {

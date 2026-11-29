@@ -8,7 +8,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::toolbar::{Toolbar, ToolbarGroup};
 use std::sync::Arc;
 
@@ -147,12 +147,7 @@ impl BrowserView {
                 .id("browser-waiting")
                 .role(Role::Status)
                 .aria_label("Loading the page")
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(16.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                 .into_any_element(),
         }
     }

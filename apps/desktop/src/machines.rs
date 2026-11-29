@@ -7,7 +7,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_platform::files::browse::{self, Machine};
 use patchwork_platform::machine::device::{self, Kind};
@@ -127,7 +127,6 @@ impl Render for DevicesView {
                 let mark = match kind {
                     Some(kind) => icon(kind_icon(*kind), 16.).into_any_element(),
                     None => Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
                         .with_size(gpui::px(14.))
                         .color(t.text_muted)
                         .into_any_element(),
@@ -193,12 +192,7 @@ impl Render for DevicesView {
                                 .px_3()
                                 .role(Role::Status)
                                 .aria_label("Loading devices")
-                                .child(
-                                    Spinner::new()
-                                        .icon(gpui::component::IconName::LoaderCircle)
-                                        .with_size(gpui::px(14.))
-                                        .color(t.text_muted),
-                                ),
+                                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted)),
                         )
                     })
                     .children(rows)

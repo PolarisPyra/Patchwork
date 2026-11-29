@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::agent_logo;
 use std::sync::Arc;
@@ -202,12 +202,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                     .small()
                     .child("")
                     .gap_1()
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(12.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                     .child("Scanning…")
                     .into_any_element(),
             );
@@ -238,10 +233,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
     let progress = this.importing.map(|p| {
         let scan = this.scan_of(p.kind).and_then(|s| s.as_ref());
         (
-            Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
-                .with_size(gpui::px(12.))
-                .color(t.text_muted),
+            Spinner::new().with_size(gpui::px(12.)).color(t.text_muted),
             describe_progress(p, scan),
         )
     });

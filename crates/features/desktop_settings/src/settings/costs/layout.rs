@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use patchwork_views_logos::agent_label;
 use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::costs::{CostFilter, CostRange, Tally};
@@ -34,12 +34,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .gap_2()
             .py_2p5()
             .text_color(t.text_muted)
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(14.))
-                    .color(t.text_muted),
-            )
+            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
             .child("Adding up costs")
             .into_any_element();
     };

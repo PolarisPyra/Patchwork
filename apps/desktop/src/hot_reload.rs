@@ -11,7 +11,7 @@
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::separator::Separator;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::io::Write as _;
 use std::time::Duration;
 
@@ -204,7 +204,6 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
         .justify_center()
         .child(if busy {
             Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(10.))
                 .color(t.text_muted)
                 .into_any_element()

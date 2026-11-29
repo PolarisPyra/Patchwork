@@ -7,7 +7,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::vault::{Method, Status, status};
 use zeroize::Zeroizing;
@@ -143,12 +143,7 @@ fn actions(
             .id("security-working")
             .role(Role::Status)
             .aria_label("Working")
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(14.))
-                    .color(t.text_muted),
-            )
+            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
     });
     let done = d.security.done.map(|done| {
         div()

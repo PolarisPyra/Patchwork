@@ -7,7 +7,7 @@
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -194,7 +194,6 @@ impl ChangesView {
             Group::Merge => {
                 let lead = if self.resolving {
                     Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
                         .with_size(gpui::px(12.))
                         .color(t.text_subtle)
                         .into_any_element()

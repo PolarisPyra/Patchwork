@@ -6,7 +6,7 @@
 use gpui::component::collapsible::Collapsible;
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::menu::DropdownMenu as _;
 use crate::composer::choices::{self, Choice};
 use crate::prelude::*;
@@ -143,7 +143,6 @@ fn details_card(
         StepStatus::Running => (
             Some(
                 Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
                     .with_size(gpui::px(12.))
                     .color(t.accent)
                     .into_any_element(),

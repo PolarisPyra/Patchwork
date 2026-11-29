@@ -8,7 +8,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::stepper::{Stepper, StepperItem};
 use gpui::{AnyElement, FontWeight, Role, Window, div, img, prelude::*, px, relative};
 
@@ -252,7 +252,6 @@ impl Render for Onboarding {
                                 .child(continue_label)
                                 .child(if self.saving {
                                     Spinner::new()
-                                        .icon(gpui::component::IconName::LoaderCircle)
                                         .with_size(gpui::px(16.))
                                         .color(t.text_on_accent)
                                         .into_any_element()

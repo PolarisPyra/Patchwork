@@ -16,7 +16,7 @@ use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
@@ -430,12 +430,7 @@ fn tab<W: ChatWindow>(
             .id("tab-busy")
             .role(Role::Status)
             .aria_label("Working")
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(12.))
-                    .color(t.text_muted),
-            )
+            .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
             .into_any_element()
     } else {
         agent_logo(chat.agent, chat.model.as_deref(), 12.).into_any_element()

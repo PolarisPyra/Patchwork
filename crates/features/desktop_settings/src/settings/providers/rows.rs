@@ -7,7 +7,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::{agent_label, agent_logo};
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
@@ -164,7 +164,6 @@ impl SettingsDialog {
                                     b.role(Role::Status)
                                         .child(
                                             Spinner::new()
-                                                .icon(gpui::component::IconName::LoaderCircle)
                                                 .with_size(gpui::px(12.))
                                                 .color(t.text_muted),
                                         )
@@ -209,10 +208,7 @@ impl SettingsDialog {
                             .when(installing, |b| {
                                 b.role(Role::Status)
                                     .child(
-                                        Spinner::new()
-                                            .icon(gpui::component::IconName::LoaderCircle)
-                                            .with_size(gpui::px(12.))
-                                            .color(t.text_muted),
+                                        Spinner::new().with_size(gpui::px(12.)).color(t.text_muted),
                                     )
                                     .child("Installing…")
                             })

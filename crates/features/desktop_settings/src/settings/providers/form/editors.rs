@@ -8,7 +8,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::checkbox::Checkbox;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_model::provider::api::Header;
 
@@ -255,7 +255,6 @@ impl SettingsDialog {
                             .accessibility_label("Fetch models")
                             .child(if loading {
                                 Spinner::new()
-                                    .icon(gpui::component::IconName::LoaderCircle)
                                     .with_size(gpui::px(13.))
                                     .color(t.text_muted)
                                     .into_any_element()

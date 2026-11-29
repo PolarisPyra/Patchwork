@@ -7,7 +7,7 @@
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::collections::HashMap;
 
 use gpui::{Global, prelude::*, AnyElement, Div, SharedString, Window, div, px};
@@ -201,7 +201,6 @@ impl SettingsDialog {
                         .accessibility_label(format!("Find where {} moved", p.name))
                         .child(if busy {
                             Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
                                 .with_size(gpui::px(13.))
                                 .color(t.text_muted)
                                 .into_any_element()
@@ -266,12 +265,7 @@ impl SettingsDialog {
                         .disabled(busy)
                         .accessibility_label("Save")
                         .when(busy, |b| {
-                            b.child(
-                                Spinner::new()
-                                    .icon(gpui::component::IconName::LoaderCircle)
-                                    .with_size(gpui::px(13.))
-                                    .color(t.text_muted),
-                            )
+                            b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
                         })
                         .child("Save")
                         .when(!busy, |b| {
@@ -380,7 +374,6 @@ impl SettingsDialog {
                     .text_color(t.text_muted)
                     .child(if checking {
                         Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
                             .with_size(gpui::px(13.))
                             .color(t.text_muted)
                             .into_any_element()

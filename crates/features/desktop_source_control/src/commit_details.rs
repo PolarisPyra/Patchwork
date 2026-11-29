@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{GitCommit, RepoAction};
 
@@ -149,12 +149,7 @@ impl ChangesView {
             None => frame
                 .role(Role::Status)
                 .aria_label("Reading the commit")
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(12.))
-                        .color(t.text_subtle),
-                ),
+                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_subtle)),
             Some(Err(e)) => frame
                 .role(Role::Alert)
                 .text_color(t.danger)

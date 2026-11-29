@@ -8,7 +8,7 @@ use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::input::Input;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::{
     AnyElement, ExternalPaths, FontWeight, KeyDownEvent, Role, SharedString, Window, div,
@@ -187,12 +187,7 @@ impl AndroidPanel {
                     .items_center()
                     .gap_2()
                     .text_color(t.text_muted)
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(14.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                     .child("Looking for the Android SDK")
                     .into_any_element(),
             );

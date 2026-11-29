@@ -5,7 +5,7 @@
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use std::sync::Arc;
 use std::time::Duration;
@@ -161,7 +161,6 @@ impl Dock {
                             .accessibility_label("Capture")
                             .child(if busy {
                                 Spinner::new()
-                                    .icon(gpui::component::IconName::LoaderCircle)
                                     .with_size(gpui::px(13.))
                                     .color(t.text_muted)
                                     .into_any_element()
