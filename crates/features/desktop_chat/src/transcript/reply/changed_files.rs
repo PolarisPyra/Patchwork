@@ -125,18 +125,26 @@ pub trait ChangedFilesExt: ChatWindow {
         }
     }
 
-    /// Opens a reply's file: a reply with snapshots keeps its turn's diff, even once committed, and a
-    /// file with nothing left to diff opens on its contents.
+    /// Opens a file of the reply `message_id` names: a reply with snapshots keeps its turn's diff,
+    /// even once committed, and a file with nothing left to diff opens on its contents.
+    ///
+    /// The reply is found as it is clicked, so its buttons don't each hold a copy of it on every
+    /// frame.
     fn open_reply_file(
         &mut self,
         path: &str,
-        message: &Message,
+        message_id: &str,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let diff =
-            message.turn.is_some() || GitModel::read(cx).changes.iter().any(|c| c.path == path);
-        self.open_file(path, Some(message.clone()), diff, window, cx);
+        let message = self
+            .chat
+            .as_ref()
+            .and_then(|c| c.messages.iter().find(|m| m.id == message_id))
+            .map(|m| Message::clone(m));
+        let diff = message.as_ref().is_some_and(|m| m.turn.is_some())
+            || GitModel::read(cx).changes.iter().any(|c| c.path == path);
+        self.open_file(path, message, diff, window, cx);
     }
 
     /// "Show changes": the reply's files lead the Changes view.
@@ -266,7 +274,7 @@ fn produced_file<W: ChatWindow>(
     };
     let hover = t.bg_hover;
     let path = file.path.clone();
-    let message = m.clone();
+    let message = m.id.clone();
     // A deleted file can't open, so it has no hover fill.
     let look = ButtonCustomVariant::new(cx).foreground(t.text);
     let look = if deleted {
@@ -517,7 +525,7 @@ fn changed_file<W: ChatWindow>(
 ) -> impl IntoElement + use<W> {
     let counted = lines.filter(|(a, d)| a + d > 0);
     let hover = t.bg_hover;
-    let (rel, message) = (path.to_string(), m.clone());
+    let (rel, message) = (path.to_string(), m.id.clone());
     Button::new(SharedString::from(format!("changed-{}-{path}", m.id)))
         .custom(
             ButtonCustomVariant::new(cx)
