@@ -19,7 +19,7 @@ use patchwork_design_theme::{InScheme, Theme, fs_md, fs_sm, fs_xl, radius_sm, th
 use patchwork_design_text::display_title;
 
 use crate::panes::PaneId;
-use super::transcript::message_list::{follow_width, sync_transcript, transcript};
+use super::transcript::message_list::{sync_transcript, transcript};
 use super::{backdrop, tabs};
 use super::transcript::reply::background_tasks;
 use super::top_right::buttons::header;
@@ -66,17 +66,17 @@ pub fn focused_chat<W: ChatWindow>(
     let held = w.opened_at.elapsed() < OPEN_HOLD
         && w.chat.as_ref().is_some_and(|chat| {
             w.transcript.rows.0.as_deref() != Some(chat.id.as_str())
-                && chat.messages.iter().rev().take(HELD_MESSAGES).any(|m| {
-                    GitModel::read(cx)
-                        .reply_files
-                        .get(&m.id)
-                        .is_some_and(|f| f.loading)
-                })
+                && (w.outputs_loading.as_deref() == Some(chat.id.as_str())
+                    || chat.messages.iter().rev().take(HELD_MESSAGES).any(|m| {
+                        GitModel::read(cx)
+                            .reply_files
+                            .get(&m.id)
+                            .is_some_and(|f| f.loading)
+                    }))
         });
     if !held {
         sync_transcript(w, cx);
     }
-    follow_width(w, window, cx);
     let notes = w.shows_notes(cx);
     v.mark_find(w.chat.as_ref(), notes, &w.transcript.user.expanded, cx);
     let body = match &w.chat {

@@ -61,6 +61,20 @@ impl Core {
         Ok(self.store.chat(id).ok_or(super::NOT_FOUND)?)
     }
 
+    /// The chat `id` as it is held in memory, and whether its tool outputs are in it yet.
+    ///
+    /// Quick enough for the UI thread; [`Self::read_chat_outputs`] fills in the outputs.
+    #[must_use]
+    pub fn chat_as_held(&self, id: &str) -> Option<(Chat, bool)> {
+        self.store.chat_as_held(id)
+    }
+
+    /// Reads the tool outputs of the chat `id` into memory, without holding the store
+    /// meanwhile. Slow on a long chat: call it off the UI thread.
+    pub fn read_chat_outputs(&self, id: &str) {
+        self.store.read_outputs(id);
+    }
+
     /// Puts `ids` in `folder_id` (None: the top level) in their new order.
     ///
     /// # Errors

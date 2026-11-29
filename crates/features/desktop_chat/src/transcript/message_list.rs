@@ -10,11 +10,10 @@ use gpui::component::{ActiveTheme as _, IconName};
 use crate::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    AnyElement, Div, FollowMode, ListAlignment, ListState, Pixels, Role, SharedString, Window, div,
-    list, prelude::*, px,
+    AnyElement, Div, FollowMode, ListState, Pixels, Role, SharedString, Window, div, list,
+    prelude::*, px,
 };
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
@@ -70,6 +69,9 @@ pub struct Pieces {
     open: bool,
     cut: Vec<Piece>,
 }
+
+/// The height a transcript row is taken to have until it is laid out.
+const ROW_ESTIMATE: Pixels = px(96.);
 
 /// Keeps the transcript's list in step with the open chat.
 ///
@@ -159,65 +161,14 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
             .count();
         list.splice(same..old.len() - tail, rows.len() - same - tail);
     } else {
-        list.reset(rows.len());
+        // Only the rows in view are laid out; the rest stand at a typical row's height until
+        // they scroll in, so a long chat opens in one frame.
+        list.reset_with_uniform_height(rows.len(), ROW_ESTIMATE);
         list.set_follow_mode(FollowMode::Tail);
         w.transcript.rail.clear();
     }
     w.transcript.rows = (Some(chat.id.clone()), rows);
     w.transcript.pieces = cut;
-}
-
-/// How long the transcript's width holds before every row is measured again.
-const WIDTH_SETTLE: Duration = Duration::from_millis(150);
-
-/// While the transcript's width keeps changing, as when the window or the sidebar is dragged, it
-/// is drawn from a list that lays out only the rows in reach.
-///
-/// A new width throws away every row's
-/// height, and the list that measures them all would lay out every row on every frame. Once the
-/// width holds, every row is measured again, once.
-///
-/// A list just handed over has no bounds until it is laid out, so what reads them, as the turn
-/// rail does, is drawn again on the frame after.
-pub fn follow_width<W: ChatWindow>(w: &mut W, window: &mut Window, cx: &mut Context<W>) {
-    let width = w.transcript.list.viewport_bounds().size.width;
-    // A list just handed over has not been laid out yet.
-    if width == px(0.) {
-        return;
-    }
-    let last = std::mem::replace(&mut w.transcript.width, width);
-    if last == width || last == px(0.) {
-        return;
-    }
-    if w.transcript_settle.is_none() {
-        let in_reach = ListState::new(0, ListAlignment::Top, px(800.));
-        w.transcript.list = handed_over(&w.transcript.list, in_reach);
-        // This frame lays it out.
-        cx.on_next_frame(window, |_, _, cx| cx.notify());
-    }
-    w.transcript_settle = Some(cx.spawn_in(window, async move |this, cx| {
-        cx.background_executor().timer(WIDTH_SETTLE).await;
-        let _ = this.update_in(cx, |w, window, cx| {
-            w.transcript_settle = None;
-            let all = ListState::new(0, ListAlignment::Top, px(800.)).measure_all();
-            w.transcript.list = handed_over(&w.transcript.list, all);
-            // The next frame lays it out.
-            cx.on_next_frame(window, |_, window, cx| {
-                cx.on_next_frame(window, |_, _, cx| cx.notify());
-            });
-            cx.notify();
-        });
-    }));
-}
-
-/// `to`, holding `from`'s rows and scrolled where `from` is.
-fn handed_over(from: &ListState, to: ListState) -> ListState {
-    to.reset(from.item_count());
-    to.set_follow_mode(FollowMode::Tail);
-    if !from.is_following_tail() {
-        to.scroll_to(from.logical_scroll_top());
-    }
-    to
 }
 
 /// The window's message list methods, for any [`ChatWindow`].

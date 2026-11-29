@@ -20,7 +20,8 @@ use serde::de::DeserializeOwned;
 use super::migrations;
 use super::settings::{load_settings, save_settings};
 use super::chats::{
-    load_folders, load_chats, load_outputs, save_message, save_chat_row, chat_state_keys,
+    fill_outputs, load_folders, load_chats, load_outputs, read_outputs, save_message,
+    save_chat_row, chat_state_keys,
 };
 use crate::projects::Folder;
 use crate::settings::Settings;
@@ -259,6 +260,53 @@ impl Store {
             }
         };
         Some(inner.chats[index].chat.clone())
+    }
+
+    /// A copy of the chat `id` as it is held, and whether its tool outputs are in it.
+    ///
+    /// Never reads the database, so it is quick enough for the UI thread; a chat not yet
+    /// opened comes without its tool outputs until [`Self::read_outputs`] has run.
+    pub fn chat_as_held(&self, id: &str) -> Option<(Chat, bool)> {
+        let inner = self.lock();
+        let held = inner.chats.iter().find(|t| t.id == id)?;
+        Some((held.chat.clone(), held.outputs))
+    }
+
+    /// Reads the tool outputs of the chat `id` into memory, once, on a database connection of
+    /// its own.
+    ///
+    /// The store stays free while the outputs load, so this is the way to open a chat from off
+    /// the UI thread without the UI waiting on the store meanwhile.
+    pub fn read_outputs(&self, id: &str) {
+        let path = {
+            let inner = self.lock();
+            match inner.chats.iter().find(|t| t.id == id) {
+                Some(held) if !held.outputs => inner.conn.path().map(std::path::PathBuf::from),
+                _ => None,
+            }
+        };
+        // An in-memory database has no path, and is read through the store's own connection.
+        let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
+            drop(self.chat(id));
+            return;
+        };
+        let saved = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|conn| read_outputs(&conn, id));
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(e) => {
+                log::warn!(chat:% = id, error:% = e; "could not read the tool outputs of {{chat}}: {{error}}");
+                return;
+            }
+        };
+        let mut inner = self.lock();
+        if let Some(held) = inner.chats.iter_mut().find(|t| t.id == id)
+            && !held.outputs
+        {
+            // Only calls still without an output take one, so one set meanwhile is kept.
+            fill_outputs(held, saved);
+            held.outputs = true;
+        }
     }
 
     /// `(agent, session_id)` of every chat that has a session, for de-duplicating imports.
@@ -659,4 +707,94 @@ pub(super) fn json<T: Serialize>(value: &T) -> String {
 )]
 pub(super) fn from_json<T: DeserializeOwned + Default>(s: String) -> T {
     serde_json::from_str(&s).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+    use crate::chats::MessageExt as _;
+    use crate::chats::{Chat, Message, MessageStatus};
+    use std::sync::Arc;
+
+    /// A data folder of its own, removed when dropped.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dir = std::env::temp_dir()
+                .join(format!("patchwork-{name}-{}-{nanos}", std::process::id()));
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn chat_with_output(id: &str) -> Chat {
+        let mut chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": id,
+            "projectId": null,
+            "title": "Long chat",
+            "agent": "claude",
+            "model": null,
+            "sessionId": null,
+            "createdAt": 1,
+            "messages": [],
+        }))
+        .expect("a chat from its fields");
+        let mut reply = Message::new(
+            crate::chats::Role::Assistant,
+            "done".into(),
+            MessageStatus::Complete,
+        );
+        reply.tools = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": "call-1",
+                "name": "Bash",
+                "summary": "ls",
+                "status": "done",
+                "output": "file.txt",
+            }))
+            .expect("a tool call from its fields"),
+        ];
+        chat.messages.push(Arc::new(reply));
+        chat
+    }
+
+    #[test]
+    fn read_outputs_fills_in_a_stripped_chat() {
+        let dir = TempDir::new("read-outputs");
+        let store = Store::open(&dir.0).expect("a new store");
+        store
+            .insert_chats(vec![chat_with_output("c1")])
+            .expect("the chat saved");
+        drop(store);
+
+        let store = Store::open(&dir.0).expect("the store reopened");
+        let (chat, whole) = store.chat_as_held("c1").expect("the chat held");
+        assert!(!whole);
+        assert_eq!(chat.messages[0].tools[0].output, None);
+
+        store.read_outputs("c1");
+        let (chat, whole) = store.chat_as_held("c1").expect("the chat held");
+        assert!(whole);
+        assert_eq!(
+            chat.messages[0].tools[0].output.as_deref(),
+            Some("file.txt")
+        );
+    }
+
+    #[test]
+    fn read_outputs_of_an_unknown_chat_does_nothing() {
+        let dir = TempDir::new("read-outputs-unknown");
+        let store = Store::open(&dir.0).expect("a new store");
+        store.read_outputs("missing");
+        assert!(store.chat_as_held("missing").is_none());
+    }
 }

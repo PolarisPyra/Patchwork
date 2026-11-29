@@ -320,12 +320,25 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
 ///
 /// Only calls still without an output take one, so an output set since loading is kept.
 pub(super) fn load_outputs(conn: &Connection, chat: &mut Chat) -> rusqlite::Result<()> {
+    let saved = read_outputs(conn, &chat.id)?;
+    fill_outputs(chat, saved);
+    Ok(())
+}
+
+/// The saved tool calls of the chat `chat_id` that have an output, by message.
+pub(super) fn read_outputs(
+    conn: &Connection,
+    chat_id: &str,
+) -> rusqlite::Result<HashMap<String, Vec<ToolCall>>> {
     let mut stmt = conn.prepare(
         "SELECT id, tools FROM messages WHERE chat_id = ?1 AND instr(tools, '\"output\"') > 0",
     )?;
-    let mut saved: HashMap<String, Vec<ToolCall>> = stmt
-        .query_map([&chat.id], |r| Ok((r.get(0)?, from_json(r.get(1)?))))?
-        .collect::<rusqlite::Result<_>>()?;
+    stmt.query_map([chat_id], |r| Ok((r.get(0)?, from_json(r.get(1)?))))?
+        .collect()
+}
+
+/// Gives the calls in `chat` still without an output theirs from `saved`.
+pub(super) fn fill_outputs(chat: &mut Chat, mut saved: HashMap<String, Vec<ToolCall>>) {
     for message in &mut chat.messages {
         let Some(tools) = saved.get_mut(&message.id) else {
             continue;
@@ -343,5 +356,4 @@ pub(super) fn load_outputs(conn: &Connection, chat: &mut Chat) -> rusqlite::Resu
                 .and_then(|s| s.output.take());
         }
     }
-    Ok(())
 }

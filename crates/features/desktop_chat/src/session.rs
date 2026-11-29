@@ -45,59 +45,85 @@ pub trait SessionExt: ChatWindow {
 
     /// Shows chat `id`, and whether it could be opened.
     fn show_chat(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        let opened = match self.core.chat(id) {
-            Ok(chat) => {
-                // A chat opened from the orchestrator page is shown in place of the page.
-                self.show_chats_page();
-                self.peeking = false;
-                self.agent_shown = None;
-                let changed_project =
-                    self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);
-                // Leaving a chat with its options still open counts as putting them away.
-                if self.chat.as_ref().map(|t| t.id.as_str()) != Some(id)
-                    && let Some(shown) = self.shown_choice.take()
-                {
-                    self.dismissed_choices.insert(shown);
-                }
-                self.remember_project(chat.project_id.clone(), cx);
-                if self.core.in_cli(id) {
-                    self.in_cli.insert(id.to_owned());
-                }
-                self.chat = Some(chat);
-                self.transcript.open_folds.clear();
-                self.transcript.open_steps.clear();
-                self.transcript.open_agents.clear();
-                let (core, last) = (Arc::clone(&self.core), id.to_string());
-                cx.background_spawn(async move {
-                    if let Err(e) = core.set_last_chat_id(&last) {
-                        log::warn!(error:% = e; "could not record the open chat: {{error}}");
-                    }
-                })
-                .detach();
-                self.transcript.list.set_follow_mode(FollowMode::Tail);
-                self.opened_at = std::time::Instant::now();
-                patchwork_design_tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
-                if changed_project {
-                    self.load_git(cx);
-                } else {
-                    // Another task of the project may work in a worktree of its own.
-                    self.read_git(false, cx);
-                }
-                self.load_worktree(cx);
-                // A task known to have a worktree syncs the terminal once its worktree root loads,
-                // so switching to it does not open a shell in the project folder first.
-                if self.chat_folder().is_some() || !self.worktree_marks.contains_key(id) {
-                    self.sync_panel(cx);
-                }
-                true
+        // The chat comes from memory; a long one's tool outputs are read in off the UI thread.
+        let opened = if let Some((chat, whole)) = self.core.chat_as_held(id) {
+            // A chat opened from the orchestrator page is shown in place of the page.
+            self.show_chats_page();
+            self.peeking = false;
+            self.agent_shown = None;
+            let changed_project =
+                self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);
+            // Leaving a chat with its options still open counts as putting them away.
+            if self.chat.as_ref().map(|t| t.id.as_str()) != Some(id)
+                && let Some(shown) = self.shown_choice.take()
+            {
+                self.dismissed_choices.insert(shown);
             }
-            Err(e) => {
-                log::warn!(id:%, error:% = e; "could not open chat {{id}}: {{error}}");
-                false
+            self.remember_project(chat.project_id.clone(), cx);
+            if self.core.in_cli(id) {
+                self.in_cli.insert(id.to_owned());
             }
+            self.chat = Some(chat);
+            self.transcript.open_folds.clear();
+            self.transcript.open_steps.clear();
+            self.transcript.open_agents.clear();
+            let (core, last) = (Arc::clone(&self.core), id.to_string());
+            cx.background_spawn(async move {
+                if let Err(e) = core.set_last_chat_id(&last) {
+                    log::warn!(error:% = e; "could not record the open chat: {{error}}");
+                }
+            })
+            .detach();
+            self.transcript.list.set_follow_mode(FollowMode::Tail);
+            self.opened_at = std::time::Instant::now();
+            patchwork_design_tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
+            if changed_project {
+                self.load_git(cx);
+            } else {
+                // Another task of the project may work in a worktree of its own.
+                self.read_git(false, cx);
+            }
+            self.load_worktree(cx);
+            // A task known to have a worktree syncs the terminal once its worktree root loads,
+            // so switching to it does not open a shell in the project folder first.
+            if self.chat_folder().is_some() || !self.worktree_marks.contains_key(id) {
+                self.sync_panel(cx);
+            }
+            if !whole {
+                self.read_outputs(id, cx);
+            }
+            true
+        } else {
+            log::warn!(id:%; "could not open chat {{id}}: no such chat");
+            false
         };
         cx.notify();
         opened
+    }
+
+    /// Reads the tool outputs of the open chat `id` in the background, then shows them.
+    fn read_outputs(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.outputs_loading = Some(id.to_owned());
+        let (core, id) = (Arc::clone(&self.core), id.to_owned());
+        let read = cx.background_spawn({
+            let (core, id) = (Arc::clone(&core), id.clone());
+            async move { core.read_chat_outputs(&id) }
+        });
+        cx.spawn(async move |this, cx| {
+            read.await;
+            this.update(cx, |this, cx| {
+                if this.outputs_loading.as_deref() == Some(id.as_str()) {
+                    this.outputs_loading = None;
+                }
+                if this.chat.as_ref().is_some_and(|t| t.id == id)
+                    && let Some((chat, _)) = core.chat_as_held(&id)
+                {
+                    this.chat = Some(chat);
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
     }
 
     /// Opens `id` and sends it `text`, as the pull request's feedback does.
@@ -346,13 +372,22 @@ pub trait SessionExt: ChatWindow {
             self.reload_agents(cx);
         }
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
-            match self.core.chat(&id) {
-                Ok(chat) => self.chat = Some(chat),
-                // A failed read keeps the chat on screen; a deleted chat is gone from the list.
-                Err(e) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
-                    log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
+            // While the chat's tool outputs are read in, it is taken as it is held, so the
+            // read stays off the UI thread.
+            if self.outputs_loading.as_deref() == Some(id.as_str()) {
+                match self.core.chat_as_held(&id) {
+                    Some((chat, _)) => self.chat = Some(chat),
+                    None => self.close_chat(cx),
                 }
-                Err(_) => self.close_chat(cx),
+            } else {
+                match self.core.chat(&id) {
+                    Ok(chat) => self.chat = Some(chat),
+                    // A failed read keeps the chat on screen; a deleted chat is gone from the list.
+                    Err(e) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
+                        log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
+                    }
+                    Err(_) => self.close_chat(cx),
+                }
             }
         }
         self.reload_pane_chats();
