@@ -41,6 +41,9 @@ pub(crate) fn mirror(theme: &Theme, blink: bool, cx: &mut App) {
         // Notifications rise from the bottom right, clear of the status bar.
         kit.notification.placement = gpui::Anchor::BottomRight;
         kit.notification.margins.bottom = px(STATUSBAR_H + 12.);
+        // Narrower than the kit's 382px, so a one-line notice and its button fill the toast
+        // without a gap between them; it grows with the text size, as its words do.
+        kit.notification.width = px(fs(360.));
 
         let c = &mut kit.colors;
         c.background = t.bg_app;
