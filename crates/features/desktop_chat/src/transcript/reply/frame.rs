@@ -8,11 +8,12 @@ use patchwork_platform::now_ms;
 use super::pieces::is_open;
 use super::pieces::action_button;
 use gpui::component::clipboard::Clipboard;
+use gpui::component::shimmer::ShimmerText;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, fs_xs, radius, Theme};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::{format_clock, full_elapsed};
 use patchwork_design_icons::icon;
 use crate::window::{ReplyNotice};
@@ -58,19 +59,19 @@ pub(super) fn foot<W: ChatWindow>(
                 .role(Role::Alert)
                 .rounded(px(radius()))
                 .bg(t.warning_soft)
-                .px(px(12.))
-                .py(px(8.))
+                .px_3()
+                .py_2()
                 .text_size(px(fs_sm()))
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap_1()
                 .border_1()
                 .border_color(t.warning)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap_1p5()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.warning)
                         .child(icon(IconName::ShieldWarning, 15.))
@@ -92,8 +93,8 @@ pub(super) fn foot<W: ChatWindow>(
                 .role(Role::Alert)
                 .rounded(px(radius()))
                 .bg(t.danger_soft)
-                .px(px(12.))
-                .py(px(8.))
+                .px_3()
+                .py_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.danger)
                 .child(error.clone())
@@ -166,8 +167,8 @@ pub(super) fn foot<W: ChatWindow>(
                 .children(other_fork)
                 .child(
                     div()
-                        .ml(px(6.))
-                        .h(px(24.))
+                        .ml_1p5()
+                        .h_6()
                         .flex()
                         .items_center()
                         .text_size(px(fs_xs()))
@@ -202,11 +203,11 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
     let open = is_open(w, m);
     let head_box = |row: AnyElement| {
         div()
-            .mb(px(6.))
+            .mb_1p5()
             .border_b_1()
             .border_color(t.border)
-            .pt(px(4.))
-            .pb(px(8.))
+            .pt_1()
+            .pb_2()
             .child(row)
     };
     if streaming {
@@ -214,16 +215,20 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
             div()
                 .id(SharedString::from(format!("status-{}", m.id)))
                 .role(Role::Status)
-                .h(px(24.))
+                .h_6()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_size(px(fs_md()))
                 .text_color(t.text_muted)
-                .child(format!(
-                    "Working for {}",
-                    full_elapsed(now_ms().saturating_sub(m.created_at))
-                ))
+                // A fixed id keeps the sweep going as the seconds tick over.
+                .child(
+                    ShimmerText::new(format!(
+                        "Working for {}",
+                        full_elapsed(now_ms().saturating_sub(m.created_at))
+                    ))
+                    .id(SharedString::from(format!("working-{}", m.id))),
+                )
                 .children(
                     w.notices.get(&m.id).map(|(_, notice)| {
                         div().text_color(t.text_subtle).child(notice_text(notice))
@@ -234,40 +239,42 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
     } else {
         let head = fold_head_of(m, layout.actions, open);
         let id = m.id.clone();
-        let hover = t.text;
         head_box(
-            button(
-                SharedString::from(format!("fold-{}", m.id)),
-                head.label.clone(),
-            )
-            .aria_expanded(open)
-            .h(px(24.))
-            .gap(px(6.))
-            .text_size(px(fs_md()))
-            .text_color(t.text_muted)
-            .hover(move |s| s.text_color(hover))
-            .child(head.label)
-            .children(
-                head.action
-                    .map(|a| div().text_color(t.text_subtle).child(a)),
-            )
-            .when(layout.actions > 0, |b| {
-                b.child(icon(
-                    if open {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    13.,
-                ))
-            })
-            .on_click(cx.listener(move |w, _, _, cx| {
-                if !w.transcript.open_folds.remove(&id) {
-                    w.transcript.open_folds.insert(id.clone());
-                }
-                cx.notify();
-            }))
-            .into_any_element(),
+            Button::new(SharedString::from(format!("fold-{}", m.id)))
+                .text()
+                .accessibility_label(head.label.clone())
+                .aria_expanded(open)
+                .h_6()
+                .text_color(t.text_muted)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_size(px(fs_md()))
+                        .child(head.label)
+                        .children(
+                            head.action
+                                .map(|a| div().text_color(t.text_subtle).child(a)),
+                        )
+                        .when(layout.actions > 0, |b| {
+                            b.child(icon(
+                                if open {
+                                    IconName::CaretDown
+                                } else {
+                                    IconName::CaretRight
+                                },
+                                13.,
+                            ))
+                        }),
+                )
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if !w.transcript.open_folds.remove(&id) {
+                        w.transcript.open_folds.insert(id.clone());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
         )
     }
 }

@@ -5,14 +5,14 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Role, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px, rgb};
 use patchwork_client::local::core::themes::{Follow, ProjectLook, clock_minutes, clock_text};
 use patchwork_themes::{Color, Density};
 
 use super::cards::{Extras, card, grid};
 use super::reading::titled;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{choices, segmented, select_box, token_row, radio};
+use crate::settings::controls::{segmented, token_row, radio};
 use patchwork_design_theme::theme;
 
 /// The accents offered in place of a color scheme's own.
@@ -63,7 +63,7 @@ pub(super) fn accent_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -
         let checked = current == accent;
         radio(SharedString::from(format!("accent-{name}")), name, checked)
             .flex_none()
-            .size(px(32.))
+            .size_8()
             .rounded_full()
             .border_2()
             .border_color(if checked {
@@ -89,7 +89,7 @@ pub(super) fn accent_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -
         .aria_label("Accent")
         .flex()
         .flex_wrap()
-        .gap(px(6.))
+        .gap_1p5()
         .children(swatches);
     token_row("Accent", &t).child(group).into_any_element()
 }
@@ -110,7 +110,7 @@ pub(super) fn density_cards(d: &SettingsDialog, cx: &mut Context<SettingsDialog>
             });
             let swatch = div()
                 .bg(t.bg_panel)
-                .px(px(10.))
+                .px_2p5()
                 .flex()
                 .flex_col()
                 .justify_center()
@@ -248,34 +248,38 @@ pub(super) fn schedule_rows(
 }
 
 /// A select of a project's row: what is picked, and a menu of the looks it can change to.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate piece of what it draws"
+)]
 fn look_select(
     d: &SettingsDialog,
     key: String,
     label: String,
     project: &str,
     options: Vec<(ProjectLook, SharedString)>,
-    chosen: ProjectLook,
+    chosen: &ProjectLook,
+    window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let t = *theme(cx);
     let shown = options
         .iter()
-        .find(|(look, _)| *look == chosen)
+        .find(|(look, _)| look == chosen)
         .map(|(_, name)| name.clone())
         .unwrap_or_default();
     let project = project.to_string();
-    let (menu, title) = (SharedString::from(key), SharedString::from(label));
-    select_box(menu.clone(), title.clone(), shown, d.menu_open(&menu), &t)
-        .w(px(130.))
-        .on_click(choices(
-            menu,
-            title,
-            options,
-            chosen,
-            move |d, look, cx| d.update(|s| s.set_project_look(&project, |was| *was = look), cx),
-            cx,
-        ))
-        .into_any_element()
+    d.select(
+        key,
+        label,
+        shown,
+        options,
+        chosen,
+        move |d, look, cx| d.update(|s| s.set_project_look(&project, |was| *was = look), cx),
+        window,
+        cx,
+    )
+    .w(px(130.))
+    .into_any_element()
 }
 
 /// The color scheme and the accent the project `id` is drawn in while it is the open one.
@@ -283,6 +287,7 @@ pub(crate) fn project_look(
     d: &mut SettingsDialog,
     id: &str,
     name: &str,
+    window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> [AnyElement; 2] {
     if !d.themes.loaded {
@@ -333,7 +338,8 @@ pub(crate) fn project_look(
             format!("Color scheme of {name}"),
             id,
             schemes,
-            look.clone(),
+            &look,
+            window,
             cx,
         ),
         look_select(
@@ -342,7 +348,8 @@ pub(crate) fn project_look(
             format!("Accent of {name}"),
             id,
             accents,
-            look,
+            &look,
+            window,
             cx,
         ),
     ]

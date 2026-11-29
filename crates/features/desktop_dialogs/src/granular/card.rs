@@ -6,13 +6,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, Entity, EventEmitter, FocusHandle, SharedString, Window, prelude::*};
+use gpui::component::WindowExt as _;
+use gpui::{App, Entity, EventEmitter, FocusHandle, SharedString, Window, prelude::*, px};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{AgentPick, Attachment, Granular, Reserves};
 use patchwork_model::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
-
-use patchwork_design_components::menu::Menu;
 
 /// Whose settings the card holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,9 +89,9 @@ pub struct GranularDialog {
     /// The chat's conversation has started, which belongs to one agent.
     pub(super) agent_fixed: bool,
     pub(super) focus: FocusHandle,
-    /// The open dropdown: its chip's id, the menu, and where it was opened.
-    pub(super) menu: Option<(SharedString, Entity<Menu>)>,
     pub(super) first: Option<First>,
+    /// Whether the kit dialog that holds the card is still open.
+    pub(super) shown: bool,
     /// The project whose new chats the card can set what they start with: the card's own, or
     /// the project of a new chat when that project has nothing set yet.
     pub(super) default_for: Option<String>,
@@ -211,9 +210,8 @@ impl GranularDialog {
         let default = default_for
             .as_deref()
             .and_then(|id| core.project_granular(id));
-        Some(cx.new(|cx| {
+        let dialog = cx.new(|cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
             Self {
                 core,
                 settings,
@@ -223,14 +221,37 @@ impl GranularDialog {
                 value,
                 agent_fixed,
                 focus,
-                menu: None,
                 first,
+                shown: true,
                 default_for,
                 default,
                 saving: false,
                 error: None,
             }
-        }))
+        });
+        let card = dialog.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            let closed = card.clone();
+            d.title(card.read(cx).title.clone())
+                .w(px(640.))
+                .child(card.clone())
+                // Escape, the close button and a press outside close it unsaved.
+                .on_close(move |_, _, cx| {
+                    closed.update(cx, |this, cx| {
+                        this.shown = false;
+                        this.close(false, cx);
+                    });
+                })
+        });
+        let focus = dialog.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        Some(dialog)
+    }
+
+    /// Whether the kit dialog that holds the card is still open, so its owner closes it.
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        self.shown
     }
 
     /// The agent new chats start on, with its model from Settings.
@@ -250,7 +271,6 @@ impl GranularDialog {
             return;
         }
         self.saving = true;
-        self.menu = None;
         let (core, scope, value) = (
             Arc::clone(&self.core),
             self.scope.clone(),

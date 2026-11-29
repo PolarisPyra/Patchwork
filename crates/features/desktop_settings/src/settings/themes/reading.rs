@@ -26,7 +26,7 @@ fn code_swatch(colors: [Hsla; 4], t: &Colors) -> Div {
     let part = |text: &'static str, color: Hsla| div().text_color(color).child(text);
     div()
         .bg(t.bg_editor)
-        .px(px(10.))
+        .px_2p5()
         .flex()
         .flex_col()
         .justify_center()
@@ -36,7 +36,7 @@ fn code_swatch(colors: [Hsla; 4], t: &Colors) -> Div {
         .child(
             div()
                 .flex()
-                .gap(px(4.))
+                .gap_1()
                 .child(part("fn", keyword))
                 .child(part("main", function)),
         )
@@ -106,7 +106,7 @@ pub(super) fn code_theme_cards(
         .into_any_element();
     // The row that writes a code theme comes right under the cards, with no line between.
     div()
-        .pt(px(10.))
+        .pt_2p5()
         .child(grid(key, title, cards, Some(add)))
         .into_any_element()
 }
@@ -114,8 +114,8 @@ pub(super) fn code_theme_cards(
 /// A grid of cards under its name, as one row of a section's card.
 pub(super) fn titled(title: &'static str, cards: AnyElement, t: &Colors) -> AnyElement {
     div()
-        .px(px(16.))
-        .pt(px(12.))
+        .px_4()
+        .pt_3()
         .child(div().text_size(px(fs_md())).text_color(t.text).child(title))
         .child(cards)
         .into_any_element()
@@ -125,7 +125,7 @@ pub(super) fn titled(title: &'static str, cards: AnyElement, t: &Colors) -> AnyE
 fn text_swatch(font: SharedString, scale: f32, sample: &'static str, t: &Colors) -> Div {
     div()
         .bg(t.bg_editor)
-        .px(px(10.))
+        .px_2p5()
         .flex()
         .flex_col()
         .justify_center()
@@ -178,6 +178,18 @@ pub(super) fn motion_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -
         "Reduce motion",
         d.settings.reduce_motion,
         |d, on, cx| d.update(|s| s.reduce_motion = on, cx),
+        cx,
+    )
+    .into_any_element()
+}
+
+/// The switch that has text fields blink their cursor.
+pub(super) fn blink_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    switch_row(
+        "cursor-blink",
+        "Blinking cursor",
+        d.settings.cursor_blink,
+        |d, on, cx| d.update(|s| s.cursor_blink = on, cx),
         cx,
     )
     .into_any_element()

@@ -11,8 +11,6 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-patchwork-design-components.workspace = true
-patchwork-design-icons.workspace = true
 patchwork-design-theme.workspace = true
 
 chrono = { workspace = true, features = ["clock"] }

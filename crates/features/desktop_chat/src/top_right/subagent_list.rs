@@ -1,10 +1,14 @@
 //! Subagents of the current turn, over the transcript's top right: running ones, then previous ones, with a
 //! menu to disconnect the agent session or close the card.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
+use gpui::component::collapsible::Collapsible;
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::spinner::Spinner;
+use gpui::component::menu::DropdownMenu as _;
+use crate::composer::choices::{self, Choice};
 use crate::prelude::*;
 use patchwork_views_logos::agent_logo;
 use patchwork_platform::now_ms;
@@ -12,14 +16,14 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    Div, FocusHandle, deferred, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*,
+    Anchor, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*,
     px, relative,
 };
 use patchwork_client::local::core::chats::{Role as MessageRole, StepStatus, Chat, ToolCall};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_lg, Theme};
-use patchwork_design_components::{button, popup, popup_shadow};
+use gpui::component::ThemeStyled as _;
 use patchwork_design_text::{compact_elapsed, full_elapsed};
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
@@ -33,7 +37,6 @@ const HOVER_DELAY_MS: u64 = 200;
 pub struct Lineage {
     closed_at: HashMap<String, String>,
     previous_open: bool,
-    menu_open: bool,
     /// The row whose details show, and the one waiting out the hover delay.
     details: Option<String>,
     hovering: Option<String>,
@@ -116,7 +119,13 @@ pub trait SubagentListExt: ChatWindow {
 impl<W: ChatWindow> SubagentListExt for W {}
 
 /// Floating card to the left of a row: what the subagent is and what it did last.
-fn details_card(tool: &ToolCall, tools: &[&ToolCall], elapsed: Option<u64>, t: &Theme) -> Div {
+fn details_card(
+    tool: &ToolCall,
+    tools: &[&ToolCall],
+    elapsed: Option<u64>,
+    t: &Theme,
+    cx: &gpui::App,
+) -> Div {
     let last = tools
         .iter()
         .rfind(|c| c.parent.as_deref() == Some(tool.id.as_str()) && c.subagent.is_none());
@@ -134,6 +143,7 @@ fn details_card(tool: &ToolCall, tools: &[&ToolCall], elapsed: Option<u64>, t: &
         StepStatus::Running => (
             Some(
                 Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
                     .with_size(gpui::px(12.))
                     .color(t.accent)
                     .into_any_element(),
@@ -162,19 +172,19 @@ fn details_card(tool: &ToolCall, tools: &[&ToolCall], elapsed: Option<u64>, t: &
         .absolute()
         .top_0()
         .right(relative(1.))
-        .mr(px(8.))
-        .w(px(256.))
+        .mr_2()
+        .w_64()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap_1p5()
+        .popover_style(cx)
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
-        .px(px(16.))
-        .py(px(12.))
+        .px_4()
+        .py_3()
         .text_size(px(fs_sm()))
-        .shadow(popup_shadow(t))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -190,7 +200,7 @@ fn details_card(tool: &ToolCall, tools: &[&ToolCall], elapsed: Option<u64>, t: &
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .children(status_icon)
                 .child(div().text_color(color).child(status_label(tool.status)))
                 .children(elapsed.map(|ms| {
@@ -205,7 +215,7 @@ fn details_card(tool: &ToolCall, tools: &[&ToolCall], elapsed: Option<u64>, t: &
                 .flex()
                 .min_w_0()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .font_family(font_mono())
                 .text_size(px(fs_xs()))
                 .text_color(t.text_muted)
@@ -272,10 +282,10 @@ fn subagent_row<W: ChatWindow>(
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .rounded(px(radius()))
-        .px(px(6.))
-        .py(px(4.))
+        .px_1p5()
+        .py_1()
         .hover(move |s| s.bg(hover))
         .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
             w.hover_subagent(hover_id.clone(), *hovered, cx);
@@ -285,14 +295,13 @@ fn subagent_row<W: ChatWindow>(
         .when_some(tool.child_chat_id.clone(), |d, child| {
             d.role(Role::Button)
                 .aria_label(format!("Open {title}"))
-                .cursor_pointer()
                 .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&child, cx)))
         })
         .child(
             div()
                 .relative()
                 .flex_none()
-                .size(px(20.))
+                .size_5()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -325,10 +334,12 @@ fn subagent_row<W: ChatWindow>(
                 .flex_none()
                 .items_center()
                 .justify_end()
-                .min_w(px(20.))
+                .min_w_5()
                 .child(trailing),
         )
-        .when(shown, |d| d.child(details_card(tool, tools, elapsed, t)))
+        .when(shown, |d| {
+            d.child(details_card(tool, tools, elapsed, t, cx))
+        })
 }
 
 /// The subagents the card lists as running, while it is open. The background strip leaves these
@@ -395,89 +406,53 @@ pub fn lineage_card<W: ChatWindow>(
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .px(px(6.))
-                .pb(px(6.))
+                .px_1p5()
+                .pb_1p5()
                 .children(rows)
         };
     let (fg, subtle, hover) = (t.text, t.text_subtle, t.bg_hover);
-    let menu_open = lineage.menu_open;
-    let menu = menu_open.then(|| {
-        let item = |id: &'static str, label: &'static str, name: IconName, enabled: bool| {
-            button(id, label)
-                .role(Role::MenuItem)
-                .w_full()
-                .gap(px(6.))
-                .rounded(px(radius()))
-                .px(px(8.))
-                .py(px(5.))
-                .text_color(if enabled { fg } else { subtle })
-                .when(enabled, |b| b.hover(move |s| s.bg(hover)))
-                .when(!enabled, gpui::Styled::cursor_default)
-                .child(icon(name, 14.).flex_none().text_color(t.text_muted))
-                .child(label)
-        };
-        let chat_id = chat.id.clone();
-        popup(t)
-            .id("lineage-menu")
-            .role(Role::Menu)
-            .aria_label("Lineage actions")
-            .absolute()
-            .top_full()
-            .right_0()
-            .mt(px(4.))
-            .w(px(224.))
-            .occlude()
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| {
-                w.lineage.menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                item(
-                    "lineage-disconnect",
-                    "Disconnect agent session",
-                    IconName::Plugs,
-                    working,
-                )
-                .when(working, |b| {
-                    b.on_click(cx.listener(|w, _, _, cx| {
-                        w.lineage.menu_open = false;
-                        w.stop(cx);
-                    }))
-                }),
-            )
-            .child(
-                item("lineage-close", "Close lineage", IconName::X, true).on_click(cx.listener(
-                    move |w, _, _, cx| {
-                        w.lineage.menu_open = false;
-                        w.lineage.closed_at.insert(chat_id.clone(), newest.clone());
-                        cx.notify();
-                    },
-                )),
-            )
-    });
+    let items = {
+        let this = cx.entity().downgrade();
+        let (chat_id, stop) = (chat.id.clone(), this.clone());
+        vec![
+            Choice::new("Disconnect agent session", move |_, cx| {
+                let _ = stop.update(cx, W::stop);
+            })
+            .icon(IconName::Plugs)
+            .disabled(!working),
+            Choice::new("Close lineage", move |_, cx| {
+                let _ = this.update(cx, |w, cx| {
+                    w.lineage.closed_at.insert(chat_id.clone(), newest.clone());
+                    cx.notify();
+                });
+            })
+            .icon(IconName::X),
+        ]
+    };
     let active_rows = (!active.is_empty()).then(|| rows(&active, "Running agents", lineage, cx));
     let previous_open = lineage.previous_open;
     let previous_list = (previous_open && !previous.is_empty())
         .then(|| rows(&previous, "Previous agents", lineage, cx));
+    let prev_look = ButtonCustomVariant::new(cx).foreground(fg);
     let card = div()
         .id("lineage")
         .role(Role::Region)
         .aria_label("Lineage")
         .block_mouse_except_scroll()
         .w(px(280.))
+        .popover_style(cx)
         .rounded(px(radius_lg()))
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
         .text_size(px(fs_sm()))
-        .shadow(popup_shadow(t))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(12.))
-                .py(px(8.))
+                .gap_2()
+                .px_3()
+                .py_2()
                 .child(
                     div()
                         .flex_1()
@@ -492,64 +467,75 @@ pub fn lineage_card<W: ChatWindow>(
                         }),
                 )
                 .child(
-                    div()
-                        .relative()
-                        .child(
-                            button("lineage-actions", "Lineage actions")
-                                .aria_expanded(menu_open)
-                                .size(px(24.))
-                                .flex_none()
-                                .justify_center()
-                                .rounded(px(radius()))
-                                .text_color(subtle)
-                                .hover(move |s| s.bg(hover).text_color(fg))
-                                .child(icon(IconName::DotsThree, 14.))
-                                .on_click(cx.listener(|w, _, _, cx| {
-                                    w.lineage.menu_open = !w.lineage.menu_open;
-                                    cx.notify();
-                                })),
-                        )
-                        .children(menu.map(|menu| deferred(menu).with_priority(1))),
+                    div().child(
+                        Button::new("lineage-actions")
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .foreground(fg)
+                                    .hover(hover)
+                                    .active(hover),
+                            )
+                            .accessibility_label("Lineage actions")
+                            .tooltip("Lineage actions")
+                            .size_6()
+                            .px_0()
+                            .rounded(px(radius()))
+                            .text_color(subtle)
+                            .child(icon(IconName::DotsThree, 14.))
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                                choices::fill(m.min_w(px(200.)), &items, window, cx)
+                            }),
+                    ),
                 ),
         )
         .children(active_rows)
         .when(!previous.is_empty(), |d| {
             d.child(
-                div()
+                Collapsible::new()
+                    .open(previous_open)
                     .border_t_1()
                     .border_color(t.border)
                     .child(
-                        button("lineage-previous", "Previous agents")
+                        Button::new("lineage-previous")
+                            .custom(prev_look)
+                            .accessibility_label("Previous agents")
                             .aria_expanded(previous_open)
                             .w_full()
-                            .gap(px(6.))
-                            .px(px(12.))
-                            .py(px(6.))
-                            .text_size(px(fs_xs()))
+                            .h_auto()
+                            .px_3()
+                            .py_1p5()
+                            .rounded(px(0.))
                             .text_color(t.text_muted)
-                            .hover(move |s| s.text_color(fg))
                             .child(
-                                icon(
-                                    if previous_open {
-                                        IconName::CaretDown
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(fs_xs()))
+                                    .child(
+                                        icon(
+                                            if previous_open {
+                                                IconName::CaretDown
+                                            } else {
+                                                IconName::CaretRight
+                                            },
+                                            10.,
+                                        )
+                                        .flex_none(),
+                                    )
+                                    .child(if previous_open {
+                                        "Previous agents".to_string()
                                     } else {
-                                        IconName::CaretRight
-                                    },
-                                    10.,
-                                )
-                                .flex_none(),
+                                        format!("Previous agents ({})", previous.len())
+                                    }),
                             )
-                            .child(if previous_open {
-                                "Previous agents".to_string()
-                            } else {
-                                format!("Previous agents ({})", previous.len())
-                            })
                             .on_click(cx.listener(|w, _, _, cx| {
                                 w.lineage.previous_open = !w.lineage.previous_open;
                                 cx.notify();
                             })),
                     )
-                    .children(previous_list),
+                    .when_some(previous_list, Collapsible::content),
             )
         });
     // Ticks the elapsed times once a second, only while a subagent is still going.

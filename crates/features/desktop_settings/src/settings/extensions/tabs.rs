@@ -5,11 +5,11 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use gpui::{AnyElement, Div, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::extensions::hooks::Bundle;
 use patchwork_client::local::core::extensions::skills::Skill;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, alert, choices, search_box, select_box};
+use crate::settings::controls::{FieldKind, alert, search_box};
 use patchwork_design_theme::theme;
 use super::agents;
 use super::skills;
@@ -125,27 +125,30 @@ impl SettingsDialog {
 
 /// The dropdown at the right of a list's heading that narrows the list, each option with its
 /// count, in place of a row of chips.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate piece of what it draws"
+)]
 pub(in crate::settings) fn filter_select<T: Clone + PartialEq + 'static>(
     d: &SettingsDialog,
     key: &'static str,
     label: &'static str,
     options: Vec<(T, &'static str, usize)>,
-    chosen: T,
+    chosen: &T,
     set: impl Fn(&mut SettingsDialog, T, &mut Context<SettingsDialog>) + 'static,
+    window: &mut Window,
     cx: &mut Context<SettingsDialog>,
-) -> Stateful<Div> {
-    let t = *theme(cx);
+) -> Div {
     let current = options
         .iter()
-        .find(|(value, _, _)| *value == chosen)
+        .find(|(value, _, _)| value == chosen)
         .map_or_else(String::new, |(_, name, count)| format!("{name} · {count}"));
     let options = options
         .into_iter()
         .map(|(value, name, count)| (value, SharedString::from(format!("{name} · {count}"))))
         .collect();
-    select_box(key, label, current, d.menu_open(key), &t)
-        .min_w(px(112.))
-        .on_click(choices(key, label, options, chosen, set, cx))
+    d.select(key, label, current, options, chosen, set, window, cx)
+        .w_40()
 }
 
 pub fn render(
@@ -154,7 +157,6 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let t = *theme(cx);
     let body = match tab {
         Tab::Agents => agents::render(d, window, cx),
         Tab::Skills => skills::render(d, window, cx),
@@ -167,7 +169,7 @@ pub fn render(
             d.extensions
                 .error
                 .clone()
-                .map(|e| alert("extensions-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("extensions-error", e).pt_0().pb_3()),
         )
         .child(body)
         .into_any_element()

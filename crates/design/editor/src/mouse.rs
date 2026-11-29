@@ -8,11 +8,12 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, FocusHandle, MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point, prelude::*, px,
+    App, Bounds, Entity, FocusHandle, MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point,
+    prelude::*, px,
 };
 
 use super::field::{Changed, Copy, Cut, Paste, SelectAll, TextArea};
-use patchwork_design_components::{menu::Dismissed, menu::Menu, menu::MenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use patchwork_design_text::{selection::Owner, selection::claim, selection::from_primary};
 use patchwork_design_icons::IconName;
 
@@ -232,10 +233,10 @@ impl TextArea {
         cx.stop_propagation();
     }
 
-    /// A right click: the caret moves there unless it is on the selection, and a menu opens to
-    /// cut, copy, paste or select all. Each runs as its key would, so the owner's own handling,
-    /// such as the composer attaching a pasted picture, still applies.
-    pub fn open_menu(
+    /// A right click: the caret moves there unless it is on the selection, and the field takes
+    /// focus. The kit's context menu on the field (or on a box around it) then opens
+    /// [`TextArea::edit_menu`], which reads the selection as it stands after this.
+    pub fn place_for_menu(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
@@ -246,39 +247,38 @@ impl TextArea {
         if !(self.selected.start <= offset && offset <= self.selected.end) {
             self.move_to(offset, window, cx);
         }
-        let can_copy = !self.selected.is_empty() && !self.masked;
-        let item = |label: &'static str, action: Box<dyn gpui::Action>, focus: &FocusHandle| {
-            let focus = focus.clone();
-            let keys: std::rc::Rc<dyn gpui::Action> = std::rc::Rc::from(action.boxed_clone());
-            MenuItem {
-                keys: Some(keys),
-                ..MenuItem::new(label, move |window, cx| {
-                    window.focus(&focus, cx);
-                    focus.dispatch_action(action.as_ref(), window, cx);
-                })
-            }
-        };
-        let mut items = Vec::new();
-        if can_copy {
-            items.push(item("Cut", Box::new(Cut), &self.focus).icon(IconName::Scissors));
-            items.push(item("Copy", Box::new(Copy), &self.focus).icon(IconName::Copy));
-        }
-        items.push(item("Paste", Box::new(Paste), &self.focus).icon(IconName::ClipboardText));
-        items.push(
-            item("Select all", Box::new(SelectAll), &self.focus)
-                .icon(IconName::SelectionAll)
-                .separated(),
-        );
-        let menu = Menu::open("Edit", items, window, cx);
-        cx.subscribe_in(&menu, window, |this, _, _: &Dismissed, window, cx| {
-            this.menu = None;
-            window.focus(&this.focus, cx);
-            cx.notify();
-        })
-        .detach();
-        self.menu = Some((menu, event.position));
-        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// Fills `menu` with the field's Edit items: cut, copy, paste and select all. Each runs as
+    /// its key would, so the owner's own handling, such as the composer attaching a pasted
+    /// picture, still applies.
+    pub fn edit_menu(field: &Entity<Self>, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let area = field.read(cx);
+        let focus = area.focus.clone();
+        edit_items(!area.selected.is_empty() && !area.masked)
+            .into_iter()
+            .fold(menu, |menu, entry| match entry {
+                EditItem::Separator => menu.separator(),
+                EditItem::Cut => {
+                    menu.item(edit_item("Cut", Box::new(Cut), &focus, IconName::Scissors))
+                }
+                EditItem::Copy => {
+                    menu.item(edit_item("Copy", Box::new(Copy), &focus, IconName::Copy))
+                }
+                EditItem::Paste => menu.item(edit_item(
+                    "Paste",
+                    Box::new(Paste),
+                    &focus,
+                    IconName::ClipboardText,
+                )),
+                EditItem::SelectAll => menu.item(edit_item(
+                    "Select all",
+                    Box::new(SelectAll),
+                    &focus,
+                    IconName::SelectionAll,
+                )),
+            })
     }
 
     /// The offset under a point in the window.
@@ -287,5 +287,66 @@ impl TextArea {
             Some(bounds) => self.offset_for(position - bounds.origin),
             None => self.content.len(),
         }
+    }
+}
+
+/// One entry of the field's Edit menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditItem {
+    Cut,
+    Copy,
+    Paste,
+    Separator,
+    SelectAll,
+}
+
+/// The Edit menu's entries: cut and copy only when there is selected text that may leave the
+/// field (a masked field's text never does).
+fn edit_items(can_copy: bool) -> Vec<EditItem> {
+    let mut items = Vec::with_capacity(5);
+    if can_copy {
+        items.extend([EditItem::Cut, EditItem::Copy]);
+    }
+    items.extend([EditItem::Paste, EditItem::Separator, EditItem::SelectAll]);
+    items
+}
+
+/// A menu item that focuses the field and dispatches `action` on it, showing its key.
+fn edit_item(
+    label: &'static str,
+    action: Box<dyn gpui::Action>,
+    focus: &FocusHandle,
+    icon: IconName,
+) -> PopupMenuItem {
+    let focus = focus.clone();
+    PopupMenuItem::new(label)
+        .icon(icon)
+        .action(action.boxed_clone())
+        .on_click(move |_, window, cx| {
+            window.focus(&focus, cx);
+            focus.dispatch_action(action.as_ref(), window, cx);
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EditItem, edit_items};
+
+    #[test]
+    fn edit_menu_offers_cut_and_copy_only_with_a_copyable_selection() {
+        assert_eq!(
+            edit_items(true),
+            [
+                EditItem::Cut,
+                EditItem::Copy,
+                EditItem::Paste,
+                EditItem::Separator,
+                EditItem::SelectAll
+            ]
+        );
+        assert_eq!(
+            edit_items(false),
+            [EditItem::Paste, EditItem::Separator, EditItem::SelectAll]
+        );
     }
 }

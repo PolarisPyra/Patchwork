@@ -9,7 +9,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::collections::BTreeMap;
 
-use gpui::{AnyElement, Focusable, Window, div, prelude::*, px};
+use gpui::{AnyElement, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::{self, McpServer};
 
 use crate::settings::SettingsDialog;
@@ -179,8 +179,8 @@ impl SettingsDialog {
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         // The name takes focus while it is empty, as the web form's `autoFocus` does.
         let _ = render(self, window, cx);
-        if focus_name && let Some(area) = self.field_area(&format!("{PREFIX}name")) {
-            window.focus(&area.read(cx).focus_handle(cx), cx);
+        if focus_name && let Some(focus) = self.field_focus(&format!("{PREFIX}name"), cx) {
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
@@ -330,8 +330,8 @@ pub fn render(
         (format!("{PREFIX}line"), format!("{PREFIX}json"))
     };
     let switched = d
-        .field_area(&other_key)
-        .is_some_and(|a| a.read(cx).focus_handle(cx).is_focused(window));
+        .field_focus(&other_key, cx)
+        .is_some_and(|f| f.is_focused(window));
     if switched {
         d.drop_fields(&line_key);
     }
@@ -356,8 +356,8 @@ pub fn render(
     );
     if switched {
         d.drop_fields(&other_key);
-        if let Some(area) = d.field_area(&line_key) {
-            window.focus(&area.read(cx).focus_handle(cx), cx);
+        if let Some(focus) = d.field_focus(&line_key, cx) {
+            window.focus(&focus, cx);
         }
     }
     let pairs_field = (!is_json).then(|| {
@@ -387,8 +387,8 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .py(px(10.))
+        .gap_3()
+        .py_2p5()
         .child(labeled("Name", name_field, muted))
         .child(labeled(
             if is_json { "JSON" } else { "Command or URL" },
@@ -402,11 +402,11 @@ pub fn render(
         .children(pairs_field.map(|f| {
             labeled(
                 if is_url { "Headers" } else { "Environment" },
-                f.min_h(px(80.)),
+                f.min_h_20(),
                 muted,
             )
         }))
-        .children(error.map(|e| alert("mcp-form-error", e, t.danger).pt_0()))
+        .children(error.map(|e| alert("mcp-form-error", e).pt_0()))
         .child(
             form_footer(&t)
                 .child(
@@ -414,7 +414,6 @@ pub fn render(
                         .primary()
                         .small()
                         .disabled(!can_save)
-                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy {
                             "Saving…"
@@ -431,7 +430,6 @@ pub fn render(
                     Button::new("mcp-form-cancel")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_mcp_form(cx)))
@@ -447,15 +445,8 @@ pub fn render(
                                 cx.notify();
                             }
                         };
-                    let remove = remove_button(
-                        "mcp-form-remove",
-                        "Remove server",
-                        confirm,
-                        busy,
-                        &t,
-                        click,
-                        cx,
-                    );
+                    let remove =
+                        remove_button("mcp-form-remove", "Remove server", confirm, busy, click, cx);
                     row.child(remove.ml_auto())
                 }),
         )

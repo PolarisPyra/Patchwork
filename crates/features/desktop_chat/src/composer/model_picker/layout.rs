@@ -7,7 +7,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::{App, Context, Window};
-use patchwork_design_components::menu::MenuItem;
+use crate::composer::choices::Choice;
 use patchwork_design_icons::IconName;
 use patchwork_model::provider::AgentKind;
 use patchwork_views_logos::agent_label;
@@ -17,18 +17,14 @@ use super::rows::{ModelRow, picker_agents, provider_of, row_key};
 use crate::composer::Composer;
 use crate::composer::menus::Pick;
 
-/// More rows than this at the top and typing narrows the menu.
-const FILTER_FROM: usize = 12;
-
 impl Composer {
-    /// The model menu's rows for `agents`, with `current`'s agent, model and effort checked, and
-    /// whether typing should narrow them.
+    /// The model menu's rows for `agents`, with `current`'s agent, model and effort checked.
     pub(in crate::composer) fn model_items(
         &self,
         agents: &[AgentKind],
         current: (AgentKind, Option<&str>, Option<&str>),
         cx: &Context<Self>,
-    ) -> (Vec<MenuItem>, bool) {
+    ) -> Vec<Choice> {
         let (agent, model, effort) = current;
         let agents = picker_agents(agents, agent);
         let pick = |pick: Pick| {
@@ -41,7 +37,7 @@ impl Composer {
             }
         };
         let model_row = |row: &ModelRow, named: bool| {
-            let mut item = MenuItem::new(
+            let mut item = Choice::new(
                 row.item.label.clone(),
                 pick(Pick::Model(row.kind, row.item.id.clone())),
             )
@@ -62,7 +58,7 @@ impl Composer {
             let rows = self.rows_of(kind);
             let (current, older): (Vec<_>, Vec<_>) =
                 rows.iter().partition(|row| !row.item.is_legacy);
-            let mut groups: [(&str, IconName, Vec<MenuItem>); 2] = [
+            let mut groups: [(&str, IconName, Vec<Choice>); 2] = [
                 ("Orchestrator", IconName::Robot, Vec::new()),
                 ("Other models", IconName::Brain, Vec::new()),
             ];
@@ -77,7 +73,7 @@ impl Composer {
             }
             for (label, icon, rows) in groups {
                 if !rows.is_empty() {
-                    let group = MenuItem::submenu(label, rows).icon(icon);
+                    let group = Choice::submenu(label, rows).icon(icon);
                     items.push(if items.is_empty() {
                         group
                     } else {
@@ -87,7 +83,7 @@ impl Composer {
             }
             if !older.is_empty() {
                 let older = older.iter().map(|row| model_row(row, false)).collect();
-                let older = MenuItem::submenu("Older models", older).icon(IconName::Clock);
+                let older = Choice::submenu("Older models", older).icon(IconName::Clock);
                 items.push(if items.is_empty() {
                     older
                 } else {
@@ -97,17 +93,17 @@ impl Composer {
             items
         };
 
-        let mut items: Vec<MenuItem> = self
+        let mut items: Vec<Choice> = self
             .starred(&agents)
             .iter()
             .map(|row| model_row(row, agents.len() > 1))
             .collect();
         let starred = !items.is_empty();
-        let mut groups: Vec<MenuItem> = if agents.len() > 1 {
+        let mut groups: Vec<Choice> = if agents.len() > 1 {
             agents
                 .iter()
                 .map(|&kind| {
-                    MenuItem::submenu(agent_label(kind), models_of(kind)).radio(kind == agent)
+                    Choice::submenu(agent_label(kind), models_of(kind)).radio(kind == agent)
                 })
                 .collect()
         } else {
@@ -117,7 +113,6 @@ impl Composer {
             first.separated = true;
         }
         items.append(&mut groups);
-        let filtered = items.len() > FILTER_FROM;
 
         let levels = agent.model_efforts(model, self.models_of(agent));
         let has_effort = !levels.is_empty();
@@ -126,12 +121,12 @@ impl Composer {
                 .chain(levels.into_iter().map(Some))
                 .map(|level| {
                     let checked = level.as_deref() == effort;
-                    MenuItem::new(effort_name(level.as_deref()), pick(Pick::Effort(level)))
+                    Choice::new(effort_name(level.as_deref()), pick(Pick::Effort(level)))
                         .radio(checked)
                 })
                 .collect();
             items.push(
-                MenuItem::submenu("Effort", efforts)
+                Choice::submenu("Effort", efforts)
                     .icon(IconName::Gauge)
                     .detail(effort_name(effort))
                     .separated(),
@@ -145,7 +140,7 @@ impl Composer {
         if let Some(key) = chosen {
             let is_starred = self.favorites.contains(&key);
             let composer = cx.entity().downgrade();
-            let star = MenuItem::new(
+            let star = Choice::new(
                 if is_starred {
                     "Remove from favorites"
                 } else {
@@ -163,7 +158,7 @@ impl Composer {
             let star = if has_effort { star } else { star.separated() };
             items.push(star);
         }
-        (items, filtered)
+        items
     }
 }
 

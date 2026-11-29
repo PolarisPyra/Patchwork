@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-11-23
 
-use gpui::{AnyElement, prelude::*};
+use gpui::{AnyElement, Window, prelude::*};
 use patchwork_client::local::core::settings::{ResumeAtLaunch, Settings};
 
 use crate::settings::SettingsDialog;
@@ -85,10 +85,14 @@ const TRANSCRIPT: [&str; 4] = [
 
 /// The chat sections of the General page: what a new chat starts with, what the transcript
 /// shows, and how far an agent may go on its own.
-pub fn sections(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<AnyElement> {
+pub fn sections(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Vec<AnyElement> {
     let t = *theme(cx);
     let default = (!d.settings.agents.is_empty())
-        .then(|| token_row("Default agent", &t).child(d.default_picker(cx)));
+        .then(|| token_row("Default agent", &t).child(d.default_picker(window, cx)));
     let s = &d.settings;
     let (mut transcript, mut agent) = (Vec::new(), Vec::new());
     for &(id, title, get, set) in &FLAGS {

@@ -86,12 +86,12 @@ pub(in crate::settings) fn app_icon_row(
         .id("app-icons")
         .role(Role::RadioGroup)
         .aria_label("App icon")
-        .mt(px(8.))
+        .mt_2()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap_1()
         .children(logos.chunks(8).map(|row| {
-            div().flex().gap(px(4.)).children(
+            div().flex().gap_1().children(
                 row.iter()
                     .map(|l| {
                         let checked = l.id == logo;
@@ -123,7 +123,7 @@ pub(in crate::settings) fn app_icon_row(
                                 "app-icons/{}.svg",
                                 l.id
                             )))
-                            .size(px(64.)),
+                            .size_16(),
                         )
                         .on_click(cx.listener(move |d, _, _, cx| {
                             let id = id.clone();
@@ -140,8 +140,8 @@ pub(in crate::settings) fn app_icon_row(
         }));
 
     anchored(div().id("row-app-icon"), "App icon")
-        .px(px(16.))
-        .py(px(10.))
+        .px_4()
+        .py_2p5()
         .child(div().font_weight(FontWeight::SEMIBOLD).child("App icon"))
         .child(icons)
         .into_any_element()

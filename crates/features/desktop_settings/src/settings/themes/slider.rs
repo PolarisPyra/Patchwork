@@ -1,193 +1,125 @@
-//! A slider of the theme settings: a knob on a track, moved by the pointer or the arrow keys,
-//! that sets its value while it moves.
+//! The hue, saturation and lightness sliders of the theme editor, as kit [`Slider`]s that set
+//! the color while they move.
 
 // Rust guideline compliant 2026-10-09
 
-use std::rc::Rc;
-
-use gpui::{
-    App, Bounds, DispatchPhase, Div, Global, HitboxBehavior, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Stateful, WeakEntity,
-    canvas, div, fill, point, prelude::*, px, size,
-};
+use gpui::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui::{App, Div, Entity, Hsla, Subscription, Window, div, hsla, prelude::*};
 
 use crate::settings::SettingsDialog;
-use patchwork_design_components::focus_ring;
-use patchwork_design_theme::{fs_sm, Theme as Colors};
+use patchwork_design_theme::{Theme as Colors, fs_sm};
 
-const TRACK_W: f32 = 160.;
-const TRACK_H: f32 = 20.;
-const KNOB: f32 = 12.;
+/// The three numbers a color is slid by, and what each goes up to.
+pub(super) const SLIDES: [(&str, f32); 3] =
+    [("Hue", 360.), ("Saturation", 100.), ("Lightness", 100.)];
 
-/// The track whose knob the pointer holds.
-#[derive(Default)]
-struct Held(Option<Bounds<Pixels>>);
-
-impl Global for Held {}
-
-/// What a slider sets: the dialog it is in, and the change a value makes there.
-type Set = Rc<dyn Fn(&mut SettingsDialog, f32, &mut Context<SettingsDialog>)>;
-
-/// What a slider goes between, and by how much an arrow key moves it.
-#[derive(Clone, Copy)]
-pub(super) struct Range {
-    pub(super) min: f32,
-    pub(super) max: f32,
-    pub(super) step: f32,
+/// The hue, saturation and lightness of `color` as the sliders show them: degrees and percents.
+#[must_use]
+pub(super) fn slides_of(color: Hsla) -> [f32; 3] {
+    [color.h * 360., color.s * 100., color.l * 100.]
 }
 
-impl Range {
-    /// The value `share` of the way along, on a step.
-    fn at(self, share: f32) -> f32 {
-        let value = self.min + share.clamp(0., 1.) * (self.max - self.min);
-        ((value / self.step).round() * self.step).clamp(self.min, self.max)
+/// The opaque color the sliders' `slides` name.
+#[must_use]
+pub(super) fn color_of([hue, saturation, lightness]: [f32; 3]) -> Hsla {
+    hsla(hue / 360., saturation / 100., lightness / 100., 1.)
+}
+
+/// The kit states of the three sliders, kept while the editor is open.
+pub(super) struct Sliders {
+    states: [Entity<SliderState>; 3],
+    _changes: [Subscription; 3],
+}
+
+impl Sliders {
+    /// Makes the three sliders at `slides`; moving one runs `moved` with its index and value.
+    pub(super) fn new(
+        slides: [f32; 3],
+        moved: impl Fn(&mut SettingsDialog, usize, f32, &mut Context<SettingsDialog>) + Clone + 'static,
+        cx: &mut Context<SettingsDialog>,
+    ) -> Self {
+        let states = std::array::from_fn(|n| {
+            let (_, max) = SLIDES[n];
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.)
+                    .max(max)
+                    .step(1.)
+                    .default_value(slides[n])
+            })
+        });
+        let changes = std::array::from_fn(|n| {
+            let moved = moved.clone();
+            cx.subscribe(&states[n], move |d, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(SliderValue::Single(value)) = event else {
+                    return;
+                };
+                moved(d, n, *value, cx);
+            })
+        });
+        Self {
+            states,
+            _changes: changes,
+        }
+    }
+
+    /// Moves the sliders to `slides` where they are elsewhere, as after another color is picked.
+    pub(super) fn show(&self, slides: [f32; 3], window: &mut Window, cx: &mut App) {
+        for (state, value) in self.states.iter().zip(slides) {
+            if state.read(cx).value() != SliderValue::Single(value) {
+                state.update(cx, |s, cx| s.set_value(value, window, cx));
+            }
+        }
+    }
+
+    /// Slider `n`, named `label`, with its value written beside it.
+    pub(super) fn slider(&self, n: usize, label: &'static str, value: f32, t: &Colors) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_1()
+            .child(
+                div()
+                    .w_40()
+                    .child(Slider::new(&self.states[n]).accessibility_label(label)),
+            )
+            .child(
+                div()
+                    .w_7()
+                    .text_size(gpui::px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child(format!("{}", value.round())),
+            )
     }
 }
 
-/// A slider named `label` showing `value`, with the value written beside it.
-pub(super) fn slider(
-    key: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    value: f32,
-    range: Range,
-    t: &Colors,
-    set: impl Fn(&mut SettingsDialog, f32, &mut Context<SettingsDialog>) + 'static,
-    cx: &mut Context<SettingsDialog>,
-) -> Stateful<Div> {
-    let set: Set = Rc::new(set);
-    let dialog = cx.entity().downgrade();
-    let (rail, fill_color, knob) = (t.border_strong, t.accent, t.text);
-    let dragged = Rc::clone(&set);
-    let track = canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::BlockMouse),
-        move |bounds, hitbox, window, _| {
-            let inks = [rail, fill_color, knob];
-            paint(
-                bounds,
-                &hitbox,
-                (value, range),
-                inks,
-                &dialog,
-                &dragged,
-                window,
-            );
-        },
-    )
-    .w(px(TRACK_W))
-    .h(px(TRACK_H));
-    div()
-        .id(key.into())
-        .role(Role::Slider)
-        .aria_label(label.into())
-        .aria_numeric_value(f64::from(value))
-        .aria_min_numeric_value(f64::from(range.min))
-        .aria_max_numeric_value(f64::from(range.max))
-        .tab_index(0)
-        .focus_visible(focus_ring)
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(4.))
-        .rounded(px(patchwork_design_theme::radius_sm()))
-        .on_key_down(cx.listener(move |d, e: &KeyDownEvent, _, cx| {
-            let next = match e.keystroke.key.as_str() {
-                "left" | "down" => value - range.step,
-                "right" | "up" => value + range.step,
-                "home" => range.min,
-                "end" => range.max,
-                _ => return,
-            };
-            cx.stop_propagation();
-            set(d, next.clamp(range.min, range.max), cx);
-        }))
-        .child(track)
-        .child(
-            div()
-                .w(px(28.))
-                .text_size(px(fs_sm()))
-                .text_color(t.text_muted)
-                .child(format!("{}", value.round())),
-        )
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Draws the track in `bounds` with its knob at `value`, and lets the pointer move the knob.
-fn paint(
-    bounds: Bounds<Pixels>,
-    hitbox: &gpui::Hitbox,
-    (value, range): (f32, Range),
-    [rail, filled, knob]: [Hsla; 3],
-    dialog: &WeakEntity<SettingsDialog>,
-    set: &Set,
-    window: &mut gpui::Window,
-) {
-    let travel = f32::from(bounds.size.width) - KNOB;
-    if travel <= 0. || range.max <= range.min {
-        return;
+    #[test]
+    fn a_color_reads_as_degrees_and_percents() {
+        let [h, s, l] = slides_of(hsla(0.5, 0.25, 0.75, 1.));
+        assert!((h - 180.).abs() < 1e-3);
+        assert!((s - 25.).abs() < 1e-3);
+        assert!((l - 75.).abs() < 1e-3);
     }
-    let share = ((value - range.min) / (range.max - range.min)).clamp(0., 1.);
-    let middle = bounds.top() + bounds.size.height / 2.;
-    let line = |width: f32, color: Hsla| {
-        fill(
-            Bounds::new(
-                point(bounds.left() + px(KNOB / 2.), middle - px(2.)),
-                size(px(width), px(4.)),
-            ),
-            color,
-        )
-        .corner_radii(px(2.))
-    };
-    window.paint_quad(line(travel, rail));
-    window.paint_quad(line(travel * share, filled));
-    window.paint_quad(
-        fill(
-            Bounds::new(
-                point(bounds.left() + px(travel * share), middle - px(KNOB / 2.)),
-                size(px(KNOB), px(KNOB)),
-            ),
-            knob,
-        )
-        .corner_radii(px(KNOB / 2.)),
-    );
-    // The value under the pointer at `x`, given to the dialog.
-    let put = {
-        let (dialog, set) = (dialog.clone(), Rc::clone(set));
-        move |x: Pixels, cx: &mut App| {
-            let along = f32::from(x - bounds.left()) - KNOB / 2.;
-            let next = range.at(along / travel);
-            let _ = dialog.update(cx, |d, cx| set(d, next, cx));
-        }
-    };
-    let (pressed, over) = (put.clone(), hitbox.clone());
-    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble
-            || event.button != MouseButton::Left
-            || !over.is_hovered(window)
-        {
-            return;
-        }
-        cx.default_global::<Held>().0 = Some(bounds);
-        pressed(event.position.x, cx);
-        cx.stop_propagation();
-    });
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase != DispatchPhase::Capture || cx.default_global::<Held>().0 != Some(bounds) {
-            return;
-        }
-        if event.pressed_button == Some(MouseButton::Left) {
-            put(event.position.x, cx);
-        } else {
-            // The button came up where the window could not see it.
-            cx.default_global::<Held>().0 = None;
-        }
-    });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        let held = cx.default_global::<Held>();
-        if phase == DispatchPhase::Capture
-            && event.button == MouseButton::Left
-            && held.0 == Some(bounds)
-        {
-            held.0 = None;
-        }
-    });
+
+    #[test]
+    fn the_slides_name_the_color_they_were_read_from() {
+        let color = hsla(0.1, 0.6, 0.4, 1.);
+        let back = color_of(slides_of(color));
+        assert!((back.h - color.h).abs() < 1e-5);
+        assert!((back.s - color.s).abs() < 1e-5);
+        assert!((back.l - color.l).abs() < 1e-5);
+        assert!((back.a - 1.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn each_slider_goes_up_to_its_unit() {
+        let maxes: Vec<f32> = SLIDES.iter().map(|&(_, max)| max).collect();
+        assert_eq!(maxes, [360., 100., 100.]);
+    }
 }

@@ -83,10 +83,9 @@ pub fn resume_row<W: ChatWindow>(
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 Button::new("resume-turn")
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .accessibility_label("Resume this reply where it stopped")
@@ -96,7 +95,6 @@ pub fn resume_row<W: ChatWindow>(
             .children(reset.map(|at| {
                 let label = format!("Resume when the limit resets, {}", resets_in(at, now));
                 Button::new("resume-at-reset")
-                    .cursor_pointer()
                     .small()
                     .accessibility_label(label.clone())
                     .child(label)
@@ -112,7 +110,6 @@ pub fn resume_row<W: ChatWindow>(
             }))
             .children(waiting.map(|_| {
                 Button::new("resume-at-reset-cancel")
-                    .cursor_pointer()
                     .small()
                     .accessibility_label("Do not resume when the limit resets")
                     .child("Cancel")

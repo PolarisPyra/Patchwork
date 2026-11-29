@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, EventEmitter, FocusHandle, Pixels, Point, ScrollHandle, Task, Window, prelude::*};
+use gpui::{Entity, EventEmitter, FocusHandle, ScrollHandle, Subscription, Task, Window, prelude::*};
 use patchwork_client::local::core::android::{
     self as android, Avd, Boot, Device, MobileProject, RunMode, RunTarget, Sdk, Snapshot, Variant,
 };
@@ -18,8 +18,7 @@ use super::create::Create;
 use super::log::LogPane;
 use super::screen::DeviceScreen;
 use super::tools::Sheet;
-use patchwork_design_components::menu::Menu;
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// What the panel asks the window to do.
 #[derive(Debug)]
@@ -84,7 +83,7 @@ pub struct AndroidPanel {
     pub(super) failure: Option<Error>,
     /// The errors whose tool output is shown, by the id of their alert.
     pub(super) open_details: HashSet<String>,
-    pub(super) sdk_field: Entity<TextArea>,
+    pub(super) sdk_field: Entity<InputState>,
     pub(super) sdk_editing: bool,
     pub(super) run: Run,
     /// The device the run under way is on.
@@ -109,11 +108,11 @@ pub struct AndroidPanel {
     pub(super) create: Option<Create>,
     /// The screen of the device picked, while it is running.
     pub(super) screen: Option<Entity<DeviceScreen>>,
-    /// The menu that is open, by what it is of, and where it opened.
-    pub(super) menu: Option<(String, Entity<Menu>, Point<Pixels>)>,
     pub(super) scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
     _poll: Task<()>,
+    /// Enter in the SDK folder field, which saves it.
+    _sdk_enter: Subscription,
 }
 
 impl AndroidPanel {
@@ -124,14 +123,12 @@ impl AndroidPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sdk_field = cx.new(|cx| {
-            let mut field = TextArea::new("Android SDK folder", "Android SDK folder", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field
+        let sdk_field = cx.new(|cx| InputState::new(window, cx).placeholder("Android SDK folder"));
+        let sdk_enter = cx.subscribe(&sdk_field, |this, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.save_sdk(cx);
+            }
         });
-        cx.subscribe(&sdk_field, |this, _, _: &Submitted, cx| this.save_sdk(cx))
-            .detach();
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 let Ok((core, root)) = this.update(cx, |this, _| {
@@ -181,10 +178,10 @@ impl AndroidPanel {
             notice: None,
             create: None,
             screen: None,
-            menu: None,
             scroll: ScrollHandle::new(),
             focus,
             _poll: poll,
+            _sdk_enter: sdk_enter,
         };
         panel.load_variants(cx);
         panel
@@ -509,7 +506,7 @@ impl AndroidPanel {
             })
             .unwrap_or_default();
         self.sdk_field
-            .update(cx, |field, cx| field.set_text(&current, cx));
+            .update(cx, |field, cx| field.set_value(current, window, cx));
         self.sdk_editing = true;
         window.focus(
             &gpui::Focusable::focus_handle(self.sdk_field.read(cx), cx),
@@ -520,7 +517,7 @@ impl AndroidPanel {
 
     /// Keeps the SDK folder typed in the field, and looks for the SDK again.
     pub(super) fn save_sdk(&mut self, cx: &mut Context<Self>) {
-        let path = self.sdk_field.read(cx).content.clone();
+        let path = self.sdk_field.read(cx).value().to_string();
         let core = Arc::clone(&self.core);
         patchwork_design_tasks::off_thread(
             cx,

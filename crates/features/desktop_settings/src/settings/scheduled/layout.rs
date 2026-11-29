@@ -11,10 +11,10 @@ use std::sync::Arc;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::scheduled::Task;
 
-use crate::settings::controls::{Section, alert, switch};
+use crate::settings::controls::{Section, alert, empty_icon, switch};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, fs_xs, radius_lg, theme};
+use patchwork_design_theme::{fs_sm, fs_xs, theme};
 
 use patchwork_design_icons::icon;
 use super::editor::{editor};
@@ -40,7 +40,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(4.))
+            .gap_1()
             .child(icon(icon_name, 12.))
             .child(div().truncate().child(text))
     };
@@ -48,17 +48,17 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
-        .px(px(12.))
-        .py(px(10.))
+        .px_3()
+        .py_2p5()
         .child(
             div()
                 .flex()
                 .flex_none()
-                .size(px(32.))
+                .size_8()
                 .items_center()
                 .justify_center()
                 .rounded_full()
@@ -80,7 +80,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .flex()
                         .min_w_0()
                         .items_center()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(
                             div()
                                 .truncate()
@@ -93,7 +93,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                                     .flex_none()
                                     .rounded_full()
                                     .bg(t.bg_hover)
-                                    .px(px(8.))
+                                    .px_2()
                                     .text_size(px(fs_xs()))
                                     .text_color(t.text_muted)
                                     .child("Paused"),
@@ -106,8 +106,8 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .flex_wrap()
                         .min_w_0()
                         .items_center()
-                        .gap_x(px(12.))
-                        .gap_y(px(2.))
+                        .gap_x_3()
+                        .gap_y_0p5()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
                         .child(meta(
@@ -134,13 +134,13 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 )
                 .child(
                     div()
-                        .mt(px(4.))
+                        .mt_1()
                         .flex()
                         .flex_wrap()
                         .min_w_0()
                         .items_center()
-                        .gap_x(px(12.))
-                        .gap_y(px(2.))
+                        .gap_x_3()
+                        .gap_y_0p5()
                         .text_size(px(fs_xs()))
                         .text_color(t.text_subtle)
                         .child(run_history(task, &t))
@@ -158,14 +158,13 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(
                     Button::new(SharedString::from(format!("sched-run-{id}")))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Run {} now", task.name))
-                        .px(px(10.))
-                        .gap(px(6.))
+                        .px_2p5()
+                        .gap_1p5()
                         .child(icon(IconName::Play, 13.))
                         .child("Run")
                         .on_click(cx.listener(move |d, _, _, cx| {
@@ -184,11 +183,10 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 )
                 .child(
                     Button::new(SharedString::from(format!("sched-edit-{id}")))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Edit {}", task.name))
-                        .px(px(10.))
-                        .gap(px(6.))
+                        .px_2p5()
+                        .gap_1p5()
                         .child(icon(IconName::PencilSimple, 13.))
                         .child("Edit")
                         .on_click(cx.listener(move |d, _, _, cx| d.edit_task(edit.clone(), cx))),
@@ -211,11 +209,11 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 )
                 .child(
                     Button::new(SharedString::from(format!("sched-delete-{id}")))
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
                         .accessibility_label(format!("Delete {}", task.name))
+                        .tooltip(format!("Delete {}", task.name))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             let (core, id) = (Arc::clone(&d.core), remove.clone());
                             if d.scheduled.editing.as_ref().is_some_and(|e| e.id == id) {
@@ -249,55 +247,28 @@ pub fn render(
     let actions = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(
             Button::new("sched-refresh")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Refresh")
-                .px(px(10.))
-                .gap(px(6.))
+                .px_2p5()
+                .gap_1p5()
                 .child(icon(IconName::ArrowsClockwise, 13.))
                 .child("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| d.list_scheduled(cx))),
         )
         .child(
             Button::new("sched-new")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("New task")
-                .px(px(10.))
-                .gap(px(6.))
+                .px_2p5()
+                .gap_1p5()
                 .child(icon(IconName::Plus, 13.))
                 .child("New task")
                 .on_click(cx.listener(move |d, _, _, cx| d.edit_task(blank(default_agent), cx))),
         );
-    let empty_state = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(radius_lg()))
-        .border_1()
-        .border_dashed()
-        .border_color(t.border_strong)
-        .py(px(32.))
-        .child(
-            div()
-                .flex()
-                .size(px(40.))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(t.bg_accent_soft)
-                .text_color(t.accent)
-                .child(icon(IconName::Clock, 20.)),
-        )
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("No scheduled tasks yet"),
-        );
+    let empty_state = empty_icon(IconName::Clock, "No scheduled tasks yet", &t);
 
     div()
         .flex()
@@ -306,14 +277,14 @@ pub fn render(
             d.scheduled
                 .error
                 .clone()
-                .map(|e| alert("scheduled-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("scheduled-error", e).pt_0().pb_3()),
         )
         .children(form)
         .child(
             Section::new("Scheduled tasks")
                 .action(actions)
                 .bare()
-                .child(div().flex().flex_col().gap(px(8.)).children(cards))
+                .child(div().flex().flex_col().gap_2().children(cards))
                 .when(none, |s| s.child(empty_state)),
         )
         .into_any_element()

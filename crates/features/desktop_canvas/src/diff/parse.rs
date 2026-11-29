@@ -19,33 +19,16 @@ pub(crate) struct Row {
     pub(super) new_no: Option<u32>,
 }
 
-/// A diff read once, when it loads: its rows, each change's text, and the widest row in pixels.
+/// A diff read once, when it loads: its rows, and each change's text.
 pub(crate) struct Parsed {
     pub(crate) rows: Vec<Row>,
     pub(crate) hunks: Vec<String>,
-    pub(crate) widest: f32,
 }
 
-/// Reads `diff` into its rows and measures the widest, which the list is laid out to.
+/// Reads `diff` into its rows and its changes.
 pub(crate) fn parse(diff: &str) -> Parsed {
     let (rows, hunks) = parse_diff(diff);
-    // Rows have two 48px number columns and a 20px marker; hunk headers 16px padding a side.
-    let widest = rows
-        .iter()
-        .map(|r| {
-            let chars = r.text.chars().count() as f32 * super::hunks::CHAR_W;
-            if r.kind == Kind::Hunk {
-                chars + 32. + 200.
-            } else {
-                chars + 116.
-            }
-        })
-        .fold(0., f32::max);
-    Parsed {
-        rows,
-        hunks,
-        widest,
-    }
+    Parsed { rows, hunks }
 }
 
 /// Parses a single-file unified diff into its rows, and each change's text from its `@@` line on,

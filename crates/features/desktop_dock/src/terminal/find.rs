@@ -4,11 +4,12 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
-use patchwork_design_editor::{Changed, Submitted, SubmittedBack, TextArea};
+use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
+use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_xs, radius_sm, theme};
-use patchwork_design_components::{button, input_box};
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::Sizable as _;
 use patchwork_design_icons::icon;
 
 use super::select::{kept, top_line};
@@ -28,7 +29,7 @@ struct Match {
 /// The find field and what it found.
 #[derive(Default)]
 pub(crate) struct FindState {
-    field: Option<Entity<TextArea>>,
+    field: Option<Entity<InputState>>,
     pub(crate) open: bool,
     /// The shell the matches were found in, so another shell's are found when it shows.
     shell: Option<u32>,
@@ -130,7 +131,7 @@ impl Dock {
             .as_ref()
             .map(|f| {
                 f.read(cx)
-                    .content
+                    .value()
                     .chars()
                     .flat_map(char::to_lowercase)
                     .collect()
@@ -144,34 +145,29 @@ impl Dock {
         let field = if let Some(field) = &self.find.field {
             field.clone()
         } else {
-            let field = cx.new(|cx| {
-                let mut field = TextArea::new("Find", "Find in terminal", cx);
-                field.single_line = true;
-                field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-                field
-            });
-            // The newest match first, since a terminal is read from its end.
-            cx.subscribe(&field, |this, _, _: &Changed, cx| {
-                this.refresh_find(cx);
-                this.find.current = this.find.matches.len().saturating_sub(1);
-                this.reveal_match();
-                cx.notify();
-            })
-            .detach();
-            cx.subscribe(&field, |this, _, _: &Submitted, cx| this.step_find(1, cx))
-                .detach();
-            cx.subscribe(&field, |this, _, _: &SubmittedBack, cx| {
-                this.step_find(-1, cx);
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
+            cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
+                // The newest match first, since a terminal is read from its end.
+                InputEvent::Change => {
+                    this.refresh_find(cx);
+                    this.find.current = this.find.matches.len().saturating_sub(1);
+                    this.reveal_match();
+                    cx.notify();
+                }
+                // Enter steps to the next match, Shift+Enter back.
+                InputEvent::PressEnter { shift, .. } => {
+                    this.step_find(if *shift { -1 } else { 1 }, cx);
+                }
+                _ => {}
             })
             .detach();
             self.find.field = Some(field.clone());
             field
         };
         self.find.open = true;
-        self.menu = None;
         self.refresh_find(cx);
         window.focus(&field.read(cx).focus_handle(cx), cx);
-        field.update(cx, |f, cx| f.select_everything(window, cx));
+        field.update(cx, |f, cx| f.select_all(window, cx));
         cx.notify();
     }
 
@@ -256,10 +252,9 @@ impl Dock {
     }
 
     /// The find field with its count and arrows, while it is open.
-    pub(crate) fn find_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let field = self.find.field.clone().filter(|_| self.find.open)?;
         let t = *theme(cx);
-        let focused = field.read(cx).focus_handle(cx).is_focused(window);
         let empty = self.find_query(cx).is_empty();
         let count = self.find.matches.len();
         let status = if empty {
@@ -277,8 +272,8 @@ impl Dock {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(4.))
-                .pr(px(4.))
+                .gap_1()
+                .pr_1()
                 // Esc closes only the field, not the panel behind it.
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                     if e.keystroke.key == "escape" {
@@ -287,18 +282,17 @@ impl Dock {
                     }
                 }))
                 .child(
-                    input_box(focused, &t)
-                        .h(px(24.))
+                    Input::new(&field)
+                        .xsmall()
                         .w(px(FIELD_W))
-                        .text_size(px(fs_xs()))
-                        .child(div().flex_1().min_w_0().child(field)),
+                        .aria_label("Find in terminal"),
                 )
                 .child(
                     div()
                         .id("terminal-find-count")
                         .role(Role::Status)
                         .aria_label(status.clone())
-                        .w(px(40.))
+                        .w_10()
                         .flex_none()
                         .text_right()
                         .text_size(px(fs_xs()))
@@ -328,19 +322,13 @@ impl Dock {
 }
 
 /// A 20px icon button, as the web terminal's `icon-micro`.
-fn small_button(
-    id: &'static str,
-    label: &'static str,
-    name: IconName,
-    t: &Theme,
-) -> Stateful<gpui::Div> {
-    let (fg, hover) = (t.text, t.bg_hover);
-    button(id, label)
-        .flex_none()
-        .size(px(20.))
-        .justify_center()
+fn small_button(id: &'static str, label: &'static str, name: IconName, t: &Theme) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
+        .size_5()
+        .p_0()
         .rounded(px(radius_sm()))
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
         .child(icon(name, 12.))
 }

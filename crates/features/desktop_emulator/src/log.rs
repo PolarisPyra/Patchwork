@@ -5,20 +5,19 @@
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, FontWeight, KeyDownEvent, Role, ScrollStrategy,
-    SharedString, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, FocusHandle, FontWeight, KeyDownEvent, Role, ScrollStrategy, SharedString, Task,
+    UniformListScrollHandle, WeakEntity, Window, div, prelude::*, px, uniform_list,
 };
 use patchwork_client::local::core::android::{LogLevel, LogLine, Logcat};
 
 use super::devices::AndroidPanel;
-use patchwork_design_components::menu::MenuItem;
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, Theme};
 
@@ -115,27 +114,27 @@ impl AndroidPanel {
         }
     }
 
-    fn open_level_menu(&mut self, e: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The levels the log can start at, the one it starts at checked.
+    fn level_items(&self, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
         let Some(current) = self.log.as_ref().map(|log| log.level) else {
-            return;
+            return Vec::new();
         };
-        let this = cx.entity().downgrade();
-        let items = LEVELS
+        LEVELS
             .iter()
             .map(|(level, name)| {
                 let (this, level) = (this.clone(), *level);
-                MenuItem::new(*name, move |_, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(log) = &mut this.log {
-                            log.level = level;
-                        }
-                        cx.notify();
-                    });
-                })
-                .radio(level == current)
+                PopupMenuItem::new(*name)
+                    .on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(log) = &mut this.log {
+                                log.level = level;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .checked(level == current)
             })
-            .collect();
-        self.open_menu("Lowest level shown", items, e, window, cx);
+            .collect()
     }
 
     fn log_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -201,10 +200,10 @@ impl AndroidPanel {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
-            .min_h(px(36.))
-            .pl(px(20.))
-            .pr(px(14.))
+            .gap_1()
+            .min_h_9()
+            .pl_5()
+            .pr_3p5()
             .child(
                 div()
                     .id("android-log-title")
@@ -218,21 +217,19 @@ impl AndroidPanel {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .pl(px(4.))
+                    .pl_1()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
                     .children(log.logcat.package().map(str::to_string)),
             )
             .child(
                 Button::new("android-log-level")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .accessibility_label(format!("Lowest level shown: {}", level_name(log.level)))
                     .label(level_name(log.level))
                     .dropdown_caret(true)
-                    .selected(self.menu_open("Lowest level shown"))
-                    .on_click(cx.listener(Self::open_level_menu)),
+                    .dropdown_menu(Self::panel_menu(cx.entity().downgrade(), Self::level_items)),
             )
             .child({
                 let panel = cx.entity().downgrade();
@@ -254,11 +251,11 @@ impl AndroidPanel {
             })
             .child(
                 Button::new("android-log-clear")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Prohibit)
                     .accessibility_label("Clear the log")
+                    .tooltip("Clear the log")
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(log) = &this.log {
                             let logcat = Arc::clone(&log.logcat);
@@ -268,11 +265,11 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("android-log-close")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
                     .accessibility_label("Close the log")
+                    .tooltip("Close the log")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_log(cx))),
             );
         Some(
@@ -294,8 +291,8 @@ impl AndroidPanel {
                         .on_key_down(cx.listener(Self::log_key))
                         .flex_1()
                         .min_h_0()
-                        .px(px(20.))
-                        .pb(px(8.))
+                        .px_5()
+                        .pb_2()
                         .font_family(font_mono())
                         .text_size(px(fs_xs()))
                         .child(list),

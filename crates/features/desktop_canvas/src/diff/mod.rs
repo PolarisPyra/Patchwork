@@ -8,4 +8,4 @@ mod review;
 mod hunks;
 
 pub use review::{Review, review_message, Draft};
-pub(crate) use parse::{Kind, Parsed, parse};
+pub(crate) use parse::{Parsed, parse};

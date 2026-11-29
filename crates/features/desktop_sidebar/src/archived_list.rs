@@ -5,15 +5,14 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, div, prelude::*,
-    px,
-};
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::agents::Agent;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
-use patchwork_design_components::{avatar::Mood, avatar::avatar};
-use patchwork_design_components::{button, scrollbar};
+use gpui::component::avatar::Avatar;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::Sizable as _;
 use patchwork_design_text::display_title;
 use patchwork_views_logos::{agent_label, agent_logo};
 use patchwork_design_icons::{IconName, icon};
@@ -62,28 +61,28 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .collect();
     let empty = archived.is_empty() && runs.is_empty() && agents.is_empty();
 
-    let (muted, fg) = (t.text_muted, t.text);
+    let muted = t.text_muted;
     let heading = div()
-        .h(px(32.))
+        .h_8()
         .flex_none()
         .flex()
         .items_center()
         .justify_between()
-        .pl(px(12.))
+        .pl_3()
         .pr(px(18.))
         .text_size(px(fs_md()))
         .font_weight(FontWeight::SEMIBOLD)
         .child("Archived")
         .when(!empty, |s| {
             s.child(
-                button("archived-collapse-all", "Collapse all")
-                    .gap(px(4.))
+                Button::new("archived-collapse-all")
+                    .text()
+                    .small()
+                    .accessibility_label("Collapse all")
                     .font_weight(FontWeight::NORMAL)
-                    .text_size(px(fs_sm()))
                     .text_color(muted)
-                    .hover(move |s| s.text_color(fg))
                     .child(icon(IconName::ArrowsInLineVertical, 15.))
-                    .child("Collapse all")
+                    .child(div().text_size(px(fs_sm())).child("Collapse all"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let projects = AppState::get(cx)
                             .settings
@@ -115,7 +114,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
             .collect();
         let rows = mine
             .iter()
-            .map(|th| archived_row(th, false, selected, cx))
+            .map(|th| archived_row(w, th, false, selected, cx))
             .collect();
         let key = format!("agent:{}", agent.id);
         groups = groups.child(group(
@@ -132,7 +131,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
     if !chats.is_empty() {
         let mut rows = Vec::new();
         for th in &chats {
-            rows.push(archived_row(th, false, selected, cx));
+            rows.push(archived_row(w, th, false, selected, cx));
         }
         groups = groups.child(group(
             w,
@@ -166,7 +165,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
             }
             let mut folder_rows = Vec::new();
             for th in &inside {
-                folder_rows.push(archived_row(th, true, selected, cx));
+                folder_rows.push(archived_row(w, th, true, selected, cx));
             }
             let key = format!("folder:{}", f.id);
             rows.push(
@@ -190,7 +189,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
             })
             .collect();
         for th in &top {
-            rows.push(archived_row(th, false, selected, cx));
+            rows.push(archived_row(w, th, false, selected, cx));
         }
         groups = groups.child(group(
             w,
@@ -209,17 +208,15 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .role(Role::Tree)
         .aria_label("Archived")
         .group("tree")
-        .track_scroll(&w.tree_scroll)
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap(px(1.))
         .size_full()
-        .p(px(8.))
+        .p_2()
         // Rows end where the Tasks tree's do.
         .pr(px(8. + TREE_GUTTER))
         .when(empty, |s| {
-            s.child(empty_row("Nothing archived", &t).mt(px(-10.)).px(px(4.)))
+            s.child(empty_row("Nothing archived", &t).mt(px(-10.)).px_1())
         })
         .child(groups);
     div()
@@ -233,8 +230,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(tree)
-                .children(scrollbar(&w.tree_scroll, 4., 0., t.border_strong)),
+                .child(tree.overflow_y_scrollbar()),
         )
 }
 
@@ -276,18 +272,13 @@ fn group(
     } else {
         label.font_weight(FontWeight::MEDIUM)
     })
-    .on_mouse_down(
-        MouseButton::Right,
-        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-            this.open_menu(Row::Archived(ids.clone()), e, window, cx);
-        }),
-    )
     .on_click(cx.listener(move |this, _, _, cx| {
         if !this.archived_collapsed.remove(&toggle_key) {
             this.archived_collapsed.insert(toggle_key.clone());
         }
         cx.notify();
     }));
+    let header = w.with_menu(header, Row::Archived(ids), false, cx);
     div().flex_none().child(header).when(open, |s| {
         s.child(
             div()
@@ -295,7 +286,7 @@ fn group(
                 .flex()
                 .flex_col()
                 .py(px(1.))
-                .child(indent_guide(guide))
+                .child(indent_guide(guide, &t))
                 .children(rows),
         )
     })
@@ -313,7 +304,7 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
         false,
         &t,
     )
-    .pl(px(4.))
+    .pl_1()
     .child(twistie(open))
     .child(
         div()
@@ -329,11 +320,11 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
         }
         cx.notify();
     }));
-    let (btn_hover, fg, row_hover) = (t.border_strong, t.text, t.tree_hover);
+    let row_hover = t.tree_hover;
     let rows = agents.iter().map(|agent| {
         let restore = agent.id.clone();
         let target = Row::Agent(agent.id.clone());
-        div()
+        let row = div()
             .id(SharedString::from(format!("archived-agent:{}", agent.id)))
             .role(Role::TreeItem)
             .aria_level(2)
@@ -342,16 +333,16 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .ml(px(30.))
-            .mr(px(4.))
-            .pl(px(8.))
-            .pr(px(8.))
-            .mb(px(2.))
+            .mr_1()
+            .pl_2()
+            .pr_2()
+            .mb_0p5()
             .rounded(px(radius_sm()))
             .text_color(t.text)
             .hover(move |s| s.bg(row_hover))
-            .child(avatar(&agent.id, &agent.name, Mood::Idle, 16.))
+            .child(Avatar::new().name(agent.name.clone()).with_size(px(16.)))
             .child(
                 div()
                     .flex_1()
@@ -360,27 +351,20 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
                     .child(agent.name.clone()),
             )
             .child(
-                button(
-                    SharedString::from(format!("restore-agent:{}", agent.id)),
-                    format!("Restore {}", agent.name),
-                )
-                .size(px(20.))
-                .flex_none()
-                .justify_center()
-                .rounded(px(radius_sm()))
-                .text_color(t.text_muted)
-                .hover(move |s| s.bg(btn_hover).text_color(fg))
-                .child(icon(IconName::ArrowCounterClockwise, 16.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_agent_archived(&restore, false, cx);
-                })),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    this.open_menu(target.clone(), e, window, cx);
-                }),
-            )
+                Button::new(SharedString::from(format!("restore-agent:{}", agent.id)))
+                    .ghost()
+                    .accessibility_label(format!("Restore {}", agent.name))
+                    .tooltip("Restore")
+                    .size_5()
+                    .p_0()
+                    .rounded(px(radius_sm()))
+                    .text_color(t.text_muted)
+                    .child(icon(IconName::ArrowCounterClockwise, 16.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_agent_archived(&restore, false, cx);
+                    })),
+            );
+        w.with_menu(row, target, false, cx)
     });
     let rows: Vec<_> = rows.collect();
     div().flex_none().child(header).when(open, |s| {
@@ -390,7 +374,7 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
                 .flex()
                 .flex_col()
                 .py(px(1.))
-                .child(indent_guide(16.))
+                .child(indent_guide(16., &t))
                 .children(rows),
         )
     })
@@ -398,6 +382,7 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
 
 /// An archived chat or task: its title, the restore button it shows while hovered, and its agent.
 fn archived_row(
+    w: &Sidebar,
     th: &Chat,
     nested: bool,
     selected: Option<&str>,
@@ -412,10 +397,9 @@ fn archived_row(
     } else {
         (gpui::transparent_black(), t.tree_hover)
     };
-    let (btn_hover, fg) = (t.border_strong, t.text);
     let (id, restore_id) = (th.id.clone(), th.id.clone());
     let target = Row::Chat(th.id.clone());
-    div()
+    let row = div()
         .id(SharedString::from(format!("archived-chat:{}", th.id)))
         .group(group.clone())
         .role(Role::TreeItem)
@@ -427,48 +411,45 @@ fn archived_row(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .ml(px(if nested { 38. } else { 30. }))
-        .mr(px(4.))
-        .pl(px(8.))
-        .pr(px(8.))
-        .mb(px(2.))
+        .mr_1()
+        .pl_2()
+        .pr_2()
+        .mb_0p5()
         .rounded(px(radius_sm()))
-        .cursor_pointer()
         .text_color(t.text)
         .bg(fill)
         .hover(move |s| s.bg(hover))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(
-            button(
-                SharedString::from(format!("restore:{}", th.id)),
-                format!("Restore {title}"),
-            )
-            .size(px(20.))
-            .flex_none()
-            .justify_center()
-            .rounded(px(radius_sm()))
-            .text_color(t.text_muted)
-            .hover(move |s| s.bg(btn_hover).text_color(fg))
-            .opacity(0.)
-            .group_hover(group, |s| s.opacity(1.))
-            .focus(|s| s.opacity(1.))
-            .child(icon(IconName::ArrowCounterClockwise, 16.))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let id = restore_id.clone();
-                this.change(
-                    "restore the chat",
-                    move |core| core.chats().archive(&id, false),
-                    cx,
-                );
-            })),
+            Button::new(SharedString::from(format!("restore:{}", th.id)))
+                .ghost()
+                .accessibility_label(format!("Restore {title}"))
+                .tooltip("Restore")
+                .size_5()
+                .p_0()
+                .rounded(px(radius_sm()))
+                .text_color(t.text_muted)
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.))
+                .focus(|s| s.opacity(1.))
+                .child(icon(IconName::ArrowCounterClockwise, 16.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let id = restore_id.clone();
+                    this.change(
+                        "restore the chat",
+                        move |core| core.chats().archive(&id, false),
+                        cx,
+                    );
+                })),
         )
         .child(
             div()
                 .id("agent")
                 .role(Role::Image)
-                .size(px(16.))
+                .size_4()
                 .flex_none()
                 .flex()
                 .items_center()
@@ -476,12 +457,6 @@ fn archived_row(
                 .aria_label(agent_label(th.agent))
                 .child(agent_logo(th.agent, th.model.as_deref(), 14.)),
         )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                this.open_menu(target.clone(), e, window, cx);
-            }),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_chat(&id, cx)))
-        .into_any_element()
+        .on_click(cx.listener(move |this, _, _, cx| this.open_chat(&id, cx)));
+    w.with_menu(row, target, false, cx).into_any_element()
 }

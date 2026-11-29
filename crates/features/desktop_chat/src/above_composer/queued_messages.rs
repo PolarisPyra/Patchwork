@@ -12,13 +12,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::component::collapsible::Collapsible;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::{App, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Attachment, Message};
 
 use super::goal_bar::strip_action;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius_sm, Theme};
-use patchwork_design_components::{button, scrollbar};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::{Disableable as _, Sizable as _};
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
 
@@ -271,15 +274,30 @@ pub trait QueuedMessagesExt: ChatWindow {
 
 impl<W: ChatWindow> QueuedMessagesExt for W {}
 
-fn icon_action(id: String, label: &'static str, name: IconName, t: &Theme) -> Stateful<Div> {
-    let (fg, hover) = (t.text, t.bg_hover);
-    button(SharedString::from(id), label)
+fn icon_action(
+    id: String,
+    label: &'static str,
+    name: IconName,
+    enabled: bool,
+    t: &Theme,
+    cx: &App,
+) -> Button {
+    // Faint at rest; the hover fill and full text on hover.
+    let look = ButtonCustomVariant::new(cx)
+        .foreground(t.text)
+        .hover(t.bg_hover)
+        .active(t.bg_hover);
+    Button::new(SharedString::from(id))
+        .custom(look)
+        .accessibility_label(label)
+        .disabled(!enabled)
+        .tooltip(label)
+        .when(!enabled, |b| b.opacity(0.4))
         .flex_none()
-        .size(px(24.))
-        .justify_center()
+        .size_6()
+        .px_0()
         .rounded(px(radius_sm()))
         .text_color(t.text_subtle)
-        .hover(move |s| s.bg(hover).text_color(fg))
         .child(icon(name, 13.))
 }
 
@@ -304,51 +322,56 @@ fn queued_row<W: ChatWindow>(
         format!("queue-edit-{}", m.id),
         "Edit queued message",
         IconName::PencilSimple,
+        editing.is_none(),
         t,
+        cx,
     );
-    let edit = if editing.is_none() {
+    let edit = {
         let id = m.id.clone();
         edit.on_click(cx.listener(move |w, _, _, cx| w.edit_queued(&id, cx)))
-    } else {
-        edit.opacity(0.4).cursor_default()
     };
-    let steer = button(
-        SharedString::from(format!("queue-steer-{}", m.id)),
-        "Steer queued message",
-    )
-    .flex_none()
-    .h(px(24.))
-    .gap(px(4.))
-    .px(px(6.))
-    .rounded(px(radius_sm()))
-    .border_1()
-    .text_size(px(fs_xs()))
-    .text_color(t.accent_text)
-    .child(icon(IconName::ArrowRight, 13.))
-    .child("Steer");
-    let steer = if first && w.steer_pressed {
-        steer.border_color(t.border).bg(hover)
-    } else {
-        steer.border_color(gpui::transparent_black())
-    };
-    let steer = if working {
+    // Borderless at rest, unless it is the one Ctrl+Enter is pressing; the border and the hover
+    // fill on hover.
+    let look = ButtonCustomVariant::new(cx)
+        .color(t.border)
+        .foreground(t.accent_text)
+        .hover(hover)
+        .active(hover);
+    let pressed = first && w.steer_pressed;
+    let steer = Button::new(SharedString::from(format!("queue-steer-{}", m.id)))
+        .custom(look)
+        .small()
+        .accessibility_label("Steer queued message")
+        .disabled(!working)
+        .flex_none()
+        .h_6()
+        .px_1p5()
+        .rounded(px(radius_sm()))
+        .border_1()
+        .text_color(t.accent_text)
+        .map(|b| {
+            if pressed {
+                b.border_color(t.border).bg(hover)
+            } else {
+                b.border_color(gpui::transparent_black())
+                    .bg(gpui::transparent_black())
+            }
+        })
+        .when(!working, |b| b.opacity(0.4).text_color(t.text_subtle))
+        .child(icon(IconName::ArrowRight, 13.))
+        .child(div().text_size(px(fs_xs())).child("Steer"));
+    let steer = {
         let id = m.id.clone();
-        let border = t.border;
-        steer
-            .hover(move |s| s.border_color(border).bg(hover))
-            .on_click(cx.listener(move |w, _, _, cx| w.steer_queued(&id, cx)))
-    } else {
-        steer
-            .opacity(0.4)
-            .text_color(t.text_subtle)
-            .cursor_default()
+        steer.on_click(cx.listener(move |w, _, _, cx| w.steer_queued(&id, cx)))
     };
     let id = m.id.clone();
     let remove = icon_action(
         format!("queue-remove-{}", m.id),
         "Remove queued message",
         IconName::X,
+        true,
         t,
+        cx,
     )
     .on_click(cx.listener(move |w, _, _, cx| w.remove_queued(&id, cx)));
     div()
@@ -358,17 +381,17 @@ fn queued_row<W: ChatWindow>(
         .min_w_0()
         // A tall message keeps its buttons at the top right, beside its first line.
         .items_start()
-        .gap(px(8.))
+        .gap_2()
         .border_t_1()
         .border_color(t.border)
-        .px(px(10.))
-        .py(px(6.))
+        .px_2p5()
+        .py_1p5()
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .min_h(px(24.))
+                .min_h_6()
                 .items_center()
                 .child(
                     div()
@@ -403,44 +426,55 @@ pub fn queued_strip<W: ChatWindow>(
     let editing = w.queued_edit.is_some();
     let (muted, fg) = (t.text_muted, t.text);
     let title = if queued.len() == 1 {
-        "QUEUED MESSAGE".to_string()
+        "Queued message".to_string()
     } else {
-        format!("{} QUEUED MESSAGES", queued.len())
+        format!("{} queued messages", queued.len())
     };
     let rows: Vec<Stateful<Div>> = queued
         .iter()
         .enumerate()
         .map(|(i, m)| queued_row(w, m, i == 0, working, t, cx))
         .collect();
-    let toggle = button("queue-toggle", "Queued messages")
+    let toggle = Button::new("queue-toggle")
+        .custom(ButtonCustomVariant::new(cx).foreground(fg))
+        .accessibility_label("Queued messages")
         .aria_expanded(open)
         .flex_1()
         .min_w_0()
-        .gap(px(8.))
+        .h_auto()
+        .px_0()
         .text_color(muted)
-        .hover(move |s| s.text_color(fg))
-        .child(
-            icon(IconName::ListBullets, 13.)
-                .flex_none()
-                .text_color(t.text_subtle),
-        )
         .child(
             div()
-                .text_size(px(fs_xs()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            icon(
-                if open {
-                    IconName::CaretDown
-                } else {
-                    IconName::CaretRight
-                },
-                12.,
-            )
-            .ml_auto()
-            .flex_none(),
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_sm()))
+                .child(
+                    icon(IconName::ListBullets, 13.)
+                        .flex_none()
+                        .text_color(t.text_subtle),
+                )
+                .child(
+                    div()
+                        .text_size(px(fs_xs()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    icon(
+                        if open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        },
+                        12.,
+                    )
+                    .ml_auto()
+                    .flex_none(),
+                ),
         )
         .on_click(cx.listener(|w, _, _, cx| {
             w.queue_open = !w.queue_open;
@@ -450,7 +484,7 @@ pub fn queued_strip<W: ChatWindow>(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .when(editing, |d| {
             d.child(
                 strip_action("queue-cancel-edit", "Cancel edit", t)
@@ -468,7 +502,7 @@ pub fn queued_strip<W: ChatWindow>(
             .id("queued")
             .role(Role::Region)
             .aria_label("Queued messages")
-            .mb(px(6.))
+            .mb_1p5()
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
@@ -477,34 +511,38 @@ pub fn queued_strip<W: ChatWindow>(
             .text_size(px(fs_sm()))
             .shadow_sm()
             .child(
-                div()
-                    .flex()
-                    .h(px(36.))
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(8.))
-                    .bg(t.bg_app)
-                    .px(px(10.))
-                    .child(toggle)
-                    .child(actions),
-            )
-            .when(open, |d| {
-                d.child(
-                    div()
-                        .relative()
-                        .child(
+                Collapsible::new()
+                    .open(open)
+                    .child(
+                        div()
+                            .flex()
+                            .h_9()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .bg(t.bg_app)
+                            .px_2p5()
+                            .child(toggle)
+                            .child(actions),
+                    )
+                    .when(open, |c| {
+                        c.content(
                             div()
-                                .id("queued-rows")
-                                .role(Role::List)
-                                .aria_label("Queued messages")
-                                // About four rows, then the list scrolls.
-                                .max_h(px(148.))
-                                .overflow_y_scroll()
-                                .track_scroll(&w.queue_scroll)
-                                .children(rows),
+                                .relative()
+                                .child(
+                                    div()
+                                        .id("queued-rows")
+                                        .role(Role::List)
+                                        .aria_label("Queued messages")
+                                        // About four rows, then the list scrolls.
+                                        .max_h(px(148.))
+                                        .overflow_y_scroll()
+                                        .track_scroll(&w.queue_scroll)
+                                        .children(rows),
+                                )
+                                .vertical_scrollbar(&w.queue_scroll),
                         )
-                        .children(scrollbar(&w.queue_scroll, 4., 3., t.border_strong)),
-                )
-            }),
+                    }),
+            ),
     )
 }

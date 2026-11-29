@@ -12,13 +12,32 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
+use gpui::component::skeleton::Skeleton;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::server::{CoreServer, Device, PairCode, ServerInfo, qr_modules};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, alert, switch, token_row};
+use crate::settings::controls::{Section, alert, empty_described, switch, token_row};
 use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, theme};
+
+/// A device row while the devices are read: a bar for the name and one for the Revoke button.
+fn device_skeleton(at: usize) -> AnyElement {
+    div()
+        .id(("device-skeleton", at))
+        .role(Role::Status)
+        .aria_label("Reading the devices")
+        .flex()
+        .items_center()
+        .gap_6()
+        .min_h_12()
+        .px_4()
+        .py_2p5()
+        .child(Skeleton::new().w_40().h_4())
+        .child(div().flex_1())
+        .child(Skeleton::new().secondary().w_16().h_6())
+        .into_any_element()
+}
 
 /// How big one square of the QR code is drawn. Small enough that a version-10 code (57 squares)
 /// stays inside 200px, as on the web, large enough for a phone camera to read off a screen.
@@ -199,20 +218,20 @@ fn code_text(text: impl Into<SharedString>, t: &Theme) -> Div {
         .child(text.into())
 }
 
-/// The QR code's squares, black on white so any camera reads it in either theme.
-fn qr_code(modules: &[Vec<bool>]) -> Div {
-    let black = gpui::black();
+/// The QR code's squares, ink on paper so any camera reads it in either theme.
+fn qr_code(modules: &[Vec<bool>], t: &Theme) -> Div {
+    let ink = t.paper_text();
     div()
         .flex_none()
         .flex()
         .flex_col()
         .p(px(QR_MODULE * 4.))
         .rounded(px(radius()))
-        .bg(gpui::white())
+        .bg(t.paper())
         .children(modules.iter().map(|row| {
             div().flex().children(
                 row.iter()
-                    .map(|&on| div().size(px(QR_MODULE)).when(on, |d| d.bg(black))),
+                    .map(|&on| div().size(px(QR_MODULE)).when(on, |d| d.bg(ink))),
             )
         }))
 }
@@ -225,7 +244,7 @@ fn qr_placeholder(text: &'static str, t: &Theme) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .p(px(16.))
+        .p_4()
         .rounded(px(radius()))
         .border_1()
         .border_dashed()
@@ -282,8 +301,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         div()
             .id("devices-restart")
             .role(Role::Status)
-            .px(px(16.))
-            .py(px(10.))
+            .px_4()
+            .py_2p5()
             .bg(t.warning_soft)
             .text_size(px(fs_sm()))
             .text_color(t.warning)
@@ -293,8 +312,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         div()
             .id("devices-server-error")
             .role(Role::Alert)
-            .px(px(16.))
-            .py(px(10.))
+            .px_4()
+            .py_2p5()
             .bg(t.danger_soft)
             .text_size(px(fs_sm()))
             .text_color(t.danger)
@@ -311,7 +330,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let code = d.devices.code.clone();
     let qr = match (&code, &d.devices.qr) {
         _ if !network => qr_placeholder("Turn on network access to pair a device.", &t),
-        (Some(_), Some(modules)) => qr_code(modules),
+        (Some(_), Some(modules)) => qr_code(modules, &t),
         (Some(_), None) => qr_placeholder("The link is too long to draw. Copy it instead.", &t),
         (None, _) => qr_placeholder("Make a pairing code to show its QR code.", &t),
     };
@@ -323,7 +342,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .child(div().flex_1().min_w_0().child(code_text(url.clone(), &t)))
                 .child(copy_button(&format!("url-{i}"), "Copy", url.clone()))
         })
@@ -337,7 +356,6 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         })
         .small()
         .disabled(pairing)
-        .when(!pairing, gpui::Styled::cursor_pointer)
         .accessibility_label("Make a pairing code")
         .flex_none()
         .child(if pairing {
@@ -354,7 +372,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         div()
             .flex()
             .items_baseline()
-            .gap(px(10.))
+            .gap_2p5()
             .child(
                 div()
                     .id("devices-code")
@@ -362,8 +380,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     .aria_label(format!("Pairing code {}", c.code))
                     .rounded(px(radius()))
                     .bg(t.bg_selected_muted)
-                    .px(px(10.))
-                    .py(px(4.))
+                    .px_2p5()
+                    .py_1()
                     .font_family(font_mono())
                     .text_size(px(fs_xl()))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -381,19 +399,19 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .as_ref()
         .map(|c| copy_button("link", "Copy link", c.link.clone()));
     let pair = Section::new("Pair a device").child(
-        div().flex().gap(px(16.)).p(px(16.)).child(qr).child(
+        div().flex().gap_4().p_4().child(qr).child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(12.))
+                .gap_3()
                 .when(!addresses.is_empty(), |col| {
                     col.child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
+                            .gap_1()
                             .child(
                                 div()
                                     .text_size(px(fs_sm()))
@@ -408,7 +426,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(make)
                         .children(copy_link),
                 )
@@ -419,24 +437,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     // Paired devices.
     let confirm = d.devices.confirm.clone();
     let rows: Vec<AnyElement> = match &d.devices.devices {
-        None => vec![
-            div()
-                .px(px(16.))
-                .py(px(24.))
-                .text_center()
-                .text_color(t.text_subtle)
-                .child("Reading the devices…")
-                .into_any_element(),
-        ],
-        Some(list) if list.is_empty() => vec![
-            div()
-                .px(px(16.))
-                .py(px(24.))
-                .text_center()
-                .text_color(t.text_subtle)
-                .child("No devices yet. Pair one above.")
-                .into_any_element(),
-        ],
+        // Shaped like the device rows that replace them, so the card keeps its height.
+        None => (0..2).map(device_skeleton).collect(),
+        Some(list) if list.is_empty() => {
+            vec![empty_described("No devices yet", "Pair one above", &t).into_any_element()]
+        }
         Some(list) => list
             .iter()
             .map(|device| {
@@ -445,10 +450,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 token_row(device.name.clone(), &t)
                     .child(
                         Button::new(SharedString::from(format!("devices-revoke-{}", device.id)))
-                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Revoke {}", device.name))
-                            .text_color(t.danger)
+                            .danger()
                             .child(if sure { "Cut it off?" } else { "Revoke" })
                             .on_click(cx.listener(move |d, _, _, cx| {
                                 if sure {
@@ -472,7 +476,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             d.devices
                 .error
                 .clone()
-                .map(|e| alert("devices-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("devices-error", e).pt_0().pb_3()),
         )
         .child(this_computer)
         .child(pair)

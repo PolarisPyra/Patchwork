@@ -8,7 +8,8 @@ use std::rc::Rc;
 use gpui::{AnyView, App, Entity, WeakEntity, Window, prelude::*};
 use patchwork_core::projects::Project;
 use patchwork_core::worktree::WorktreeMark;
-use patchwork_desktop_sidebar::{Sidebar, SidebarEvent, SidebarHost, View};
+use gpui::component::menu::PopupMenu;
+use patchwork_desktop_sidebar::{Row, Sidebar, SidebarEvent, SidebarHost, View};
 
 use crate::window::Workspace;
 
@@ -56,6 +57,19 @@ impl SidebarHost for Host {
     fn usage(&self, cx: &App) -> Option<AnyView> {
         Some(self.0.upgrade()?.read(cx).usage.clone().into())
     }
+
+    fn row_menu(
+        &self,
+        row: Row,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        match self.0.upgrade() {
+            Some(workspace) => Workspace::fill_menu(&workspace, row.into(), menu, window, cx),
+            None => menu,
+        }
+    }
 }
 
 impl Workspace {
@@ -86,9 +100,6 @@ impl Workspace {
             SidebarEvent::SetWidth(width) => {
                 self.sidebar_width = *width;
                 cx.notify();
-            }
-            SidebarEvent::OpenMenu { row, at } => {
-                self.open_context_menu(row.clone().into(), *at, window, cx);
             }
             SidebarEvent::OpenChat(id) => self.open_chat(id, cx),
             SidebarEvent::Archive(id) => self.archive(id, cx),

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{EventEmitter, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Window, prelude::*};
+use gpui::{EventEmitter, Hsla, prelude::*};
 use patchwork_platform::now_ms;
 use patchwork_client::AppState;
 use patchwork_client::local::core::provider::{AgentKind, AgentStatus, detect_agent};
@@ -41,9 +41,6 @@ pub enum UsageEvent {
 /// The sidebar footer's Usage button and its popover, with what is known of each agent's limits.
 pub struct Usage {
     pub(super) open: bool,
-    pub(super) focus: FocusHandle,
-    /// Where the press that last closed the popover was, so it does not open it again.
-    pub(super) dismissed: Option<Point<Pixels>>,
     pub(super) entries: HashMap<AgentKind, Entry>,
     /// Agents whose usage is still being read; each one finishes on its own.
     pub(super) pending: HashSet<AgentKind>,
@@ -72,8 +69,6 @@ impl Usage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut usage = Self {
             open: false,
-            focus: cx.focus_handle(),
-            dismissed: None,
             entries: HashMap::new(),
             pending: HashSet::new(),
             up_to_date: None,
@@ -171,21 +166,18 @@ pub(super) fn describe_agent(status: Option<&AgentStatus>) -> String {
 }
 
 impl Usage {
-    /// Opens the popover, or closes it when it is open or the press just closed it.
-    pub(super) fn toggle(
-        &mut self,
-        e: &gpui::ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let closing_press = matches!(e, gpui::ClickEvent::Mouse(click)
-            if self.dismissed.take() == Some(click.down.position));
-        if closing_press || self.open {
+    /// Opens or closes the popover as its trigger, a press outside it or Escape asks.
+    ///
+    /// Opening reads every shown agent's usage again; closing gives the keys back to the window.
+    pub(super) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open == self.open {
+            return;
+        }
+        if !open {
             self.close(cx);
             return;
         }
         self.open = true;
-        window.focus(&self.focus, cx);
         let shown = self.shown_agents(cx);
         self.load(false, &shown, cx);
         let task = cx.background_spawn(async {
@@ -313,18 +305,5 @@ impl Usage {
             );
         }
         cx.notify();
-    }
-
-    /// Escape closes the popover.
-    pub(super) fn on_key(
-        &mut self,
-        e: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if e.keystroke.key == "escape" {
-            cx.stop_propagation();
-            self.close(cx);
-        }
     }
 }

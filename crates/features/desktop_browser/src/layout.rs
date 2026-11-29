@@ -5,88 +5,88 @@
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
+use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader};
 use gpui::component::spinner::Spinner;
+use gpui::component::toolbar::{Toolbar, ToolbarGroup};
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
     ScrollEvent, SharedString, Window, canvas, div, img, prelude::*, px,
 };
-use patchwork_client::local::core::browser::{INSTALL_URL, MouseAction};
+use patchwork_client::local::core::browser::{BrowserCommand, INSTALL_URL, MouseAction};
 
 use super::headless_page::BrowserView;
+use gpui::component::input::Input;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_sm, theme};
-use patchwork_design_components::input_box;
 
 impl BrowserView {
-    fn toolbar(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let focused = gpui::Focusable::focus_handle(self.address.read(cx), cx).is_focused(window);
+    fn toolbar(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let address = self.address_field(window, cx);
         let nav = |id: &'static str, label: &'static str, glyph: IconName, on: bool| {
             Button::new(id)
-                .cursor_pointer()
                 .ghost()
-                .small()
                 .icon(glyph)
                 .accessibility_label(label)
-                .when(!on, |b| b.opacity(0.4).cursor_default())
+                .tooltip(label)
+                .disabled(!on)
         };
         let (reload_label, reload_icon) = if self.loading && self.sender.is_some() {
             ("Stop", IconName::X)
         } else {
             ("Reload", IconName::ArrowClockwise)
         };
-        div()
-            .id("browser-toolbar")
-            .role(Role::Toolbar)
-            .aria_label("Page")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .py(px(6.))
+        Toolbar::new("browser-toolbar")
+            .w_full()
+            .px_2()
+            .py_1p5()
             .border_b_1()
             .border_color(t.border)
             .child(
-                nav("browser-back", "Back", IconName::ArrowLeft, self.back).on_click(cx.listener(
-                    |this, _, _, _| {
-                        if this.back {
-                            this.send(patchwork_client::local::core::browser::BrowserCommand::Back);
-                        }
-                    },
-                )),
+                ToolbarGroup::new("browser-navigation")
+                    .label("Page")
+                    .child(
+                        nav("browser-back", "Back", IconName::ArrowLeft, self.back).on_click(
+                            cx.listener(|this, _, _, _| {
+                                if this.back {
+                                    this.send(BrowserCommand::Back);
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        nav(
+                            "browser-forward",
+                            "Forward",
+                            IconName::ArrowRight,
+                            self.forward,
+                        )
+                        .on_click(cx.listener(|this, _, _, _| {
+                            if this.forward {
+                                this.send(BrowserCommand::Forward);
+                            }
+                        })),
+                    )
+                    .child(
+                        nav("browser-reload", reload_label, reload_icon, true)
+                            .on_click(cx.listener(|this, _, _, cx| this.reload_or_stop(cx))),
+                    ),
             )
-            .child(
-                nav(
-                    "browser-forward",
-                    "Forward",
-                    IconName::ArrowRight,
-                    self.forward,
-                )
-                .on_click(cx.listener(|this, _, _, _| {
-                    if this.forward {
-                        this.send(patchwork_client::local::core::browser::BrowserCommand::Forward);
-                    }
-                })),
-            )
-            .child(
-                nav("browser-reload", reload_label, reload_icon, true)
-                    .on_click(cx.listener(|this, _, _, cx| this.reload_or_stop(cx))),
-            )
-            .child(
-                input_box(focused, t)
+            .content(
+                div()
                     .flex_1()
-                    .child(div().flex_1().min_w_0().child(self.address.clone())),
+                    .min_w_0()
+                    .child(Input::new(&address).xsmall().aria_label("Address")),
             )
             .child(
                 Button::new("browser-external")
-                    .cursor_pointer()
                     .ghost()
-                    .small()
                     .icon(IconName::ArrowSquareOut)
                     .accessibility_label("Open in browser")
+                    .tooltip("Open in browser")
                     .on_click(cx.listener(|this, _, _, cx| cx.open_url(&this.url))),
             )
             .into_any_element()
@@ -94,44 +94,40 @@ impl BrowserView {
 
     /// Asks for a browser, since none is installed.
     fn install(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        Empty::new()
             .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(12.))
-            .p(px(24.))
-            .child(
-                div()
-                    .id("browser-missing")
-                    .role(Role::Alert)
-                    .text_size(px(fs_sm()))
-                    .text_color(t.text_muted)
-                    .child("Showing pages needs Google Chrome or another Chromium browser."),
+            .header(
+                EmptyHeader::new().description(
+                    EmptyDescription::new()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(div().id("browser-missing").role(Role::Alert).child(
+                            "Showing pages needs Google Chrome or another Chromium browser",
+                        )),
+                ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("browser-install")
-                            .cursor_pointer()
-                            .primary()
-                            .small()
-                            .label("Get Google Chrome")
-                            .on_click(|_, _, cx| cx.open_url(INSTALL_URL)),
-                    )
-                    .child(
-                        Button::new("browser-retry")
-                            .cursor_pointer()
-                            .small()
-                            .label("Try again")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let url = this.url.clone();
-                                this.start(url, cx);
-                            })),
-                    ),
+            .content(
+                EmptyContent::new().child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("browser-install")
+                                .primary()
+                                .small()
+                                .label("Get Google Chrome")
+                                .on_click(|_, _, cx| cx.open_url(INSTALL_URL)),
+                        )
+                        .child(
+                            Button::new("browser-retry")
+                                .small()
+                                .label("Try again")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let url = this.url.clone();
+                                    this.start(url, cx);
+                                })),
+                        ),
+                ),
             )
             .into_any_element()
     }
@@ -142,7 +138,7 @@ impl BrowserView {
             Some(e) => div()
                 .id("browser-error")
                 .role(Role::Alert)
-                .p(px(16.))
+                .p_4()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .child(e.clone())
@@ -151,7 +147,12 @@ impl BrowserView {
                 .id("browser-waiting")
                 .role(Role::Status)
                 .aria_label("Loading the page")
-                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(16.))
+                        .color(t.text_muted),
+                )
                 .into_any_element(),
         }
     }
@@ -169,7 +170,6 @@ impl BrowserView {
             .aria_label(name)
             .tab_index(0)
             .track_focus(&self.focus)
-            .focus_visible(patchwork_design_components::focus_ring)
             .relative()
             .flex_1()
             .min_h_0()
@@ -177,7 +177,7 @@ impl BrowserView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::white())
+            .bg(t.paper())
             .child(
                 canvas(
                     move |bounds, window, cx| {

@@ -3,8 +3,12 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, App, Div, FontWeight, SharedString, Window, div, prelude::*, px};
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_xs, radius_lg, radius_sm, theme};
+use gpui::component::kbd::Kbd;
+use gpui::{
+    AnyElement, App, Div, FontWeight, Keystroke, Modifiers, SharedString, Window, div, prelude::*,
+    px,
+};
+use patchwork_design_theme::{Theme, fs_md, radius_lg, theme};
 use super::found::anchored;
 
 /// How far apart sections stand, so each reads as its own block.
@@ -77,9 +81,9 @@ impl RenderOnce for Section {
             )
             .flex()
             .items_end()
-            .gap(px(12.))
-            .min_h(px(28.))
-            .mb(px(8.))
+            .gap_3()
+            .min_h_7()
+            .mb_2()
             .child(div().min_w_0().flex_1().children(self.title.map(|title| {
                 div()
                     .text_size(px(fs_md()))
@@ -89,7 +93,7 @@ impl RenderOnce for Section {
             })))
             .children(
                 self.action
-                    .map(|a| div().flex().flex_none().items_center().gap(px(8.)).child(a)),
+                    .map(|a| div().flex().flex_none().items_center().gap_2().child(a)),
             )
         });
         let body = if self.bare {
@@ -132,22 +136,36 @@ pub fn tint(t: &Theme) -> gpui::Hsla {
     back
 }
 
-/// A key of a shortcut, drawn as a small cap.
-pub fn key_cap(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(px(20.))
-        .min_w(px(20.))
-        .px(px(5.))
-        .rounded(px(radius_sm()))
-        .border_1()
-        .border_color(t.border_strong)
-        .bg(t.bg_input)
-        .font_family(font_mono())
-        .text_size(px(fs_xs()))
-        .text_color(t.text)
-        .child(text.into())
+/// A key of a shortcut, drawn as a kit [`Kbd`] cap with an outline.
+pub fn key_cap(text: &str) -> Kbd {
+    Kbd::new(key_stroke(text)).outline()
+}
+
+/// The keystroke a cap shows for `text`, a key's name as the shortcut lists already spell it.
+///
+/// It carries no modifiers: "Ctrl" is a cap of its own, so the caps of a chord read one by one.
+#[must_use]
+pub fn key_stroke(text: &str) -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers::default(),
+        key: text.to_owned(),
+        key_char: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cap_shows_the_key_as_the_list_spells_it() {
+        for part in ["Ctrl", "Shift", "PgUp", "K", "@", "F5"] {
+            assert_eq!(Kbd::format(&key_stroke(part)), part);
+        }
+    }
+
+    #[test]
+    fn a_cap_carries_no_modifiers() {
+        assert_eq!(key_stroke("Ctrl").modifiers, Modifiers::default());
+    }
 }

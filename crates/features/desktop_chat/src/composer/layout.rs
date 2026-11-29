@@ -1,19 +1,18 @@
 //! The composer drawn, as the web redesign's frame: an outer surface holding the workspace row,
 //! and inside it a lighter card holding the attachments, the draft and the footer.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
 use gpui::{
     ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role, SharedString, Window, div,
     prelude::*, px,
 };
-use patchwork_design_editor::Paste;
-use patchwork_design_icons::IconName;
+use gpui::component::menu::ContextMenuExt as _;
+use patchwork_design_editor::{Paste, TextArea};
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_design_theme::{fs, fs_xs, theme};
-use patchwork_design_components::button;
 use patchwork_design_text::format_tokens;
-use patchwork_design_icons::icon;
 
 use super::draft::{Composer, PLACEHOLDER};
 use super::footer::FooterState;
@@ -156,27 +155,16 @@ impl Composer {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                let (hover, fg) = (t.bg_hover, t.text);
-                attachment_chip(format!("attachment-{i}"), a, &t).child(
-                    button(
-                        SharedString::from(format!("remove-{i}")),
-                        format!("Remove {}", a.name),
-                    )
-                    .size(px(16.))
-                    .justify_center()
-                    .rounded_full()
-                    .text_color(t.text_muted)
-                    .hover(move |s| s.bg(hover).text_color(fg))
-                    .child(icon(IconName::X, 10.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                attachment_chip(format!("attachment-{i}"), a, &t).on_remove(cx.listener(
+                    move |this, _, window, cx| {
                         if i < this.attachments.len() {
                             this.attachments.remove(i);
                         }
                         // The button pressed is gone; the keyboard carries on in the editor.
                         window.focus(&this.editor.focus_handle(cx), cx);
                         cx.notify();
-                    })),
-                )
+                    },
+                ))
             })
             .collect();
         let access = access_of(footer_access);
@@ -206,9 +194,9 @@ impl Composer {
                 .aria_label("Attachments")
                 .flex()
                 .flex_wrap()
-                .gap(px(6.))
-                .px(px(8.))
-                .pt(px(8.))
+                .gap_1p5()
+                .px_2()
+                .pt_2()
                 .children(attachments)
         });
         let card = div()
@@ -218,33 +206,44 @@ impl Composer {
             .cursor_text()
             .rounded(px(16.))
             .border_1()
-            .border_color(t.text.opacity(0.07))
-            .bg(t.text.opacity(0.045))
+            .border_color(t.border_tint())
+            .bg(t.bg_tint())
             .children(sigil_menu)
             .children(attached)
             .child(
                 div()
-                    .id("composer-editor")
+                    .relative()
                     .w_full()
                     .min_w_0()
-                    .min_h(px(44.))
-                    .max_h(px(280.))
-                    .overflow_y_scroll()
-                    .track_scroll(&editor_scroll)
-                    .px(px(12.))
-                    .pt(px(10.))
-                    .pb(px(2.))
-                    .text_size(px(fs(15.)))
-                    .line_height(px(LINE))
-                    // The field is only as tall as its text; a right-click on the box around it
-                    // opens the field's Edit menu too.
-                    .on_mouse_down(MouseButton::Right, {
-                        let editor = self.editor.clone();
-                        move |e, window, cx| {
-                            editor.update(cx, |ed, cx| ed.open_menu(e, window, cx));
-                        }
-                    })
-                    .child(self.editor.clone()),
+                    .child(
+                        div()
+                            .id("composer-editor")
+                            .w_full()
+                            .min_w_0()
+                            .min_h_11()
+                            .max_h(px(280.))
+                            .overflow_y_scroll()
+                            .track_scroll(&editor_scroll)
+                            .px_3()
+                            .pt_2p5()
+                            .pb_0p5()
+                            .text_size(px(fs(15.)))
+                            .line_height(px(LINE))
+                            // The field is only as tall as its text; a right-click on the box around it
+                            // opens the field's Edit menu too.
+                            .on_mouse_down(MouseButton::Right, {
+                                let editor = self.editor.clone();
+                                move |e, window, cx| {
+                                    editor.update(cx, |ed, cx| ed.place_for_menu(e, window, cx));
+                                }
+                            })
+                            .context_menu({
+                                let editor = self.editor.clone();
+                                move |menu, _, cx| TextArea::edit_menu(&editor, menu, cx)
+                            })
+                            .child(self.editor.clone()),
+                    )
+                    .vertical_scrollbar(&editor_scroll),
             )
             .child(footer);
         let frame = div()
@@ -330,8 +329,8 @@ impl Composer {
         // The token use, on the line just above the frame.
         let usage = usage.map(|usage| {
             div()
-                .mb(px(6.))
-                .px(px(16.))
+                .mb_1p5()
+                .px_4()
                 .flex()
                 .min_w_0()
                 .text_size(px(fs_xs()))

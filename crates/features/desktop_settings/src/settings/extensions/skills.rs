@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui::{AnyElement, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::extensions::skills::{self, Skill};
 
@@ -183,26 +183,26 @@ pub fn render(
             (Some(true), "On", on),
             (Some(false), "Off", all.len() - on),
         ],
-        filter,
+        &filter,
         |d, want, cx| {
             d.extensions.skill_filter = want;
             cx.notify();
         },
+        window,
         cx,
     );
     let open_dir = dir.clone();
     let tools = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(filter)
         .child(search)
         .child(
             Button::new("skills-open")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Open folder")
-                .px(px(10.))
+                .px_2p5()
                 .child(icon(IconName::FolderSimple, 13.))
                 .child("Open folder")
                 .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_dir.clone(), cx))),
@@ -217,11 +217,11 @@ pub fn render(
                 .flex()
                 .min_w_0()
                 .items_center()
-                .gap(px(10.))
-                .px(px(16.))
-                .py(px(10.))
+                .gap_2p5()
+                .px_4()
+                .py_2p5()
                 .when(!enabled, |row| row.opacity(0.55))
-                .child(letter_badge(&skill.name, 24.))
+                .child(letter_badge(&skill.name, 24., &t))
                 .child(
                     div().min_w_0().flex_1().child(
                         div()
@@ -232,7 +232,6 @@ pub fn render(
                 )
                 .child(
                     Button::new(SharedString::from(format!("skill-edit-{}", skill.path)))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Edit {}", skill.name))
                         .child("Edit")
@@ -272,7 +271,6 @@ pub fn render(
         .when(custom_dir, |row| {
             row.child(
                 Button::new("skills-default")
-                    .cursor_pointer()
                     .small()
                     .label("Use default")
                     .on_click(cx.listener(|d, _, _, cx| d.choose_skills_dir(None, cx))),
@@ -280,7 +278,6 @@ pub fn render(
         })
         .child(
             Button::new("skills-change")
-                .cursor_pointer()
                 .small()
                 .label("Change…")
                 .on_click(cx.listener(|d, _, _, cx| d.pick_skills_dir(cx))),

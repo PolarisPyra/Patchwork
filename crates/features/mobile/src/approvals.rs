@@ -2,18 +2,19 @@
 
 // Rust guideline compliant 2026-11-27
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{
     App, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, Subscription, Styled as _, Window, div, px,
 };
 use patchwork_client::{PendingApproval, Session};
 
 use patchwork_design_theme::{Theme, fs_sm, theme};
 
-use crate::{back_button, top_bar};
+use crate::{back_button, empty_state, top_bar};
 
 /// What the approvals screen asks the app for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,15 +24,24 @@ pub enum ApprovalsEvent {
 }
 
 /// The approvals waiting, drawn from [`Session`].
-#[derive(Debug)]
-pub struct ApprovalsScreen;
+pub struct ApprovalsScreen {
+    /// Redraws the screen whenever the session changes.
+    _session: Subscription,
+}
+
+impl std::fmt::Debug for ApprovalsScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApprovalsScreen").finish_non_exhaustive()
+    }
+}
 
 impl ApprovalsScreen {
     /// Makes the screen, which draws again whenever the session changes.
     #[must_use]
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        cx.observe_global::<Session>(|_, cx| cx.notify()).detach();
-        Self
+        Self {
+            _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
+        }
     }
 }
 
@@ -42,13 +52,7 @@ impl Render for ApprovalsScreen {
         let t = *theme(cx);
         let approvals = Session::get(cx).approvals.list.clone();
         let rows: Vec<_> = approvals.iter().map(|a| row(a, &t, cx)).collect();
-        let empty = rows.is_empty().then(|| {
-            div()
-                .px(px(16.0))
-                .py(px(14.0))
-                .text_color(t.text_muted)
-                .child("Nothing waiting")
-        });
+        let empty = rows.is_empty().then(|| empty_state("Nothing waiting", &t));
         let back = back_button("approvals.back")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ApprovalsEvent::Back)));
         div()
@@ -56,7 +60,7 @@ impl Render for ApprovalsScreen {
             .size_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(top_bar(Some(back), "Approvals", &t))
             .children(empty)
             .children(rows)
@@ -76,9 +80,9 @@ fn row(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + us
     div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(14.0))
+        .gap_2()
+        .px_4()
+        .py_3p5()
         .border_b_1()
         .border_color(t.border)
         .child(
@@ -97,16 +101,15 @@ fn row(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + us
         .child(
             div()
                 .flex()
-                .gap(px(12.0))
+                .gap_3()
                 .child(
                     Button::new(SharedString::from(format!(
                         "approvals.allow:{}",
                         approval.id
                     )))
-                    .cursor_pointer()
                     .success()
                     .small()
-                    .accessibility_label("Allow")
+                    .label("Allow")
                     .on_click(move |_, _, cx| Session::answer(&allowed, true, cx)),
                 )
                 .child(
@@ -114,9 +117,8 @@ fn row(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + us
                         "approvals.deny:{}",
                         approval.id
                     )))
-                    .cursor_pointer()
                     .small()
-                    .accessibility_label("Deny")
+                    .label("Deny")
                     .on_click(move |_, _, cx| Session::answer(&denied, false, cx)),
                 ),
         )

@@ -7,14 +7,14 @@ use std::sync::mpsc::Sender;
 
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
-use gpui::{Entity, ScrollHandle, Window, prelude::*};
+use gpui::{Entity, ScrollHandle, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Error;
 use patchwork_client::local::core::android::{
     self as android, HardwareProfile, InstallEvent, SystemImage,
 };
 
 use crate::devices::AndroidPanel;
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// The flow's two steps.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,9 @@ pub(crate) struct Create {
     pub(super) abi: &'static str,
     pub(super) every_abi: bool,
     pub(super) image: Option<SystemImage>,
-    pub(super) name: Entity<TextArea>,
+    pub(super) name: Entity<InputState>,
+    /// Enter in the name field, which creates the device.
+    _name_enter: Subscription,
     pub(super) install: Option<Install>,
     /// The image is downloading or the device is being created.
     pub(super) working: bool,
@@ -61,16 +63,12 @@ impl AndroidPanel {
         let Some(sdk) = self.sdk().cloned() else {
             return;
         };
-        let name = cx.new(|cx| {
-            let mut field = TextArea::new("", "Device name", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let name_enter = cx.subscribe_in(&name, window, |this, _, e: &InputEvent, _, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.submit_create(cx);
+            }
         });
-        cx.subscribe_in(&name, window, |this, _, _: &Submitted, _, cx| {
-            this.submit_create(cx);
-        })
-        .detach();
         self.create = Some(Create {
             step: Step::Profile,
             profiles: None,
@@ -82,6 +80,7 @@ impl AndroidPanel {
             every_abi: false,
             image: None,
             name,
+            _name_enter: name_enter,
             install: None,
             working: false,
             error: None,
@@ -109,16 +108,16 @@ impl AndroidPanel {
                 android::installed_images(&for_installed),
             )
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let (abi, images) = installed.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 if let Some(create) = &mut this.create
                     && create.images.is_empty()
                 {
                     create.abi = abi;
                     create.image = images.iter().find(|image| image.abi == abi).cloned();
                     create.images = images;
-                    this.name_device(cx);
+                    this.name_device(window, cx);
                     cx.notify();
                 }
             })
@@ -160,12 +159,11 @@ impl AndroidPanel {
         ))
     }
 
-    pub(super) fn name_device(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn name_device(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let suggested = self.suggested_name().unwrap_or_default();
         if let Some(create) = &self.create {
             create.name.update(cx, |field, cx| {
-                field.placeholder = suggested.into();
-                cx.notify();
+                field.set_placeholder(suggested, window, cx);
             });
         }
     }
@@ -183,7 +181,7 @@ impl AndroidPanel {
         else {
             return;
         };
-        let typed = create.name.read(cx).content.trim().to_string();
+        let typed = create.name.read(cx).value().trim().to_string();
         let name = if typed.is_empty() { suggested } else { typed };
         create.working = true;
         create.error = None;

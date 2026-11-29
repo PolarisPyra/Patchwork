@@ -9,7 +9,7 @@ use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use std::sync::Arc;
 
-use gpui::{Div, Focusable, Role, Window, div, prelude::*, px};
+use gpui::{Div, Role, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::{AgentKind, antigravity};
 use patchwork_design_theme::{fs_sm, theme};
 
@@ -198,10 +198,10 @@ impl SettingsDialog {
                 cx,
             );
             if draft.is_empty()
-                && let Some(area) = self.field_area(AUTH_CODE_FIELD)
-                && !area.read(cx).focus_handle(cx).is_focused(window)
+                && let Some(focus) = self.field_focus(AUTH_CODE_FIELD, cx)
+                && !focus.is_focused(window)
             {
-                area.read(cx).focus_handle(cx).focus(window, cx);
+                focus.focus(window, cx);
             }
             f
         });
@@ -209,10 +209,10 @@ impl SettingsDialog {
         let panel = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap_2()
             .border_b_1()
             .border_color(t.border)
-            .py(px(10.));
+            .py_2p5();
 
         Some(match self.providers.antigravity_auth.as_ref()? {
             AntigravityAuth::Starting => panel.child(
@@ -220,15 +220,19 @@ impl SettingsDialog {
                     .id("agy-auth-starting")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(12.))
+                            .color(t.text_muted),
+                    )
                     .child("Starting Antigravity ACP Google sign-in…")
                     .child(
                         Button::new("agy-auth-cancel")
-                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|d, _, _, cx| {
@@ -249,24 +253,24 @@ impl SettingsDialog {
                             .child("Complete sign-in in your browser, then paste the authorization code or callback URL from Google below."),
                     )
                     .children(field)
-                    .children(error.clone().map(|e| alert("agy-auth-error", e, t.danger)))
+                    .children(error.clone().map(|e| alert("agy-auth-error", e)))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap_2()
                             .child(
-                                Button::new("agy-auth-open").cursor_pointer().small().label("Open Google Sign-in")
+                                Button::new("agy-auth-open").small().label("Open Google sign-in")
                                     .on_click(move |_, _, cx| cx.open_url(&open_url)),
                             )
                             .child(
-                                Button::new("agy-auth-cancel").cursor_pointer().small().label("Cancel")
+                                Button::new("agy-auth-cancel").small().label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| {
                                         d.cancel_antigravity_auth(cx);
                                     })),
                             )
                             .child(
-                                Button::new("agy-auth-submit").primary().small().disabled(empty).when(!empty, gpui::Styled::cursor_pointer).label("Complete Sign-in")
+                                Button::new("agy-auth-submit").primary().small().disabled(empty).label("Complete sign-in")
                                 .when(!empty, |b| {
                                     b.on_click(cx.listener(|d, _, _, cx| {
                                         d.submit_antigravity_code(cx);
@@ -280,11 +284,16 @@ impl SettingsDialog {
                     .id("agy-auth-verifying")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(12.))
+                            .color(t.text_muted),
+                    )
                     .child("Verifying Google sign-in with Antigravity…"),
             ),
             AntigravityAuth::SigningOut => panel.child(
@@ -292,23 +301,27 @@ impl SettingsDialog {
                     .id("agy-auth-signing-out")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(12.))
+                            .color(t.text_muted),
+                    )
                     .child("Signing out of Antigravity…"),
             ),
             AntigravityAuth::Failed(message) => panel
-                .child(alert("agy-auth-failed", message.clone(), t.danger))
+                .child(alert("agy-auth-failed", message.clone()))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(
                             Button::new("agy-auth-dismiss")
-                                .cursor_pointer()
                                 .small()
                                 .label("Dismiss")
                                 .on_click(cx.listener(|d, _, _, cx| {
@@ -317,7 +330,6 @@ impl SettingsDialog {
                         )
                         .child(
                             Button::new("agy-auth-retry")
-                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .label("Try again")

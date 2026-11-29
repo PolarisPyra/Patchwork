@@ -14,12 +14,12 @@ use super::rules::with_default_rules;
 use super::rules::scope_name;
 use super::rules::defaults_changed;
 use super::rules::scope_rules;
-use gpui::{AnyElement, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Window, div, prelude::*};
 use patchwork_client::local::core::permissions::{
     Effect, PermissionKind, PermissionScope, default_rules,
 };
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, choices, segmented, select_box, switch, token_row};
+use crate::settings::controls::{Section, segmented, switch, token_row};
 use patchwork_design_theme::theme;
 
 use patchwork_design_icons::{IconName, icon};
@@ -48,16 +48,10 @@ pub fn render(
 
     let name = scope_name(&scope, &projects);
     let scope_menu = "perm-scope";
-    let scope_chip = select_box(
-        scope_menu,
-        format!("Rules for {name}"),
-        name,
-        d.menu_open(scope_menu),
-        &t,
-    )
-    .on_click(choices(
+    let scope_chip = d.select(
         scope_menu,
         "Rule scope",
+        name,
         scopes
             .iter()
             .map(|s| {
@@ -71,27 +65,27 @@ pub fn render(
                 (s.clone(), label.into())
             })
             .collect(),
-        d.permissions.scope.clone(),
+        &scope,
         |d, pick, cx| {
             d.permissions.scope = pick;
             cx.notify();
         },
+        window,
         cx,
-    ));
+    );
     let header = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(scope_chip)
         .when(everywhere, |row| {
             row.child(
                 Button::new("perm-restore")
                     .small()
                     .disabled(!restorable)
-                    .when(restorable, gpui::Styled::cursor_pointer)
                     .accessibility_label("Restore defaults")
-                    .px(px(10.))
-                    .gap(px(6.))
+                    .px_2p5()
+                    .gap_1p5()
                     .child(icon(IconName::ArrowCounterClockwise, 14.))
                     .child("Restore defaults")
                     .map(|b| {
@@ -171,14 +165,9 @@ pub fn render(
             .collect();
         rule_groups.push(
             div()
-                .px(px(16.))
-                .py(px(8.))
-                .child(
-                    div()
-                        .mb(px(4.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(label),
-                )
+                .px_4()
+                .py_2()
+                .child(div().mb_1().font_weight(FontWeight::SEMIBOLD).child(label))
                 .children(rows),
         );
     }

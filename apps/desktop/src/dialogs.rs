@@ -2,9 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{
-    App, Entity, FocusHandle, Pixels, Point, StyleRefinement, Window, deferred, div, prelude::*,
-};
+use gpui::{App, Entity, FocusHandle, StyleRefinement, Window, deferred, div, prelude::*};
 use patchwork_desktop_dialogs::add_project::AddProject;
 use patchwork_desktop_settings::background::BackgroundDialog;
 use patchwork_desktop_dialogs::credential::CredentialDialog;
@@ -12,9 +10,7 @@ use patchwork_desktop_dialogs::granular::GranularDialog;
 use patchwork_desktop_dialogs::interrupted::InterruptedCard;
 use patchwork_desktop_search::Palette;
 use patchwork_desktop_settings::settings::SettingsDialog;
-use patchwork_design_components::menu::Menu;
 
-use crate::bars::machine_menu_at;
 use crate::screens::background::Owner;
 
 /// The dialogs and menus over the window, each while it is open.
@@ -34,9 +30,8 @@ pub(crate) struct Dialogs {
     pub(crate) credentials: Entity<CredentialDialog>,
     /// How many replies the last session cut off wait to be resumed, with Settings set to ask.
     pub(crate) interrupted: Entity<InterruptedCard>,
-    /// The toolbar's machine menu, and where the press that last closed it was.
-    pub(crate) machine_menu: Option<Entity<Menu>>,
-    pub(crate) machine_menu_dismissed: Option<Point<Pixels>>,
+    /// Whether the toolbar's machine menu is open.
+    pub(crate) machine_menu_open: bool,
 }
 
 impl Dialogs {
@@ -54,8 +49,7 @@ impl Dialogs {
             granular: None,
             credentials,
             interrupted,
-            machine_menu: None,
-            machine_menu_dismissed: None,
+            machine_menu_open: false,
         }
     }
 
@@ -67,17 +61,12 @@ impl Dialogs {
             || self.granular.is_some()
             || self.credentials.read(cx).is_open()
             || self.add_project.is_some()
-            || self.machine_menu.is_some()
+            || self.machine_menu_open
     }
 }
 
 impl Render for Dialogs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let credentials = self.credentials.clone();
-        let credential_dialog = credentials
-            .read(cx)
-            .is_open()
-            .then(|| deferred(credentials).with_priority(4));
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Laid over the whole window, as its own children were, and drawn after the rest of it.
         div()
             .absolute()
@@ -96,21 +85,9 @@ impl Render for Dialogs {
                     .map(|d| deferred(d.cached(overlay())).with_priority(2)),
             )
             .children(
-                self.add_project
-                    .clone()
-                    .map(|d| deferred(d).with_priority(2)),
-            )
-            .children(
                 self.background
                     .as_ref()
                     .map(|(_, d)| deferred(d.clone()).with_priority(2)),
-            )
-            .children(self.granular.clone().map(|d| deferred(d).with_priority(2)))
-            .children(credential_dialog)
-            .children(
-                self.machine_menu
-                    .as_ref()
-                    .map(|m| Menu::view(m, machine_menu_at())),
             )
     }
 }

@@ -22,7 +22,7 @@ use patchwork_views_chat::turn_contents::is_running;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, fs_xs, radius_lg, radius_sm};
 
-use patchwork_design_components::{button, next_step};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 /// The card's height, fixed so the transcript never measures it again.
@@ -108,10 +108,10 @@ pub(super) fn quilt_card<W: ChatWindow>(
     let body = div()
         .relative()
         .h(px(HEIGHT))
-        .px(px(12.))
+        .px_3()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .overflow_hidden()
         .rounded(px(radius_lg()))
         .border_1()
@@ -119,7 +119,7 @@ pub(super) fn quilt_card<W: ChatWindow>(
         .bg(t.bg_elevated)
         .child(
             div()
-                .h(px(40.))
+                .h_10()
                 .w(px(if picture.is_some() { 64. } else { 40. }))
                 .flex_none()
                 .flex()
@@ -145,7 +145,7 @@ pub(super) fn quilt_card<W: ChatWindow>(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_0p5()
                 .child(
                     div()
                         .text_size(px(fs_md()))
@@ -169,32 +169,36 @@ pub(super) fn quilt_card<W: ChatWindow>(
                 Some(d) => format!("{title}, {d}"),
                 None => title,
             })
-            .child(shimmer(t.text)),
+            .child(shimmer(t.text))
+            .into_any_element(),
         Some((quilt, n)) => {
             let id = quilt.id.clone();
             let hover = t.bg_hover;
-            button(
-                SharedString::from(format!("quilt-{}", tool.id)),
-                format!("Open {title}"),
-            )
-            .rounded(px(radius_lg()))
-            .child(
-                body.w_full().hover(move |s| s.bg(hover)).child(
-                    div()
-                        .flex_none()
-                        .text_color(t.text_muted)
-                        .child(icon(IconName::CaretRight, 14.)),
-                ),
-            )
-            .on_click(cx.listener(move |this: &mut W, _, window, cx| {
-                this.open_quilt_beside(id.clone(), n, window, cx);
-            }))
+            Button::new(SharedString::from(format!("quilt-{}", tool.id)))
+                .custom(ButtonCustomVariant::new(cx).foreground(t.text))
+                .accessibility_label(format!("Open {title}"))
+                .h_auto()
+                .p_0()
+                .rounded(px(radius_lg()))
+                .child(
+                    body.w_full().hover(move |s| s.bg(hover)).child(
+                        div()
+                            .flex_none()
+                            .text_color(t.text_muted)
+                            .child(icon(IconName::CaretRight, 14.)),
+                    ),
+                )
+                .on_click(cx.listener(move |this: &mut W, _, window, cx| {
+                    this.open_quilt_beside(id.clone(), n, window, cx);
+                }))
+                .into_any_element()
         }
         None => body
             .id(SharedString::from(format!("quilt-{}", tool.id)))
-            .aria_label(title),
+            .aria_label(title)
+            .into_any_element(),
     };
-    div().pb(px(8.)).child(card)
+    div().pb_2().child(card)
 }
 
 /// A soft band of light sweeping across the card, in step with every other card's.
@@ -205,8 +209,8 @@ fn shimmer(color: Hsla) -> impl IntoElement {
     let inner = px(radius_lg() - 1.);
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<gpui::Pixels>, (), window: &mut Window, cx: &mut App| {
-            next_step(window, cx);
+        move |bounds: Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut App| {
+            window.request_animation_frame();
             let lap = (start.elapsed().as_secs_f32() / SWEEP).fract();
             let band = bounds.size.width * 0.35;
             // The band crosses in the first 70% of the lap and rests off the card after.

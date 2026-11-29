@@ -9,21 +9,21 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
+use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, Role, SharedString, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Entity, WeakEntity, FontWeight, Role, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use patchwork_client::local::core::android::{Device, NetworkSpeed, StateAction, WifiDevice};
 
 use super::devices::AndroidPanel;
-use patchwork_design_components::menu::MenuItem;
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, radius, Theme};
-use patchwork_design_components::{button, input_box};
 use patchwork_design_icons::icon;
 
 /// How often the network is asked which phones announce themselves while pairing is open.
@@ -34,148 +34,153 @@ pub(super) enum Sheet {
     /// Where on Earth the emulator `serial` should say it is.
     Location {
         serial: String,
-        latitude: Entity<TextArea>,
-        longitude: Entity<TextArea>,
+        latitude: Entity<InputState>,
+        longitude: Entity<InputState>,
+        _enter: [Subscription; 2],
     },
     /// The states saved for the emulator `serial`. `names` is None until they are read.
     States {
         serial: String,
         names: Option<Vec<String>>,
-        name: Entity<TextArea>,
+        name: Entity<InputState>,
+        _enter: Subscription,
     },
     /// Pairing a phone over Wi-Fi: the phones `found` on the network, and the address and code
     /// one shows.
     Pair {
         found: Vec<WifiDevice>,
-        address: Entity<TextArea>,
-        code: Entity<TextArea>,
+        address: Entity<InputState>,
+        code: Entity<InputState>,
         _find: Task<()>,
+        _enter: [Subscription; 2],
     },
 }
 
-/// A one-line field of a form, whose Enter submits the form.
+/// A one-line field of a form, and the subscription by which its Enter submits the form.
 fn field(
     placeholder: &'static str,
-    label: &'static str,
+    window: &mut Window,
     cx: &mut Context<AndroidPanel>,
-) -> Entity<TextArea> {
-    let field = cx.new(|cx| {
-        let mut field = TextArea::new(placeholder, label, cx);
-        field.single_line = true;
-        field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-        field
+) -> (Entity<InputState>, Subscription) {
+    let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    let enter = cx.subscribe_in(&field, window, |this, _, e: &InputEvent, window, cx| {
+        if matches!(e, InputEvent::PressEnter { .. }) {
+            this.submit_sheet(window, cx);
+        }
     });
-    cx.subscribe(&field, |this, _, _: &Submitted, cx| this.submit_sheet(cx))
-        .detach();
-    field
+    (field, enter)
 }
 
-fn focus(field: &Entity<TextArea>, window: &mut Window, cx: &mut App) {
+fn focus(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
 }
 
 impl AndroidPanel {
-    /// Opens the menu of what the running `device` can be asked.
-    pub(super) fn open_device_menu(
-        &mut self,
-        device: &Device,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity().downgrade();
+    /// The menu of what the running `device` can be asked.
+    pub(super) fn device_items(this: &WeakEntity<Self>, device: &Device) -> Vec<PopupMenuItem> {
+        let this = this.clone();
         let serial = device.serial.clone();
         let mut items = Vec::new();
         if device.emulator {
             items.push(
-                MenuItem::new("Rotate", {
-                    let (this, serial) = (this.clone(), serial.clone());
-                    move |_, cx| {
-                        let serial = serial.clone();
-                        let _ = this.update(cx, |this, cx| {
-                            let root = this.project.root.clone();
-                            this.device_action("Rotating", None, cx, move |core| {
-                                core.android().rotate(&root, &serial)
+                PopupMenuItem::new("Rotate")
+                    .on_click({
+                        let (this, serial) = (this.clone(), serial.clone());
+                        move |_, _, cx| {
+                            let serial = serial.clone();
+                            let _ = this.update(cx, |this, cx| {
+                                let root = this.project.root.clone();
+                                this.device_action("Rotating", None, cx, move |core| {
+                                    core.android().rotate(&root, &serial)
+                                });
                             });
-                        });
-                    }
-                })
-                .icon(IconName::ArrowClockwise),
+                        }
+                    })
+                    .icon(IconName::ArrowClockwise),
             );
             items.push(
-                MenuItem::new("Set location…", {
-                    let (this, serial) = (this.clone(), serial.clone());
-                    move |window, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.open_location(serial.clone(), window, cx);
-                        });
-                    }
-                })
-                .icon(IconName::Globe),
+                PopupMenuItem::new("Set location…")
+                    .on_click({
+                        let (this, serial) = (this.clone(), serial.clone());
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.open_location(serial.clone(), window, cx);
+                            });
+                        }
+                    })
+                    .icon(IconName::Globe),
             );
             items.push(
-                MenuItem::new("Saved states…", {
-                    let (this, serial) = (this.clone(), serial.clone());
-                    move |window, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.open_states(serial.clone(), window, cx);
-                        });
-                    }
-                })
-                .icon(IconName::Camera),
+                PopupMenuItem::new("Saved states…")
+                    .on_click({
+                        let (this, serial) = (this.clone(), serial.clone());
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.open_states(serial.clone(), window, cx);
+                            });
+                        }
+                    })
+                    .icon(IconName::Camera),
             );
             for (i, speed) in NetworkSpeed::ALL.into_iter().enumerate() {
                 let (this, serial) = (this.clone(), serial.clone());
-                let item = MenuItem::new(format!("Network: {}", speed.label()), move |_, cx| {
-                    let serial = serial.clone();
-                    let _ = this.update(cx, |this, cx| {
-                        let root = this.project.root.clone();
-                        this.device_action(
-                            "Setting the network speed",
-                            Some(format!("Network: {}", speed.label())),
-                            cx,
-                            move |core| core.android().set_network(&root, &serial, speed),
-                        );
-                    });
-                });
-                items.push(if i == 0 { item.separated() } else { item });
+                let item = PopupMenuItem::new(format!("Network: {}", speed.label())).on_click(
+                    move |_, _, cx| {
+                        let serial = serial.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            let root = this.project.root.clone();
+                            this.device_action(
+                                "Setting the network speed",
+                                Some(format!("Network: {}", speed.label())),
+                                cx,
+                                move |core| core.android().set_network(&root, &serial, speed),
+                            );
+                        });
+                    },
+                );
+                if i == 0 {
+                    items.push(PopupMenuItem::separator());
+                }
+                items.push(item);
             }
         }
         let key = super::devices::device_key(device);
-        let install = MenuItem::new("Install APK…", move |_, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.select(key.clone(), cx);
-                this.choose_apk(cx);
-            });
-        })
-        .icon(IconName::Export);
-        items.push(if items.is_empty() {
-            install
-        } else {
-            install.separated()
-        });
-        self.open_menu(&device_menu(&serial), items, e, window, cx);
+        let install = PopupMenuItem::new("Install APK…")
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.select(key.clone(), cx);
+                    this.choose_apk(cx);
+                });
+            })
+            .icon(IconName::Export);
+        if !items.is_empty() {
+            items.push(PopupMenuItem::separator());
+        }
+        items.push(install);
+        items
     }
 
     fn open_location(&mut self, serial: String, window: &mut Window, cx: &mut Context<Self>) {
-        let latitude = field("Latitude, as 48.8566", "Latitude", cx);
-        let longitude = field("Longitude, as 2.3522", "Longitude", cx);
+        let (latitude, latitude_enter) = field("Latitude, as 48.8566", window, cx);
+        let (longitude, longitude_enter) = field("Longitude, as 2.3522", window, cx);
         focus(&latitude, window, cx);
         self.sheet = Some(Sheet::Location {
             serial,
             latitude,
             longitude,
+            _enter: [latitude_enter, longitude_enter],
         });
         cx.notify();
     }
 
     fn open_states(&mut self, serial: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = field("Name of a new state", "Name of a new state", cx);
+        let (name, enter) = field("Name of a new state", window, cx);
         focus(&name, window, cx);
         self.sheet = Some(Sheet::States {
             serial,
             names: None,
             name,
+            _enter: enter,
         });
         self.load_states(cx);
         cx.notify();
@@ -223,8 +228,8 @@ impl AndroidPanel {
     }
 
     pub(super) fn open_pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let address = field("Address, as 192.168.1.20:37251", "Pairing address", cx);
-        let pairing = field("Six-digit code", "Pairing code", cx);
+        let (address, address_enter) = field("Address, as 192.168.1.20:37251", window, cx);
+        let (pairing, pairing_enter) = field("Six-digit code", window, cx);
         focus(&address, window, cx);
         let find = cx.spawn(async move |this, cx| {
             loop {
@@ -260,6 +265,7 @@ impl AndroidPanel {
             address,
             code: pairing,
             _find: find,
+            _enter: [address_enter, pairing_enter],
         });
         cx.notify();
     }
@@ -277,14 +283,16 @@ impl AndroidPanel {
     }
 
     /// Does what the open form asks, with what is typed in it.
-    pub(super) fn submit_sheet(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.sheet {
             Some(Sheet::Location {
                 serial,
                 latitude,
                 longitude,
+                ..
             }) => {
-                let read = |field: &Entity<TextArea>| field.read(cx).content.trim().parse::<f64>();
+                let read =
+                    |field: &Entity<InputState>| field.read(cx).value().trim().parse::<f64>();
                 let (Ok(latitude), Ok(longitude)) = (read(latitude), read(longitude)) else {
                     self.failure = Some(
                         "Enter the latitude and the longitude as numbers, as 48.8566 and 2.3522."
@@ -306,16 +314,16 @@ impl AndroidPanel {
             }
             Some(Sheet::States { name, .. }) => {
                 let field = name.clone();
-                let name = field.read(cx).content.trim().to_string();
+                let name = field.read(cx).value().trim().to_string();
                 if name.is_empty() {
                     return;
                 }
-                field.update(cx, |field, cx| field.set_text("", cx));
+                field.update(cx, |field, cx| field.set_value("", window, cx));
                 self.saved_state(StateAction::Save, name, cx);
             }
             Some(Sheet::Pair { address, code, .. }) => {
-                let address = address.read(cx).content.trim().to_string();
-                let code = code.read(cx).content.trim().to_string();
+                let address = address.read(cx).value().trim().to_string();
+                let code = code.read(cx).value().trim().to_string();
                 let root = self.project.root.clone();
                 self.pair(cx, move |core| core.android().pair(&root, &address, &code));
             }
@@ -363,18 +371,10 @@ impl AndroidPanel {
     }
 
     /// The open form drawn in place of the device lists.
-    pub(super) fn sheet_view(
-        &self,
-        t: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn sheet_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sheet = self.sheet.as_ref()?;
-        let input = |field: &Entity<TextArea>, cx: &App| {
-            let focused = gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window);
-            input_box(focused, t)
-                .font_family(font_mono())
-                .child(div().flex_1().min_w_0().child(field.clone()))
+        let input = |field: &Entity<InputState>, label: &'static str, _: &App| {
+            Input::new(field).font_family(font_mono()).aria_label(label)
         };
         let (title, action, body): (&'static str, &'static str, Vec<AnyElement>) = match sheet {
             Sheet::Location {
@@ -385,8 +385,8 @@ impl AndroidPanel {
                 "Set location",
                 "Set",
                 vec![
-                    input(latitude, cx).into_any_element(),
-                    input(longitude, cx).into_any_element(),
+                    input(latitude, "Latitude", cx).into_any_element(),
+                    input(longitude, "Longitude", cx).into_any_element(),
                 ],
             ),
             Sheet::States { names, name, .. } => (
@@ -394,7 +394,7 @@ impl AndroidPanel {
                 "Save",
                 vec![
                     self.states_list(names.as_deref(), t, cx),
-                    input(name, cx).into_any_element(),
+                    input(name, "Name of a new state", cx).into_any_element(),
                 ],
             ),
             Sheet::Pair {
@@ -407,8 +407,8 @@ impl AndroidPanel {
                 "Pair",
                 vec![
                     self.found_list(found, t, cx),
-                    input(address, cx).into_any_element(),
-                    input(code, cx).into_any_element(),
+                    input(address, "Pairing address", cx).into_any_element(),
+                    input(code, "Pairing code", cx).into_any_element(),
                 ],
             ),
         };
@@ -420,7 +420,7 @@ impl AndroidPanel {
                 .aria_label(title)
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap_2p5()
                 .child(
                     div()
                         .id("android-sheet-title")
@@ -433,10 +433,9 @@ impl AndroidPanel {
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(
                             Button::new("android-sheet-close")
-                                .cursor_pointer()
                                 .small()
                                 .label("Close")
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -448,10 +447,11 @@ impl AndroidPanel {
                                 .primary()
                                 .small()
                                 .disabled(busy)
-                                .when(!busy, gpui::Styled::cursor_pointer)
                                 .label(action)
                                 .when(!busy, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.submit_sheet(cx)))
+                                    b.on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_sheet(window, cx);
+                                    }))
                                 }),
                         ),
                 )
@@ -473,17 +473,22 @@ impl AndroidPanel {
                 .aria_label("Reading the saved states")
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
-                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(14.))
+                        .color(t.text_muted),
+                )
                 .child("Reading the saved states")
                 .into_any_element();
         };
         if names.is_empty() {
-            return div()
-                .text_color(t.text_muted)
-                .child("No saved states yet.")
+            return Empty::new()
+                .p_4()
+                .header(EmptyHeader::new().title(EmptyTitle::new().child("No saved states yet")))
                 .into_any_element();
         }
         div()
@@ -492,7 +497,7 @@ impl AndroidPanel {
             .aria_label("Saved states")
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap_0p5()
             .children(names.iter().enumerate().map(|(i, name)| {
                 div()
                     .id(("android-state", i))
@@ -500,9 +505,9 @@ impl AndroidPanel {
                     .aria_label(name.clone())
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .min_h(px(32.))
-                    .px(px(8.))
+                    .gap_1()
+                    .min_h_8()
+                    .px_2()
                     .child(
                         div()
                             .flex_1()
@@ -512,11 +517,11 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("android-state-load", i))
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::ArrowCounterClockwise)
                             .accessibility_label(format!("Load {name}"))
+                            .tooltip(format!("Load {name}"))
                             .on_click(cx.listener({
                                 let name = name.clone();
                                 move |this, _, _, cx| {
@@ -526,11 +531,11 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("android-state-delete", i))
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::Trash)
                             .accessibility_label(format!("Delete {name}"))
+                            .tooltip(format!("Delete {name}"))
                             .on_click(cx.listener({
                                 let name = name.clone();
                                 move |this, _, _, cx| {
@@ -546,69 +551,72 @@ impl AndroidPanel {
     /// paired connects.
     fn found_list(&self, found: &[WifiDevice], t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if found.is_empty() {
-            return div()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_muted)
-                .child(
-                    "No phones found yet. On the phone, open Developer options → Wireless \
-                     debugging → Pair device with pairing code.",
+            return Empty::new()
+                .p_4()
+                .header(
+                    EmptyHeader::new()
+                        .title(EmptyTitle::new().child("No phones found yet"))
+                        .description(EmptyDescription::new().child(
+                            "On the phone, open Developer options → Wireless debugging → \
+                             Pair device with pairing code",
+                        )),
                 )
                 .into_any_element();
         }
-        let hover = t.bg_hover;
         div()
             .id("android-found")
             .role(Role::List)
             .aria_label("Phones found")
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap_0p5()
             .children(found.iter().enumerate().map(|(i, phone)| {
                 let does = if phone.pairing { "Use" } else { "Connect" };
                 let picked = phone.clone();
-                button(
-                    ("android-found-phone", i),
-                    format!("{does}: {}, {}", phone.name, phone.address),
-                )
-                .min_h(px(32.))
-                .gap(px(8.))
-                .rounded(px(radius()))
-                .px(px(8.))
-                .hover(move |s| s.bg(hover))
-                .child(icon(IconName::PlugsConnected, 16.).text_color(t.text_muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(phone.name.clone())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .font_family(font_mono())
-                        .text_size(px(fs_sm()))
-                        .text_color(t.text_muted)
-                        .child(SharedString::from(phone.address.clone())),
-                )
-                .child(div().flex_none().text_color(t.accent_text).child(does))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !picked.pairing {
-                        return this.connect(picked.address.clone(), cx);
-                    }
-                    if let Some(Sheet::Pair { address, .. }) = &this.sheet {
-                        address
-                            .clone()
-                            .update(cx, |field, cx| field.set_text(&picked.address, cx));
-                    }
-                    cx.notify();
-                }))
+                Button::new(("android-found-phone", i))
+                    .ghost()
+                    .accessibility_label(format!("{does}: {}, {}", phone.name, phone.address))
+                    .h_auto()
+                    .min_h_8()
+                    .rounded(px(radius()))
+                    .px_2()
+                    .text_color(t.text)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon(IconName::PlugsConnected, 16.).text_color(t.text_muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(SharedString::from(phone.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_family(font_mono())
+                                    .text_size(px(fs_sm()))
+                                    .text_color(t.text_muted)
+                                    .child(SharedString::from(phone.address.clone())),
+                            )
+                            .child(div().flex_none().text_color(t.accent_text).child(does)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !picked.pairing {
+                            return this.connect(picked.address.clone(), cx);
+                        }
+                        if let Some(Sheet::Pair { address, .. }) = &this.sheet {
+                            address.clone().update(cx, |field, cx| {
+                                field.set_value(picked.address.clone(), window, cx);
+                            });
+                        }
+                        cx.notify();
+                    }))
             }))
             .into_any_element()
     }
-}
-
-/// What the menu of the device `serial` is open under.
-pub(super) fn device_menu(serial: &str) -> String {
-    format!("{serial} actions")
 }

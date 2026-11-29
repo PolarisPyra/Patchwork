@@ -7,14 +7,19 @@ use crate::prelude::*;
 use patchwork_client::AppState;
 use std::collections::HashMap;
 
+use gpui::component::questionnaire::{
+    Questionnaire, QuestionnaireChoice, QuestionnaireChoiceDefinition, QuestionnaireChoices,
+    QuestionnaireEvent, QuestionnaireItem, QuestionnaireItemDefinition, QuestionnaireShortcutMode,
+    QuestionnaireState, QuestionnaireTitle,
+};
+use gpui::component::Sizable as _;
 use gpui::{
-    Div, Focusable, FontWeight, Keystroke, Role, SharedString, Stateful, Window, div, prelude::*,
+    Div, Entity, Focusable, FontWeight, Keystroke, Stateful, Subscription, Window, div, prelude::*,
     px,
 };
 use patchwork_client::local::core::chats::{ApprovalStatus, MessageStatus, Role as MessageRole};
 
-use patchwork_design_theme::{fs_md, fs_sm, fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::button;
+use patchwork_design_theme::{fs_md, radius, radius_sm, Theme};
 use crate::window::{is_working};
 
 /// Most options a ```choices``` fence offers.
@@ -155,7 +160,6 @@ pub trait AgentQuestionsExt: ChatWindow {
                 in_composer: false,
             });
         }
-        self.choice_active = None;
         cx.notify();
     }
 
@@ -183,7 +187,6 @@ pub trait AgentQuestionsExt: ChatWindow {
         if let Some((id, _)) = self.choices() {
             self.dismissed_choices.insert(id);
         }
-        self.choice_active = None;
         self.send(option, Vec::new(), None, None, cx);
     }
 
@@ -199,7 +202,6 @@ pub trait AgentQuestionsExt: ChatWindow {
         } else if let Some((id, _)) = self.choices() {
             self.dismissed_choices.insert(id);
         }
-        self.choice_active = None;
         self.composer.update(cx, |c, cx| c.focus(window, cx));
         cx.notify();
     }
@@ -212,13 +214,13 @@ pub trait AgentQuestionsExt: ChatWindow {
         } else if let Some((id, _)) = self.choices() {
             self.dismissed_choices.insert(id);
         }
-        self.choice_active = None;
         cx.notify();
     }
 
     /// The panel takes its keys before the composer's own bindings: Escape, the arrows and Enter,
     /// and the number of a row. Another field being typed in keeps its keys, and so does a
-    /// message already begun in the composer, but for Escape.
+    /// message already begun in the composer, but for Escape. Once a row has the focus, the
+    /// questionnaire answers its own keys, and the panel only Escape.
     fn on_prompt_key(
         &mut self,
         keystroke: &Keystroke,
@@ -229,11 +231,19 @@ pub trait AgentQuestionsExt: ChatWindow {
         if m.control || m.alt || m.shift || m.platform {
             return;
         }
+        let form = self.choice_form.as_ref().map(|f| f.state.clone());
+        let in_form = form
+            .as_ref()
+            .is_some_and(|f| f.read(cx).focus_handle().contains_focused(window, cx));
         let editor = &self.composer.read(cx).editor;
         let composer = editor.focus_handle(cx);
         // A message already being written keeps its digits, arrows and Enter.
         let writing = !editor.read(cx).content.is_empty() && keystroke.key != "escape";
-        if window
+        if in_form {
+            if keystroke.key != "escape" {
+                return;
+            }
+        } else if window
             .focused(cx)
             .is_some_and(|f| (f != composer && f != self.focus) || (f == composer && writing))
         {
@@ -242,186 +252,202 @@ pub trait AgentQuestionsExt: ChatWindow {
         let Some(prompt) = self.prompt(cx) else {
             return;
         };
-        let own = prompt.options.len();
-        let current = self
-            .choice_active
-            .as_ref()
-            .filter(|(key, _)| key == &prompt.key)
-            .map(|(_, i)| *i);
+        let Some(state) = form.filter(|_| {
+            self.choice_form
+                .as_ref()
+                .is_some_and(|f| f.key == prompt.key)
+        }) else {
+            return;
+        };
+        let rows = prompt.options.len() + 1;
+        let current = selected(&state, cx);
         match keystroke.key.as_str() {
             "escape" => self.dismiss_prompt(cx),
             key @ ("down" | "up") => {
-                let rows = own + 1;
                 let next = match current {
                     None if key == "down" => 0,
                     None => rows - 1,
                     Some(i) if key == "down" => (i + 1) % rows,
                     Some(i) => (i + rows - 1) % rows,
                 };
-                self.choice_active = Some((prompt.key, next));
-                cx.notify();
+                state.update(cx, |s, cx| {
+                    let _ = s.activate_choice(ITEM, &value(next, rows), cx);
+                });
             }
-            "enter" => match current {
-                Some(i) if i == own => self.write_own(window, cx),
-                Some(i) => self.pick(prompt.options[i].clone(), cx),
-                None => return,
-            },
+            "enter" => {
+                if current.is_none() {
+                    return;
+                }
+                state.update(cx, |s, cx| s.confirm_current(window, cx));
+            }
             key => {
-                let Some(n) = key
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=own + 1).contains(n))
-                else {
+                let Some(n) = key.parse::<usize>().ok().filter(|n| (1..=rows).contains(n)) else {
                     return;
                 };
-                if prompt.confirm && current != Some(n - 1) {
-                    self.choice_active = Some((prompt.key, n - 1));
-                    cx.notify();
-                } else if n - 1 == own {
-                    self.write_own(window, cx);
-                } else {
-                    self.pick(prompt.options[n - 1].clone(), cx);
-                }
+                let send = !prompt.confirm || current == Some(n - 1);
+                state.update(cx, |s, cx| {
+                    let _ = s.activate_choice(ITEM, &value(n - 1, rows), cx);
+                    if send {
+                        s.confirm_current(window, cx);
+                    }
+                });
             }
         }
         cx.stop_propagation();
+    }
+
+    /// The questionnaire behind the panel for `prompt`, made anew when the prompt changes.
+    fn choice_form_for(
+        &mut self,
+        prompt: &Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<QuestionnaireState> {
+        if let Some(form) = self.choice_form.as_ref().filter(|f| f.key == prompt.key) {
+            return form.state.clone();
+        }
+        let rows = prompt.options.len() + 1;
+        let mut item = QuestionnaireItemDefinition::new(
+            ITEM,
+            prompt
+                .question
+                .clone()
+                .unwrap_or_else(|| "Choose a reply".into()),
+        );
+        for (i, option) in prompt.options.iter().enumerate() {
+            let mut choice = QuestionnaireChoiceDefinition::new(value(i, rows), option.clone());
+            if let Some(d) = prompt.descriptions.get(i).filter(|d| !d.is_empty()) {
+                choice = choice.with_description(d.clone());
+            }
+            item = item.with_choice(choice);
+        }
+        item = item.with_choice(QuestionnaireChoiceDefinition::new(OWN, OWN_LABEL));
+        let state = cx.new(|cx| {
+            QuestionnaireState::new(vec![item], cx)
+                // Its rows are named by their place, so no two share a name.
+                .expect("questionnaire rows have distinct names")
+                .with_shortcuts(QuestionnaireShortcutMode::Numbers)
+        });
+        let (options, confirm) = (prompt.options.clone(), prompt.confirm);
+        let events = cx.subscribe_in(
+            &state,
+            window,
+            move |w: &mut Self, state, event: &QuestionnaireEvent, window, cx| match event {
+                // With confirming on, a click only picks the row: the questionnaire's own
+                // confirm, which would send it, is called off, and a second click sends it.
+                QuestionnaireEvent::AnswerChanged(_) if confirm => {
+                    let focused = state.read(cx).focused_current_choice(window).cloned();
+                    state.update(cx, |s, cx| {
+                        let _ = s.set_current_item(ITEM, window, cx);
+                        if let Some(value) = focused {
+                            s.focus_choice(ITEM, &value, window, cx);
+                        }
+                    });
+                }
+                QuestionnaireEvent::Submit(submission) => {
+                    let picked = submission
+                        .answer(ITEM)
+                        .and_then(|a| a.choices().first().cloned());
+                    match picked.as_deref() {
+                        Some(OWN) => w.write_own(window, cx),
+                        Some(i) => {
+                            if let Some(option) =
+                                i.parse::<usize>().ok().and_then(|i| options.get(i))
+                            {
+                                w.pick(option.clone(), cx);
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            },
+        );
+        // A row picked by a key or click redraws the panel.
+        let redraw = cx.observe(&state, |_, _, cx| cx.notify());
+        self.choice_form = Some(ChoiceForm {
+            key: prompt.key.clone(),
+            state: state.clone(),
+            _events: [events, redraw],
+        });
+        state
     }
 }
 
 impl<W: ChatWindow> AgentQuestionsExt for W {}
 
-/// Numbered options above the composer.
+/// Numbered options above the composer, as gpui-kit's questionnaire.
 ///
-/// A click or number key sends an option, and the arrows
-/// highlight one for Enter; with `confirm`, a click or number key highlights it and a second sends
-/// it. The last row writes the answer instead of sending.
+/// A click or number key sends an option, and the arrows pick one for Enter; with `confirm`, a
+/// click or number key picks it and a second sends it. The last row writes the answer instead
+/// of sending.
 pub fn choice_panel<W: ChatWindow>(
-    w: &W,
+    w: &mut W,
     prompt: Prompt,
     t: &Theme,
+    window: &mut Window,
     cx: &mut Context<W>,
 ) -> Stateful<Div> {
-    let active = w
-        .choice_active
-        .as_ref()
-        .filter(|(key, _)| key == &prompt.key)
-        .map(|(_, i)| *i);
-    let own = prompt.options.len();
-    let (hover, selected) = (t.bg_hover, t.bg_selected);
-    let row = |i: usize, label: String| {
-        button(
-            SharedString::from(format!("choice-{}-{i}", prompt.key)),
-            label,
-        )
-        .role(Role::ListBoxOption)
-        .aria_selected(active == Some(i))
-        .w_full()
-        .gap(px(12.))
-        .rounded(px(radius_sm()))
-        .px(px(8.))
-        .py(px(6.))
-        .text_size(px(fs_md()))
-        .text_color(t.text)
-        .map(|r| {
-            if active == Some(i) {
-                r.bg(selected)
-            } else {
-                r.hover(move |s| s.bg(hover))
-            }
-        })
-        .child(kbd(i + 1, t))
-    };
-    let rows = prompt
-        .options
-        .iter()
-        .enumerate()
-        .map(|(i, option)| {
-            let (key, option, confirm) = (prompt.key.clone(), option.clone(), prompt.confirm);
-            row(i, option.clone())
-                .child(div().flex_1().min_w_0().truncate().child(option.clone()))
-                .children(
-                    prompt
-                        .descriptions
-                        .get(i)
-                        .filter(|d| !d.is_empty())
-                        .map(|d| {
-                            div()
-                                .flex_grow(2.)
-                                .flex_basis(px(0.))
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(fs_sm()))
-                                .text_color(t.text_muted)
-                                .child(d.clone())
-                        }),
-                )
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    let current = w
-                        .choice_active
-                        .as_ref()
-                        .filter(|(k, _)| k == &key)
-                        .map(|(_, i)| *i);
-                    if confirm && current != Some(i) {
-                        w.choice_active = Some((key.clone(), i));
-                        cx.notify();
-                    } else {
-                        w.pick(option.clone(), cx);
-                    }
-                }))
-        })
+    let state = w.choice_form_for(&prompt, window, cx);
+    let rows = prompt.options.len() + 1;
+    let row =
+        |i: usize| QuestionnaireChoice::new(&state, ITEM, value(i, rows)).rounded(px(radius_sm()));
+    let choices = (0..prompt.options.len())
+        .map(row)
+        .chain(std::iter::once(row(rows - 1)))
         .collect::<Vec<_>>();
-    div()
-        .id("choices")
-        .role(Role::ListBox)
-        .aria_label("Choose a reply")
-        .mb(px(6.))
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .rounded(px(radius()))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.bg_panel)
-        .p(px(4.))
-        .children(prompt.question.map(|q| {
-            div()
-                .px(px(10.))
-                .pt(px(4.))
-                .pb(px(6.))
-                .text_size(px(fs_md()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(q)
-        }))
-        .children(rows)
-        .child(
-            row(own, "Submit my own response".into())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(t.text_muted)
-                        .child("Submit my own response"),
-                )
-                .on_click(cx.listener(|w, _, window, cx| w.write_own(window, cx))),
-        )
+    div().id("choices").mb_1p5().child(
+        Questionnaire::new(&state)
+            .small()
+            .rounded(px(radius()))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.bg_panel)
+            .p_2()
+            .child(
+                QuestionnaireItem::new(&state, ITEM)
+                    .children(prompt.question.map(|q| {
+                        QuestionnaireTitle::new(&state, ITEM)
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child(q)
+                    }))
+                    .child(QuestionnaireChoices::new(&state, ITEM).children(choices)),
+            ),
+    )
 }
 
-/// `.kbd`: a key's label in a small tile.
-fn kbd(n: usize, t: &Theme) -> Div {
-    div()
-        .flex_none()
-        .min_w(px(20.))
-        .h(px(20.))
-        .px(px(5.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.))
-        .bg(t.bg_selected_muted)
-        .text_color(t.text_muted)
-        .text_size(px(fs_xs()))
-        .font_weight(FontWeight::MEDIUM)
-        .child(n.to_string())
+/// The one question a panel's questionnaire asks.
+const ITEM: &str = "answer";
+/// The row that writes the answer in the composer.
+const OWN: &str = "own";
+const OWN_LABEL: &str = "Submit my own response";
+
+/// The questionnaire behind the panel, and the prompt it was made for.
+pub struct ChoiceForm {
+    key: String,
+    state: Entity<QuestionnaireState>,
+    _events: [Subscription; 2],
+}
+
+/// The name of row `i` of `rows`: its place, or [`OWN`] for the last.
+fn value(i: usize, rows: usize) -> String {
+    if i + 1 == rows {
+        OWN.into()
+    } else {
+        i.to_string()
+    }
+}
+
+/// The row picked so far, by its place.
+fn selected(state: &Entity<QuestionnaireState>, cx: &gpui::App) -> Option<usize> {
+    let state = state.read(cx);
+    let picked = state.answer(ITEM)?.choices().first()?.clone();
+    let rows = state.item_definition(ITEM)?.choices().len();
+    if picked.as_ref() == OWN {
+        Some(rows - 1)
+    } else {
+        picked.parse().ok()
+    }
 }

@@ -1,12 +1,26 @@
-//! Markdown as the chat draws it: paragraphs, headings,
-//! lists, quotes, rules, tables and fenced code, with bold, italic, struck, linked and code spans.
+//! Markdown as the chat draws it, through gpui-kit's Markdown view.
+//!
+//! Each text is drawn by a kit [`TextView`](gpui::base::text::TextView) over a
+//! [`TextViewState`](gpui::base::text::TextViewState) kept under the text's key, so find in chat
+//! can search the text the view renders and mark its matches there. Fenced code is highlighted
+//! with Patchwork's grammars and carries its language and a copy button; links open files in the
+//! file panel and addresses in the browser.
 
 // Rust guideline compliant 2026-10-09
 
-mod inline;
-mod layout;
-mod events;
-mod code;
+mod chips;
+mod find;
+mod parts;
+mod store;
+mod view;
 
-pub use inline::{FindIn, find_in};
-pub use layout::{markdown, markdown_found, markdown_part, parts_of};
+#[doc(inline)]
+pub use chips::with_chips;
+#[doc(inline)]
+pub use find::{Found, find_in};
+#[doc(inline)]
+pub use parts::parts_of;
+#[doc(inline)]
+pub use store::{found_in, mark_found, reveal, select_all_texts};
+#[doc(inline)]
+pub use view::{Markdown, code_highlights, code_label, markdown, markdown_part, user_markdown};

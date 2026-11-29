@@ -6,9 +6,12 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::separator::Separator;
+use gpui::component::tab::{Tab, TabBar};
 use std::collections::HashMap;
 
 use gpui::{
@@ -16,10 +19,9 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use patchwork_views_chat::sigils::SigilKind;
-use patchwork_design_editor::{Arrow, Changed, Submitted, TextArea};
+use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, radius, radius_lg, radius_sm, theme};
-use patchwork_design_components::focus_ring;
 use patchwork_design_icons::icon;
 
 use super::bindings::{
@@ -66,7 +68,9 @@ pub(super) enum Spot {
 /// The pane's state.
 pub struct ShortcutsState {
     pub(super) chip: Chip,
-    search: Option<Entity<TextArea>>,
+    search: Option<Entity<InputState>>,
+    /// The dialog's subscription to the search field.
+    search_watch: Option<Subscription>,
     /// The search the spot was last reset for.
     last_query: String,
     pub(super) overrides: Option<Overrides>,
@@ -94,6 +98,7 @@ impl Default for ShortcutsState {
         Self {
             chip: Chip::All,
             search: None,
+            search_watch: None,
             last_query: String::new(),
             overrides: None,
             recording: None,
@@ -282,9 +287,8 @@ impl SettingsDialog {
     /// Shows command `id`, the way settings search opens it: the pane's own
     /// search and filter are cleared so its row is listed.
     pub(in crate::settings) fn show_command(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        if let Some(search) = &self.shortcuts.search {
-            search.update(cx, |area, cx| area.set_text("", cx));
-        }
+        // A new field is made empty on the next draw.
+        self.shortcuts.search = None;
         self.shortcuts.last_query.clear();
         self.shortcuts.chip = Chip::All;
         self.show_spot(Spot::Command(id), cx);
@@ -343,13 +347,13 @@ impl SettingsDialog {
 }
 
 /// A key's parts as small key caps: "Ctrl" "Shift" "K".
-pub fn kbd(parts: &[String], t: &Theme) -> gpui::Div {
+pub fn kbd(parts: &[String]) -> gpui::Div {
     div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(3.))
-        .children(parts.iter().map(|p| key_cap(p.clone(), t)))
+        .gap_1()
+        .children(parts.iter().map(|p| key_cap(p)))
 }
 
 /// A command's keys side by side, an "or" between each, so a second key reads as another
@@ -366,7 +370,7 @@ fn keys_or(keys: &[Vec<String>], t: &Theme) -> Vec<AnyElement> {
                     .into_any_element(),
             );
         }
-        out.push(kbd(parts, t).into_any_element());
+        out.push(kbd(parts).into_any_element());
     }
     out
 }
@@ -381,7 +385,7 @@ pub fn render(
         d.shortcuts.overrides = Some(load(&d.core));
     }
     let search = search_field(d, window, cx);
-    let raw_query = search.read(cx).content.trim().to_owned();
+    let raw_query = search.read(cx).value().trim().to_owned();
     let query = raw_query.to_lowercase();
     if query != d.shortcuts.last_query {
         d.shortcuts.last_query.clone_from(&query);
@@ -423,7 +427,6 @@ pub fn render(
     let reset_all = Button::new("reset-all-shortcuts")
         .small()
         .disabled(none_changed)
-        .when(!none_changed, gpui::Styled::cursor_pointer)
         .accessibility_label("Reset all shortcuts")
         .h(px(FIELD_H))
         .child("Reset all")
@@ -440,13 +443,13 @@ pub fn render(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .gap(px(12.))
+        .gap_3()
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     div()
                         .flex_1()
@@ -454,7 +457,7 @@ pub fn render(
                         .h(px(FIELD_H))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap_2()
                         .rounded(px(radius()))
                         .border_1()
                         .border_color(if search_focused {
@@ -463,7 +466,7 @@ pub fn render(
                             t.border
                         })
                         .bg(t.bg_input)
-                        .px(px(10.))
+                        .px_2p5()
                         .text_size(px(fs_md()))
                         .child(
                             div()
@@ -471,7 +474,24 @@ pub fn render(
                                 .text_color(t.text_subtle)
                                 .child(icon(IconName::MagnifyingGlass, 13.)),
                         )
-                        .child(div().flex_1().min_w_0().child(search)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
+                                    d.step_row(-1, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
+                                    d.step_row(1, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(
+                                    Input::new(&search)
+                                        .appearance(false)
+                                        .aria_label("Search shortcuts"),
+                                ),
+                        ),
                 )
                 .child(reset_all),
         )
@@ -481,18 +501,25 @@ pub fn render(
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .gap(px(12.))
+                .gap_3()
                 .child(
                     div()
-                        .id("shortcut-directory")
-                        .role(Role::List)
-                        .aria_label("Shortcuts")
+                        .relative()
+                        .flex()
                         .flex_1()
                         .min_w_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&d.shortcuts.list_scroll)
-                        .pr(px(4.))
-                        .children(directory),
+                        .child(
+                            div()
+                                .id("shortcut-directory")
+                                .role(Role::List)
+                                .aria_label("Shortcuts")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&d.shortcuts.list_scroll)
+                                .pr_1()
+                                .children(directory),
+                        )
+                        .vertical_scrollbar(&d.shortcuts.list_scroll),
                 )
                 .when_some(inspector, |row, inspector| {
                     row.child(
@@ -500,12 +527,12 @@ pub fn render(
                             .id("shortcut-inspector")
                             .flex_none()
                             .w(px(300.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .rounded(px(radius()))
                             .border_1()
                             .border_color(t.border)
                             .bg(t.bg_panel)
-                            .p(px(12.))
+                            .p_3()
                             .child(inspector),
                     )
                 }),
@@ -518,29 +545,26 @@ fn search_field(
     d: &mut SettingsDialog,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
-) -> Entity<TextArea> {
+) -> Entity<InputState> {
     if let Some(search) = &d.shortcuts.search {
         return search.clone();
     }
-    let search = cx.new(|cx| {
-        let mut area = TextArea::new("Search", "Search shortcuts", cx);
-        area.single_line = true;
-        area.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-        area
-    });
-    cx.subscribe(&search, |_, _, _: &Changed, cx| cx.notify())
-        .detach();
-    cx.subscribe(&search, |d, _, step: &Arrow, cx| d.step_row(step.0, cx))
-        .detach();
-    cx.subscribe_in(&search, window, |d, _, _: &Submitted, window, cx| {
-        // Enter adds a key to the command picked.
-        if let Spot::Command(id) = d.shortcuts.spot
-            && command(id).is_some_and(|c| !c.fixed)
-        {
-            d.record(id, None, window, cx);
+    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+    let watch = cx.subscribe_in(&search, window, |d, _, event: &InputEvent, window, cx| {
+        match event {
+            InputEvent::Change => cx.notify(),
+            // Enter adds a key to the command picked.
+            InputEvent::PressEnter { .. } => {
+                if let Spot::Command(id) = d.shortcuts.spot
+                    && command(id).is_some_and(|c| !c.fixed)
+                {
+                    d.record(id, None, window, cx);
+                }
+            }
+            _ => {}
         }
-    })
-    .detach();
+    });
+    d.shortcuts.search_watch = Some(watch);
     d.shortcuts.search = Some(search.clone());
     search
 }
@@ -569,88 +593,60 @@ fn chips(
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let (hover, muted, fg) = (t.bg_hover, t.text_muted, t.text);
-    let mut all: Vec<(Chip, &'static str, Option<usize>)> = vec![(Chip::All, "All", None)];
-    all.extend(
+    let mut pages: Vec<(Chip, &'static str, Option<usize>)> = vec![(Chip::All, "All", None)];
+    pages.extend(
         PAGES
             .iter()
             .filter(|p| COMMANDS.iter().any(|c| c.page == **p && !c.fixed))
             .map(|p| (Chip::Page(p), *p, None)),
     );
-    all.push((Chip::Sigils, SIGILS_PAGE, None));
-    let filters = [
+    pages.push((Chip::Sigils, SIGILS_PAGE, None));
+    let filters = vec![
         (Chip::Changed, "Changed", Some(changed)),
         (Chip::Unassigned, "Unassigned", Some(unassigned)),
         (Chip::Conflicts, "Conflicts", Some(conflicts)),
     ];
-    let one = |(c, label, count): (Chip, &'static str, Option<usize>), at: usize| {
-        let selected = c == chip;
-        let warn = c == Chip::Conflicts && count.is_some_and(|n| n > 0);
-        div()
-            .id(("shortcut-chip", at))
-            .role(Role::Tab)
-            .aria_label(label)
-            .aria_selected(selected)
-            .tab_index(0)
-            .focus_visible(focus_ring)
-            .cursor_pointer()
-            .flex()
-            .flex_none()
-            .h(px(28.))
-            .items_center()
-            .gap(px(6.))
-            .rounded_full()
-            .px(px(10.))
-            .text_size(px(fs_sm()))
-            .border_1()
-            .map(|d| {
-                if selected {
-                    d.bg(t.bg_selected)
-                        .border_color(t.border_strong)
-                        .text_color(fg)
-                } else {
-                    d.border_color(t.border)
-                        .text_color(muted)
-                        .hover(move |s| s.bg(hover).text_color(fg))
-                }
+    let dialog = cx.entity().downgrade();
+    let bar = |id: &'static str, chips: Vec<(Chip, &'static str, Option<usize>)>| {
+        let picked = chips.iter().position(|(c, _, _)| *c == chip);
+        let tabs = chips.iter().map(|&(c, label, count)| {
+            let warn = c == Chip::Conflicts && count.is_some_and(|n| n > 0);
+            Tab::new().label(label).when_some(count, |tab, n| {
+                tab.suffix(
+                    div()
+                        .text_size(px(fs_xs()))
+                        .text_color(if warn { t.warning } else { t.text_subtle })
+                        .child(n.to_string()),
+                )
             })
-            .child(label)
-            .children(count.map(|n| {
-                div()
-                    .text_size(px(fs_xs()))
-                    .text_color(if warn { t.warning } else { t.text_subtle })
-                    .child(n.to_string())
-            }))
-            .on_click(cx.listener(move |d, _, _, cx| {
-                d.shortcuts.chip = c;
-                d.show_spot(Spot::None, cx);
-                d.shortcuts
-                    .list_scroll
-                    .set_offset(gpui::point(px(0.), px(0.)));
-            }))
+        });
+        let dialog = dialog.clone();
+        TabBar::new(id)
+            .outline()
+            .small()
+            .children(tabs)
+            .when_some(picked, TabBar::selected_index)
+            .on_click(move |&at, _, cx| {
+                let Some(&(c, _, _)) = chips.get(at) else {
+                    return;
+                };
+                let _ = dialog.update(cx, |d, cx| {
+                    d.shortcuts.chip = c;
+                    d.show_spot(Spot::None, cx);
+                    d.shortcuts
+                        .list_scroll
+                        .set_offset(gpui::point(px(0.), px(0.)));
+                });
+            })
     };
-    let pages: Vec<_> = all
-        .into_iter()
-        .enumerate()
-        .map(|(at, c)| one(c, at))
-        .collect();
-    let filters: Vec<_> = filters
-        .into_iter()
-        .enumerate()
-        .map(|(at, c)| one(c, at + 100))
-        .collect();
     div()
-        .id("shortcut-chips")
-        .role(Role::TabList)
-        .aria_label("Shortcut pages and filters")
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .overflow_x_scroll()
-        .children(pages)
-        .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(t.border))
-        .children(filters)
+        .gap_1p5()
+        .child(bar("shortcut-pages", pages))
+        .child(Separator::vertical().h_4().mx_1())
+        .child(bar("shortcut-filters", filters))
         .into_any_element()
 }
 
@@ -688,10 +684,10 @@ fn directory(
         out.extend(sigil_rows);
     }
     let message = match d.shortcuts.chip {
-        Chip::Changed => "No shortcut has been changed.",
-        Chip::Unassigned => "Every command has a key.",
-        Chip::Conflicts => "No two commands share a key.",
-        _ => "No shortcuts match.",
+        Chip::Changed => "No shortcut has been changed",
+        Chip::Unassigned => "Every command has a key",
+        Chip::Conflicts => "No two commands share a key",
+        _ => "No shortcuts match",
     };
     if empty {
         out.push(crate::settings::controls::empty(message, t).into_any_element());
@@ -703,7 +699,7 @@ fn directory(
 fn heading(page: &'static str, first: bool, t: &Theme) -> AnyElement {
     div()
         .mt(px(if first { 0. } else { GROUP_GAP }))
-        .mb(px(8.))
+        .mb_2()
         .text_size(px(fs_md()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text)
@@ -746,14 +742,12 @@ fn row(
         .aria_label(SharedString::from(item.title()))
         .aria_selected(selected)
         .tab_index(0)
-        .focus_visible(focus_ring)
-        .cursor_pointer()
         .relative()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap_2p5()
         .h(px(ROW_H))
-        .px(px(16.))
+        .px_4()
         .border_x_1()
         .border_t_1()
         .border_color(t.border)
@@ -765,18 +759,6 @@ fn row(
             } else {
                 r.bg(tint(t)).hover(move |s| s.bg(hover))
             }
-        })
-        .when(selected, |r| {
-            r.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(2.))
-                    .rounded_full()
-                    .bg(t.accent),
-            )
         })
         .on_click(cx.listener(move |d, _, _, cx| d.show_spot(spot, cx)))
         .child(
@@ -821,37 +803,30 @@ fn row(
                     .child(icon(IconName::Warning, 13.)),
             )
         })
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .map(|r| {
-                    if recording {
-                        r.child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(radius_sm()))
-                                .border_1()
-                                .border_color(t.accent)
-                                .bg(t.bg_accent_soft)
-                                .text_size(px(fs_sm()))
-                                .text_color(t.accent_text)
-                                .child("Press keys…"),
-                        )
-                    } else if parts.is_empty() {
-                        r.child(
-                            div()
-                                .text_size(px(fs_sm()))
-                                .text_color(t.text_subtle)
-                                .child("Unassigned"),
-                        )
-                    } else {
-                        r.children(keys_or(&parts, t))
-                    }
-                }),
-        )
+        .child(div().flex().flex_none().items_center().gap_1p5().map(|r| {
+            if recording {
+                r.child(
+                    div()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(px(radius_sm()))
+                        .border_1()
+                        .border_color(t.accent)
+                        .bg(t.bg_accent_soft)
+                        .text_size(px(fs_sm()))
+                        .text_color(t.accent_text)
+                        .child("Press keys…"),
+                )
+            } else if parts.is_empty() {
+                r.child(
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_subtle)
+                        .child("Unassigned"),
+                )
+            } else {
+                r.children(keys_or(&parts, t))
+            }
+        }))
         .into_any_element()
 }

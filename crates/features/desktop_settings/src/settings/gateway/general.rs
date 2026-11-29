@@ -3,14 +3,18 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, prelude::*, px};
+use gpui::{AnyElement, Window, prelude::*, px};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{ACCESS_MODES, choices, segmented, select_box, token_row};
+use crate::settings::controls::{ACCESS_MODES, segmented, token_row};
 use patchwork_design_theme::theme;
 
 /// What chats started from a chat app may do, the project they open in, and who they talk as.
-pub(super) fn general(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> Vec<AnyElement> {
+pub(super) fn general(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Vec<AnyElement> {
     let t = *theme(cx);
     let gateway = d.settings.gateway.clone();
     let access = token_row("Access", &t).child(
@@ -40,22 +44,17 @@ pub(super) fn general(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) 
         )
         .collect();
     let project = token_row("Project", &t).child(
-        select_box(
+        d.select(
             "gw-project",
             "Project",
             current,
-            d.menu_open("gw-project"),
-            &t,
-        )
-        .w(px(200.))
-        .on_click(choices(
-            "gw-project",
-            "Project",
             options,
-            gateway.project_id.clone(),
+            &gateway.project_id,
             |d, id, cx| d.update(|s| s.gateway.project_id = id, cx),
+            window,
             cx,
-        )),
+        )
+        .w(px(200.)),
     );
     let chosen = gateway.personality;
     let current = chosen.clone().unwrap_or_else(|| "Patchwork".to_string());
@@ -68,22 +67,17 @@ pub(super) fn general(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) 
         )
         .collect();
     let personality = token_row("Personality", &t).child(
-        select_box(
+        d.select(
             "gw-personality",
             "Personality",
             current,
-            d.menu_open("gw-personality"),
-            &t,
-        )
-        .w(px(200.))
-        .on_click(choices(
-            "gw-personality",
-            "Personality",
             options,
-            chosen,
+            &chosen,
             |d, name, cx| d.update(|s| s.gateway.personality = name, cx),
+            window,
             cx,
-        )),
+        )
+        .w(px(200.)),
     );
     vec![
         access.into_any_element(),

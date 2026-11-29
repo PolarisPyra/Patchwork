@@ -1,5 +1,5 @@
-//! The lists a repository action picks from: branches, tags and stash entries, each narrowed by
-//! typing, and what is done with the one picked.
+//! The lists a repository action picks from: branches, tags and stash entries, and what is done
+//! with the one picked.
 
 // Rust guideline compliant 2026-10-09
 
@@ -8,7 +8,7 @@ use patchwork_client::local::core::source_control::{GitBranch, RepoAction};
 
 use super::header_menu::item;
 use super::git_status::ChangesView;
-use patchwork_design_components::menu::MenuItem;
+use gpui::component::menu::PopupMenuItem;
 
 /// What a branch or tag picked from a list is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,19 +61,16 @@ pub(super) enum StashPick {
 }
 
 impl ChangesView {
-    /// Opens a list to pick one of, which typing narrows.
+    /// Opens a list to pick one of.
     fn open_picker(
         &mut self,
-        items: Vec<MenuItem>,
+        items: Vec<PopupMenuItem>,
         label: &str,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_repo(items, label, at, window, cx);
-        if let Some((menu, ..)) = &self.menu {
-            menu.update(cx, |menu, _| menu.take_filter());
-        }
     }
 
     /// Lists the branches and tags `pick` can take, each kind under a line, and acts on the one
@@ -108,16 +105,16 @@ impl ChangesView {
                 let mut kind = refs.first().map(|r| r.kind.clone()).unwrap_or_default();
                 let items = refs
                     .into_iter()
-                    .map(|r| {
+                    .flat_map(|r| {
                         let name = r.name.clone();
                         let row = item(&view, r.name, move |this, window, cx| {
                             this.picked(pick, name.clone(), window, cx);
                         });
                         if r.kind == kind {
-                            row
+                            vec![row]
                         } else {
                             kind = r.kind;
-                            row.separated()
+                            vec![PopupMenuItem::separator(), row]
                         }
                     })
                     .collect();
@@ -161,7 +158,7 @@ impl ChangesView {
                         "Delete the branch {name}? Commits only it has are kept unless you \
                          delete it even if unmerged."
                     )),
-                    &["Delete", "Delete Even If Unmerged", "Cancel"],
+                    &["Delete", "Delete even if unmerged", "Cancel"],
                     cx,
                 );
                 cx.spawn(async move |this, cx| {

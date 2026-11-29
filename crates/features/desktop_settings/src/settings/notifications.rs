@@ -55,9 +55,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .flex()
         .justify_end()
         // The rows' gap between their switches, so each label sits over its column.
-        .gap(px(24.))
-        .px(px(16.))
-        .py(px(8.))
+        .gap_6()
+        .px_4()
+        .py_2()
         .child(column("Desktop"))
         .child(column("Chat apps"));
     let rows = EVENTS.iter().map(|&(kind, title)| {
@@ -138,7 +138,6 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         let label = format!("Unmute all ({muted})");
         token_row("Muted", &t).child(
             Button::new("notify-unmute")
-                .cursor_pointer()
                 .small()
                 .accessibility_label(label.clone())
                 .child(label)

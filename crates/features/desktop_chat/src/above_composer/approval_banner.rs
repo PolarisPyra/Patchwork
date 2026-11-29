@@ -1,18 +1,19 @@
 //! The banner over the chat box for the request that is waiting.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use crate::prelude::*;
 use crate::transcript::reply::approvals::code_block;
 use crate::transcript::reply::approvals::shown_pattern;
 use crate::transcript::reply::approvals::AllowChoice;
-use gpui::{
-    Anchor, Div, FontWeight, MouseButton, Role, SharedString, anchored, deferred, div, point,
-    prelude::*, px,
-};
+use gpui::{Anchor, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::separator::Separator;
+use crate::composer::choices::{self, Choice};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
-use patchwork_design_components::{button, popup};
+use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 /// The window's approval banner methods, for any [`ChatWindow`].
@@ -52,140 +53,104 @@ pub trait ApprovalBannerExt: ChatWindow {
             .map(|p| shown_pattern(p))
             .collect::<Vec<_>>()
             .join(", ");
-        let menu_open = self.allow_menu.as_deref() == Some(a.id.as_str());
-        let (deny_id, allow_id, menu_id) = (a.id.clone(), a.id.clone(), a.id.clone());
+        let (deny_id, allow_id) = (a.id.clone(), a.id.clone());
         let kind = a.kind;
 
         let btn = |id: &str, label: SharedString| {
-            button(SharedString::from(id.to_string()), label.clone())
-                .h(px(28.))
-                .px(px(14.))
-                .justify_center()
+            Button::new(SharedString::from(id.to_string()))
+                .accessibility_label(label.clone())
+                .h_7()
+                .px_3p5()
                 .rounded(px(radius_sm()))
                 .border_1()
-                .text_size(px(patchwork_design_theme::fs_md()))
-                .child(label)
+                .child(
+                    div()
+                        .text_size(px(patchwork_design_theme::fs_md()))
+                        .child(label),
+                )
         };
-        let (hover, accent_hover) = (t.bg_hover, t.accent_hover);
+        // The default variant is the editor's fill with the strong border, hovering in the hover
+        // fill; the primary one is the accent, hovering in its hover shade.
         let deny = btn("approval-deny", "Deny".into())
             .border_color(t.border_strong)
             .bg(t.bg_editor)
             .text_color(t.text)
-            .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.respond_permission(&deny_id, false, None, cx);
             }));
         let allow = btn("approval-allow", main_label.into())
+            .primary()
             .border_color(t.accent)
             .bg(t.accent)
             .text_color(t.text_on_accent)
-            .hover(move |s| s.bg(accent_hover))
             .when(can_save, gpui::Styled::rounded_r_none)
             .on_click(cx.listener(move |this, _, _, cx| this.allow(&allow_id, kind, main, cx)));
         let mut divider = t.text_on_accent;
         divider.a = 0.3;
         let more = can_save.then(|| {
-            let menu = menu_open.then(|| {
-                let rows = choices.iter().map(|(choice, label)| {
-                    let (choice, approval_id) = (*choice, a.id.clone());
-                    div()
-                        .id(SharedString::from(format!("allow-{label}")))
-                        .role(Role::MenuItem)
-                        .aria_label(label.clone())
-                        .tab_index(0)
-                        .focus_visible(patchwork_design_components::focus_ring)
-                        .min_w(px(260.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .rounded(px(radius_sm()))
-                        .px(px(8.))
-                        .py(px(5.))
-                        .cursor_pointer()
-                        .text_color(t.text)
-                        .when(choice == main, |r| r.bg(t.bg_selected_muted))
-                        .when(choice != main, |r| r.hover(move |s| s.bg(hover)))
-                        .child(label.clone())
-                        .when(choice != AllowChoice::Once, |r| {
-                            r.child(
-                                div()
-                                    .max_w(px(360.))
-                                    .truncate()
-                                    .font_family(font_mono())
-                                    .text_size(px(fs_xs()))
-                                    .text_color(t.text_muted)
-                                    .child(patterns.clone()),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.allow(&approval_id, kind, choice, cx);
-                        }))
-                });
-                div().absolute().top_0().right_0().child(
-                    deferred(
-                        anchored()
-                            .anchor(Anchor::BottomRight)
-                            .offset(point(px(0.), px(-4.)))
-                            .snap_to_window_with_margin(px(8.))
-                            .child(
-                                popup(&t)
-                                    .id("allow-menu")
-                                    .role(Role::Menu)
-                                    .aria_label("More ways to allow")
-                                    .occlude()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.allow_menu = None;
-                                        cx.notify();
-                                    }))
-                                    .on_key_down(cx.listener(
-                                        |this, e: &gpui::KeyDownEvent, _, cx| {
-                                            if e.keystroke.key == "escape" {
-                                                this.allow_menu = None;
-                                                cx.notify();
-                                            }
-                                        },
-                                    ))
-                                    .children(rows),
-                            ),
-                    )
-                    .with_priority(1),
-                )
-            });
+            let this = cx.entity().downgrade();
+            let (subtle, approval_id) = (t.text_muted, a.id.clone());
+            let items: Vec<Choice> = choices
+                .iter()
+                .map(|(choice, label)| {
+                    let (choice, label, patterns) = (*choice, label.clone(), patterns.clone());
+                    let (this, approval_id) = (this.clone(), approval_id.clone());
+                    let shown = label.clone();
+                    Choice::new(label, move |_, cx| {
+                        let _ = this.update(cx, |w, cx| w.allow(&approval_id, kind, choice, cx));
+                    })
+                    .radio(choice == main)
+                    .body(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .min_w(px(260.))
+                            .child(shown.clone())
+                            .when(choice != AllowChoice::Once, |r| {
+                                r.child(
+                                    div()
+                                        .max_w(px(360.))
+                                        .truncate()
+                                        .font_family(font_mono())
+                                        .text_size(px(fs_xs()))
+                                        .text_color(subtle)
+                                        .child(patterns.clone()),
+                                )
+                            })
+                            .into_any_element()
+                    })
+                })
+                .collect();
             div()
                 .relative()
                 .child(
-                    button("approval-more", "More ways to allow")
-                        .aria_expanded(menu_open)
-                        .h(px(28.))
-                        .px(px(6.))
-                        .justify_center()
+                    Button::new(SharedString::from(format!("approval-more-{}", a.id)))
+                        .primary()
+                        .accessibility_label("More ways to allow")
+                        .tooltip("More ways to allow")
+                        .h_7()
+                        .px_1p5()
+                        .rounded(px(0.))
                         .rounded_r(px(radius_sm()))
-                        .relative()
                         .border_1()
                         .border_color(t.accent)
                         .bg(t.accent)
                         .text_color(t.text_on_accent)
-                        // The split line between Allow and its menu.
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(-1.))
-                                .top_0()
-                                .bottom_0()
-                                .w(px(1.))
-                                .bg(divider),
-                        )
                         .child(icon(IconName::CaretDown, 12.))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.allow_menu = match this.allow_menu {
-                                Some(_) => None,
-                                None => Some(menu_id.clone()),
-                            };
-                            cx.notify();
-                        })),
+                        .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
+                            choices::fill(m.min_w(px(200.)), &items, window, cx)
+                        }),
                 )
-                .children(menu)
+                // The split line between Allow and its menu, over the button's left edge.
+                .child(
+                    Separator::vertical()
+                        .color(divider)
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0(),
+                )
         });
 
         Some(
@@ -193,21 +158,21 @@ pub trait ApprovalBannerExt: ChatWindow {
                 .id("approval-request")
                 .role(Role::Group)
                 .aria_label("Approval request")
-                .mb(px(6.))
+                .mb_1p5()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap_2()
                 .rounded(px(radius()))
                 .border_1()
                 .border_color(t.warning)
                 .bg(t.bg_panel)
-                .p(px(10.))
+                .p_2p5()
                 .text_size(px(fs_sm()))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap_1p5()
                         .text_color(t.warning)
                         .child(icon(IconName::ShieldWarning, 15.))
                         .child(
@@ -232,8 +197,8 @@ pub trait ApprovalBannerExt: ChatWindow {
                     c.child(
                         div()
                             .id("approval-detail")
-                            .max_h(px(160.))
-                            .overflow_y_scroll()
+                            .max_h_40()
+                            .overflow_y_scrollbar()
                             .child(code_block(&a.detail, &t)),
                     )
                 })
@@ -241,7 +206,7 @@ pub trait ApprovalBannerExt: ChatWindow {
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(deny)
                         .child(div().flex().child(allow).children(more)),
                 ),

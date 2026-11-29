@@ -1,4 +1,4 @@
-//! The update card in the window's top right, the restart into an installed update, and the
+//! The update notification, the restart into an installed update, and the
 //! desktop notice of a newer agent CLI.
 
 // Rust guideline compliant 2026-10-09
@@ -10,15 +10,14 @@ use patchwork_views_logos::agent_label;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, FontWeight, PromptLevel, Role, Window, deferred, div, prelude::*, px};
+use gpui::component::notification::Notification;
+use gpui::component::WindowExt as _;
+use gpui::{App, PromptLevel, Window, prelude::*};
 use patchwork_core::Core;
 use patchwork_core::updates::{RELEASES_URL, RestartResult, UpdateState};
 use patchwork_lifecycle::restart::restart_path;
 
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{radius, radius_sm, Theme};
-use patchwork_design_components::{button, popup_shadow};
-use patchwork_design_icons::icon;
 use crate::window::Workspace;
 
 /// The tag before a CLI update notice's agent, which a click on it recognizes.
@@ -114,94 +113,161 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A card once a new version is installed (restart to use it) or, for a copy that cannot
-    /// install updates itself, out (download it). Each version's card shows until it is closed.
-    pub(crate) fn update_card(
-        &self,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let (version, ready) = match self.core.update_status().state {
-            UpdateState::Ready { version } => (version, true),
-            UpdateState::Available { version } => (version, false),
-            UpdateState::Idle
-            | UpdateState::Checking
-            | UpdateState::UpToDate
-            | UpdateState::Downloading { .. }
-            | UpdateState::Failed { .. } => return None,
-        };
-        if self.update_dismissed.as_deref() == Some(version.as_str()) {
-            return None;
-        }
-        let label = format!(
-            "Patchwork {version} {}",
-            if ready { "is ready" } else { "is out" }
+    /// Asks for the update notification to be brought in line with where updating stands, once
+    /// this frame is drawn, when it no longer matches.
+    pub(crate) fn queue_update_notice(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = update_notice(
+            self.core.update_status().state,
+            self.update_dismissed.as_deref(),
         );
-        let action = if ready { "Restart" } else { "Download" };
-        let (hover, fg) = (t.bg_hover, t.text);
-        Some(
-            deferred(
-                div()
-                    .id("update-card")
-                    .role(Role::Status)
-                    .aria_label(label.clone())
-                    // It floats over the chat's own buttons, which a click on it must not reach.
-                    .occlude()
-                    .absolute()
-                    .top(px(48.))
-                    .right(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(radius()))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .bg(t.bg_elevated)
-                    .pl(px(12.))
-                    .pr(px(8.))
-                    .py(px(8.))
-                    .shadow(popup_shadow(t))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(t.accent)
-                            .child(icon(IconName::ArrowCircleUp, 18.)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(label),
-                    )
-                    .child(
-                        Button::new("update-card-action").cursor_pointer().primary().small().label(action)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if ready {
-                                    restart_to_update(&this.core, window, cx);
-                                } else {
-                                    cx.open_url(RELEASES_URL);
-                                }
-                            })),
-                    )
-                    .child(
-                        button("dismiss-update", "Dismiss")
-                            .size(px(28.))
-                            .flex_none()
-                            .justify_center()
-                            .rounded(px(radius_sm()))
-                            .text_color(t.text_muted)
-                            .hover(move |s| s.bg(hover).text_color(fg))
-                            .child(icon(IconName::X, 14.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Err(e) = this.core.dismiss_update(&version) {
-                                    log::warn!(error:% = e; "could not save the closed update card: {{error}}");
-                                }
-                                this.update_dismissed = Some(version.clone());
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .with_priority(1),
+        if notice != self.shown_update {
+            cx.defer_in(window, Self::sync_update);
+        }
+    }
+
+    /// Shows a notification once a new version is installed (restart to use it) or, for a copy
+    /// that cannot install updates itself, out (download it). Each version's notification shows
+    /// until it is closed.
+    fn sync_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = update_notice(
+            self.core.update_status().state,
+            self.update_dismissed.as_deref(),
+        );
+        if notice == self.shown_update {
+            return;
+        }
+        self.shown_update.clone_from(&notice);
+        let Some(notice) = notice else {
+            window.remove_notification::<UpdateToast>(cx);
+            return;
+        };
+        let workspace = cx.entity().downgrade();
+        let acting = workspace.clone();
+        let closed = notice.clone();
+        let ready = notice.ready;
+        let note = Notification::new()
+            .id::<UpdateToast>()
+            .icon(IconName::ArrowCircleUp)
+            .message(notice.title())
+            .autohide(false)
+            .action(move |_, _, _| {
+                let acting = acting.clone();
+                Button::new("update-action")
+                    .primary()
+                    .small()
+                    .label(UpdateNotice::action(ready))
+                    .on_click(move |_, window, cx| {
+                        if ready {
+                            let core = acting.upgrade().map(|w| Arc::clone(&w.read(cx).core));
+                            if let Some(core) = core {
+                                restart_to_update(&core, window, cx);
+                            }
+                        } else {
+                            cx.open_url(RELEASES_URL);
+                        }
+                    })
+            })
+            // A newer notice may have replaced this one; closing the old one keeps it.
+            .on_close(move |_, cx| {
+                let _ = workspace.update(cx, |this, _| {
+                    if this.shown_update.as_ref() != Some(&closed) {
+                        return;
+                    }
+                    if let Err(e) = this.core.dismiss_update(&closed.version) {
+                        log::warn!(error:% = e; "could not save the closed update notice: {{error}}");
+                    }
+                    this.update_dismissed = Some(closed.version.clone());
+                });
+            });
+        window.push_notification(note, cx);
+    }
+}
+
+/// The id the update notification goes by, so a newer version replaces it.
+struct UpdateToast;
+
+/// What the update notification tells: a version, and whether it is installed or only out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UpdateNotice {
+    version: String,
+    ready: bool,
+}
+
+impl UpdateNotice {
+    /// The notification's line.
+    fn title(&self) -> String {
+        let state = if self.ready { "is ready" } else { "is out" };
+        format!("Patchwork {} {state}", self.version)
+    }
+
+    /// The notification's button: restart into an installed update, or download one.
+    fn action(ready: bool) -> &'static str {
+        if ready { "Restart" } else { "Download" }
+    }
+}
+
+/// The notice `state` calls for, unless its version's notice was closed before.
+fn update_notice(state: UpdateState, dismissed: Option<&str>) -> Option<UpdateNotice> {
+    let (version, ready) = match state {
+        UpdateState::Ready { version } => (version, true),
+        UpdateState::Available { version } => (version, false),
+        UpdateState::Idle
+        | UpdateState::Checking
+        | UpdateState::UpToDate
+        | UpdateState::Downloading { .. }
+        | UpdateState::Failed { .. } => return None,
+    };
+    (dismissed != Some(version.as_str())).then_some(UpdateNotice { version, ready })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_update_asks_for_a_restart() {
+        let notice = update_notice(
+            UpdateState::Ready {
+                version: "26.11.170".into(),
+            },
+            None,
         )
+        .expect("an installed update is announced");
+        assert_eq!(notice.title(), "Patchwork 26.11.170 is ready");
+        assert_eq!(UpdateNotice::action(notice.ready), "Restart");
+    }
+
+    #[test]
+    fn an_update_out_elsewhere_offers_the_download() {
+        let notice = update_notice(
+            UpdateState::Available {
+                version: "26.11.170".into(),
+            },
+            None,
+        )
+        .expect("a released update is announced");
+        assert_eq!(notice.title(), "Patchwork 26.11.170 is out");
+        assert_eq!(UpdateNotice::action(notice.ready), "Download");
+    }
+
+    #[test]
+    fn a_closed_version_is_not_announced_again() {
+        let state = UpdateState::Ready {
+            version: "26.11.170".into(),
+        };
+        assert_eq!(update_notice(state, Some("26.11.170")), None);
+    }
+
+    #[test]
+    fn a_newer_version_is_announced_after_an_older_one_was_closed() {
+        let state = UpdateState::Ready {
+            version: "26.11.171".into(),
+        };
+        assert!(update_notice(state, Some("26.11.170")).is_some());
+    }
+
+    #[test]
+    fn nothing_is_announced_while_up_to_date() {
+        assert_eq!(update_notice(UpdateState::UpToDate, None), None);
     }
 }

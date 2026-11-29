@@ -10,4 +10,4 @@ mod remove_rows;
 mod target;
 
 pub use export_chat::chat_markdown;
-pub use target::{ContextMenu, Target};
+pub use target::{OpenMenu, Target};

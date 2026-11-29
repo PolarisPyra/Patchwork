@@ -5,10 +5,11 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::spinner::Spinner;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, Hsla, Role, SharedString, Stateful, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, hsla, prelude::*, px};
 use patchwork_client::local::core::projects::Project;
 use patchwork_model::chats::{Standing, Chat};
 
@@ -16,7 +17,6 @@ use super::layout::{glass, ink, warm};
 use super::requests::{Orchestrator, Outcome, Request};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius_lg};
-use patchwork_design_components::button;
 use patchwork_design_text::display_title;
 use patchwork_design_icons::icon;
 
@@ -66,6 +66,7 @@ fn mark(standing: Standing) -> AnyElement {
     };
     match standing {
         Standing::Working => Spinner::new()
+            .icon(gpui::component::IconName::LoaderCircle)
             .with_size(gpui::px(14.))
             .color(ink(0.8))
             .into_any_element(),
@@ -84,7 +85,7 @@ fn together(chats: &[Row]) -> Standing {
 }
 
 /// The look every card shares.
-fn plate(card: Stateful<Div>) -> Stateful<Div> {
+fn plate<E: Styled>(card: E) -> E {
     card.min_h(px(34.))
         .flex_none()
         .flex()
@@ -94,9 +95,9 @@ fn plate(card: Stateful<Div>) -> Stateful<Div> {
         .justify_center()
         .w_full()
         .overflow_hidden()
-        .gap(px(2.))
-        .px(px(12.))
-        .py(px(8.))
+        .gap_0p5()
+        .px_3()
+        .py_2()
         .rounded(px(radius_lg()))
         .border_1()
         .border_color(ink(0.06))
@@ -112,7 +113,7 @@ fn line(mark: Option<AnyElement>, text: SharedString, note: Option<(SharedString
         .min_w_0()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap_2p5()
         .children(mark)
         .child(div().flex_1().min_w_0().truncate().child(text))
         .children(note.map(|(note, color)| {
@@ -161,6 +162,7 @@ impl Orchestrator {
                     .child(line(
                         Some(
                             Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
                                 .with_size(gpui::px(14.))
                                 .color(ink(0.8))
                                 .into_any_element(),
@@ -195,31 +197,46 @@ impl Orchestrator {
                 let state = word(chat.standing);
                 let label = format!("{}, {state}: {text}. Open the chat", chat.name);
                 let note = (SharedString::from(chat.name.clone()), ink(0.6));
-                plate(button(row_id, label))
-                    .hover(|s| s.bg(glass(0.72)).border_color(ink(0.14)))
-                    // The mark sits beside both lines, centered on the card.
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(mark(chat.standing))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(line(None, text, Some(note)))
-                            .children(latest(
-                                chat.line.clone(),
-                                matches!(chat.standing, Standing::Working | Standing::Waiting),
-                            )),
-                    )
-                    .on_click(cx.listener({
-                        let id = chat.id.clone();
-                        move |this, _: &gpui::ClickEvent, _, cx| this.open(&id, cx)
-                    }))
-                    .into_any_element()
+                plate(
+                    Button::new(row_id)
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(ink(0.9))
+                                .hover(glass(0.72))
+                                .active(glass(0.72)),
+                        )
+                        .accessibility_label(label),
+                )
+                .h_auto()
+                .child(
+                    div()
+                        .size_full()
+                        // The mark sits beside both lines, centered on the card.
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
+                        .text_size(px(fs_sm()))
+                        .child(mark(chat.standing))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(line(None, text, Some(note)))
+                                .children(latest(
+                                    chat.line.clone(),
+                                    matches!(chat.standing, Standing::Working | Standing::Waiting),
+                                )),
+                        ),
+                )
+                .on_click(cx.listener({
+                    let id = chat.id.clone();
+                    move |this, _: &gpui::ClickEvent, _, cx| this.open(&id, cx)
+                }))
+                .into_any_element()
             }
             chats => {
                 let all = together(chats);
@@ -228,19 +245,25 @@ impl Orchestrator {
                 let rows = chats.iter().enumerate().map(|(index, chat)| {
                     let label = format!("{}, {}. Open the chat", chat.name, word(chat.standing));
                     let said = chat.line.clone().map(|line| (line.into(), ink(0.5)));
-                    button(("orchestrator-child", request.id * 64 + index), label)
+                    Button::new(("orchestrator-child", request.id * 64 + index))
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(ink(0.75))
+                                .hover(ink(0.06))
+                                .active(ink(0.06)),
+                        )
+                        .accessibility_label(label)
                         .w_full()
-                        .pl(px(24.))
-                        .py(px(2.))
+                        .h_auto()
+                        .pl_6()
+                        .pr_0()
+                        .py_0p5()
                         .rounded(px(6.))
-                        .text_size(px(fs_xs()))
                         .text_color(ink(0.75))
-                        .hover(|s| s.bg(ink(0.06)))
-                        .child(line(
-                            Some(mark(chat.standing)),
-                            chat.name.clone().into(),
-                            said,
-                        ))
+                        .child(
+                            line(Some(mark(chat.standing)), chat.name.clone().into(), said)
+                                .text_size(px(fs_xs())),
+                        )
                         .on_click(cx.listener({
                             let id = chat.id.clone();
                             move |this, _: &gpui::ClickEvent, _, cx| this.open(&id, cx)

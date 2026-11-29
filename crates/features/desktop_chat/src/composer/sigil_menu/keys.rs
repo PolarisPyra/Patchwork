@@ -6,7 +6,8 @@ use patchwork_client::AppState;
 use super::commands::{Runs, runs_of};
 use std::ops::Range;
 use std::sync::Arc;
-use gpui::{PromptLevel, Window, prelude::*};
+use gpui::base::actions::{Confirm, SelectDown, SelectUp};
+use gpui::{Focusable as _, PromptLevel, Window, prelude::*};
 use crate::composer::Composer;
 use crate::composer::menus::Menu;
 use crate::host::ChatEvent;
@@ -85,8 +86,7 @@ impl Composer {
         true
     }
 
-    /// Escape leaves a menu of the mentions opened beside a row, or else hides the open menu
-    /// until the draft changes. True when one was open.
+    /// Escape hides the open menu until the draft changes. True when one was open.
     pub(in crate::composer) fn sigil_escape(
         &mut self,
         window: &mut Window,
@@ -121,17 +121,23 @@ impl Composer {
         self.complete(&name, window, cx);
     }
 
-    /// Hands `key` to the menu of the host's mentions, when it is open. True when it took it.
+    /// Hands `key` to the menu of the host's mentions, when it is open. True when it took it;
+    /// Escape it leaves to hide the menu as any other.
     fn mention_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(mentions) = &self.sigil.mentions else {
             return false;
         };
-        let menu = mentions.menu.clone();
-        let took = menu.update(cx, |menu, cx| menu.press(key, window, cx));
-        if took {
-            cx.notify();
-        }
-        took
+        let action: Box<dyn gpui::Action> = match key {
+            "up" => Box::new(SelectUp),
+            "down" => Box::new(SelectDown),
+            "enter" | "tab" => Box::new(Confirm { secondary: false }),
+            _ => return false,
+        };
+        // The keys stay in the draft, so the menu is handed them where it was drawn.
+        let focus = mentions.menu.focus_handle(cx);
+        focus.dispatch_action(action.as_ref(), window, cx);
+        cx.notify();
+        true
     }
 
     /// Picks the host's mention `id`: its `@` word leaves the draft and the host is told.

@@ -1,29 +1,32 @@
 //! The steps of a reply: each tool call and what it did.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
+use gpui::component::collapsible::Collapsible;
 use gpui::component::spinner::Spinner;
 use crate::prelude::*;
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
 use std::ops::Range;
-use gpui::{Div, Role, SharedString, StyledText, div, prelude::*, px};
+use gpui::base::SelectableText;
+use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, StepStatus};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, radius_sm, Theme};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
-use patchwork_design_text::{markdown, markdown::FindIn, markdown::markdown, markdown::markdown_part};
-use patchwork_design_text::{selection::Kind, selection::selectable, selection::text_id};
+use patchwork_design_text::{markdown::markdown, markdown::markdown_part};
 use patchwork_views_chat::{
-    turn_contents::CommandResult, turn_contents::Compaction, turn_contents::Entry,
-    turn_contents::Step, turn_contents::action_of, turn_contents::command_result,
-    turn_contents::details_of, turn_contents::entry_active, turn_contents::entry_label,
-    turn_contents::lines_of, turn_contents::steps_of, turn_contents::work_key,
+    turn_contents::CommandResult, turn_contents::Entry, turn_contents::Step,
+    turn_contents::action_of, turn_contents::command_result, turn_contents::details_of,
+    turn_contents::entry_active, turn_contents::entry_label, turn_contents::lines_of,
+    turn_contents::steps_of, turn_contents::work_key,
 };
 use super::{approvals, subagent_cards};
 use crate::above_composer::proposed_plan;
 use super::quilt::quilt_card;
+use crate::transcript::message_list::compaction_marker;
 use patchwork_views_chat::note_pill::note_pill;
 
 /// Step `i` of a reply; of a group of calls only the calls in `part`, of a text only its bytes in
@@ -33,7 +36,6 @@ pub(super) fn reply_step<W: ChatWindow>(
     m: &Message,
     i: usize,
     part: Range<usize>,
-    find: Option<&FindIn>,
     t: &Theme,
     cx: &mut Context<W>,
 ) -> Div {
@@ -43,36 +45,17 @@ pub(super) fn reply_step<W: ChatWindow>(
     };
     match step {
         Step::Text(text) => {
-            // The texts above, drawn or folded, and this one's parts above, hold the matches
-            // before this part's.
-            if let Some(f) = find {
-                let above: usize = steps[..i]
-                    .iter()
-                    .map(|s| match s {
-                        Step::Text(text) => markdown::find_in(text, &f.needle).len(),
-                        _ => 0,
-                    })
-                    .sum();
-                let before = text.get(..part.start).unwrap_or_default();
-                f.seen
-                    .set(above + markdown::find_in(before, &f.needle).len());
-            }
-            let key = match part.start {
-                0 => format!("{}-{i}", m.id),
-                from => format!("{}-{i}-{from}", m.id),
-            };
+            let key = crate::transcript::message_list::text_key(&m.id, i, part.start);
             div()
-                .when(part.start == 0, |d| d.pt(px(2.)))
-                .when(part.end >= text.len(), |d| d.pb(px(8.)))
+                .when(part.start == 0, gpui::Styled::pt_0p5)
+                .when(part.end >= text.len(), gpui::Styled::pb_2)
                 .child(markdown_part(
                     text.get(part.clone()).unwrap_or_default(),
                     key,
                     part.start > 0,
-                    find,
-                    cx,
                 ))
         }
-        Step::Plan(text) => div().pb(px(8.)).child(proposed_plan::proposed_plan(
+        Step::Plan(text) => div().pb_2().child(proposed_plan::proposed_plan(
             w,
             format!("{}-plan-{i}", m.id),
             text,
@@ -82,7 +65,7 @@ pub(super) fn reply_step<W: ChatWindow>(
         Step::Work(entries) => div()
             .flex()
             .flex_col()
-            .when(part.end >= entries.len(), |d| d.pb(px(8.)))
+            .when(part.end >= entries.len(), gpui::Styled::pb_2)
             .children(
                 entries
                     .get(part)
@@ -94,29 +77,12 @@ pub(super) fn reply_step<W: ChatWindow>(
         Step::Note(tool) => note_pill(m, i, tool, t),
         Step::Quilt(tool) => quilt_card(w, m, tool, t, cx),
         Step::Approvals(ids) => approvals::approvals(w, m, ids, t, cx),
-        Step::Compaction(state) => div().pb(px(20.)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .text_size(px(fs_xs()))
-                .text_color(t.text_subtle)
-                .child(div().h(px(1.)).flex_1().bg(t.border))
-                .child(match state {
-                    Compaction::Compacting => div()
-                        .id("compacting")
-                        .role(Role::Status)
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(Spinner::new().with_size(gpui::px(11.)).color(t.text_subtle))
-                        .child("Compacting context")
-                        .into_any_element(),
-                    Compaction::Compacted => div().child("Context compacted").into_any_element(),
-                    Compaction::Stopped => div().child("Compaction stopped").into_any_element(),
-                })
-                .child(div().h(px(1.)).flex_1().bg(t.border)),
-        ),
+        Step::Compaction(state) => div().pb_5().child(compaction_marker(
+            SharedString::from(format!("compaction-{}-{i}", m.id)),
+            *state,
+            None,
+            t,
+        )),
     }
 }
 
@@ -145,7 +111,7 @@ pub(super) fn entry_row<W: ChatWindow>(
             .flex_none()
             .rounded(px(radius_sm()))
             .bg(t.text_tint_8)
-            .px(px(6.))
+            .px_1p5()
             .font_family(font_mono())
             .text_size(px(fs_xs()))
             .line_height(px(18.))
@@ -158,7 +124,7 @@ pub(super) fn entry_row<W: ChatWindow>(
                 Some(
                     div()
                         .flex()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(pill(format!("+{added}"), t.success))
                         .child(pill(format!("−{removed}"), t.danger))
                         .into_any_element(),
@@ -184,6 +150,7 @@ pub(super) fn entry_row<W: ChatWindow>(
     let mark = match entry {
         _ if active => Some(
             Spinner::new()
+                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(15.))
                 .color(t.accent_text)
                 .into_any_element(),
@@ -202,100 +169,113 @@ pub(super) fn entry_row<W: ChatWindow>(
     };
     let details = open.then(|| match entry {
         Entry::Thinking { text, .. } => div()
-            .ml(px(28.))
-            .mt(px(2.))
-            .mb(px(4.))
+            .ml_7()
+            .mt_0p5()
+            .mb_1()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
-            .child(markdown(text, format!("{key}-thinking"), cx))
+            .child(markdown(text.to_string(), format!("{key}-thinking")))
             .into_any_element(),
         Entry::Tool(tool) => div()
-            .id(SharedString::from(format!("{key}-details")))
-            .ml(px(28.))
-            .mt(px(2.))
-            .mb(px(4.))
-            .max_h(px(256.))
-            .overflow_y_scroll()
+            .ml_7()
+            .mt_0p5()
+            .mb_1()
             .rounded(px(radius_sm()))
+            .overflow_hidden()
             .bg(t.bg_editor)
-            .px(px(8.))
-            .py(px(6.))
-            .font_family(font_mono())
-            .text_size(px(fs_sm()))
-            .text_color(t.text_muted)
-            // Tool output reads like code: a drag marks it, and it copies as it is.
             .child(
-                selectable(
-                    text_id(&SharedString::from(format!("{key}-details")), 0),
-                    StyledText::new(details_of(tool)),
-                )
-                .kind(Kind::Code(SharedString::default())),
+                div()
+                    .id(SharedString::from(format!("{key}-details")))
+                    .max_h_64()
+                    .px_2()
+                    .py_1p5()
+                    .font_family(font_mono())
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    // Tool output reads like code: a drag marks it, and it copies as it is.
+                    .child(SelectableText::new(
+                        SharedString::from(format!("{key}-details-text")),
+                        details_of(tool),
+                    ))
+                    .overflow_y_scrollbar()
+                    .id(SharedString::from(format!("{key}-details-scroll"))),
             )
             .into_any_element(),
     });
     let (fg, group) = (t.text, SharedString::from(format!("step-{key}")));
     let toggle = key.clone();
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            button(SharedString::from(format!("step-{key}")), label.clone())
-                .group(group.clone())
-                .aria_expanded(open)
-                .min_h(px(24.))
-                .w_full()
-                .gap(px(6.))
-                .py(px(2.))
-                .text_size(px(fs_md()))
-                .text_color(t.text_muted)
-                .hover(move |s| s.text_color(fg))
-                .child(
-                    div()
-                        .w(px(24.))
-                        .flex_none()
-                        .flex()
-                        .opacity(0.85)
-                        .child(icon(glyph, 17.)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().min_w_0().truncate().child(label))
-                        .child(div().flex_1())
-                        .children(result)
-                        .child(
-                            div()
-                                .w(px(16.))
-                                .flex_none()
-                                .flex()
-                                .justify_center()
-                                .children(mark),
-                        ),
-                )
-                .child(
-                    div()
-                        .invisible()
-                        .group_hover(group, gpui::Styled::visible)
-                        .text_color(t.text_subtle)
-                        .child(icon(
-                            if open {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            12.,
-                        )),
-                )
-                .on_click(cx.listener(move |w, _, _, cx| {
-                    if !w.transcript.open_steps.remove(&toggle) {
-                        w.transcript.open_steps.insert(toggle.clone());
-                    }
-                    cx.notify();
-                })),
-        )
-        .children(details)
+    div().child(
+        Collapsible::new()
+            .open(open)
+            .child(
+                Button::new(SharedString::from(format!("step-{key}")))
+                    .custom(ButtonCustomVariant::new(cx).foreground(fg))
+                    .accessibility_label(label.clone())
+                    .group(group.clone())
+                    .aria_expanded(open)
+                    .min_h_6()
+                    .w_full()
+                    .h_auto()
+                    .px_0()
+                    .py_0p5()
+                    .text_color(t.text_muted)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_size(px(fs_md()))
+                            .child(
+                                div()
+                                    .w_6()
+                                    .flex_none()
+                                    .flex()
+                                    .opacity(0.85)
+                                    .child(icon(glyph, 17.)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().min_w_0().truncate().child(label))
+                                    .child(div().flex_1())
+                                    .children(result)
+                                    .child(
+                                        div()
+                                            .w_4()
+                                            .flex_none()
+                                            .flex()
+                                            .justify_center()
+                                            .children(mark),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .invisible()
+                                    .group_hover(group, gpui::Styled::visible)
+                                    .text_color(t.text_subtle)
+                                    .child(icon(
+                                        if open {
+                                            IconName::CaretDown
+                                        } else {
+                                            IconName::CaretRight
+                                        },
+                                        12.,
+                                    )),
+                            ),
+                    )
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        if !w.transcript.open_steps.remove(&toggle) {
+                            w.transcript.open_steps.insert(toggle.clone());
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when_some(details, Collapsible::content),
+    )
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use patchwork_client::local::core::gateway::ChatAppCall;
 use patchwork_client::local::core::vault::Saved;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 use crate::settings::dialog::{SettingsDialog, SettingsEvent};
 
 /// The width of a password field.
@@ -21,7 +21,6 @@ pub(super) const NEW: &str = "security-new";
 pub(super) const CONFIRM: &str = "security-confirm";
 pub(super) const RECOVERY: &str = "security-recovery";
 pub(super) const ASK: &str = "security-ask";
-pub(super) const ALL: [&str; 5] = [CURRENT, NEW, CONFIRM, RECOVERY, ASK];
 
 /// What the pane does with the passwords typed in it.
 #[derive(Clone, Copy)]
@@ -94,22 +93,12 @@ impl SettingsDialog {
         if masked {
             self.security.shown.remove(key);
         }
-        if let Some(area) = self.field_area(key) {
-            area.update(cx, |a, cx| {
-                a.masked = masked;
-                cx.notify();
-            });
-        }
+        self.mask_field(key, masked, cx);
         cx.notify();
     }
 
-    /// Empties the pane's fields, wiping what was typed in them first.
-    pub(super) fn wipe_fields(&mut self, cx: &mut Context<Self>) {
-        for key in ALL {
-            if let Some(area) = self.field_area(key) {
-                area.update(cx, |a, _| a.content.zeroize());
-            }
-        }
+    /// Empties the pane's fields. Their editors are dropped with what was typed in them.
+    pub(super) fn wipe_fields(&mut self, _cx: &mut Context<Self>) {
         self.drop_fields(FIELDS);
     }
 

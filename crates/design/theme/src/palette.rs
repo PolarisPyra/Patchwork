@@ -320,6 +320,85 @@ impl Theme {
         self.syn_tag = hex(syntax.tag.0);
     }
 
+    /// Text marked by a drag or a double click, in read-only text and in text fields.
+    #[must_use]
+    pub fn text_selection(&self) -> Hsla {
+        self.accent.opacity(0.3)
+    }
+
+    /// Text marked in a field that does not have the keys: fainter than [`Self::text_selection`].
+    #[must_use]
+    pub fn text_selection_inactive(&self) -> Hsla {
+        self.text_selection().opacity(0.5)
+    }
+
+    /// Behind every match of a find that is not the current one.
+    #[must_use]
+    pub fn find_match(&self) -> Hsla {
+        self.warning.opacity(0.28)
+    }
+
+    /// Behind the current match of a find; its text is drawn in [`Self::find_match_current_text`].
+    #[must_use]
+    pub fn find_match_current(&self) -> Hsla {
+        self.warning
+    }
+
+    /// The text of the current match of a find, over [`Self::find_match_current`].
+    #[must_use]
+    pub fn find_match_current_text(&self) -> Hsla {
+        self.bg_editor
+    }
+
+    /// The wash behind a success status, as `danger_soft` and `warning_soft` are for theirs.
+    #[must_use]
+    pub fn success_soft(&self) -> Hsla {
+        self.success.opacity(0.14)
+    }
+
+    /// A faint surface over the window, as the composer and the Orchestrator's cards sit on.
+    #[must_use]
+    pub fn bg_tint(&self) -> Hsla {
+        self.text.opacity(0.045)
+    }
+
+    /// The edge of a [`Self::bg_tint`] surface.
+    #[must_use]
+    pub fn border_tint(&self) -> Hsla {
+        self.text.opacity(0.07)
+    }
+
+    /// The light drop shadow under a floating button or bar, lighter than a popup's `shadow`.
+    #[must_use]
+    pub fn shadow_soft(&self) -> Hsla {
+        hsla(0., 0., 0., 0.12)
+    }
+
+    /// A scrollbar's thumb at rest: a plain grey that reads on light and dark alike.
+    #[must_use]
+    pub fn scrollbar_thumb(&self) -> Hsla {
+        hsla(0., 0., 0.5, 0.45)
+    }
+
+    /// A scrollbar's thumb under the pointer or being dragged.
+    #[must_use]
+    pub fn scrollbar_thumb_hover(&self) -> Hsla {
+        hsla(0., 0., 0.5, 0.7)
+    }
+
+    /// The white backdrop of content drawn for white whatever the theme: a diagram, a QR code
+    /// or a logo.
+    #[must_use]
+    pub fn paper(&self) -> Hsla {
+        hsla(0., 0., 1., 1.)
+    }
+
+    /// Ink over [`Self::paper`].
+    #[must_use]
+    pub fn paper_text(&self) -> Hsla {
+        hsla(0., 0., 0., 1.)
+    }
+
     /// Whether the window is dark, so what is drawn over it should be light.
     #[must_use]
     pub fn is_dark(&self) -> bool {
@@ -511,7 +590,7 @@ pub fn apply(mut applied: Applied, appearance: WindowAppearance, cx: &mut App) {
     });
     TEXT_SCALE.store(applied.text_size.scale().to_bits(), Ordering::Relaxed);
     cx.set_reduce_motion(applied.reduce_motion);
-    crate::component_theme::mirror(&theme, cx);
+    crate::component_theme::mirror(&theme, !applied.steady_cursor, cx);
     cx.set_global(theme);
     cx.set_global(Schemed(Box::new(schemed)));
     cx.set_global(Look(Arc::new(applied)));
@@ -530,4 +609,63 @@ pub fn follow(appearance: WindowAppearance, cx: &mut App) {
 pub fn applied(cx: &App) -> Arc<Applied> {
     cx.try_global::<Look>()
         .map_or_else(Arc::default, |look| Arc::clone(&look.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_themes::Color;
+
+    use super::{Theme, code};
+
+    #[test]
+    fn selection_and_find_follow_the_accent_and_warning() {
+        for t in [Theme::dark(), Theme::light(), Theme::oled()] {
+            assert_eq!(t.text_selection(), t.accent.opacity(0.3));
+            assert!(t.text_selection_inactive().a < t.text_selection().a);
+            assert_eq!(code(t.find_match()), code(t.warning));
+            assert!(t.find_match().a < 1.);
+            assert_eq!(t.find_match_current(), t.warning);
+            assert_eq!(t.find_match_current_text(), t.bg_editor);
+        }
+    }
+
+    #[test]
+    fn a_new_accent_moves_the_text_selection() {
+        let mut t = Theme::dark();
+        let before = t.text_selection();
+        t.accented(Color(0x00ec_4899));
+
+        assert_ne!(t.text_selection(), before);
+        assert_eq!(code(t.text_selection()), 0x00ec_4899);
+    }
+
+    #[test]
+    fn tints_are_the_text_made_faint() {
+        for t in [Theme::dark(), Theme::light()] {
+            assert_eq!(code(t.bg_tint()), code(t.text));
+            assert_eq!(code(t.border_tint()), code(t.text));
+            assert!(t.bg_tint().a < t.border_tint().a);
+            assert_eq!(code(t.success_soft()), code(t.success));
+        }
+    }
+
+    #[test]
+    fn scrollbar_and_paper_read_on_light_and_dark() {
+        let (dark, light) = (Theme::dark(), Theme::light());
+        assert_eq!(dark.scrollbar_thumb(), light.scrollbar_thumb());
+        assert!(dark.scrollbar_thumb_hover().a > dark.scrollbar_thumb().a);
+        assert_eq!(code(dark.paper()), 0x00ff_ffff);
+        assert_eq!(code(light.paper_text()), 0);
+    }
+
+    #[test]
+    fn glazed_themes_keep_the_base_accent() {
+        let mut base = Theme::light();
+        base.accented(Color(0x0022_c55e));
+        for dark in [false, true] {
+            let glazed = Theme::glazed(&base, dark);
+            assert_eq!(code(glazed.accent), 0x0022_c55e);
+            assert_eq!(glazed.is_dark(), dark);
+        }
+    }
 }

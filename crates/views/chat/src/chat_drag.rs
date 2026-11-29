@@ -27,10 +27,10 @@ impl Render for ChatGhost {
         let t = theme(cx);
         div()
             .w(px(TAB_WIDTH))
-            .h(px(28.))
+            .h_7()
             .flex()
             .items_center()
-            .px(px(10.))
+            .px_2p5()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border_strong)

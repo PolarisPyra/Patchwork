@@ -13,7 +13,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{AnyElement, Entity, ExternalPaths, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Entity, ExternalPaths, Role, SharedString, Subscription, Window, div, prelude::*,
+    px,
+};
 use patchwork_client::local::core::backgrounds::BackgroundImage;
 use patchwork_client::local::core::logging::THEME_LOG;
 use patchwork_client::local::core::settings::{LogLevel, Theme as ThemeSetting};
@@ -76,6 +79,8 @@ pub struct ThemesState {
     pub(super) picker: Option<Entity<BackgroundPicker>>,
     /// The Quilts theme's picker, made on the first look at its pane.
     pub(super) quilts_picker: Option<Entity<BackgroundPicker>>,
+    /// The dialog's subscriptions to the two pickers' picks.
+    pub(super) picker_watch: Vec<Subscription>,
     pub(super) themes: Vec<Theme>,
     pub(super) scenes: Vec<Arc<SavedScene>>,
     pub(super) codes: Vec<CodeTheme>,
@@ -142,9 +147,7 @@ impl SettingsDialog {
         }
         self.themes.error = None;
         self.themes.drafts[kind as usize].clear();
-        if let Some(area) = self.field_area(kind.field()) {
-            area.update(cx, |area, cx| area.set_text("", cx));
-        }
+        self.clear_field(kind.field(), cx);
         // A code theme and a chat background are made for the kind of window that is showing.
         let scheme = if theme(cx).is_dark() {
             Scheme::Dark
@@ -300,26 +303,25 @@ pub(super) fn generator(
         .primary()
         .small()
         .disabled(busy)
-        .when(!busy, gpui::Styled::cursor_pointer)
         .accessibility_label(format!("Generate a {noun}"))
         .child("Generate")
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
         });
     let open_folder = Button::new(SharedString::from(format!("folder-{}", kind.field())))
-        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::FolderOpen)
         .accessibility_label(format!("Open the {noun} folder"))
+        .tooltip(format!("Open the {noun} folder"))
         .on_click(cx.listener(move |_, _, _, cx| {
             SettingsDialog::open_themed_folder(folder.clone(), cx);
         }));
     let row = div()
-        .pb(px(10.))
+        .pb_2p5()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(describe)
         .child(generate)
         .child(open_folder);
@@ -332,13 +334,18 @@ pub(super) fn generator(
                 .id(SharedString::from(format!("writing-{}", kind.field())))
                 .role(Role::Status)
                 .aria_label(format!("A chat is writing {id}"))
-                .pb(px(8.))
+                .pb_2()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
-                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(14.))
+                        .color(t.text_muted),
+                )
                 .child(format!("A chat is writing {id}"))
         }))
         .into_any_element()
@@ -532,7 +539,7 @@ fn palettes(
         .into_any_element();
     let windows = |text: &'static str| {
         div()
-            .pt(px(12.))
+            .pt_3()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
             .child(text)
@@ -602,7 +609,6 @@ fn code_theme_pane(
 /// A pane of themes, which imports a theme's file dropped anywhere on it and shows the files
 /// that could not be read.
 fn pane(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> gpui::Stateful<gpui::Div> {
-    let t = *theme(cx);
     let unreadable: Vec<_> = d
         .themes
         .unreadable
@@ -611,7 +617,6 @@ fn pane(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> gpui::Stateful<
             alert(
                 format!("unreadable-{}", broken.file),
                 format!("{} cannot be used: {}", broken.file, broken.error),
-                t.danger,
             )
         })
         .collect();
@@ -623,11 +628,6 @@ fn pane(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> gpui::Stateful<
         .on_drop(cx.listener(|d, files: &ExternalPaths, _, cx| {
             d.import_themes(files.paths().to_vec(), cx);
         }))
-        .children(
-            d.themes
-                .error
-                .clone()
-                .map(|e| alert("themes-error", e, t.danger)),
-        )
+        .children(d.themes.error.clone().map(|e| alert("themes-error", e)))
         .children(unreadable)
 }

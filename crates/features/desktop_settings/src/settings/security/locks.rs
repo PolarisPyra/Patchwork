@@ -8,7 +8,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
-use gpui::{AnyElement, Div, Focusable, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::vault::{Method, Status, status};
 use zeroize::Zeroizing;
 use super::vault::{ASK, CONFIRM, CURRENT, Change, Entry, FIELD_WIDTH, NEW, RECOVERY};
@@ -79,7 +79,6 @@ pub(super) fn password_field(
 /// The eye at the end of a secret's field that shows or hides what is typed.
 pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
     Button::new(SharedString::from(id))
-        .cursor_pointer()
         .ghost()
         .small()
         .icon(if shown {
@@ -87,7 +86,8 @@ pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
         } else {
             IconName::Eye
         })
-        .accessibility_label(label)
+        .accessibility_label(label.clone())
+        .tooltip(label)
         .size(px(22.))
         .flex_none()
         .toggled(shown)
@@ -120,7 +120,6 @@ fn plain(
     Button::new(id)
         .small()
         .disabled(busy)
-        .when(!busy, gpui::Styled::cursor_pointer)
         .label(label)
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| click(d, cx)))
@@ -144,7 +143,12 @@ fn actions(
             .id("security-working")
             .role(Role::Status)
             .aria_label("Working")
-            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(14.))
+                    .color(t.text_muted),
+            )
     });
     let done = d.security.done.map(|done| {
         div()
@@ -153,7 +157,7 @@ fn actions(
             .aria_label(done)
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap_1()
             .text_size(px(fs_sm()))
             .text_color(t.success)
             .child(icon(IconName::Check, 13.).text_color(t.success))
@@ -163,9 +167,9 @@ fn actions(
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(8.))
-        .px(px(16.))
-        .py(px(10.))
+        .gap_2()
+        .px_4()
+        .py_2p5()
         .children(working)
         .children(done)
         .children(others)
@@ -174,7 +178,6 @@ fn actions(
                 .primary()
                 .small()
                 .disabled(busy)
-                .when(!busy, gpui::Styled::cursor_pointer)
                 .label(label)
                 .when(!busy, |b| {
                     b.on_click(cx.listener(move |d, _, _, cx| d.change_password(change, cx)))
@@ -220,8 +223,7 @@ fn waiting_rows(
     };
     if !d.security.focused {
         d.security.focused = true;
-        if let Some(area) = d.field_area(first) {
-            let focus = area.read(cx).focus_handle(cx);
+        if let Some(focus) = d.field_focus(first, cx) {
             window.focus(&focus, cx);
         }
     }
@@ -249,7 +251,6 @@ fn open_rows(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Vec<AnyElement> {
-    let t = *theme(cx);
     let has_password = method == Some(Method::Password);
     if method.is_some() && d.security.read.is_none() {
         d.read_secrets(cx);
@@ -259,10 +260,9 @@ fn open_rows(
         .into_iter()
         .collect();
     // The notice goes on top, so a vault nothing locks says so before anything else.
-    let notice =
-        vault_notice("security-vault", &t).map(|n| n.pt_0().pb(px(12.)).into_any_element());
+    let notice = vault_notice("security-vault").map(|n| n.pt_0().pb_3().into_any_element());
     if has_password {
-        rows.push(timeout_row(d, cx));
+        rows.push(timeout_row(d, window, cx));
         rows.push(password_row(
             d,
             CURRENT,
@@ -326,14 +326,12 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let t = *theme(cx);
     let rows = match status() {
         Status::Closed => return div().into_any_element(),
         Status::Locked(why) => {
             return alert(
                 "security-locked",
                 format!("The vault is locked for this run: {why}"),
-                t.danger,
             )
             .pt_0()
             .into_any_element();
@@ -352,7 +350,7 @@ pub fn render(
             d.security
                 .error
                 .clone()
-                .map(|e| alert("security-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("security-error", e).pt_0().pb_3()),
         )
         .children(rows)
         .into_any_element()

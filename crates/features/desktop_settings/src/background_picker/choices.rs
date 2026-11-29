@@ -7,17 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    ClipboardEntry, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point, Window,
-    prelude::*,
-};
+use gpui::{ClipboardEntry, EventEmitter, FocusHandle, KeyDownEvent, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::backgrounds::{BackgroundImage, ChatBackground, RemovedBackground};
 use patchwork_themes::SavedScene;
 
 use patchwork_design_backgrounds::{PRESETS, PreviewFlight};
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
-use patchwork_design_icons::IconName;
 
 /// How long a deleted picture can be brought back from the picker.
 const UNDO: Duration = Duration::from_secs(6);
@@ -62,9 +57,6 @@ pub struct BackgroundPicker {
     pub(super) error: Option<String>,
     /// One per choice, in order, for the arrow keys to move the focus along.
     pub(super) radios: Vec<FocusHandle>,
-    /// The menu a right click or the menu key opened on a picture, where it opened, and the
-    /// picture's place among the choices, which takes the focus when the menu closes.
-    pub(super) menu: Option<(Entity<Menu>, Point<Pixels>, usize)>,
     /// How wide the grid of choices was last drawn, so Up and Down can move a row.
     pub(super) grid_width: Rc<Cell<f32>>,
 }
@@ -98,7 +90,6 @@ impl BackgroundPicker {
             undo: None,
             error: None,
             radios: Vec::new(),
-            menu: None,
             grid_width: Rc::default(),
         };
         this.load_images(cx);
@@ -331,41 +322,6 @@ impl BackgroundPicker {
             }
             Err(e) => self.error = Some(e.to_string()),
         }
-        cx.notify();
-    }
-
-    /// Opens the menu of the picture at `at` among the choices: its one row deletes it.
-    pub(super) fn open_menu(
-        &mut self,
-        (at, file, name): (usize, String, String),
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let picker = cx.entity().downgrade();
-        let removed = name.clone();
-        let delete = MenuItem::new("Delete", move |_, cx| {
-            let _ = picker.update(cx, |p, cx| p.remove_picture(&file, removed.clone(), cx));
-        })
-        .icon(IconName::Trash)
-        .danger();
-        let menu = Menu::open_for(
-            name,
-            vec![delete],
-            window,
-            cx,
-            |p: &mut Self, window, cx| {
-                // The picture may be gone, and then the choice now in its place takes the focus.
-                if let Some((_, _, at)) = p.menu.take() {
-                    let focus = p.radios.get(at).or_else(|| p.radios.first());
-                    if let Some(focus) = focus {
-                        window.focus(focus, cx);
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self.menu = Some((menu, position, at));
         cx.notify();
     }
 

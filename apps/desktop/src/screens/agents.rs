@@ -257,7 +257,7 @@ impl Workspace {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<AnyView> {
         if !self.agent_details {
             return None;
         }
@@ -268,9 +268,7 @@ impl Workspace {
         if !current {
             self.agent_page = Some(self.new_agent_page(agent, Layout::BesideChat, window, cx));
         }
-        self.agent_page
-            .clone()
-            .map(gpui::IntoElement::into_any_element)
+        self.agent_page.clone().map(Into::into)
     }
 
     /// Opens agent `id`'s chat with its details beside it, or its page before it has a chat.

@@ -8,6 +8,7 @@
     reason = "a view acts through its `Context<Self>`, so some of its methods never read the view itself"
 )]
 
+mod blink;
 mod element;
 mod field;
 mod history;

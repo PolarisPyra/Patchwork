@@ -1,32 +1,41 @@
 //! The transcript: the open chat's messages in a list that draws only what is in view.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
-use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
+use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui::component::{ActiveTheme as _, IconName};
 use crate::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Div, FollowMode, ListAlignment, ListState, Role, SharedString, Window, div, list,
-    prelude::*, px,
+    AnyElement, Div, FollowMode, ListAlignment, ListState, Pixels, Role, SharedString, Window, div,
+    list, prelude::*, px,
 };
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
 
 use patchwork_design_theme::{fs_xs, Theme};
 use patchwork_design_text::format_tokens;
-use patchwork_design_components::list_scrollbar;
 use crate::window::{is_busy};
 
-use patchwork_design_text::markdown::find_in;
 use crate::panes::PaneId;
-use crate::top_right::find_bar::Marks;
 use super::reply::{is_open, pieces_of, reply_piece};
-use patchwork_views_chat::{turn_contents::Compaction, turn_contents::Step, turn_contents::steps_of};
+use patchwork_views_chat::turn_contents::Compaction;
 use super::{turn_rail, user_message};
+
+/// The key of the part of a reply's text step `step` that starts at byte `from`, under which find
+/// in chat searches and marks it.
+pub(crate) fn text_key(id: &str, step: usize, from: usize) -> SharedString {
+    SharedString::from(match from {
+        0 => format!("{id}-{step}"),
+        from => format!("{id}-{step}-{from}"),
+    })
+}
 
 /// What one item of the transcript's list draws. A reply is cut into pieces, so a frame lays out
 /// only the pieces in view, not every step of a long reply.
@@ -223,41 +232,26 @@ pub trait MessageListExt: ChatWindow {
             .unwrap_or(message)
     }
 
-    /// The item that draws match `nth` of `needle` in the shown message at `message`: the piece
-    /// with its text, or the message's first piece when that text is folded away.
-    fn item_of_match(&self, message: usize, nth: usize, needle: &str, cx: &gpui::App) -> usize {
-        let first = self.item_of(message);
+    /// The item that draws the text `key` of the shown message at `message`: the piece with
+    /// that text, or the message's first piece when the text is folded away.
+    fn item_of_text(&self, message: usize, key: &str) -> usize {
         let Some(m) = self
             .chat
             .as_ref()
             .and_then(|t| t.messages.iter().filter(|m| !m.queued).nth(message))
         else {
-            return first;
+            return self.item_of(message);
         };
-        if m.role == MessageRole::User {
-            return first;
-        }
-        let mut seen = 0;
-        for (i, step) in steps_of(m, self.shows_notes(cx)).iter().enumerate() {
-            if let Step::Text(text) = step {
-                let found = find_in(text, needle);
-                if let Some(&at) = found.get(nth - seen) {
-                    return self
-                        .transcript
-                        .rows
-                        .1
-                        .iter()
-                        .position(|r| {
-                            r.message == message
-                                && matches!(r.piece, Piece::Step { step, from, to }
-                                    if step == i && (from..to).contains(&at))
-                        })
-                        .unwrap_or(first);
-                }
-                seen += found.len();
-            }
-        }
-        first
+        self.transcript
+            .rows
+            .1
+            .iter()
+            .position(|r| {
+                r.message == message
+                    && matches!(r.piece, Piece::Step { step, from, .. }
+                        if text_key(&m.id, step, from) == key)
+            })
+            .unwrap_or_else(|| self.item_of(message))
     }
 }
 
@@ -299,47 +293,44 @@ fn compacted_divider(
     top: bool,
     t: &Theme,
 ) -> gpui::Stateful<Div> {
-    let rule = || div().h(px(1.)).flex_1().bg(t.border);
-    let label = match state {
-        Compaction::Compacting => div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(Spinner::new().with_size(gpui::px(11.)).color(t.text_subtle))
-            .child("Compacting context"),
-        Compaction::Stopped => div().child("Compaction stopped"),
-        Compaction::Compacted => div().child(match before {
-            Some(was) => format!("Context compacted · was {} tokens", format_tokens(was)),
-            None => "Context compacted".into(),
-        }),
-    };
     div()
-        .id(row)
-        .role(Role::Status)
-        .px(px(24.))
+        .id(row.clone())
+        .px_6()
         .when(top, |d| d.pt(px(TOP_GAP)))
-        .child(
-            div().flex().pb(px(20.)).child(
-                div()
-                    .flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(12.))
-                    .text_size(px(fs_xs()))
-                    .text_color(t.text_subtle)
-                    .child(rule())
-                    .child(label)
-                    .child(rule()),
-            ),
-        )
+        .child(div().pb_5().child(compaction_marker(row, state, before, t)))
 }
 
-/// Chat `chat`'s transcript, with `marks` on what the find field matches. Drawn for `pane` out
+/// The line across the transcript where the context was compacted, or is being compacted, with
+/// the tokens it held before when known.
+pub(crate) fn compaction_marker(
+    id: SharedString,
+    state: Compaction,
+    before: Option<u64>,
+    t: &Theme,
+) -> Marker {
+    let text = match state {
+        Compaction::Compacting => "Compacting context".to_string(),
+        Compaction::Stopped => "Compaction stopped".to_string(),
+        Compaction::Compacted => match before {
+            Some(was) => format!("Context compacted · was {} tokens", format_tokens(was)),
+            None => "Context compacted".to_string(),
+        },
+    };
+    Marker::new()
+        .id(id)
+        .role(Role::Status)
+        .with_variant(MarkerVariant::Separator)
+        .loading(state == Compaction::Compacting)
+        .text_size(px(fs_xs()))
+        .text_color(t.text_subtle)
+        .content(MarkerContent::new().text(text))
+}
+
+/// Chat `chat`'s transcript. Drawn for `pane` out
 /// of focus, its rows are drawn with that pane's chat standing in for the open one, and it has no
 /// turn rail.
 pub fn transcript<W: ChatWindow>(
     w: &W,
-    marks: Option<Marks>,
     pane: Option<PaneId>,
     chat: &Chat,
     t: &Theme,
@@ -388,11 +379,9 @@ pub fn transcript<W: ChatWindow>(
     let rows = list(
         w.transcript.list.clone(),
         cx.processor(move |w, i: usize, _, cx| match pane {
-            None => transcript_row(w, i, &before, marks.as_ref(), busy, &theme, cx),
+            None => transcript_row(w, i, &before, busy, &theme, cx),
             Some(pane) => w
-                .in_pane(pane, |w| {
-                    transcript_row(w, i, &before, None, busy, &theme, cx)
-                })
+                .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
                 .unwrap_or_else(|| gpui::Empty.into_any_element()),
         }),
     )
@@ -404,7 +393,6 @@ pub fn transcript<W: ChatWindow>(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .child(patchwork_design_text::selection::margin())
         .child(
             div()
                 .id("transcript")
@@ -419,13 +407,80 @@ pub fn transcript<W: ChatWindow>(
                     d.pr(px(28.))
                 })
                 .text_size(px(patchwork_design_theme::fs_md()))
-                .child(rows),
+                .child(rows)
+                .context_menu(text_menu),
         )
-        .child(patchwork_design_text::selection::overlay(
-            w.transcript.list.clone(),
-        ))
-        .children(list_scrollbar(&w.transcript.list, 10., 2., t.border_strong))
+        .vertical_scrollbar(&w.transcript.list)
+        .children(
+            pane.is_none()
+                .then(|| jump_to_latest(&w.transcript.list, cx))
+                .flatten(),
+        )
         .children(rail)
+}
+
+/// The transcript's right-click menu: copy the selected text, or select the whole chat as
+/// Ctrl+A does. The menu is built as it opens; Copy takes the text then, since the press on the
+/// item drops the selection before the item runs.
+fn text_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    use patchwork_design_text::selection::{SelectAllText, copy_text, selected_text};
+    let text = selected_text(window, cx);
+    let empty = text.is_empty();
+    menu.item(
+        PopupMenuItem::new("Copy")
+            .icon(IconName::Copy)
+            .disabled(empty)
+            .on_click(move |_, _, cx| copy_text(text.clone(), cx)),
+    )
+    .item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
+}
+
+/// Whether the transcript is scrolled up from its end: it can scroll, it does not follow new
+/// output, and it is not at the bottom.
+fn is_scrolled_up(max_offset_y: Pixels, following: bool, at_end: bool) -> bool {
+    max_offset_y > px(0.) && !following && !at_end
+}
+
+/// gpui-kit's `MessageScroller` jump-to-latest button, over the transcript's own list: the turn
+/// rail and the text selection read that list, and the kit's scroller keeps its list private.
+/// Shown once the list is scrolled up from its end; a click follows the tail again.
+fn jump_to_latest<W: ChatWindow>(list: &ListState, cx: &mut Context<W>) -> Option<AnyElement> {
+    if !is_scrolled_up(
+        list.max_offset_for_scrollbar().y,
+        list.is_following_tail(),
+        list.is_scrolled_to_end().unwrap_or(false),
+    ) {
+        return None;
+    }
+    let tokens = cx.theme().semantic_tokens();
+    Some(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_4()
+            .flex()
+            .justify_center()
+            .child(
+                Button::new("transcript-jump-to-latest")
+                    .secondary()
+                    .icon(IconName::ArrowDown)
+                    .tooltip("Jump to latest")
+                    .accessibility_label("Jump to latest")
+                    .rounded(cx.theme().radius_full())
+                    .border_1()
+                    .border_color(tokens.colors.border)
+                    .bg(tokens.colors.background)
+                    .text_color(tokens.colors.foreground)
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        let list = &w.transcript.list;
+                        list.set_follow_mode(FollowMode::Tail);
+                        list.scroll_to_end();
+                        cx.notify();
+                    })),
+            )
+            .into_any_element(),
+    )
 }
 
 /// The gap above a chat's first message, which keeps it clear of the controls floating over the
@@ -437,7 +492,6 @@ fn transcript_row<W: ChatWindow>(
     w: &W,
     i: usize,
     before: &[Option<u64>],
-    marks: Option<&Marks>,
     busy: bool,
     t: &Theme,
     cx: &mut Context<W>,
@@ -501,11 +555,10 @@ fn transcript_row<W: ChatWindow>(
     {
         return div().id(row).into_any_element();
     }
-    let find = marks.map(|marks| marks.row(&m.id));
     let body = if m.role == MessageRole::User {
-        user_message::user_message(w, m, find.as_ref(), t, cx).into_any_element()
+        user_message::user_message(w, m, t, cx).into_any_element()
     } else {
-        reply_piece(w, chat, m, previous, piece, find.as_ref(), t, cx).into_any_element()
+        reply_piece(w, chat, m, previous, piece, t, cx).into_any_element()
     };
     // A reply's first piece stands for the whole reply.
     let label = match (m.role == MessageRole::User, first) {
@@ -516,15 +569,74 @@ fn transcript_row<W: ChatWindow>(
     div()
         .id(row)
         .when_some(label, |d, label| d.role(Role::Article).aria_label(label))
-        .px(px(24.))
+        .px_6()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .when(last, |d| d.pb(px(20.)))
+                .when(last, gpui::Styled::pb_5)
                 .when(top, |d| d.pt(px(TOP_GAP)))
                 .when(m.role != MessageRole::User, |d| d.max_w(px(820.)))
                 .child(body),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compaction_state, is_scrolled_up};
+    use gpui::px;
+    use patchwork_client::local::core::chats::Message;
+    use patchwork_views_chat::turn_contents::Compaction;
+
+    fn reply(status: &str, parts: &str) -> Message {
+        serde_json::from_str(&format!(
+            r#"{{"id":"r","role":"assistant","text":"","createdAt":0,"status":"{status}","parts":{parts}}}"#
+        ))
+        .expect("a reply")
+    }
+
+    const COMPACTED: &str = r#"[{"type":"compaction","done":true}]"#;
+    const WENT_ON: &str = r#"[{"type":"compaction","done":true},{"type":"text","text":"on"}]"#;
+
+    #[test]
+    fn jump_shows_only_when_scrolled_up() {
+        assert!(is_scrolled_up(px(120.), false, false));
+        assert!(!is_scrolled_up(px(0.), false, false), "nothing to scroll");
+        assert!(!is_scrolled_up(px(120.), true, false), "following the tail");
+        assert!(!is_scrolled_up(px(120.), false, true), "at the end");
+    }
+
+    #[test]
+    fn no_reply_compacts_while_busy_and_stops_after() {
+        assert_eq!(compaction_state(None, true), Compaction::Compacting);
+        assert_eq!(compaction_state(None, false), Compaction::Stopped);
+    }
+
+    #[test]
+    fn a_streaming_reply_is_compacting_until_it_goes_on() {
+        assert_eq!(
+            compaction_state(Some(&reply("streaming", COMPACTED)), false),
+            Compaction::Compacting
+        );
+        assert_eq!(
+            compaction_state(Some(&reply("streaming", WENT_ON)), false),
+            Compaction::Compacted
+        );
+    }
+
+    #[test]
+    fn a_stopped_reply_is_stopped_and_a_finished_one_compacted() {
+        for status in ["error", "cancelled", "interrupted"] {
+            assert_eq!(
+                compaction_state(Some(&reply(status, COMPACTED)), false),
+                Compaction::Stopped,
+                "{status}"
+            );
+        }
+        assert_eq!(
+            compaction_state(Some(&reply("complete", COMPACTED)), false),
+            Compaction::Compacted
+        );
+    }
 }

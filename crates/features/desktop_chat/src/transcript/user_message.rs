@@ -18,10 +18,11 @@ use gpui::{
 };
 use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
 
-use patchwork_design_text::{markdown::FindIn, markdown::markdown_found};
+use patchwork_design_text::markdown::user_markdown;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::button;
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::format_clock;
 use patchwork_design_icons::icon;
 use patchwork_views_chat::image_markdown::without_image_markdown;
@@ -40,7 +41,7 @@ const TILE_MAX_H: f32 = 180.;
 /// sizes of its sent images.
 #[derive(Default)]
 pub struct UserState {
-    expanded: HashSet<String>,
+    pub(crate) expanded: HashSet<String>,
     /// The chat and whether it was working when its checkpoints were asked for.
     checked: Option<(String, bool)>,
     checkpoints: HashSet<String>,
@@ -237,13 +238,31 @@ pub trait UserMessageExt: ChatWindow {
 
 impl<W: ChatWindow> UserMessageExt for W {}
 
-pub fn user_message<W: ChatWindow>(
-    w: &W,
-    m: &Message,
-    find: Option<&FindIn>,
-    t: &Theme,
-    cx: &mut Context<W>,
-) -> Div {
+/// The text a user message shows: all of it, or the first lines of a long one not expanded. Find
+/// in chat searches the same text.
+pub(crate) fn shown_text(m: &Message, expanded: bool) -> String {
+    let full = without_image_markdown(&m.text);
+    if full.len() <= LONG_MESSAGE_CHARS || expanded {
+        return full;
+    }
+    let lines: Vec<&str> = full.split('\n').collect();
+    if lines.len() > PREVIEW_LINES {
+        lines[..PREVIEW_LINES].join("\n")
+    } else {
+        let mut end = LONG_MESSAGE_CHARS;
+        while !full.is_char_boundary(end) {
+            end -= 1;
+        }
+        full[..end].to_string()
+    }
+}
+
+/// The key of a user message's text, under which find in chat searches and marks it.
+pub(crate) fn user_text_key(id: &str) -> SharedString {
+    SharedString::from(format!("u-{id}"))
+}
+
+pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Context<W>) -> Div {
     let mut header = match m.via {
         Some(platform) => format!(
             "You on {} · {}",
@@ -257,51 +276,47 @@ pub fn user_message<W: ChatWindow>(
     if m.steer {
         header.push_str(" · Steer");
     }
-    let full = without_image_markdown(&m.text);
-    let full_len = full.len();
+    let full_len = without_image_markdown(&m.text).len();
     let long = full_len > LONG_MESSAGE_CHARS;
     let expanded = w.transcript.user.expanded.contains(&m.id);
-    let text = if long && !expanded {
-        let lines: Vec<&str> = full.split('\n').collect();
-        if lines.len() > PREVIEW_LINES {
-            lines[..PREVIEW_LINES].join("\n")
-        } else {
-            let mut end = LONG_MESSAGE_CHARS;
-            while !full.is_char_boundary(end) {
-                end -= 1;
-            }
-            full[..end].to_string()
-        }
-    } else {
-        full
-    };
+    let text = shown_text(m, expanded);
     let working = w.chat.as_ref().is_some_and(is_working);
-    let (hover, fg) = (t.bg_hover, t.text);
-    let action = |id: String, label: SharedString| {
-        button(SharedString::from(id), label)
-            .h(px(24.))
-            .gap(px(4.))
+    let action = |id: String, label: SharedString, glyph: Option<IconName>| {
+        Button::new(SharedString::from(id))
+            .ghost()
+            .small()
+            .accessibility_label(label.clone())
+            .h_6()
+            .px_1p5()
             .rounded(px(radius_sm()))
-            .px(px(6.))
-            .text_size(px(fs_xs()))
             .text_color(t.text_muted)
-            .hover(move |s| s.bg(hover).text_color(fg))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(fs_xs()))
+                    .children(glyph.map(|g| icon(g, 13.)))
+                    .child(label),
+            )
     };
     let group = SharedString::from(format!("user-{}", m.id));
     let restore = (!working && w.transcript.user.checkpoints.contains(&m.id)).then(|| {
         let message_id = m.id.clone();
-        action(format!("restore-{}", m.id), "Restore".into())
-            .opacity(0.)
-            .group_hover(group.clone(), |s| s.opacity(1.))
-            .focus(|s| s.opacity(1.))
-            .child(icon(IconName::ArrowUUpLeft, 13.))
-            .child("Restore")
-            .on_click(
-                cx.listener(move |w, _, window, cx| w.restore_checkpoint(&message_id, window, cx)),
-            )
+        action(
+            format!("restore-{}", m.id),
+            "Restore".into(),
+            Some(IconName::ArrowUUpLeft),
+        )
+        .opacity(0.6)
+        .group_hover(group.clone(), |s| s.opacity(1.))
+        .focus(|s| s.opacity(1.))
+        .on_click(
+            cx.listener(move |w, _, window, cx| w.restore_checkpoint(&message_id, window, cx)),
+        )
     });
     let attachments = (!m.attachments.is_empty()).then(|| {
-        div().flex().flex_wrap().justify_end().gap(px(6.)).children(
+        div().flex().flex_wrap().justify_end().gap_1p5().children(
             m.attachments.iter().enumerate().map(|(i, a)| {
                 let id = format!("attachment-{}-{i}", m.id);
                 if a.kind == AttachmentKind::Image {
@@ -329,9 +344,8 @@ pub fn user_message<W: ChatWindow>(
                 (full_len as f32 / 1000.).round()
             )
         };
-        action(format!("expand-{}", m.id), label.clone().into())
+        action(format!("expand-{}", m.id), label.into(), None)
             .aria_expanded(expanded)
-            .child(label)
             .on_click(cx.listener(move |w, _, _, cx| {
                 if !w.transcript.user.expanded.remove(&id) {
                     w.transcript.user.expanded.insert(id.clone());
@@ -346,15 +360,15 @@ pub fn user_message<W: ChatWindow>(
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(4.))
+            .gap_1()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .px(px(8.))
+                    .gap_1()
+                    .px_2()
                     // As tall as Restore, so the message keeps its height when it comes or goes.
-                    .min_h(px(24.))
+                    .min_h_6()
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .children(restore)
@@ -367,10 +381,10 @@ pub fn user_message<W: ChatWindow>(
                     div()
                         .rounded(px(16.))
                         .bg(t.bubble)
-                        .px(px(16.))
-                        .py(px(10.))
+                        .px_4()
+                        .py_2p5()
                         .line_height(relative(1.55))
-                        .child(markdown_found(&text, format!("u-{}", m.id), true, find, cx)),
+                        .child(user_markdown(text, user_text_key(&m.id))),
                 )
             })
             .children(toggle),

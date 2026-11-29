@@ -2,7 +2,8 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::Button;
+use gpui::component::Disableable as _;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use crate::prelude::*;
@@ -10,12 +11,11 @@ use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use patchwork_views_logos::agent_logo;
 use gpui::{
-    AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px, Entity,
-    FocusHandle, Subscription, WeakEntity,
+    AnyElement, App, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px, relative,
+    Entity, FocusHandle, Subscription, WeakEntity,
 };
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{InScheme, Theme, fs_sm, fs_xl, radius_sm, theme};
-use patchwork_design_components::button;
+use patchwork_design_theme::{InScheme, Theme, fs_md, fs_sm, fs_xl, radius_sm, theme};
 use patchwork_design_text::display_title;
 
 use crate::panes::PaneId;
@@ -43,9 +43,8 @@ pub fn focused_chat<W: ChatWindow>(
     window: &mut Window,
     cx: &mut Context<W>,
 ) -> AnyElement {
-    patchwork_design_text::selection::begin_frame(cx);
     w.load_reply_files(cx);
-    w.sync_secret_fields(cx);
+    w.sync_secret_fields(window, cx);
     w.load_checkpoints(cx);
     w.load_image_sizes(cx);
     w.sync_chat_draft(cx);
@@ -78,11 +77,12 @@ pub fn focused_chat<W: ChatWindow>(
         sync_transcript(w, cx);
     }
     follow_width(w, window, cx);
+    let notes = w.shows_notes(cx);
+    v.mark_find(w.chat.as_ref(), notes, &w.transcript.user.expanded, cx);
     let body = match &w.chat {
         Some(chat) if held && !chat.messages.is_empty() => div().flex_1().into_any_element(),
         Some(chat) if !chat.messages.is_empty() => {
-            let marks = v.find_marks(chat, cx);
-            transcript(w, marks, None, chat, &t, window, cx).into_any_element()
+            transcript(w, None, chat, &t, window, cx).into_any_element()
         }
         _ => empty_chat(w, &t, cx).into_any_element(),
     };
@@ -94,7 +94,7 @@ pub fn focused_chat<W: ChatWindow>(
     w.shown_choice = None;
     let prompt = w
         .prompt(cx)
-        .map(|p| agent_questions::choice_panel(w, p, &t, cx));
+        .map(|p| agent_questions::choice_panel(w, p, &t, window, cx));
     let queued = queued_messages::queued_strip(w, &t, cx);
     let goal = goal_bar::goal_banner(w, &t, cx);
     // The composer shows the worktree's status on the line above it.
@@ -125,8 +125,8 @@ pub fn focused_chat<W: ChatWindow>(
                 div()
                     .w_full()
                     .flex_none()
-                    .px(px(24.))
-                    .pb(px(16.))
+                    .px_6()
+                    .pb_4()
                     .children(background)
                     .children(plan)
                     .children(banner)
@@ -159,24 +159,17 @@ pub fn focused_chat<W: ChatWindow>(
 /// A subagent's chat is its transcript; it takes no messages. Nor does a chat looked in on from
 /// the orchestrator page, which takes its replies through the pill there.
 pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Option<Div> {
-    let hover = t.bg_hover;
     let chat = w.chat.as_ref()?;
     if w.peeking && chat.parent.is_none() {
         let back = Button::new("peek-back")
-            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)
             .accessibility_label("Back to the orchestrator")
+            .tooltip("Back to the orchestrator")
             .flex_none()
             .on_click(cx.listener(|w, _, _, cx| w.back_to_orchestrator(cx)));
-        let link = button("peek-orchestrator", "Orchestrator")
-            .flex_none()
-            .rounded(px(radius_sm()))
-            .px(px(4.))
-            .text_color(t.text)
-            .hover(move |s| s.bg(hover))
-            .child("Orchestrator")
+        let link = bar_link("peek-orchestrator", "Orchestrator".into(), true, t, cx)
             .on_click(cx.listener(|w, _, _, cx| w.back_to_orchestrator(cx)));
         return Some(read_only_bar(t, Some(back), "Opened from", link));
     }
@@ -186,28 +179,23 @@ pub(super) fn subagent_footer<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<
         .iter()
         .find(|p| p.id == parent.chat_id);
     let title = found.map_or_else(|| "a deleted chat".to_string(), |p| display_title(&p.title));
-    let link = button("subagent-parent", title.clone())
-        .min_w_0()
-        .truncate()
-        .rounded(px(radius_sm()))
-        .px(px(4.))
-        .text_color(t.text)
-        .child(title);
-    let link = match found.map(|p| p.id.clone()) {
-        Some(id) => link
-            .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&id, cx))),
-        None => link.cursor_default(),
+    let found_id = found.map(|p| p.id.clone());
+    let link = bar_link("subagent-parent", title.into(), found_id.is_some(), t, cx)
+        .flex_shrink(1.)
+        .min_w_0();
+    let link = match found_id {
+        Some(id) => link.on_click(cx.listener(move |w, _, _, cx| w.open_chat(&id, cx))),
+        None => link,
     };
     // Back to the chat shown before, or to the parent when the subagent was opened first.
     let parent_id = found.map(|p| p.id.clone());
     let back = (w.can_go_back() || parent_id.is_some()).then(|| {
         Button::new("subagent-back")
-            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::ArrowLeft)
             .accessibility_label("Go back")
+            .tooltip("Go back")
             .flex_none()
             .on_click(cx.listener(move |w, _, _, cx| {
                 if w.can_go_back() {
@@ -233,11 +221,11 @@ fn read_only_bar(
         .w_full()
         .flex_none()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .border_t_1()
         .border_color(t.border)
-        .px(px(24.))
-        .py(px(10.))
+        .px_6()
+        .py_2p5()
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
         .children(back)
@@ -249,6 +237,31 @@ fn read_only_bar(
                 .flex_none()
                 .text_color(t.text_subtle)
                 .child("Read-only"),
+        )
+}
+
+/// The link in the read-only bar to where the chat was opened from: text on the hover fill, and
+/// inert while there is nowhere to go.
+fn bar_link(id: &'static str, label: SharedString, enabled: bool, t: &Theme, cx: &App) -> Button {
+    let look = ButtonCustomVariant::new(cx)
+        .foreground(t.text)
+        .hover(t.bg_hover)
+        .active(t.bg_hover);
+    Button::new(id)
+        .custom(look)
+        .accessibility_label(label.clone())
+        .disabled(!enabled)
+        .h_auto()
+        .px_1()
+        .rounded(px(radius_sm()))
+        .line_height(relative(1.5))
+        .text_color(t.text)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_sm()))
+                .child(label),
         )
 }
 
@@ -268,14 +281,19 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
     } else {
         &["Explain a concept", "Draft a script", "Review a snippet"]
     };
-    let hover = t.bg_hover;
+    // Pills on the panel's fill with the strong border, the hover fill on hover.
+    let look = ButtonCustomVariant::new(cx)
+        .color(t.border_strong)
+        .foreground(t.text)
+        .hover(t.bg_hover)
+        .active(t.bg_hover);
     div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(16.))
-        .p(px(24.))
+        .gap_4()
+        .p_6()
         .child(agent_logo(
             agent,
             w.chat.as_ref().and_then(|t| t.model.as_deref()),
@@ -303,12 +321,14 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
                 .flex_wrap()
                 .justify_center()
                 .max_w(px(560.))
-                .gap(px(8.))
+                .gap_2()
                 .children(suggestions.iter().map(|s| {
                     let composer = w.composer.clone();
                     // Written into the composer to finish or send, with what is attached kept.
                     let text = s.trim_end_matches('…');
-                    button(SharedString::from(*s), *s)
+                    Button::new(SharedString::from(*s))
+                        .custom(look)
+                        .accessibility_label(*s)
                         .on_click(move |_, window, cx| {
                             composer.update(cx, |c, cx| {
                                 let attached = c.draft(cx).1;
@@ -316,14 +336,14 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
                                 c.focus(window, cx);
                             });
                         })
-                        .h(px(28.))
+                        .h_7()
                         .rounded(px(14.))
                         .border_1()
                         .border_color(t.border_strong)
                         .bg(t.bg_panel)
-                        .px(px(12.))
-                        .hover(move |st| st.bg(hover))
-                        .child(*s)
+                        .text_color(t.text)
+                        .px_3()
+                        .child(div().text_size(px(fs_md())).child(*s))
                 })),
         )
 }

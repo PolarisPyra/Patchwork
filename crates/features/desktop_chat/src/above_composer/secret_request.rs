@@ -4,7 +4,7 @@
 //! field drawn as dots takes the value, which goes straight to the core and is never shown, kept
 //! in the chat, or seen by the agent; once answered, a line with its outcome.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -14,11 +14,13 @@ use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{AnyElement, Entity, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, Entity, FontWeight, Role, SharedString, Subscription, Window, div, prelude::*, px,
+};
 use patchwork_client::local::core::vault::requests::SecretStatus;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus};
 
-use patchwork_design_editor::{Changed, Submitted, TextArea};
+use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, radius, radius_sm, Theme};
 
@@ -27,7 +29,8 @@ use patchwork_design_icons::icon;
 /// The fields of the secrets the agent waits on, and the answers on their way, by request.
 #[derive(Default)]
 pub struct SecretState {
-    fields: HashMap<String, Entity<TextArea>>,
+    /// Each field, with its events held for as long as the field shows.
+    fields: HashMap<String, (Entity<InputState>, Subscription)>,
     busy: HashSet<String>,
     errors: HashMap<String, String>,
 }
@@ -52,8 +55,8 @@ fn waiting(a: &Approval) -> bool {
 /// The window's secret request methods, for any [`ChatWindow`].
 pub trait SecretRequestExt: ChatWindow {
     /// Gives each secret the open chat waits on a field, and drops the fields of the answered.
-    fn sync_secret_fields(&mut self, cx: &mut Context<Self>) {
-        let pending: Vec<(String, String, Option<String>)> = self
+    fn sync_secret_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pending: Vec<(String, Option<String>)> = self
             .chat
             .iter()
             .flat_map(|t| &t.messages)
@@ -61,34 +64,33 @@ pub trait SecretRequestExt: ChatWindow {
             .filter(|a| waiting(a))
             .map(|a| {
                 let placeholder = a.secret.as_ref().and_then(|s| s.placeholder.clone());
-                (a.id.clone(), a.title.clone(), placeholder)
+                (a.id.clone(), placeholder)
             })
             .collect();
         self.secrets
             .fields
-            .retain(|id, _| pending.iter().any(|(p, _, _)| p == id));
-        for (id, title, placeholder) in pending {
+            .retain(|id, _| pending.iter().any(|(p, _)| p == id));
+        for (id, placeholder) in pending {
             if self.secrets.fields.contains_key(&id) {
                 continue;
             }
             let field = cx.new(|cx| {
-                let mut field = TextArea::new(placeholder.unwrap_or_default(), title, cx);
-                field.single_line = true;
-                field.masked = true;
-                field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-                field
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder(placeholder.unwrap_or_default())
             });
             let key = id.clone();
-            cx.subscribe(&field, move |this, field, _: &Submitted, cx| {
-                let value = field.read(cx).content.clone();
-                if !value.is_empty() {
-                    this.answer_secret(key.clone(), Some(value), cx);
+            let events = cx.subscribe(&field, move |this, field, e: &InputEvent, cx| match e {
+                InputEvent::PressEnter { .. } => {
+                    let value = field.read(cx).value().to_string();
+                    if !value.is_empty() {
+                        this.answer_secret(key.clone(), Some(value), cx);
+                    }
                 }
-            })
-            .detach();
-            cx.subscribe(&field, |_, _, _: &Changed, cx| cx.notify())
-                .detach();
-            self.secrets.fields.insert(id, field);
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus | InputEvent::Blur => {}
+            });
+            self.secrets.fields.insert(id, (field, events));
         }
     }
 
@@ -110,9 +112,8 @@ pub trait SecretRequestExt: ChatWindow {
             let _ = this.update(cx, |this, cx| {
                 match answered {
                     Ok(()) => {
-                        if let Some(field) = this.secrets.fields.get(&id) {
-                            field.update(cx, |f, cx| f.set_text("", cx));
-                        }
+                        // The field goes with what was typed in it.
+                        this.secrets.fields.remove(&id);
                     }
                     Err(e) => {
                         this.secrets.busy.remove(&id);
@@ -139,7 +140,12 @@ pub fn secret_card<W: ChatWindow>(
         .secret
         .as_ref()
         .map_or(SecretStatus::Cancelled, |s| s.status);
-    let field = w.secrets.fields.get(&a.id).filter(|_| waiting(a));
+    let field = w
+        .secrets
+        .fields
+        .get(&a.id)
+        .map(|(field, _)| field)
+        .filter(|_| waiting(a));
     let Some(field) = field else {
         let (name, color) = if status == SecretStatus::Saved {
             (IconName::CheckCircle, t.success)
@@ -150,8 +156,8 @@ pub fn secret_card<W: ChatWindow>(
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
-            .px(px(4.))
+            .gap_1p5()
+            .px_1()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
             .child(icon(name, 15.).flex_none().text_color(color))
@@ -166,18 +172,16 @@ pub fn secret_card<W: ChatWindow>(
             .into_any_element();
     };
     let busy = w.secrets.busy.contains(&a.id);
-    let empty = field.read(cx).content.is_empty();
+    let empty = field.read(cx).value().is_empty();
     let id = a.id.clone();
     let decline = Button::new(SharedString::from(format!("secret-decline-{id}")))
         .small()
         .disabled(busy)
-        .when(!busy, gpui::Styled::cursor_pointer)
         .label("Decline");
     let save = Button::new(SharedString::from(format!("secret-save-{id}")))
         .primary()
         .small()
         .disabled(busy || empty)
-        .when(!(busy || empty), gpui::Styled::cursor_pointer)
         .label("Save securely");
     div()
         .id(SharedString::from(format!("secret-{id}")))
@@ -185,19 +189,19 @@ pub fn secret_card<W: ChatWindow>(
         .aria_label(a.title.clone())
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap_2()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.warning)
         .bg(t.bg_panel)
-        .px(px(12.))
-        .py(px(8.))
+        .px_3()
+        .py_2()
         .text_size(px(fs_sm()))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_color(t.warning)
                 .child(icon(IconName::Key, 15.).flex_none())
                 .child(
@@ -215,17 +219,21 @@ pub fn secret_card<W: ChatWindow>(
         .child(
             div()
                 .min_w_0()
-                .h(px(28.))
+                .h_7()
                 .flex()
                 .items_center()
-                .px(px(8.))
+                .px_2()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(t.border_strong)
                 .bg(t.bg_input)
                 .font_family(font_mono())
                 .when(busy, |d| d.opacity(0.5))
-                .child(field.clone()),
+                .child(
+                    Input::new(field)
+                        .appearance(false)
+                        .aria_label(a.title.clone()),
+                ),
         )
         .children(w.secrets.errors.get(&id).map(|e| {
             div()
@@ -238,7 +246,7 @@ pub fn secret_card<W: ChatWindow>(
             div()
                 .flex()
                 .justify_end()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(if busy {
                     decline
                 } else {
@@ -252,7 +260,7 @@ pub fn secret_card<W: ChatWindow>(
                 } else {
                     let field = field.clone();
                     save.on_click(cx.listener(move |w, _, _, cx| {
-                        let value = field.read(cx).content.clone();
+                        let value = field.read(cx).value().to_string();
                         w.answer_secret(id.clone(), Some(value), cx);
                     }))
                 }),

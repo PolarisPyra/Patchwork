@@ -3,6 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::agent_logo;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::provider::mcp::ToolInfo;
@@ -44,10 +45,10 @@ pub(super) fn logo_disc(
         .rounded_full()
         .border_1()
         .border_color(t.border)
-        .bg(gpui::white())
+        .bg(t.paper())
         .child(
             div()
-                .text_color(gpui::black())
+                .text_color(t.paper_text())
                 .child(logo(client, logo_size, app_icon)),
         )
 }
@@ -92,7 +93,7 @@ pub(super) fn server_row(
             div()
                 .flex()
                 .justify_end()
-                .gap(px(4.))
+                .gap_1()
                 .child(
                     div()
                         .when(warn, |d| d.text_color(t.warning))
@@ -102,110 +103,112 @@ pub(super) fn server_row(
         }
     };
     let id = card.id.clone();
-    let hover = t.bg_hover;
-    patchwork_design_components::button(
-        SharedString::from(format!("mcp-{}", card.id)),
-        card.name.clone(),
-    )
-    .w_full()
-    .min_w_0()
-    .gap(px(10.))
-    .px(px(12.))
-    .py(px(8.))
-    .text_color(t.text)
-    .hover(move |s| s.bg(hover))
-    .when(card.status == "off" || card.status == "unapproved", |b| {
-        b.opacity(0.55)
-    })
-    .child(letter_badge(&card.name, 24.))
-    .child(
-        div()
-            .min_w_0()
-            .flex_1()
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(card.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(dot(card.status, t)),
-                    ),
-            )
-            .when(!matches.is_empty(), |col| {
-                col.child(
+    Button::new(SharedString::from(format!("mcp-{}", card.id)))
+        .ghost()
+        .accessibility_label(card.name.clone())
+        .w_full()
+        .min_w_0()
+        .h_auto()
+        .px_3()
+        .py_2()
+        .rounded_none()
+        .text_color(t.text)
+        .when(card.status == "off" || card.status == "unapproved", |b| {
+            b.opacity(0.55)
+        })
+        .child(
+            div()
+                .size_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .text_base()
+                .child(letter_badge(&card.name, 24., t))
+                .child(
                     div()
-                        .flex()
                         .min_w_0()
-                        .gap(px(4.))
-                        .children(matches.iter().take(3).map(|tool| {
+                        .flex_1()
+                        .child(
                             div()
+                                .flex()
                                 .min_w_0()
-                                .truncate()
-                                .rounded(px(radius_sm()))
-                                .bg(t.bg_accent_soft)
-                                .px(px(6.))
-                                .font_family(font_mono())
-                                .text_size(px(fs_xs()))
-                                .child(tool.name.clone())
-                        }))
-                        .when(matches.len() > 3, |d| {
-                            d.child(
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(card.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(dot(card.status, t)),
+                                ),
+                        )
+                        .when(!matches.is_empty(), |col| {
+                            col.child(
                                 div()
-                                    .flex_none()
-                                    .text_size(px(fs_xs()))
-                                    .text_color(muted)
-                                    .child(format!("+{}", matches.len() - 3)),
+                                    .flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .children(matches.iter().take(3).map(|tool| {
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .rounded(px(radius_sm()))
+                                            .bg(t.bg_accent_soft)
+                                            .px_1p5()
+                                            .font_family(font_mono())
+                                            .text_size(px(fs_xs()))
+                                            .child(tool.name.clone())
+                                    }))
+                                    .when(matches.len() > 3, |d| {
+                                        d.child(
+                                            div()
+                                                .flex_none()
+                                                .text_size(px(fs_xs()))
+                                                .text_color(muted)
+                                                .child(format!("+{}", matches.len() - 3)),
+                                        )
+                                    }),
                             )
                         }),
                 )
-            }),
-    )
-    .child(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .children(
-                clients
-                    .into_iter()
-                    .map(|c| logo_disc(c, 24., 14., app_icon, t)),
-            ),
-    )
-    .child(
-        div()
-            .w(px(112.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_end()
-            .text_size(px(fs_sm()))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tally),
-    )
-    .child(
-        div()
-            .flex_none()
-            .text_color(muted)
-            .child(icon(IconName::CaretRight, 13.)),
-    )
-    .on_click(cx.listener(move |d, _, _, cx| {
-        d.mcp.open_id = Some(id.clone());
-        d.mcp.tool_query.clear();
-        d.drop_fields("mcp-tools-filter");
-        d.scroll.set_offset(gpui::point(px(0.), px(0.)));
-        cx.notify();
-    }))
-    .into_any_element()
+                .child(
+                    div().flex().flex_none().items_center().gap_1().children(
+                        clients
+                            .into_iter()
+                            .map(|c| logo_disc(c, 24., 14., app_icon, t)),
+                    ),
+                )
+                .child(
+                    div()
+                        .w(px(112.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .text_size(px(fs_sm()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tally),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(muted)
+                        .child(icon(IconName::CaretRight, 13.)),
+                ),
+        )
+        .on_click(cx.listener(move |d, _, _, cx| {
+            d.mcp.open_id = Some(id.clone());
+            d.mcp.tool_query.clear();
+            d.drop_fields("mcp-tools-filter");
+            d.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        }))
+        .into_any_element()
 }

@@ -6,17 +6,17 @@
 use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
+use gpui::component::ActiveTheme as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::platform_logo;
-use gpui::{AnyElement, Focusable, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::gateway::ChatAppCall;
 use patchwork_client::local::core::vault::{Method, VaultTimeout};
 
 use crate::settings::security::{ASK, Change, FIELD_WIDTH, password_field, reveal_button};
-use crate::settings::controls::{choices, list_box, select_box, token_row};
+use crate::settings::controls::{list_box, token_row};
 use crate::settings::dialog::SettingsDialog;
 use patchwork_design_theme::{Theme, font_mono, fs_sm, radius_sm, theme};
-use patchwork_design_components::input_box;
 use patchwork_design_text::format_relative;
 
 /// When a vault with a password locks by itself.
@@ -54,7 +54,6 @@ pub(super) fn protected_row(
         Button::new("security-lock")
             .small()
             .disabled(busy)
-            .when(!busy, gpui::Styled::cursor_pointer)
             .label("Lock now")
             .when(!busy, |b| {
                 b.on_click(cx.listener(|d, _, _, cx| d.change_password(Change::Lock, cx)))
@@ -76,7 +75,11 @@ pub(super) fn protected_row(
 
 /// When a vault with a password locks by itself. An idle time saved by an earlier version
 /// stays listed while it is the one picked.
-pub(super) fn timeout_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub(super) fn timeout_row(
+    d: &SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     const TITLE: &str = "Vault timeout";
     let t = *theme(cx);
     let current = d.settings.vault.timeout;
@@ -95,19 +98,19 @@ pub(super) fn timeout_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
         .iter()
         .find(|(at, _)| *at == current)
         .map_or_else(SharedString::default, |(_, label)| label.clone());
-    let open = d.menu_open("security-timeout");
     token_row(TITLE, &t)
         .child(
-            select_box("security-timeout", TITLE, label, open, &t)
-                .w(px(FIELD_WIDTH))
-                .on_click(choices(
-                    "security-timeout",
-                    TITLE,
-                    options,
-                    current,
-                    |d, timeout, cx| d.update(|s| s.vault.timeout = timeout, cx),
-                    cx,
-                )),
+            d.select(
+                "security-timeout",
+                TITLE,
+                label,
+                options,
+                &current,
+                |d, timeout, cx| d.update(|s| s.vault.timeout = timeout, cx),
+                window,
+                cx,
+            )
+            .w(px(FIELD_WIDTH)),
         )
         .into_any_element()
 }
@@ -123,7 +126,6 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
                 Button::new("security-new-key")
                     .small()
                     .disabled(busy)
-                    .when(!busy, gpui::Styled::cursor_pointer)
                     .label("New recovery key")
                     .when(!busy, |b| {
                         b.on_click(cx.listener(|d, _, _, cx| {
@@ -144,7 +146,6 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
         )
         .child(
             Button::new("security-download-key")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Download recovery key")
                 .child("Download")
@@ -152,7 +153,6 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
         )
         .child(
             Button::new("security-key-done")
-                .cursor_pointer()
                 .small()
                 .label("Done")
                 .on_click(cx.listener(|d, _, _, cx| {
@@ -177,8 +177,8 @@ fn value_box(label: &str, value: &str, t: &Theme) -> impl IntoElement {
         .border_1()
         .border_color(t.border_strong)
         .bg(t.bg_editor)
-        .px(px(10.))
-        .py(px(6.))
+        .px_2p5()
+        .py_1p5()
         .font_family(font_mono())
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
@@ -216,7 +216,6 @@ pub(super) fn saved_rows(
                     Button::new("security-clean")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label("Remove old copies")
                         .child("Remove")
                         .when(!busy, |b| {
@@ -250,7 +249,21 @@ fn secret_field(
         None => "\u{2022}".repeat(16),
     };
     let name = name.to_string();
-    input_box(false, &t)
+    // A saved value to read, not to edit, drawn on the surface of gpui-kit's input.
+    let kit = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .h_7()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(kit.radius)
+        .border_1()
+        .border_color(kit.input)
+        .bg(kit.background)
+        .pl_2()
+        .text_size(px(fs_sm()))
+        .text_color(t.text)
         .pr(px(3.))
         .w(px(FIELD_WIDTH))
         .flex_none()
@@ -309,8 +322,7 @@ fn ask_field(
     d.on_submit(ASK, |d, _, cx| d.confirm_secret(cx));
     if !d.security.focused {
         d.security.focused = true;
-        if let Some(area) = d.field_area(ASK) {
-            let focus = area.read(cx).focus_handle(cx);
+        if let Some(focus) = d.field_focus(ASK, cx) {
             window.focus(&focus, cx);
         }
     }
@@ -367,9 +379,9 @@ fn call_row(i: usize, call: &ChatAppCall, t: &Theme) -> AnyElement {
         .aria_label(spoken)
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(6.))
+        .gap_2()
+        .px_3()
+        .py_1p5()
         .text_size(px(fs_sm()))
         .children(call.platform.map(|p| platform_logo(p, 12.)))
         .child(

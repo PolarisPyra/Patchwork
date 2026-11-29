@@ -5,18 +5,19 @@
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use patchwork_client::local::gateway::CoreHandoff;
-use super::target::ContextMenu;
+use super::target::OpenMenu;
 use super::target::Act;
 use super::target::Item;
 use super::target::Target;
 use super::target::grouped;
-use patchwork_design_components::menu::{Dismissed, Menu, MenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use gpui::component::{ActiveTheme as _, h_flex};
 use patchwork_views_actions::{
     DeleteChat, MaximizePane, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft,
     SwapPaneRight, SwapPaneUp,
 };
 use std::sync::Arc;
-use gpui::{Pixels, Point, SharedString, Window, prelude::*};
+use gpui::{Entity, SharedString, Window, prelude::*, px};
 use patchwork_core::chats::Chat;
 use patchwork_desktop_chat::panes::{Dir, PaneId, Preset, Zone};
 use crate::window::Workspace;
@@ -78,7 +79,10 @@ impl Workspace {
                     item("Details", IconName::Robot, Act::Details),
                     item("Background…", IconName::Image, Act::Background),
                 ],
-                vec![item("Delete", IconName::Trash, Act::Remove).danger()],
+                vec![
+                    item("Archive", IconName::Archive, Act::Archive),
+                    item("Delete", IconName::Trash, Act::Remove).danger(),
+                ],
             ]),
             Target::Project(id) => {
                 // A project on an SSH host has no folder here to show.
@@ -401,65 +405,105 @@ impl Workspace {
         grouped([vec![new], tasks])
     }
 
-    /// The menu rows for `items`, each acting on `target` in this window.
+    /// Adds the rows for `items` to `menu`, each acting on `target` in this window.
     fn menu_items(
+        mut menu: PopupMenu,
         items: Vec<Item>,
         target: &Target,
         workspace: &gpui::WeakEntity<Self>,
-    ) -> Vec<MenuItem> {
-        items
-            .into_iter()
-            .map(|item| {
-                let row = if let Some(items) = item.submenu {
-                    MenuItem::submenu(item.label, Self::menu_items(items, target, workspace))
-                } else {
-                    let (workspace, target, act) = (workspace.clone(), target.clone(), item.act);
-                    MenuItem::new(item.label, move |window, cx| {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.act(target.clone(), act.clone(), window, cx);
-                        });
-                    })
-                };
-                MenuItem {
-                    icon: Some(item.icon),
-                    danger: item.danger,
-                    separated: item.separated,
-                    keys: item.keys,
-                    ..row
-                }
-            })
-            .collect()
-    }
-
-    /// Opens the menu for `target` where the pointer pressed.
-    pub fn open_context_menu(
-        &mut self,
-        target: Target,
-        at: Point<Pixels>,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let items = Self::menu_items(self.items(&target, cx), &target, &cx.weak_entity());
-        let menu = Menu::open("Actions", items, window, cx);
-        // The press otherwise goes on to focus the window under the row, and the menu, without
-        // the focus, hears none of its keys.
-        window.prevent_default();
-        let closed = cx.subscribe_in(&menu, window, |this, _, _: &Dismissed, window, cx| {
-            this.close_context_menu(window, cx);
-        });
-        self.context_menu = Some(ContextMenu {
-            at,
-            target,
-            menu,
-            _closed: closed,
-        });
-        cx.notify();
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        for item in items {
+            if item.separated {
+                menu = menu.separator();
+            }
+            if let Some(items) = item.submenu {
+                let (target, workspace) = (target.clone(), workspace.clone());
+                // The kit builds a submenu once, as it is added.
+                let items = std::cell::Cell::new(Some(items));
+                menu = menu.submenu_with_icon(
+                    Some(item.icon.into()),
+                    item.label,
+                    window,
+                    cx,
+                    move |m, window, cx| {
+                        let items = items.take().unwrap_or_default();
+                        Self::menu_items(m, items, &target, &workspace, window, cx)
+                    },
+                );
+                continue;
+            }
+            let (workspace, target, act) = (workspace.clone(), target.clone(), item.act);
+            let row = if item.danger {
+                let label = item.label.clone();
+                PopupMenuItem::element(move |_, cx| {
+                    h_flex().text_color(cx.theme().danger).child(label.clone())
+                })
+            } else {
+                PopupMenuItem::new(item.label)
+            };
+            let mut row = row.icon(item.icon).on_click(move |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.act(target.clone(), act.clone(), window, cx);
+                });
+            });
+            if let Some(keys) = item.keys {
+                row = row.action(keys.boxed_clone());
+            }
+            menu = menu.item(row);
+        }
+        menu
     }
 
-    pub(super) fn close_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.context_menu.take().is_some() {
+    /// Fills `menu`, the kit's menu for `target`, with its items, and keeps `target` as the open
+    /// menu's until the menu closes, for the Delete key.
+    ///
+    /// The kit calls it as the menu opens, after the press, so `this` is not being updated.
+    pub(crate) fn fill_menu(
+        this: &Entity<Self>,
+        target: Target,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let items = this.read(cx).items(&target, cx);
+        let menu = Self::menu_items(
+            menu.min_w(px(180.)),
+            items,
+            &target,
+            &this.downgrade(),
+            window,
+            cx,
+        );
+        let shown = cx.entity();
+        this.update(cx, |this, cx| {
+            let closed = cx.subscribe(&shown, |this, menu, _: &gpui::DismissEvent, _| {
+                if this
+                    .context_menu
+                    .as_ref()
+                    .is_some_and(|open| open.menu == menu.downgrade())
+                {
+                    this.context_menu = None;
+                }
+            });
+            this.context_menu = Some(OpenMenu {
+                target,
+                menu: shown.downgrade(),
+                _closed: closed,
+            });
+        });
+        menu
+    }
+
+    /// Closes the open menu, if the kit still shows it, and gives the focus back to the window.
+    fn close_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.context_menu.take() else {
+            return;
+        };
+        if let Some(menu) = open.menu.upgrade() {
+            menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
             window.focus(&self.focus, cx);
-            cx.notify();
         }
     }
 
@@ -469,8 +513,14 @@ impl Workspace {
     pub(crate) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = self.sidebar.read(cx).picked();
         let clicked = self.sidebar.read(cx).clicked();
-        let target = if let Some(menu) = &self.context_menu {
-            menu.target.clone()
+        let open = self
+            .context_menu
+            .as_ref()
+            .filter(|open| open.menu.upgrade().is_some())
+            .map(|open| open.target.clone());
+        let target = if let Some(target) = open {
+            self.close_context_menu(window, cx);
+            target
         } else if !picked.is_empty() {
             Target::Many(picked.into_iter().map(Target::from).collect())
         } else if let Some(patchwork_desktop_sidebar::Row::Chat(id)) = clicked
@@ -493,7 +543,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_context_menu(window, cx);
         match (&target, &act) {
             (_, Act::Rename) => {
                 if let Some(row) = target.row() {
@@ -555,6 +604,7 @@ impl Workspace {
             (Target::Chat(id), Act::Remove) => return self.archive(id, cx),
             (Target::Agent(id), Act::Details) => return self.open_agent_details(id, cx),
             (Target::Agent(id), Act::Restore) => return self.set_agent_archived(id, false, cx),
+            (Target::Agent(id), Act::Archive) => return self.set_agent_archived(id, true, cx),
             (Target::Agent(id), Act::Background) => {
                 return self.open_agent_background_dialog(id, window, cx);
             }

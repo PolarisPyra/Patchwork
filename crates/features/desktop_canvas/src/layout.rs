@@ -16,7 +16,7 @@ impl Render for Canvas {
 impl Canvas {
     fn render_canvas(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = *theme(cx);
@@ -29,7 +29,7 @@ impl Canvas {
         self.was_streaming = streaming;
         let header = self.header(&t, cx);
         let tabs = self.tabs(message.as_ref(), &t, cx);
-        let body = self.body(message.as_ref(), cx);
+        let body = self.body(message.as_ref(), window, cx);
         let footer = self.footer(&t, cx);
         // The code and the diff are lists that scroll themselves and draw only what is in view.
         let scrolls = !matches!(self.active_tab(), CanvasTab::Code | CanvasTab::Diff);
@@ -68,8 +68,8 @@ impl Canvas {
                         .id("canvas-action-error")
                         .role(Role::Alert)
                         .flex_none()
-                        .py(px(8.))
-                        .px(px(20.))
+                        .py_2()
+                        .px_5()
                         .border_t_1()
                         .border_color(t.border)
                         .text_color(t.danger)

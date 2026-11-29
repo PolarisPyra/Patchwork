@@ -4,13 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use gpui::{EventEmitter, FocusHandle, ScrollHandle, Window, prelude::*};
+use gpui::{EventEmitter, FocusHandle, ScrollHandle, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_model::import::{ImportScan, ImportSource};
 use patchwork_model::provider::{AgentKind, AgentStatus};
 use patchwork_client::local::core::settings::Settings;
 use patchwork_platform::files::browse;
-use patchwork_design_editor::{Changed, Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// The agent CLIs setup offers, in the order it lists them (`CLI_KINDS`).
 pub(super) const AGENT_KINDS: [AgentKind; 4] = [
@@ -54,13 +54,6 @@ pub(super) const IMPORTS_STEP: usize = 1;
 pub(super) const PROJECTS_STEP: usize = 2;
 
 pub(super) const LAST_STEP: usize = STEPS.len() - 1;
-
-/// The logo's colours, which the steps' circles and lines are filled with.
-pub(super) const LOGO_BLUE: u32 = 0x005b_c0eb;
-
-pub(super) const LOGO_VIOLET: u32 = 0x009b_5de5;
-
-pub(super) const LOGO_PINK: u32 = 0x00ff_7eb3;
 
 /// What setup tells the window: the settings changed, or the theme button was pressed.
 #[derive(Debug)]
@@ -131,7 +124,9 @@ pub struct Onboarding {
     pub(super) tally: Option<(u32, usize)>,
     pub(super) imported: Option<ImportResult>,
     pub(super) creating: bool,
-    pub(super) name: gpui::Entity<TextArea>,
+    pub(super) name: gpui::Entity<InputState>,
+    /// The window the setup is in, so the name field can be emptied once a project is made.
+    pub(super) window: gpui::AnyWindowHandle,
     pub(super) busy: bool,
     pub(super) project_error: Option<String>,
     pub(super) focus: FocusHandle,
@@ -144,22 +139,20 @@ pub struct Onboarding {
     /// none.
     pub(super) runs_on: Vec<FocusHandle>,
     pub(super) scroll: ScrollHandle,
+    /// Changes and Enter in the project name field.
+    _name_typed: Subscription,
 }
 
 impl EventEmitter<OnboardingEvent> for Onboarding {}
 
 impl Onboarding {
     pub fn new(core: Arc<Core>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| {
-            let mut field = TextArea::new("my-project", "Project name", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
+        let name_typed = cx.subscribe(&name, |this, _, e: &InputEvent, cx| match e {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => this.create_in(cx),
+            InputEvent::Focus | InputEvent::Blur => {}
         });
-        cx.subscribe(&name, |_, _, _: &Changed, cx| cx.notify())
-            .detach();
-        cx.subscribe(&name, |this, _, _: &Submitted, cx| this.create_in(cx))
-            .detach();
         let settings = core.settings();
         let heading = cx.focus_handle();
         window.focus(&heading, cx);
@@ -184,6 +177,7 @@ impl Onboarding {
             imported: None,
             creating: false,
             name,
+            window: window.window_handle(),
             busy: false,
             project_error: None,
             focus: cx.focus_handle(),
@@ -195,6 +189,7 @@ impl Onboarding {
             hosts: None,
             runs_on: vec![cx.focus_handle(), cx.focus_handle()],
             scroll: ScrollHandle::new(),
+            _name_typed: name_typed,
         };
         this.check(cx);
         patchwork_design_tasks::off_thread(cx, browse::machines, move |this, machines, cx| {

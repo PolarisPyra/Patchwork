@@ -16,8 +16,26 @@ pub use pairing::{PairingEvent, PairingScreen};
 
 use gpui::component::button::Button;
 use gpui::component::Sizable as _;
-use gpui::{Div, ElementId, IntoElement, ParentElement as _, Styled as _, div, px};
-use patchwork_design_theme::{Theme, fs_xl};
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::{Div, ElementId, FontWeight, IntoElement, ParentElement as _, Styled as _, div, px};
+use patchwork_design_theme::{Theme, fs_sm, fs_xl, radius_sm};
+
+/// The box a field's text sits in, its border in the accent while it has the keyboard.
+fn field_box(focused: bool, t: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h_7()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(px(radius_sm()))
+        .border_1()
+        .border_color(if focused { t.accent } else { t.border_strong })
+        .bg(t.bg_editor)
+        .px_2()
+        .text_size(px(fs_sm()))
+        .text_color(t.text)
+}
 
 /// A screen's top bar: a Back button when `back` is given, then the title.
 fn top_bar(back: Option<Button>, title: impl IntoElement, t: &Theme) -> Div {
@@ -25,9 +43,9 @@ fn top_bar(back: Option<Button>, title: impl IntoElement, t: &Theme) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(12.0))
+        .gap_3()
+        .px_4()
+        .py_3()
         .border_b_1()
         .border_color(t.border)
         .children(back)
@@ -41,7 +59,19 @@ fn top_bar(back: Option<Button>, title: impl IntoElement, t: &Theme) -> Div {
         )
 }
 
+/// gpui-kit's [`Empty`] with `title` as the reason a screen's list has nothing in it.
+fn empty_state(title: &'static str, t: &Theme) -> Empty {
+    Empty::new().p_4().header(
+        EmptyHeader::new().title(
+            EmptyTitle::new()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_muted)
+                .child(title),
+        ),
+    )
+}
+
 /// A Back button with `id`.
 fn back_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).cursor_pointer().small().label("Back")
+    Button::new(id).small().label("Back")
 }

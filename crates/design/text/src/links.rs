@@ -80,3 +80,54 @@ pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
         open(path, window, cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{clickable, file_link, is_web};
+
+    #[test]
+    fn web_and_mail_addresses_are_web() {
+        assert!(is_web("https://example.com"));
+        assert!(is_web("HTTP://example.com"));
+        assert!(is_web("mailto:me@example.com"));
+        assert!(!is_web("ftp://example.com"));
+        assert!(!is_web("src/main.rs"));
+    }
+
+    #[test]
+    fn file_links_drop_their_line() {
+        assert_eq!(file_link("src/main.rs").as_deref(), Some("src/main.rs"));
+        assert_eq!(file_link("src/main.rs:12").as_deref(), Some("src/main.rs"));
+        assert_eq!(
+            file_link("src/main.rs:12:4").as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(file_link("src/main.rs#L12").as_deref(), Some("src/main.rs"));
+        assert_eq!(
+            file_link("file:///home/me/My%20App/main.rs").as_deref(),
+            Some("/home/me/My App/main.rs")
+        );
+    }
+
+    #[test]
+    fn other_addresses_are_not_files() {
+        for url in [
+            "https://example.com",
+            "javascript:alert(1)",
+            "vscode:open",
+            "www.example.com",
+            "#top",
+            "?q=1",
+            "",
+        ] {
+            assert_eq!(file_link(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn clickable_is_web_or_file() {
+        assert!(clickable("https://example.com"));
+        assert!(clickable("README.md"));
+        assert!(!clickable("javascript:alert(1)"));
+    }
+}

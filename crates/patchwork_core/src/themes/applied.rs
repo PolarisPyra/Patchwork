@@ -111,6 +111,7 @@ impl Core {
             density: settings.density,
             switch_in: clock.map(|(_, wait)| wait),
             reduce_motion: settings.reduce_motion,
+            steady_cursor: !settings.cursor_blink,
         }
     }
 

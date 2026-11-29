@@ -6,19 +6,24 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::popover::Popover;
+use gpui::component::progress::Progress;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::skeleton::Skeleton;
 use gpui::component::spinner::Spinner;
-use patchwork_client::AppState;
-use patchwork_views_logos::{agent_label, agent_logo};
-use patchwork_platform::now_ms;
 use gpui::{
-    AnyElement, Window, FontWeight, Role, SharedString, deferred, div, prelude::*, px, relative,
+    Anchor, AnyElement, FontWeight, Role, SharedString, StyleRefinement, Window, div, prelude::*,
+    px,
 };
-use patchwork_model::provider::AgentKind;
+use patchwork_client::AppState;
 use patchwork_client::local::core::usage::UsageWindow;
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, theme, fs, fs_sm, radius_lg, radius_sm};
-use patchwork_design_components::{button, popup_shadow};
-use patchwork_design_icons::icon;
+use patchwork_design_icons::{IconName, icon};
+use patchwork_design_theme::{Theme, fs, fs_sm, radius_sm, theme};
+use patchwork_model::provider::AgentKind;
+use patchwork_platform::now_ms;
+use patchwork_views_logos::{agent_label, agent_logo};
 
 use super::limits::{
     Entry, RUNNING_LOW, ago, describe_agent, duration, fill_colour, limited_until, wait_left,
@@ -46,48 +51,56 @@ impl Render for Usage {
     }
 }
 
-/// The footer: the Usage button, with its popover above it while open.
+/// The footer: the Usage button, which opens the kit popover above it.
 fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
-    let fg = t.text;
-    let hover = t.bg_hover;
     let open = w.open;
-    let popover = open.then(|| popover(w, t, cx));
+    let body = open.then(|| popover_body(w, t, cx));
+    let usage = cx.entity().downgrade();
     div()
-        .relative()
         .flex_none()
-        .py(px(6.))
-        .px(px(8.))
+        .py_1p5()
+        .px_2()
         .border_t_1()
         .border_color(t.border)
         .child(
-            button("usage", "Usage")
-                .w_full()
-                .h(px(ROW_H))
-                .gap(px(8.))
-                .px(px(8.))
-                .rounded(px(radius_sm()))
-                .text_size(px(fs_sm()))
-                .aria_expanded(open)
-                .map(|b| {
-                    if open {
-                        b.bg(hover).text_color(fg)
-                    } else {
-                        b.text_color(t.text_muted)
-                    }
+            Popover::new("usage-popover")
+                .anchor(Anchor::BottomLeft)
+                .open(open)
+                .on_open_change(move |&open, _, cx| {
+                    _ = usage.update(cx, |w, cx| w.set_open(open, cx));
                 })
-                // Kept while open too: GPUI only tracks the pointer for an element with a hover
-                // style, and a stale "hovered" leaves the label bright after the popover closes.
-                .hover(move |s| s.bg(hover).text_color(fg))
-                .on_click(cx.listener(Usage::toggle))
-                .child(div().flex_none().child(icon(IconName::Gauge, 16.)))
-                .child("Usage"),
+                .trigger_style(StyleRefinement::default().w_full())
+                .trigger(
+                    Button::new("usage")
+                        .ghost()
+                        .accessibility_label("Usage")
+                        .w_full()
+                        .h(px(ROW_H))
+                        .px_2()
+                        .rounded(px(radius_sm()))
+                        .text_color(if open { t.text } else { t.text_muted })
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(fs_sm()))
+                                .child(div().flex_none().child(icon(IconName::Gauge, 16.)))
+                                .child("Usage"),
+                        ),
+                )
+                .min_w(px(MIN_W))
+                .p_0()
+                .overflow_hidden()
+                .text_color(t.text)
+                .children(body),
         )
-        .children(popover)
         .into_any_element()
 }
 
-/// The popover over the footer: a section per connected agent, or why there are none.
-fn popover(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
+/// The popover's body: a section per connected agent, or why there are none.
+fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
     let now = now_ms();
     let shown = w.shown_agents(cx);
     let agents: Vec<AgentKind> = shown
@@ -110,16 +123,16 @@ fn popover(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
     let body: Vec<AnyElement> = if agents.is_empty() {
         let connected_api =
             w.api_usable && AppState::get(cx).settings.agents.contains(&AgentKind::Api);
+        let title = if !shown.is_empty() || connected_api {
+            "Unable to get usage stats"
+        } else {
+            "No agents connected"
+        };
         vec![
-            div()
-                .p(px(PAD))
-                .text_size(px(fs_sm()))
-                .text_color(t.text_muted)
-                .child(if !shown.is_empty() || connected_api {
-                    "Unable to get usage stats"
-                } else {
-                    "No agents connected"
-                })
+            Empty::new()
+                .border_0()
+                .p_3()
+                .header(EmptyHeader::new().title(EmptyTitle::new().child(title)))
                 .into_any_element(),
         ]
     } else {
@@ -136,45 +149,14 @@ fn popover(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
             })
             .collect()
     };
-    let panel = div()
-        .id("usage-popover")
-        .role(Role::Dialog)
-        .aria_label("Usage")
-        .track_focus(&w.focus)
-        .on_key_down(cx.listener(Usage::on_key))
-        .occlude()
-        .on_mouse_down_out(cx.listener(|w, e: &gpui::MouseDownEvent, _, cx| {
-            w.dismissed = Some(e.position);
-            w.close(cx);
-        }))
-        .min_w(px(MIN_W))
-        .overflow_hidden()
-        .rounded(px(radius_lg()))
-        .border_1()
-        .border_color(t.border_strong)
-        .bg(t.bg_elevated)
-        .shadow(popup_shadow(t))
-        .text_color(t.text)
-        .child(
-            div()
-                .id("usage-scroll")
-                .flex()
-                .flex_col()
-                .max_h(px(MAX_H))
-                .overflow_y_scroll()
-                .children(body),
-        );
-    deferred(
-        div()
-            .absolute()
-            .left(px(8.))
-            .right(px(8.))
-            .bottom(relative(1.))
-            .pb(px(10.))
-            .child(panel),
-    )
-    .with_priority(1)
-    .into_any_element()
+    div()
+        .id("usage-scroll")
+        .flex()
+        .flex_col()
+        .max_h(px(MAX_H))
+        .overflow_y_scrollbar()
+        .children(body)
+        .into_any_element()
 }
 
 /// What an agent's section shows besides its numbers.
@@ -226,36 +208,39 @@ fn agent_section(
     };
 
     let refresh = ready.then(|| {
-        let (hover, fg) = (t.bg_hover, t.text);
-        button(
-            SharedString::from(format!("usage-refresh-{name}")),
-            refresh_label.clone(),
-        )
-        .size(px(24.))
-        // Pulled into the padding, so the icon sits near the right edge.
-        .mr(px(-8.))
-        .flex_none()
-        .justify_center()
-        .rounded(px(6.))
-        .text_color(t.text_subtle)
-        .hover(move |s| s.bg(hover).text_color(fg))
-        .map(|b| {
-            if state.busy {
-                b.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_subtle))
-            } else {
-                b.child(icon(IconName::ArrowsClockwise, 13.))
-            }
-        })
-        .on_click(cx.listener(move |w, _, _, cx| {
-            if !w.pending.contains(&kind) {
-                w.load(true, &[kind], cx);
-            }
-        }))
+        Button::new(SharedString::from(format!("usage-refresh-{name}")))
+            .ghost()
+            .accessibility_label(refresh_label.clone())
+            .tooltip(refresh_label.clone())
+            .size_6()
+            .p_0()
+            // Pulled into the padding, so the icon sits near the right edge.
+            .mr_neg_2()
+            .flex_none()
+            .rounded(px(6.))
+            .text_color(t.text_subtle)
+            .map(|b| {
+                if state.busy {
+                    b.child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(12.))
+                            .color(t.text_subtle),
+                    )
+                } else {
+                    b.child(icon(IconName::ArrowsClockwise, 13.))
+                }
+            })
+            .on_click(cx.listener(move |w, _, _, cx| {
+                if !w.pending.contains(&kind) {
+                    w.load(true, &[kind], cx);
+                }
+            }))
     });
     let header = div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap_2p5()
         .child(
             div()
                 .flex_none()
@@ -264,7 +249,7 @@ fn agent_section(
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .bg(t.text.opacity(0.06))
+                .bg(t.bg_tint())
                 .child(agent_logo(kind, None, 16.)),
         )
         .child(
@@ -281,7 +266,7 @@ fn agent_section(
                         .flex()
                         .h(px(NAME_LINE))
                         .items_center()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(
                             div()
                                 .flex_1()
@@ -315,7 +300,7 @@ fn agent_section(
             rows.push(
                 div()
                     .truncate()
-                    .when(family.is_some(), |s| s.pt(px(4.)))
+                    .when(family.is_some(), gpui::Styled::pt_1)
                     .text_size(px(fs(11.)))
                     .text_color(t.text_subtle)
                     .child(group.to_string())
@@ -333,7 +318,7 @@ fn agent_section(
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap_3()
         .p(px(PAD))
         .when(!state.first, |s| s.border_t_1().border_color(t.border))
         .child(header)
@@ -346,6 +331,19 @@ fn agent_section(
                 .when_some(why, |row, why| row.aria_label(format!("{note}: {why}")))
                 .child(note)
         }))
+        // Not read yet: a limit's shape stands in for it.
+        .when(entry.is_none(), |s| {
+            s.child(
+                div()
+                    .id("usage-loading")
+                    .aria_label("Loading")
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(Skeleton::new().w_1_2().h_3())
+                    .child(Skeleton::new().h_1().rounded_full()),
+            )
+        })
         .when(!rows.is_empty(), |s| {
             s.child(
                 div()
@@ -353,7 +351,7 @@ fn agent_section(
                     .role(Role::List)
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap_2p5()
                     .children(rows),
             )
         })
@@ -368,7 +366,7 @@ fn capitalized(plan: &str) -> String {
     })
 }
 
-/// What stands below an agent's name instead of or beside its limits: loading, why the agent
+/// What stands below an agent's name instead of or beside its limits: why the agent
 /// cannot be asked, or that its last check failed, with the reason it gave to show on hover.
 fn note(entry: Option<&Entry>) -> Option<(String, Option<String>)> {
     let usage = entry.and_then(|e| e.usage.as_ref());
@@ -378,7 +376,8 @@ fn note(entry: Option<&Entry>) -> Option<(String, Option<String>)> {
     // down instead, and which is out of date once the wait is over.
     let rate_limited = usage.is_some_and(|u| u.retry_at.is_some() && !u.windows.is_empty());
     match entry {
-        None => Some(("Loading…".to_string(), None)),
+        // Still loading: the section shows a skeleton of a limit instead.
+        None => None,
         Some(_) if !ready => Some((describe_agent(status), None)),
         Some(_) if rate_limited => None,
         Some(_) => usage.and_then(|u| match &u.error {
@@ -412,12 +411,12 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
         .aria_label(label)
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap_1p5()
         .child(
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(8.))
+                .gap_2()
                 .text_size(px(fs(12.)))
                 .line_height(px(16.))
                 .child(div().min_w_0().truncate().child(window.label.clone()))
@@ -446,18 +445,31 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                 ),
         )
         .child(
-            div()
-                .h(px(4.))
-                .overflow_hidden()
-                .rounded_full()
-                .bg(t.text.opacity(0.07))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative((fill / 100.) as f32))
-                        .rounded_full()
-                        .bg(colour),
-                ),
+            Progress::new(SharedString::from(format!("usage-bar-{name}")))
+                .xsmall()
+                .color(colour)
+                .value(fill as f32),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, capitalized, note};
+
+    #[test]
+    fn plans_are_capitalized() {
+        assert_eq!(capitalized("max"), "Max");
+        assert_eq!(capitalized(""), "");
+    }
+
+    #[test]
+    fn an_agent_not_read_yet_has_no_note_and_shows_a_skeleton() {
+        assert_eq!(note(None), None);
+    }
+
+    #[test]
+    fn a_ready_agent_without_numbers_has_no_note() {
+        assert_eq!(note(Some(&Entry::default())), None);
+    }
 }

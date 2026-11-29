@@ -6,11 +6,11 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::spinner::Spinner;
 use gpui::{EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_platform::files::browse::{self, Machine};
 use patchwork_platform::machine::device::{self, Kind};
-use patchwork_design_components::button;
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, theme};
 
@@ -94,26 +94,26 @@ impl DevicesView {
 impl Render for DevicesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
-        let (fg, hover) = (t.text, t.tree_hover);
+        let fg = t.text;
         let heading = div()
-            .h(px(32.))
-            .mt(px(6.))
+            .h_8()
+            .mt_1p5()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .pl(px(12.))
-            .pr(px(12.))
+            .pl_3()
+            .pr_3()
             .text_size(px(fs_md()))
             .font_weight(FontWeight::SEMIBOLD)
             .child("Devices")
             .child(
                 Button::new("refresh-devices")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
-                    .accessibility_label("Refresh")
+                    .accessibility_label("Refresh devices")
+                    .tooltip("Refresh devices")
                     .on_click(cx.listener(|this, _, _, cx| this.load(true, cx))),
             );
         let rows = self
@@ -127,39 +127,47 @@ impl Render for DevicesView {
                 let mark = match kind {
                     Some(kind) => icon(kind_icon(*kind), 16.).into_any_element(),
                     None => Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
                         .with_size(gpui::px(14.))
                         .color(t.text_muted)
                         .into_any_element(),
                 };
-                button(SharedString::from(format!("device-{i}")), name.clone())
+                Button::new(SharedString::from(format!("device-{i}")))
+                    .ghost()
+                    .accessibility_label(name.clone())
                     .role(Role::ListItem)
                     .h(px(patchwork_design_theme::roomy(28.)))
-                    .gap(px(6.))
-                    .mx(px(4.))
-                    .px(px(8.))
+                    .mx_1()
+                    .px_2()
                     .rounded(px(radius_sm()))
-                    .text_size(px(fs_md()))
                     .text_color(fg)
-                    .hover(move |s| s.bg(hover))
                     .child(
                         div()
-                            .w(px(16.))
-                            .flex_none()
+                            .size_full()
                             .flex()
-                            .justify_center()
-                            .text_color(t.text_muted)
-                            .child(mark),
+                            .items_center()
+                            .gap_1p5()
+                            .text_size(px(fs_md()))
+                            .child(
+                                div()
+                                    .w_4()
+                                    .flex_none()
+                                    .flex()
+                                    .justify_center()
+                                    .text_color(t.text_muted)
+                                    .child(mark),
+                            )
+                            .child(div().min_w_0().flex_1().truncate().child(name))
+                            .when(m.local, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(fs_sm()))
+                                        .text_color(t.text_subtle)
+                                        .child("This computer"),
+                                )
+                            }),
                     )
-                    .child(div().min_w_0().flex_1().truncate().child(name))
-                    .when(m.local, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(fs_sm()))
-                                .text_color(t.text_subtle)
-                                .child("This computer"),
-                        )
-                    })
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenDevice(host.clone()))))
             });
         div()
@@ -175,7 +183,6 @@ impl Render for DevicesView {
                     .aria_label("Devices")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(1.))
@@ -183,10 +190,15 @@ impl Render for DevicesView {
                         d.child(
                             div()
                                 .id("devices-loading")
-                                .px(px(12.))
+                                .px_3()
                                 .role(Role::Status)
                                 .aria_label("Loading devices")
-                                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted)),
+                                .child(
+                                    Spinner::new()
+                                        .icon(gpui::component::IconName::LoaderCircle)
+                                        .with_size(gpui::px(14.))
+                                        .color(t.text_muted),
+                                ),
                         )
                     })
                     .children(rows)
@@ -199,17 +211,17 @@ impl Render for DevicesView {
                                 .role(Role::ListItem)
                                 .aria_label("No remote devices available")
                                 .h(px(patchwork_design_theme::roomy(28.)))
-                                .mx(px(4.))
-                                .px(px(8.))
+                                .mx_1()
+                                .px_2()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap_1p5()
                                 .text_size(px(fs_md()))
                                 .text_color(t.text_muted)
                                 .opacity(0.6)
                                 .child(
                                     div()
-                                        .w(px(16.))
+                                        .w_4()
                                         .flex_none()
                                         .flex()
                                         .justify_center()
@@ -223,7 +235,8 @@ impl Render for DevicesView {
                                         .child("No remote devices available"),
                                 ),
                         )
-                    }),
+                    })
+                    .overflow_y_scrollbar(),
             )
     }
 }

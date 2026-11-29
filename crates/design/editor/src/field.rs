@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Entity, EventEmitter, FocusHandle, Hsla, KeyBinding, Pixels, Point, ScrollHandle,
-    SharedString, Task, Window, WrappedLine, actions, point, prelude::*, px,
+    Bounds, EventEmitter, FocusHandle, Hsla, KeyBinding, Pixels, Point, ScrollHandle, SharedString,
+    Task, Window, WrappedLine, actions, point, prelude::*, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -190,11 +190,6 @@ pub struct TextArea {
     /// A menu above the field has Up, Down and Tab, which go to the owner as [`Arrow`] and
     /// [`Tabbed`].
     pub menu_keys: bool,
-    /// The right-click menu, while open, and where it opened.
-    pub(crate) menu: Option<(
-        Entity<patchwork_design_components::menu::Menu>,
-        Point<Pixels>,
-    )>,
     /// The box the field scrolls in, when its owner tracks one: it follows the caret.
     pub scroll: ScrollHandle,
     /// The caret and text length the box last followed, so it moves only when they change.
@@ -203,6 +198,8 @@ pub struct TextArea {
     pub(crate) scroll_x: Pixels,
     /// What Undo and Redo step through.
     pub(crate) history: History,
+    /// Whether the caret shows, and the timer that blinks it.
+    pub(crate) blink: crate::blink::Blink,
 }
 
 /// What a masked field draws for each character.
@@ -258,11 +255,11 @@ impl TextArea {
             masked: false,
             markdown: false,
             menu_keys: false,
-            menu: None,
             scroll: ScrollHandle::new(),
             revealed: (0, 0),
             scroll_x: px(0.),
             history: History::default(),
+            blink: crate::blink::Blink::default(),
         }
     }
 

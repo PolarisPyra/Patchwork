@@ -1,18 +1,20 @@
 //! A chat's plan above the composer: the steps of the reply running now.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
+use gpui::component::collapsible::Collapsible;
+use gpui::component::progress::Progress;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use crate::prelude::*;
 use std::time::Duration;
 
-use gpui::{Div, FontWeight, Role, div, prelude::*, px, relative};
+use gpui::{Div, FontWeight, Role, div, prelude::*, px};
 use patchwork_client::local::core::chats::{PlanStep, Role as MessageRole, StepStatus};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius, Theme};
-use patchwork_design_components::{button, mix};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
 
@@ -106,13 +108,18 @@ pub trait PlanStepsExt: ChatWindow {
 impl<W: ChatWindow> PlanStepsExt for W {}
 
 fn step_icon(status: StepStatus, t: &Theme) -> gpui::AnyElement {
-    let slot = div().flex_none().mt(px(2.));
+    let slot = div().flex_none().mt_0p5();
     match status {
         StepStatus::Done => slot
             .child(icon(IconName::Check, 14.).text_color(t.accent_text))
             .into_any_element(),
         StepStatus::Running => slot
-            .child(Spinner::new().with_size(gpui::px(14.)).color(t.accent_text))
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(14.))
+                    .color(t.accent_text),
+            )
             .into_any_element(),
         StepStatus::Error => slot
             .child(icon(IconName::XCircle, 14.).text_color(t.danger))
@@ -121,6 +128,18 @@ fn step_icon(status: StepStatus, t: &Theme) -> gpui::AnyElement {
             .child(icon(IconName::Circle, 14.).text_color(t.text_subtle))
             .into_any_element(),
     }
+}
+
+/// How much of the plan is done, as the kit's `Progress` takes it: 0 to 100.
+fn done_percent(steps: &[PlanStep]) -> f32 {
+    if steps.is_empty() {
+        return 0.;
+    }
+    let done = steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Done)
+        .count();
+    done as f32 * 100. / steps.len() as f32
 }
 
 /// The agent's plan above the composer: how far it got, opening on its steps. It arrives as one
@@ -151,95 +170,140 @@ pub fn plan_panel<W: ChatWindow>(
         })
         .or_else(|| steps.iter().find(|s| s.status == StepStatus::Pending));
     let fg = t.text;
-    let fraction = if steps.is_empty() {
-        0.
-    } else {
-        done as f32 / steps.len() as f32
-    };
     div()
-        .mb(px(6.))
+        .mb_1p5()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
         .text_size(px(fs_sm()))
         .child(
-            button("plan-steps", "Tasks")
-                .aria_expanded(open)
-                .w_full()
-                .min_w_0()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(6.))
-                .text_color(t.text_muted)
-                .hover(move |s| s.text_color(fg))
-                .child(icon(IconName::ListChecks, 14.).flex_none())
+            Collapsible::new()
+                .open(open)
                 .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
-                        .child(format!("Tasks {done}/{}", steps.len())),
+                    Button::new("plan-steps")
+                        .custom(ButtonCustomVariant::new(cx).foreground(fg))
+                        .accessibility_label("Tasks")
+                        .aria_expanded(open)
+                        .w_full()
+                        .min_w_0()
+                        .h_auto()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded(px(0.))
+                        .text_color(t.text_muted)
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(fs_sm()))
+                                .child(icon(IconName::ListChecks, 14.).flex_none())
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.text)
+                                        .child(format!("Tasks {done}/{}", steps.len())),
+                                )
+                                .children(current.map(|s| {
+                                    div().flex_1().min_w_0().truncate().child(s.text.clone())
+                                }))
+                                .when(!steps.is_empty(), |b| {
+                                    b.child(
+                                        Progress::new("plan-progress")
+                                            .small()
+                                            .value(done_percent(steps))
+                                            .color(t.accent_text)
+                                            .accessibility_label("Tasks done")
+                                            .ml_auto()
+                                            .flex_none()
+                                            .w_16(),
+                                    )
+                                })
+                                .child(
+                                    icon(
+                                        if open {
+                                            IconName::CaretDown
+                                        } else {
+                                            IconName::CaretRight
+                                        },
+                                        12.,
+                                    )
+                                    .flex_none(),
+                                ),
+                        )
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            w.plan_open = !w.plan_open;
+                            cx.notify();
+                        })),
                 )
-                .children(
-                    current.map(|s| div().flex_1().min_w_0().truncate().child(s.text.clone())),
-                )
-                .when(!steps.is_empty(), |b| {
-                    b.child(
+                .when(open, |c| {
+                    c.content(
                         div()
-                            .ml_auto()
-                            .flex_none()
-                            .h(px(6.))
-                            .w(px(64.))
-                            .overflow_hidden()
-                            .rounded_full()
-                            .bg(mix(t.text_subtle, t.bg_panel, 25.))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(fraction))
-                                    .rounded_full()
-                                    .bg(t.accent_text),
-                            ),
-                    )
-                })
-                .child(
-                    icon(
-                        if open {
-                            IconName::CaretDown
-                        } else {
-                            IconName::CaretRight
-                        },
-                        12.,
-                    )
-                    .flex_none(),
-                )
-                .on_click(cx.listener(|w, _, _, cx| {
-                    w.plan_open = !w.plan_open;
-                    cx.notify();
-                })),
-        )
-        .when(open, |d| {
-            d.child(
-                div()
-                    .id("plan-step-list")
-                    .role(Role::List)
-                    .aria_label("Tasks")
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .border_t_1()
-                    .border_color(t.border)
-                    .px(px(12.))
-                    .py(px(10.))
-                    .children(steps.iter().map(|step| {
-                        div()
+                            .id("plan-step-list")
+                            .role(Role::List)
+                            .aria_label("Tasks")
                             .flex()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(step_icon(step.status, t))
-                            .child(step.text.clone())
-                    })),
-            )
-        })
+                            .flex_col()
+                            .gap_1p5()
+                            .border_t_1()
+                            .border_color(t.border)
+                            .px_3()
+                            .py_2p5()
+                            .children(steps.iter().map(|step| {
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap_2()
+                                    .child(step_icon(step.status, t))
+                                    .child(step.text.clone())
+                            })),
+                    )
+                }),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{done_percent, plan_title};
+    use patchwork_client::local::core::chats::{PlanStep, StepStatus};
+
+    fn step(status: StepStatus) -> PlanStep {
+        PlanStep {
+            text: format!("{status:?}"),
+            status,
+        }
+    }
+
+    #[test]
+    fn no_steps_is_no_progress() {
+        assert!(done_percent(&[]).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn only_done_steps_count() {
+        let steps = [
+            step(StepStatus::Done),
+            step(StepStatus::Running),
+            step(StepStatus::Error),
+            step(StepStatus::Pending),
+        ];
+        assert!((done_percent(&steps) - 25.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_finished_plan_is_full() {
+        let steps = [step(StepStatus::Done), step(StepStatus::Done)];
+        assert!((done_percent(&steps) - 100.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn title_is_the_first_heading() {
+        assert_eq!(plan_title("intro\n## Ship it\n# Later"), "Ship it");
+        assert_eq!(plan_title("    # code, not a heading"), "Proposed plan");
+        assert_eq!(plan_title("#nospace"), "Proposed plan");
+    }
 }

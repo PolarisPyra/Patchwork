@@ -15,6 +15,7 @@ mod hot_reload;
 mod machines;
 mod nav;
 mod panels;
+mod prompt;
 mod shortcuts;
 mod row_menu;
 mod updates;
@@ -31,11 +32,11 @@ use gpui::{
     App, Bounds, Window, WindowHandle, Font, FontStyle, FontWeight, TextRenderingMode,
     TitlebarOptions, WindowBounds, WindowOptions, font, prelude::*, px, size,
 };
+use gpui::component::Root;
 use patchwork_core::Core;
 use patchwork_server::CoreServer;
 use patchwork_platform::Dirs;
 
-use patchwork_design_components::confirm_dialog;
 use patchwork_views_chat::sigils;
 use patchwork_views_actions::{APP_TITLE, Quit};
 use patchwork_design_theme as theme;
@@ -114,22 +115,38 @@ fn prewarm_fonts(cx: &App) {
 /// Applies each message `received` brings to the window's workspace, in order, until the
 /// channel or the window closes.
 fn forward<T: 'static>(
-    window: WindowHandle<Workspace>,
+    window: WindowHandle<Root>,
     mut received: mpsc::UnboundedReceiver<T>,
     cx: &App,
     apply: impl Fn(&mut Workspace, T, &mut Window, &mut Context<Workspace>) + 'static,
 ) {
     cx.spawn(async move |cx| {
         while let Some(message) = received.next().await {
-            let applied = window.update(cx, |workspace, window, cx| {
+            let applied = with_workspace(window, cx, |workspace, window, cx| {
                 apply(workspace, message, window, cx);
             });
-            if applied.is_err() {
+            if applied.is_none() {
                 break;
             }
         }
     })
     .detach();
+}
+
+/// Runs `f` on the workspace `window` shows inside gpui-kit's [`Root`].
+/// `None` once the window has closed.
+fn with_workspace<C: gpui::AppContext, R>(
+    window: WindowHandle<Root>,
+    cx: &mut C,
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+) -> Option<R> {
+    window
+        .update(cx, |root, window, cx| {
+            let workspace = root.view().clone().downcast::<Workspace>().ok()?;
+            Some(workspace.update(cx, |workspace, cx| f(workspace, window, cx)))
+        })
+        .ok()
+        .flatten()
 }
 
 fn main() {
@@ -211,7 +228,7 @@ fn main() {
             patchwork_desktop_settings::settings::bind_keys(&core, cx);
             cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));
             patchwork_desktop_settings::settings::show_app_icon(&core.settings(), cx);
-            cx.set_prompt_builder(confirm_dialog::build);
+            cx.set_prompt_builder(prompt::build);
             cx.on_action(|_: &Quit, cx| cx.quit());
             let quitting = Arc::clone(&core);
             cx.on_app_quit(move |_| {
@@ -239,7 +256,9 @@ fn main() {
                 },
                 |window, cx| {
                     theme::apply(applied, window.appearance(), cx);
-                    cx.new(|cx| Workspace::new(Arc::clone(&core), window, cx))
+                    // gpui-kit's root hosts its dialogs, notifications, sheets and tooltips.
+                    let workspace = cx.new(|cx| Workspace::new(Arc::clone(&core), window, cx));
+                    cx.new(|cx| Root::new(workspace, window, cx))
                 },
             );
             let window = match opened {
@@ -254,7 +273,7 @@ fn main() {
             // window is being handled, so the panel opens just after.
             patchwork_design_text::links::on_file_link(cx, move |path, _, cx| {
                 cx.defer(move |cx| {
-                    let _ = window.update(cx, |workspace, window, cx| {
+                    let _ = with_workspace(window, cx, |workspace, window, cx| {
                         workspace.open_linked_file(&path, window, cx);
                     });
                 });
@@ -272,7 +291,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 let waiting = waiting.await;
                 if waiting > 0 {
-                    let _ = window.update(cx, |workspace, _, cx| {
+                    let _ = with_workspace(window, cx, |workspace, _, cx| {
                         let card = workspace.dialogs.read(cx).interrupted.clone();
                         card.update(cx, |card, cx| card.set(waiting, cx));
                     });
@@ -302,7 +321,7 @@ fn main() {
                     .split_once('|')
                     .map_or(response.tag.as_ref(), |(id, _)| id)
                     .to_string();
-                let _ = window.update(cx, |workspace, window, cx| {
+                let _ = with_workspace(window, cx, |workspace, window, cx| {
                     cx.activate(true);
                     window.activate_window();
                     if chat_id == updates::CLI_UPDATE_TAG {

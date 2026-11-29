@@ -21,7 +21,7 @@ use patchwork_desktop_chat::prelude::*;
 use patchwork_desktop_chat::{ChatUi, ChatView};
 use patchwork_desktop_orchestrator::{Orchestrator, OrchestratorBackdrop};
 use patchwork_desktop_source_control::ChangesView;
-use crate::row_menu::ContextMenu;
+use crate::row_menu::OpenMenu;
 use crate::nav::{Page, Place, View};
 use crate::panels::dock as place;
 
@@ -63,10 +63,10 @@ pub struct Workspace {
     pub devices_view: Option<Entity<crate::machines::DevicesView>>,
     /// Where git's state arrives from the project watcher's chat.
     pub(crate) project_events: mpsc::UnboundedSender<ProjectChanged>,
-    /// The file panel right of the chat, its width once dragged, and where a drag of it started.
+    /// The file panel right of the chat.
     pub canvas: Option<Entity<Canvas>>,
-    pub(crate) canvas_width: Option<f32>,
-    pub(crate) canvas_resizing: Option<(f32, f32)>,
+    /// gpui-kit's dock area the chat is drawn in, with the details beside it and the dock under it.
+    pub(crate) chat_dock: crate::panels::ChatDock,
     /// The project the mobile app was last looked for in, and the Android panel, which takes the
     /// file panel's place while it is open.
     pub(crate) mobile_for: Option<String>,
@@ -92,14 +92,18 @@ pub struct Workspace {
     pub usage: Entity<patchwork_desktop_usage::Usage>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
-    /// The version whose update card the user closed.
+    /// The version whose update notification the user closed.
     pub(crate) update_dismissed: Option<String>,
     /// First-run setup, shown instead of everything else until the settings say it is done.
     pub(crate) onboarding: Option<Entity<patchwork_desktop_onboarding::Onboarding>>,
-    /// The open context menu.
-    pub context_menu: Option<ContextMenu>,
+    /// The open right-click menu of a row, a tab or a pane, while the kit shows it.
+    pub context_menu: Option<OpenMenu>,
     /// The window's title as last set: the app's name, then the open chat's title after a dash.
     pub(crate) title: String,
+    /// The error the error notification shows, so it is pushed once and taken down when cleared.
+    pub(crate) shown_error: Option<String>,
+    /// The update the update notification shows, so it is pushed once and taken down after.
+    pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
 }
 
 impl Workspace {
@@ -140,6 +144,8 @@ impl Workspace {
         cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
         // The views drawn over the workspace observe it, so they draw again with it.
         cx.observe_global::<AppState>(|_, cx| cx.notify()).detach();
+        cx.observe_global_in::<AppState>(window, Self::sync_error)
+            .detach();
         cx.observe(&GitModel::entity(cx), |_, _, cx| cx.notify())
             .detach();
         let status_region =
@@ -174,6 +180,13 @@ impl Workspace {
         .detach();
         cx.observe(&interrupted, |_, _, cx| cx.notify()).detach();
         let dialogs = cx.new(|_| crate::dialogs::Dialogs::new(credentials, interrupted));
+        let chat_panel = crate::panels::ChatPanel::new(
+            backdrop_region.clone().into(),
+            chat_view.clone().into(),
+            home_focus.clone(),
+        );
+        let chat_dock =
+            crate::panels::ChatDock::new(&core, &dock, chat_panel, SIDEBAR_WIDTH, window, cx);
         let ui = ChatUi::new(core, composer, home_focus, cx);
         let mut this = Self {
             ui,
@@ -196,8 +209,7 @@ impl Workspace {
             devices_view: None,
             project_events,
             canvas: None,
-            canvas_width: None,
-            canvas_resizing: None,
+            chat_dock,
             mobile_for: None,
             android: None,
             dock,
@@ -216,6 +228,8 @@ impl Workspace {
             onboarding: None,
             title: patchwork_views_actions::APP_TITLE.into(),
             context_menu: None,
+            shown_error: None,
+            shown_update: None,
         };
         this.restore_layouts();
         let last = this
@@ -464,22 +478,14 @@ impl ChatWindow for Workspace {
         self.open_granular_dialog(scope, None, window, cx);
     }
 
-    fn open_context_menu(
-        &mut self,
+    fn context_menu(
+        this: &Entity<Self>,
         target: patchwork_desktop_chat::MenuTarget,
-        at: gpui::Point<gpui::Pixels>,
+        menu: gpui::component::menu::PopupMenu,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::row_menu::Target;
-        use patchwork_desktop_chat::MenuTarget;
-        let target = match target {
-            MenuTarget::Pane(pane) => Target::Pane(pane),
-            MenuTarget::Tabs(project) => Target::Tabs(project),
-            MenuTarget::Layouts => Target::Layouts,
-            MenuTarget::Chat(id) => Target::Chat(id),
-        };
-        Workspace::open_context_menu(self, target, at, window, cx);
+        cx: &mut Context<gpui::component::menu::PopupMenu>,
+    ) -> gpui::component::menu::PopupMenu {
+        Workspace::fill_menu(this, target.into(), menu, window, cx)
     }
 
     fn open_file(

@@ -5,20 +5,19 @@
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{AnyElement, ClickEvent, ExternalPaths, Role, Window, div, prelude::*, px};
+use gpui::{AnyElement, ExternalPaths, Role, WeakEntity, Window, div, prelude::*, px};
 use patchwork_client::local::core::android::{
     self as android, Device, DeviceState, Framework, Reload, Variant,
 };
 use patchwork_client::local::core::{Error, Core};
 
 use super::devices::{AndroidEvent, AndroidPanel, Run};
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
+use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, Theme};
 
@@ -71,42 +70,34 @@ impl AndroidPanel {
         cx.notify();
     }
 
-    fn open_variant_menu(&mut self, e: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let items = self
-            .variants
+    /// The build variants, the one in use checked.
+    fn variant_items(&self, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
+        self.variants
             .iter()
             .map(|variant| {
                 let (this, picked) = (this.clone(), variant.clone());
-                MenuItem::new(variant.name(), move |_, cx| {
-                    let _ = this.update(cx, |this, cx| this.pick_variant(picked.clone(), cx));
-                })
-                .radio(*variant == self.variant)
+                PopupMenuItem::new(variant.name())
+                    .on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.pick_variant(picked.clone(), cx));
+                    })
+                    .checked(*variant == self.variant)
             })
-            .collect();
-        self.open_menu("Build variant", items, e, window, cx);
+            .collect()
     }
 
-    /// Opens a menu of the panel's at the pointer; its `label` also says which one is open.
-    pub(super) fn open_menu(
-        &mut self,
-        label: &str,
-        items: Vec<MenuItem>,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let menu = Menu::open_for(label.to_string(), items, window, cx, |this, window, cx| {
-            this.menu = None;
-            window.focus(&this.focus, cx);
-            cx.notify();
-        });
-        self.menu = Some((label.to_string(), menu, e.position()));
-        cx.notify();
-    }
-
-    pub(super) fn menu_open(&self, label: &str) -> bool {
-        self.menu.as_ref().is_some_and(|(of, _, _)| of == label)
+    /// A dropdown menu's builder: fills the menu with the `items` read off the panel as it opens.
+    pub(super) fn panel_menu(
+        panel: WeakEntity<Self>,
+        items: impl Fn(&Self, &WeakEntity<Self>) -> Vec<PopupMenuItem> + 'static,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        move |menu, _, cx| {
+            let Some(entity) = panel.upgrade() else {
+                return menu;
+            };
+            items(entity.read(cx), &panel)
+                .into_iter()
+                .fold(menu, PopupMenu::item)
+        }
     }
 
     /// The device picked, when it is running and ready.
@@ -310,46 +301,47 @@ impl AndroidPanel {
         }
         let variant = (self.variants.len() > 1).then(|| {
             Button::new("android-variant")
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .accessibility_label(format!("Build variant: {}", self.variant.name()))
                 .label(self.variant.name())
                 .dropdown_caret(true)
-                .selected(self.menu_open("Build variant"))
-                .on_click(cx.listener(Self::open_variant_menu))
+                .dropdown_menu(Self::panel_menu(
+                    cx.entity().downgrade(),
+                    Self::variant_items,
+                ))
         });
         let mut controls: Vec<AnyElement> = Vec::new();
         if self.attached() {
             controls.push(
                 Button::new("android-reload")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
                     .accessibility_label("Reload the app")
+                    .tooltip("Reload the app")
                     .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx)))
                     .into_any_element(),
             );
             if self.project.framework.restart().is_some() {
                 controls.push(
                     Button::new("android-restart")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowClockwise)
                         .accessibility_label("Restart the app")
+                        .tooltip("Restart the app")
                         .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx)))
                         .into_any_element(),
                 );
             }
             controls.push(
                 Button::new("android-stop-run")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Stop)
                     .accessibility_label("Stop the run")
+                    .tooltip("Stop the run")
                     .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
                     .into_any_element(),
             );
@@ -357,11 +349,11 @@ impl AndroidPanel {
         let log_open = self.log.is_some();
         controls.push(
             Button::new("android-log")
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::ListBullets)
                 .accessibility_label("App log")
+                .tooltip("App log")
                 .toggled(log_open)
                 .when(log_open, |button| button.bg(t.bg_selected_muted))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_log(cx)))
@@ -375,9 +367,9 @@ impl AndroidPanel {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(4.))
-                .min_h(px(40.))
-                .px(px(14.))
+                .gap_1()
+                .min_h_10()
+                .px_3p5()
                 .border_b_1()
                 .border_color(t.border)
                 .children(variant)
@@ -396,13 +388,18 @@ impl AndroidPanel {
                 .aria_label(text)
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
         };
         let working = self.working.as_ref().map(|doing| {
             row("android-working", doing.clone())
-                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(14.))
+                        .color(t.text_muted),
+                )
                 .child(div().flex_1().min_w_0().truncate().child(doing.clone()))
                 .into_any_element()
         });
@@ -411,12 +408,12 @@ impl AndroidPanel {
                 .child(div().flex_1().min_w_0().truncate().child(done.clone()))
                 .child(
                     Button::new("android-notice-dismiss")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Dismiss")
-                        .size(px(20.))
+                        .tooltip("Dismiss")
+                        .size_5()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notice = None;
                             cx.notify();

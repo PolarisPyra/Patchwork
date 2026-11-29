@@ -3,11 +3,12 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::{
-    Entity, FocusHandle, ScrollHandle, SharedString, UniformListScrollHandle, Window, prelude::*,
+    Entity, FocusHandle, ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window,
+    prelude::*,
 };
 use patchwork_model::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, TextareaState};
 use patchwork_design_text::{
     highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file,
     highlight::split_lines,
@@ -84,14 +85,17 @@ pub struct Canvas {
     pub(super) was_streaming: bool,
     pub(super) body: ScrollHandle,
     pub(super) code_scroll: UniformListScrollHandle,
-    /// The diff read into rows once it loads, and the list that draws the ones in view.
+    /// The diff read into rows once it loads, for its changes' text and the notes' lines.
     pub(super) diff_rows: Option<std::rc::Rc<diff::Parsed>>,
-    pub(super) diff_list: gpui::ListState,
-    /// What the heights of the diff's lines last depended on: its notes and the open editor.
-    pub(super) diff_shape: u64,
+    /// The same diff as gpui-kit's viewer shows it.
+    pub(super) diff_state: Entity<gpui::component::diff::DiffState>,
     pub(super) draft: Option<diff::Draft>,
     pub(super) editing: Option<usize>,
-    pub(super) note_input: Entity<TextArea>,
+    pub(super) note_input: Entity<TextareaState>,
+    /// Ctrl+Enter in the note field, for as long as the canvas has the field.
+    _note_events: Subscription,
+    /// The placeholder the note field shows, so it is set only when it changes.
+    pub(super) note_label: std::cell::RefCell<String>,
     pub(super) focus: FocusHandle,
 }
 
@@ -120,15 +124,20 @@ impl Canvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let note_input = cx.new(|cx| {
-            let mut area = TextArea::new("", "Note", cx);
-            area.enter_newline = true;
-            area
-        });
-        cx.subscribe_in(&note_input, window, |this, _, _: &Submitted, window, cx| {
-            this.save_note(window, cx);
-        })
-        .detach();
+        let note_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12));
+        // Enter makes a new line; Ctrl+Enter saves the note.
+        let note_events = cx.subscribe_in(
+            &note_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter {
+                    secondary: true, ..
+                } = event
+                {
+                    this.save_note(window, cx);
+                }
+            },
+        );
         let was_streaming = message.as_ref().is_some_and(Message::is_streaming);
         let mut this = Self {
             host,
@@ -161,11 +170,12 @@ impl Canvas {
             body: ScrollHandle::new(),
             code_scroll: UniformListScrollHandle::new(),
             diff_rows: None,
-            diff_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
-            diff_shape: 0,
+            diff_state: cx.new(|cx| gpui::component::diff::DiffState::new([], cx)),
             draft: None,
             editing: None,
             note_input,
+            _note_events: note_events,
+            note_label: std::cell::RefCell::default(),
             focus: cx.focus_handle(),
         };
         this.load(cx);
@@ -301,23 +311,26 @@ impl Canvas {
                 this.conflict_shown = None;
                 this.file = Some(file.map(SharedString::from));
                 let diff = diff.map(SharedString::from);
-                // A reload keeps the reader's place: the project's watcher reloads on every
-                // burst of changes, and starting over at the top each time fought the scroll.
-                let reloaded = matches!(&this.diff, Some(Ok(_)));
+                // Only a diff that changed is read again, as the project's watcher reloads on
+                // every burst of changes.
                 if this.diff.as_ref() != Some(&diff) {
                     this.diff_rows = diff
                         .as_ref()
                         .ok()
                         .map(|text| std::rc::Rc::new(diff::parse(text)));
-                    let items = this.diff_rows.as_ref().map_or(0, |p| p.rows.len() + 1);
-                    let top = this.diff_list.logical_scroll_top();
-                    this.diff_list.reset(items);
-                    if reloaded && items > 0 {
-                        this.diff_list.scroll_to(gpui::ListOffset {
-                            item_ix: top.item_ix.min(items - 1),
-                            offset_in_item: top.offset_in_item,
-                        });
-                    }
+                    let files = diff
+                        .as_ref()
+                        .ok()
+                        .and_then(|text| {
+                            gpui::component::diff::DiffFile::parse_with(
+                                text,
+                                gpui::component::diff::DiffParseOptions::new()
+                                    .truncated_hunks(true),
+                            )
+                            .ok()
+                        })
+                        .unwrap_or_default();
+                    this.diff_state.update(cx, |s, cx| s.set_files(files, cx));
                 }
                 this.diff = Some(diff);
                 this.staged = staged;

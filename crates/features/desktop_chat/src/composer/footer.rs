@@ -4,10 +4,11 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::agent_logo;
-use gpui::{AnyElement, Div, MouseButton, Role, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs};
-use patchwork_design_components::button;
+use gpui::component::Disableable as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 use super::chips::{chip, fill_ring, trigger};
@@ -53,14 +54,20 @@ impl Composer {
         let picks = &s.picks;
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
-            let plus = button("attach", "Add context")
-                .size(px(24.))
+            let plus = Button::new("attach")
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(fg)
+                        .hover(hover)
+                        .active(hover),
+                )
+                .accessibility_label("Add context")
+                .tooltip("Add context")
+                .size_6()
+                .px_0()
                 .flex_none()
-                .justify_center()
                 .rounded_full()
                 .text_color(t.text_muted)
-                .hover(move |s| s.bg(hover).text_color(fg))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(icon(IconName::Plus, 16.));
             self.chip_with_menu(Menu::Attach, plus, picks, s.can_compact, t, window, cx)
         };
@@ -71,8 +78,7 @@ impl Composer {
             }
             // The model and the agent role give way first when the row runs short, as the
             // send button does when a draft is typed while a reply runs; their names cut short.
-            let button = trigger("model", aria, t)
-                .flex_shrink(1.)
+            let row = div()
                 .child(div().flex_none().child(agent_logo(
                     picks.agent,
                     picks.model.as_deref(),
@@ -95,6 +101,7 @@ impl Composer {
                         .flex_none()
                         .text_color(t.text_muted),
                 );
+            let button = trigger("model", aria, row, t, cx).flex_shrink(1.);
             self.chip_with_menu(Menu::Model, button, picks, s.can_compact, t, window, cx)
         };
         // The agent role the chat runs as: Rust's own, kept beside the model.
@@ -110,6 +117,7 @@ impl Composer {
                 icon(IconName::Robot, 14.).into_any_element(),
                 role.unwrap_or_else(|| "Agent".into()),
                 t,
+                cx,
             )
             .flex_shrink(1.),
             picks,
@@ -122,10 +130,16 @@ impl Composer {
         let (access, access_icon) = s.access;
         let access = self.chip_with_menu(
             Menu::Access,
-            trigger("access", format!("Access: {access}"), t)
-                .child(icon(access_icon, 14.))
-                .child(div().min_w_0().max_w(px(128.)).truncate().child(access))
-                .child(icon(IconName::CaretDown, 14.).text_color(t.text_muted)),
+            trigger(
+                "access",
+                format!("Access: {access}"),
+                div()
+                    .child(icon(access_icon, 14.))
+                    .child(div().min_w_0().max_w_32().truncate().child(access))
+                    .child(icon(IconName::CaretDown, 14.).text_color(t.text_muted)),
+                t,
+                cx,
+            ),
             picks,
             s.can_compact,
             t,
@@ -139,14 +153,19 @@ impl Composer {
             } else {
                 "Stop background commands"
             };
-            button("stop", label)
+            let look = ButtonCustomVariant::new(cx)
+                .foreground(t.text)
+                .hover(hover)
+                .active(hover);
+            Button::new("stop")
+                .custom(look)
+                .accessibility_label(label)
                 .size(px(DISC))
-                .flex_none()
-                .justify_center()
+                .tooltip(label)
+                .px_0()
                 .rounded_full()
                 .bg(bg)
                 .text_color(t.text)
-                .hover(move |s| s.bg(hover))
                 .child(icon(IconName::StopFill, 12.))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(crate::host::ChatEvent::Stop);
@@ -161,10 +180,10 @@ impl Composer {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(4.))
-            .px(px(8.))
-            .pt(px(4.))
-            .pb(px(8.))
+            .gap_1()
+            .px_2()
+            .pt_1()
+            .pb_2()
             .child(
                 div()
                     .flex_1()
@@ -180,7 +199,7 @@ impl Composer {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap_0p5()
                     .child(context)
                     .child(access)
                     .children(stop)
@@ -198,20 +217,25 @@ impl Composer {
     ) -> Div {
         let compact = &s.compact;
         let button = match &s.context {
-            Some((used, tokens, detail)) => {
-                trigger("compact", format!("{detail}. Compact at: {compact}"), t)
-                    .h(px(DISC))
-                    .px(px(8.))
-                    .text_color(t.text_muted)
+            Some((used, tokens, detail)) => trigger(
+                "compact",
+                format!("{detail}. Compact at: {compact}"),
+                div()
                     .child(fill_ring(*used, t))
-                    .child(patchwork_design_text::format_tokens(*tokens))
-            }
+                    .child(patchwork_design_text::format_tokens(*tokens)),
+                t,
+                cx,
+            )
+            .h(px(DISC))
+            .px_2()
+            .text_color(t.text_muted),
             None => chip(
                 "compact",
                 format!("Compact at: {compact}"),
                 icon(IconName::ArrowsInSimple, 14.).into_any_element(),
                 compact.clone(),
                 t,
+                cx,
             ),
         };
         self.chip_with_menu(
@@ -249,11 +273,21 @@ impl Composer {
         let blocked = s.folder_missing || (s.empty && !s.editing);
         let split = s.working && !s.editing;
         let (fill, glyph) = (t.text, t.bg_editor);
-        let disc = button("send", label)
+        // The text's colour with the editor's on it, a shade lighter on hover; faint while there
+        // is nothing to send.
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(glyph)
+            .hover(fill.opacity(0.9))
+            .active(fill.opacity(0.9));
+        let disc = Button::new("send")
+            .custom(look)
+            .accessibility_label(label)
+            .disabled(blocked)
+            .tooltip(label)
             .h(px(DISC))
             .w(px(DISC))
-            .flex_none()
-            .justify_center()
+            .px_0()
+            .rounded(px(0.))
             .map(|b| {
                 if split {
                     b.rounded_l_full()
@@ -263,17 +297,12 @@ impl Composer {
             })
             .map(|b| {
                 if blocked {
-                    b.bg(t.bg_selected_muted)
-                        .text_color(t.text_subtle)
-                        .cursor_default()
+                    b.bg(t.bg_selected_muted).text_color(t.text_subtle)
                 } else {
-                    b.bg(fill)
-                        .text_color(glyph)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(fill.opacity(0.9)))
-                        .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
+                    b.bg(fill).text_color(glyph)
                 }
             })
+            .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
             .child(icon(
                 if s.editing {
                     IconName::Check
@@ -284,24 +313,32 @@ impl Composer {
             ));
         let mode = (split && !s.empty).then(|| {
             let hover = fill.opacity(0.9);
-            let caret = button("send-mode", "Choose queue or steer")
+            // The border's colour is also the variant's, so hovering keeps it.
+            let look = ButtonCustomVariant::new(cx)
+                .color(glyph.opacity(0.2))
+                .foreground(glyph)
+                .hover(hover)
+                .active(hover);
+            let caret = Button::new("send-mode")
+                .custom(look)
+                .accessibility_label("Choose queue or steer")
+                .tooltip("Choose queue or steer")
                 .h(px(DISC))
                 .w(px(22.))
+                .px_0()
                 .flex_none()
-                .justify_center()
+                .rounded(px(0.))
                 .rounded_r_full()
                 .border_l_1()
                 .border_color(glyph.opacity(0.2))
                 .bg(fill)
                 .text_color(glyph)
-                .hover(move |s| s.bg(hover))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(icon(IconName::CaretDown, 12.));
             self.chip_with_menu(Menu::Send, caret, &s.picks, s.can_compact, t, window, cx)
         });
         Some(
             div()
-                .ml(px(4.))
+                .ml_1()
                 .flex()
                 .flex_none()
                 .items_center()

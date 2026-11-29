@@ -312,3 +312,143 @@ fn push_run(runs: &mut Vec<Run>, range: Range<usize>, token: Option<Token>) {
         _ => runs.push((range, token)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::FontStyle;
+    use patchwork_design_theme::Theme;
+
+    use super::{
+        Token, extension, file_label, highlight_code, highlight_file, push_run, split_lines,
+        syntax_for_lang,
+    };
+
+    /// The text of each run of `code` with its token.
+    fn tokens<'a>(code: &'a str, lang: &str) -> Vec<(&'a str, Token)> {
+        highlight_code(code, lang)
+            .iter()
+            .map(|(range, token)| (&code[range.clone()], *token))
+            .collect()
+    }
+
+    #[test]
+    fn file_labels_name_common_kinds() {
+        assert_eq!(file_label("src/main.rs"), "Rust");
+        assert_eq!(file_label("Cargo.TOML"), "TOML");
+        assert_eq!(file_label("notes.weird"), "WEIRD");
+        assert_eq!(file_label("Makefile"), "Text");
+        assert_eq!(file_label(".gitignore"), "Text");
+    }
+
+    #[test]
+    fn extensions_fall_back_to_the_whole_name() {
+        assert_eq!(extension("a/b/Main.RS"), "rs");
+        assert_eq!(extension("Makefile"), "Makefile");
+    }
+
+    #[test]
+    fn a_trailing_newline_starts_no_line() {
+        assert!(split_lines("").is_empty());
+        assert_eq!(split_lines("a\nb\n"), ["a", "b"]);
+        assert_eq!(split_lines("a\n\n"), ["a", ""]);
+    }
+
+    #[test]
+    fn fence_names_resolve_through_aliases() {
+        assert!(syntax_for_lang("").is_none());
+        assert!(syntax_for_lang(" text ").is_none());
+        for lang in [
+            "rust", "Rust", "golang", "python3", "c++", "csharp", "shell", "jsonc",
+        ] {
+            assert!(syntax_for_lang(lang).is_some(), "{lang}");
+        }
+        assert!(syntax_for_lang("no-such-language").is_none());
+    }
+
+    #[test]
+    fn rust_keywords_strings_and_comments_take_their_tokens() {
+        let runs = tokens("fn main() { let s = \"hi\"; } // done", "rust");
+
+        assert!(runs.contains(&("fn", Token::Keyword)), "{runs:?}");
+        assert!(runs.contains(&("main", Token::Function)), "{runs:?}");
+        assert!(
+            runs.iter()
+                .any(|(text, t)| *t == Token::String && text.contains("hi"))
+        );
+        assert!(
+            runs.iter()
+                .any(|(text, t)| *t == Token::Comment && text.contains("done"))
+        );
+    }
+
+    #[test]
+    fn operators_and_punctuation_stay_plain() {
+        let runs = tokens("let x = a + b;", "rust");
+
+        assert!(
+            runs.iter()
+                .all(|(text, _)| !text.contains('+') && !text.contains(';'))
+        );
+    }
+
+    #[test]
+    fn diff_lines_are_inserted_and_deleted() {
+        let runs = tokens("-old\n+new", "diff");
+
+        // The `-` and `+` are punctuation, which stays plain.
+        assert!(runs.contains(&("old", Token::Deleted)), "{runs:?}");
+        assert!(runs.contains(&("new", Token::Inserted)), "{runs:?}");
+    }
+
+    #[test]
+    fn code_runs_are_offsets_into_the_whole_block() {
+        let code = "// one\n// two";
+        let runs = highlight_code(code, "rust");
+
+        assert!(
+            runs.iter().any(|(r, t)| *t == Token::Comment
+                && r.start > 7
+                && code[r.clone()].contains("two"))
+        );
+    }
+
+    #[test]
+    fn unknown_languages_and_files_come_back_plain() {
+        assert!(highlight_code("anything", "no-such-language").is_empty());
+        assert_eq!(highlight_file("x.unknownext", &["a", "b"]), vec![vec![]; 2]);
+    }
+
+    #[test]
+    fn a_block_read_before_is_kept() {
+        let code = "let cached = 1;";
+        let first = highlight_code(code, "rust");
+        let again = highlight_code(code, "rust");
+
+        assert!(Arc::ptr_eq(&first, &again));
+    }
+
+    #[test]
+    fn neighbouring_runs_of_one_token_join() {
+        let mut runs = Vec::new();
+        push_run(&mut runs, 0..2, Some(Token::Keyword));
+        push_run(&mut runs, 2..4, Some(Token::Keyword));
+        push_run(&mut runs, 4..4, Some(Token::String));
+        push_run(&mut runs, 4..6, None);
+        push_run(&mut runs, 6..8, Some(Token::Keyword));
+
+        assert_eq!(runs, [(0..4, Token::Keyword), (6..8, Token::Keyword)]);
+    }
+
+    #[test]
+    fn tokens_take_the_theme_colours() {
+        let t = Theme::dark();
+
+        assert_eq!(Token::Keyword.style(&t).color, Some(t.syn_keyword));
+        assert_eq!(Token::Inserted.style(&t).color, Some(t.success));
+        assert_eq!(Token::Deleted.style(&t).color, Some(t.danger));
+        assert_eq!(Token::Comment.style(&t).font_style, Some(FontStyle::Italic));
+        assert_eq!(Token::String.style(&t).font_style, None);
+    }
+}

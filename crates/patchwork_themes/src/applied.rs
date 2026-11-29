@@ -130,4 +130,6 @@ pub struct Applied {
     pub switch_in: Option<Duration>,
     /// Nothing moves on its own: animations show their resting state.
     pub reduce_motion: bool,
+    /// The caret of a focused text field stays lit instead of blinking.
+    pub steady_cursor: bool,
 }

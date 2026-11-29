@@ -4,30 +4,50 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::accordion::Accordion;
 use gpui::component::clipboard::Clipboard;
-use gpui::component::button::Button;
+use gpui::component::description_list::DescriptionList;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
-use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, ElementId, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateState, UpdateStatus};
 
-use patchwork_design_text::markdown::markdown;
-use crate::settings::controls::{Section, minutes_stepper, token_row};
+use patchwork_design_text::markdown::{Markdown, markdown};
+use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_sm, fs_xs, theme};
-use patchwork_design_components::button;
-use patchwork_design_icons::icon;
+use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, theme};
 
 /// The releases opened, by version; None until the pane first draws, which opens the newest.
 #[derive(Default)]
 pub struct UpdatesState {
     open: Option<HashSet<String>>,
+}
+
+/// How wide the About list's names are: room for "Data folder" with the list's padding.
+const ABOUT_LABEL_W: f32 = 160.;
+
+/// A name in the About list, which a search for it scrolls to and lights.
+fn about_label(name: &'static str) -> AnyElement {
+    anchored(div().id(SharedString::new_static(name)), name)
+        .child(name)
+        .into_any_element()
+}
+
+/// The versions of the releases at `opened`, places in the list of releases.
+fn open_versions(opened: &[usize]) -> HashSet<String> {
+    versions_at(releases(), opened)
+}
+
+/// The versions of `all` at the places `opened`; a place past the end is skipped.
+fn versions_at(all: &[Release], opened: &[usize]) -> HashSet<String> {
+    opened
+        .iter()
+        .filter_map(|&i| all.get(i).map(|r| r.version.clone()))
+        .collect()
 }
 
 /// Where updating stands, in one line.
@@ -80,19 +100,27 @@ struct Release {
 
 /// Release notes as markdown, without the top margin a leading heading keeps: the row above
 /// already spaces them.
-fn notes_markdown(text: &str, key: impl Into<SharedString>, cx: &App) -> Div {
-    markdown(text, key, cx).when(text.starts_with('#'), |d| d.mt(px(-12.)))
+fn notes_markdown(text: &str, key: impl Into<SharedString>) -> Markdown {
+    markdown(text.to_owned(), key).when(text.starts_with('#'), |d| d.mt(px(-12.)))
 }
 
 /// The link under notes that leave changes out, to the release's page.
-fn read_more(id: impl Into<ElementId>, url: &str, cx: &App) -> Stateful<Div> {
+fn read_more(id: impl Into<ElementId>, url: &str, cx: &App) -> Button {
     let url = url.to_string();
-    button(id, "Read more")
+    Button::new(id)
+        .text()
+        .cursor_pointer()
         .role(Role::Link)
-        .mt(px(6.))
-        .text_color(theme(cx).accent_text)
-        .hover(gpui::Styled::underline)
-        .child("Read more")
+        .accessibility_label("Read more")
+        .group("read-more")
+        .mt_1p5()
+        .child(
+            div()
+                .text_size(px(fs_md()))
+                .text_color(theme(cx).accent_text)
+                .group_hover("read-more", gpui::Styled::underline)
+                .child("Read more"),
+        )
         .on_click(move |_, _, cx| cx.open_url(&url))
 }
 
@@ -126,79 +154,60 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .map(|r| r.version.clone())
             .collect()
     });
-    let list = releases().iter().enumerate().map(|(i, r)| {
-        let is_open = open.contains(&r.version);
-        let version = r.version.clone();
-        div()
-            .child(
-                button(
-                    SharedString::from(format!("release-{}", r.version)),
-                    r.version.clone(),
-                )
-                .aria_expanded(is_open)
-                .w_full()
-                .gap(px(6.))
-                .py(px(8.))
-                .px(px(16.))
-                .text_color(t.text)
-                .child(div().text_color(t.text_muted).child(icon(
-                    if is_open {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    12.,
-                )))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(r.version.clone()),
-                )
-                .when(!r.date.is_empty(), |b| {
-                    b.child(div().text_color(t.text_muted).child(r.date.clone()))
-                })
-                .on_click(cx.listener(move |d, _, _, cx| {
-                    let open = d.updates.open.get_or_insert_with(HashSet::new);
-                    if !open.remove(&version) {
-                        open.insert(version.clone());
-                    }
-                    cx.notify();
-                })),
-            )
-            .when(is_open, |d| {
-                d.child(
-                    div()
-                        .pb(px(12.))
-                        .pl(px(36.))
-                        .pr(px(16.))
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .child(notes_markdown(
-                            &r.notes.text,
-                            format!("release-notes-{i}"),
-                            cx,
-                        ))
-                        .children(
-                            r.notes
-                                .more
-                                .as_deref()
-                                .map(|url| read_more(("release-more", i), url, cx)),
-                        ),
-                )
+    let list = releases().iter().enumerate().fold(
+        Accordion::new("releases").multiple(true).bordered(false),
+        |list, (i, r)| {
+            let is_open = open.contains(&r.version);
+            list.item(|item| {
+                item.open(is_open)
+                    .title(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_base()
+                            .text_color(t.text)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(r.version.clone()),
+                            )
+                            .when(!r.date.is_empty(), |b| {
+                                b.child(div().text_color(t.text_muted).child(r.date.clone()))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(notes_markdown(&r.notes.text, format!("release-notes-{i}")))
+                            .children(
+                                r.notes
+                                    .more
+                                    .as_deref()
+                                    .map(|url| read_more(("release-more", i), url, cx)),
+                            ),
+                    )
             })
+        },
+    );
+    let dialog = cx.entity().downgrade();
+    let list = list.large().on_toggle_click(move |opened, _, cx| {
+        let opened = open_versions(opened);
+        let _ = dialog.update(cx, |d, cx| {
+            d.updates.open = Some(opened);
+            cx.notify();
+        });
     });
-    let list: Vec<_> = list.collect();
     let status = d.core.update_status();
     let failed = matches!(status.state, UpdateState::Failed { .. });
     let action = match &status.state {
         UpdateState::Ready { .. } => Button::new("update-action")
-            .cursor_pointer()
             .small()
             .label("Restart to update")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
         UpdateState::Available { .. } => Button::new("update-action")
-            .cursor_pointer()
             .small()
             .label("Download")
             .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
@@ -218,8 +227,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             };
             Button::new("update-action")
                 .small()
+                .loading(status.state == UpdateState::Checking)
                 .disabled(working)
-                .when(!working, gpui::Styled::cursor_pointer)
                 .label(label)
                 .when(!working, |b| {
                     b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
@@ -248,32 +257,51 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .child(text)
     };
     let (copy_data, open_data) = (data.clone(), data.clone());
-    let about = Section::untitled()
-        .child(token_row("Version", &t).child(mono(patchwork_platform::VERSION.to_string())))
-        .child(token_row("Platform", &t).child(mono(format!(
-            "{} · {}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ))))
-        .child(
-            token_row("Data folder", &t)
-                .child(mono(data))
-                .child(
-                    Clipboard::new("about-copy-data")
-                        .small()
-                        .label("Copy")
-                        .accessibility_label("Copy the data folder")
-                        .value(copy_data),
-                )
-                .child(
-                    Button::new("about-open-data")
-                        .cursor_pointer()
-                        .small()
-                        .accessibility_label("Open the data folder")
-                        .child("Open")
-                        .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),
-                ),
-        );
+    let about = Section::untitled().bare().child(
+        DescriptionList::new()
+            .columns(1)
+            .large()
+            .label_width(px(ABOUT_LABEL_W))
+            .item(
+                about_label("Version"),
+                mono(patchwork_platform::VERSION.to_string()).into_any_element(),
+                1,
+            )
+            .item(
+                about_label("Platform"),
+                mono(format!(
+                    "{} · {}",
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ))
+                .into_any_element(),
+                1,
+            )
+            .item(
+                about_label("Data folder"),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().flex_1().child(mono(data)))
+                    .child(
+                        Clipboard::new("about-copy-data")
+                            .small()
+                            .label("Copy")
+                            .accessibility_label("Copy the data folder")
+                            .value(copy_data),
+                    )
+                    .child(
+                        Button::new("about-open-data")
+                            .small()
+                            .accessibility_label("Open the data folder")
+                            .child("Open")
+                            .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),
+                    )
+                    .into_any_element(),
+                1,
+            ),
+    );
     div()
         .flex()
         .flex_col()
@@ -284,9 +312,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .px(px(16.))
-                        .py(px(10.))
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
                         .child(
                             div()
                                 .min_w_0()
@@ -335,17 +363,13 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 )
                 .children(notes.map(|notes| {
                     div()
-                        .px(px(16.))
-                        .pt(px(4.))
-                        .pb(px(12.))
+                        .px_4()
+                        .pt_1()
+                        .pb_3()
                         .flex()
                         .flex_col()
                         .items_start()
-                        .child(notes_markdown(
-                            &release_notes(&notes.text),
-                            "update-notes",
-                            cx,
-                        ))
+                        .child(notes_markdown(&release_notes(&notes.text), "update-notes"))
                         .children(
                             notes
                                 .more
@@ -354,6 +378,36 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                         )
                 })),
         )
-        .child(Section::new("Release notes").children(list))
+        .child(Section::new("Release notes").child(list))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(version: &str) -> Release {
+        Release {
+            version: version.into(),
+            date: String::new(),
+            notes: ReleaseNotes {
+                text: String::new(),
+                more: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_opened_places_name_their_releases() {
+        let all = [release("3.0"), release("2.0"), release("1.0")];
+        let opened = versions_at(&all, &[0, 2]);
+        assert_eq!(opened, HashSet::from(["3.0".to_owned(), "1.0".to_owned()]));
+    }
+
+    #[test]
+    fn a_place_past_the_end_opens_nothing() {
+        let all = [release("1.0")];
+        assert!(versions_at(&all, &[4]).is_empty());
+        assert!(versions_at(&all, &[]).is_empty());
+    }
 }

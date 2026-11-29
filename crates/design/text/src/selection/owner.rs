@@ -3,9 +3,10 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::base::TextSelection;
 use gpui::{App, EntityId};
 
-use super::marks::Selection;
+use super::marks::forget_all_text;
 
 /// Which selection is the latest: only one is kept at a time, so Ctrl+C copies the one last made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,16 +24,15 @@ pub enum Owner {
 impl gpui::Global for Owner {}
 
 /// Makes `owner`'s selection the latest. The others drop theirs: a field or the terminal hears
-/// of it by observing [`Owner`], and the chat's marks go here.
+/// of it by observing [`Owner`], and the chat's selection is cleared here, in every window.
 pub fn claim(owner: Owner, cx: &mut App) {
     if cx.try_global::<Owner>() == Some(&owner) {
         return;
     }
     if owner != Owner::Chat {
-        let selection = cx.default_global::<Selection>();
-        if !selection.marked.is_empty() || selection.all {
-            selection.unmark();
-            cx.refresh_windows();
+        forget_all_text(cx);
+        for window in cx.windows() {
+            TextSelection::clear_for_window(window.window_id(), cx);
         }
     }
     cx.set_global(owner);
@@ -41,12 +41,6 @@ pub fn claim(owner: Owner, cx: &mut App) {
 /// Whose selection is the latest.
 pub fn owner(cx: &App) -> Owner {
     cx.try_global::<Owner>().copied().unwrap_or_default()
-}
-
-/// Whether the chat has anything marked.
-pub fn has_marks(cx: &mut App) -> bool {
-    let selection = cx.default_global::<Selection>();
-    !selection.plain.is_empty()
 }
 
 /// Puts `text` in the primary selection, which a middle click pastes, where the system has one.

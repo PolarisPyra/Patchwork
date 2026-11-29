@@ -40,7 +40,7 @@ pub(super) fn pairing_row(
             .aria_label(format!("Pairing code {code}, {minutes} min left"))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 div()
                     .font_family(font_mono())
@@ -56,7 +56,6 @@ pub(super) fn pairing_row(
     });
     let pairing = token_row("Pairing code", &t).children(shown).child(
         Button::new("gw-new-code")
-            .cursor_pointer()
             .small()
             .label("New code")
             .on_click(cx.listener(|d, _, _, cx| {
@@ -79,7 +78,7 @@ pub(super) fn pairing_row(
             .aria_label(text.clone())
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .py(px(roomy(10.)))
             .text_color(t.success)
             .child(icon(IconName::CheckCircle, 15.).text_color(t.success))
@@ -109,9 +108,9 @@ pub(super) fn paired(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> An
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(8.))
+                .gap_3()
+                .px_3()
+                .py_2()
                 .child(div().min_w_0().flex_1().truncate().child(name.clone()))
                 .child(
                     Button::new(SharedString::from(format!(
@@ -119,11 +118,11 @@ pub(super) fn paired(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> An
                         platform.id(),
                         paired.id
                     )))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
                     .accessibility_label(format!("Remove {name}"))
+                    .tooltip(format!("Remove {name}"))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         d.remove_paired(platform, id.clone(), cx);
                     })),

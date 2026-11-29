@@ -3,12 +3,12 @@
 // Rust guideline compliant 2026-10-09
 
 use std::sync::Arc;
-use gpui::{Entity, EventEmitter, FocusHandle, KeyDownEvent, ScrollHandle, Window, prelude::*};
+use gpui::{Entity, EventEmitter, FocusHandle, ScrollHandle, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::projects::Project;
 use patchwork_platform::files::browse::{self, DirEntry, DirListing, Machine};
 use patchwork_platform::ssh;
-use patchwork_design_editor::{Arrow, Changed, Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// The dialog closed: with the project it added, or with none.
 #[derive(Debug)]
@@ -25,7 +25,9 @@ pub struct AddProject {
     /// The SSH host whose folders are shown, or none for this computer's.
     pub(super) host: Option<String>,
     pub(super) listing: Option<DirListing>,
-    pub(super) field: Entity<TextArea>,
+    pub(super) field: Entity<InputState>,
+    /// Text the field takes on its next draw, set where no window is at hand.
+    pub(super) next_text: Option<String>,
     /// The field's text before its last change: deleting the separator after the folder shown
     /// steps up to its parent.
     pub(super) last: String,
@@ -42,6 +44,8 @@ pub struct AddProject {
     pub(super) list_scroll: ScrollHandle,
     /// The keyboard moved the highlight, so the list scrolls to keep it in view.
     pub(super) follow: bool,
+    /// What is typed in the path field, and its Enter.
+    _typed: Subscription,
 }
 
 impl std::fmt::Debug for AddProject {
@@ -77,57 +81,18 @@ impl AddProject {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = cx.new(|cx| {
-            let mut field = TextArea::new("", "Folder path", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field
-        });
-        cx.subscribe(&field, |this, field, _: &Changed, cx| {
-            let draft = field.read(cx).content.clone();
-            let base = this.listing.as_ref().map(|l| with_sep(&l.path));
-            let parent = this.listing.as_ref().and_then(|l| l.parent.clone());
-            // Backspace on the folder's own path steps up to its parent.
-            let stepped_up = base.is_some_and(|base| {
-                this.last == base && draft.len() + 1 == base.len() && base.starts_with(&draft)
-            });
-            this.last = draft;
-            this.index = 0;
-            this.follow = true;
-            match parent {
-                Some(parent) if stepped_up => this.browse(Some(parent), cx),
-                _ => cx.notify(),
-            }
-        })
-        .detach();
-        cx.subscribe(&field, |this, _, arrow: &Arrow, cx| {
-            let count = this.visible(cx).len();
-            let next = this.index.min(count.saturating_sub(1)) as isize + arrow.0;
-            this.index = next.clamp(0, count.saturating_sub(1) as isize) as usize;
-            this.follow = true;
-            cx.notify();
-        })
-        .detach();
-        cx.subscribe_in(&field, window, |this, field, _: &Submitted, window, cx| {
-            if window.modifiers().control || window.modifiers().platform {
-                this.add(cx);
-                return;
-            }
-            let (query, picked) = {
-                let visible = this.visible(cx);
-                let active = this.index.min(visible.len().saturating_sub(1));
-                (this.query(cx), visible.get(active).map(|e| e.path.clone()))
-            };
-            match (query, picked) {
-                (Some(_), Some(path)) => this.browse(Some(path), cx),
-                (None, _) => {
-                    let draft = field.read(cx).content.clone();
-                    this.browse(Some(draft), cx);
-                }
+        let field = cx.new(|cx| InputState::new(window, cx));
+        let typed = cx.subscribe_in(&field, window, |this, field, event: &InputEvent, _, cx| {
+            match event {
+                InputEvent::Change => this.typed(field.read(cx).value().to_string(), cx),
+                // Ctrl or Cmd+Enter adds the folder shown.
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => this.add(cx),
+                InputEvent::PressEnter { .. } => this.enter(cx),
                 _ => {}
             }
-        })
-        .detach();
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
@@ -139,6 +104,7 @@ impl AddProject {
             host,
             listing: None,
             field,
+            next_text: None,
             last: String::new(),
             index: 0,
             loading: true,
@@ -149,6 +115,7 @@ impl AddProject {
             refocus: true,
             list_scroll: ScrollHandle::new(),
             follow: false,
+            _typed: typed,
         };
         dialog.browse(None, cx);
         patchwork_design_tasks::off_thread(cx, browse::machines, move |this, machines, cx| {
@@ -203,11 +170,62 @@ impl AddProject {
         cx.notify();
     }
 
+    /// What the field holds, or the text it takes on its next draw.
+    pub(super) fn draft(&self, cx: &gpui::App) -> String {
+        self.next_text
+            .clone()
+            .unwrap_or_else(|| self.field.read(cx).value().to_string())
+    }
+
+    /// The field's text changed to `draft`.
+    fn typed(&mut self, draft: String, cx: &mut Context<Self>) {
+        let base = self.listing.as_ref().map(|l| with_sep(&l.path));
+        let parent = self.listing.as_ref().and_then(|l| l.parent.clone());
+        // Backspace on the folder's own path steps up to its parent.
+        let stepped_up = base.is_some_and(|base| {
+            self.last == base && draft.len() + 1 == base.len() && base.starts_with(&draft)
+        });
+        self.last = draft;
+        self.index = 0;
+        self.follow = true;
+        match parent {
+            Some(parent) if stepped_up => self.browse(Some(parent), cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// Moves the highlight `step` folders along the list.
+    pub(super) fn step(&mut self, step: isize, cx: &mut Context<Self>) {
+        let count = self.visible(cx).len();
+        let next = self.index.min(count.saturating_sub(1)) as isize + step;
+        self.index = next.clamp(0, count.saturating_sub(1) as isize) as usize;
+        self.follow = true;
+        cx.notify();
+    }
+
+    /// Enter opens the folder highlighted, or the path typed.
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        let (query, picked) = {
+            let visible = self.visible(cx);
+            let active = self.index.min(visible.len().saturating_sub(1));
+            (self.query(cx), visible.get(active).map(|e| e.path.clone()))
+        };
+        match (query, picked) {
+            (Some(_), Some(path)) => self.browse(Some(path), cx),
+            (None, _) => {
+                let draft = self.draft(cx);
+                self.browse(Some(draft), cx);
+            }
+            _ => {}
+        }
+    }
+
     /// Shows `listing` from its first folder, with its path in the field.
     fn show(&mut self, listing: DirListing, cx: &mut Context<Self>) {
         let draft = with_sep(&listing.path);
-        self.field.update(cx, |f, cx| f.set_text(&draft, cx));
+        self.next_text = Some(draft.clone());
         self.last = draft;
+        cx.notify();
         self.listing = Some(listing);
         self.index = 0;
         self.follow = true;
@@ -244,7 +262,8 @@ impl AddProject {
     /// Text typed after the folder shown, with no separator in it, which filters its folders.
     pub(super) fn query(&self, cx: &gpui::App) -> Option<String> {
         let base = with_sep(&self.listing.as_ref()?.path);
-        let typed = self.field.read(cx).content.strip_prefix(&base)?;
+        let draft = self.draft(cx);
+        let typed = draft.strip_prefix(&base)?;
         (!typed.contains(['/', '\\'])).then(|| typed.to_lowercase())
     }
 
@@ -276,16 +295,9 @@ impl AddProject {
             self.host = host;
             self.listing = None;
             self.last.clear();
-            self.field.update(cx, |f, cx| f.set_text("", cx));
+            self.next_text = Some(String::new());
             self.browse(None, cx);
         }
         self.show_machines(true, cx);
-    }
-
-    pub(super) fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            cx.emit(Closed(None));
-            cx.stop_propagation();
-        }
     }
 }

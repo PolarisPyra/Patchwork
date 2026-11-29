@@ -15,7 +15,7 @@ mod icon;
 
 pub use icon::{Icon, icon, icon_by_name, mono_svg};
 
-/// gpui-component's buttons take the icon by name: `Button::new(id).cursor_pointer().icon(IconName::X)`.
+/// gpui-component's buttons take the icon by name: `Button::new(id).icon(IconName::X)`.
 impl gpui::component::IconNamed for IconName {
     fn path(self) -> gpui::SharedString {
         self.asset_path().into()

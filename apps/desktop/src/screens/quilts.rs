@@ -26,7 +26,7 @@ use crate::window::Workspace;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, radius_lg};
 use patchwork_design_text::display_title;
-use patchwork_design_components::popup_shadow;
+use gpui::component::ThemeStyled as _;
 
 /// The card's widest and tallest; a smaller window gets a smaller card.
 const SIZE: (f32, f32) = (440., 640.);
@@ -112,7 +112,14 @@ impl Workspace {
         let page = cx.new(|cx| {
             // The workspace draws it cached, so it draws again when the chat's scheme changes.
             cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
-            let mut page = QuiltsPage::new(core, Rc::new(BrowserPreviews), thumbs, came_from, cx);
+            let mut page = QuiltsPage::new(
+                core,
+                Rc::new(BrowserPreviews),
+                thumbs,
+                came_from,
+                window,
+                cx,
+            );
             page.go(open, cx);
             page
         });
@@ -240,8 +247,8 @@ impl Workspace {
             .aria_label(format!("Chat: {title}"))
             .occlude()
             .absolute()
-            .right(px(16.))
-            .bottom(px(16.))
+            .right_4()
+            .bottom_4()
             .w(px(SIZE.0))
             .max_w(relative(0.9))
             .h(px(SIZE.1))
@@ -249,11 +256,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .popover_style(cx)
             .rounded(px(radius_lg()))
-            .border_1()
-            .border_color(t.border_strong)
             .bg(t.bg_app)
-            .shadow(popup_shadow(t))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
                     this.close_quilt_chat(window, cx);
@@ -265,10 +270,10 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
-                    .pl(px(12.))
-                    .pr(px(8.))
-                    .py(px(6.))
+                    .gap_2()
+                    .pl_3()
+                    .pr_2()
+                    .py_1p5()
                     .border_b_1()
                     .border_color(t.border)
                     .bg(t.bg_panel)
@@ -282,11 +287,11 @@ impl Workspace {
                     )
                     .child(
                         Button::new("quilt-chat-close")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
                             .accessibility_label("Close chat")
+                            .tooltip("Close chat")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_quilt_chat(window, cx);
                             })),

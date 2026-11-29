@@ -6,15 +6,14 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::WindowExt as _;
 use std::collections::VecDeque;
 
-use gpui::{Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{CredentialKind, CredentialRequest};
 
-use patchwork_design_editor::{Changed, Submitted, TextArea};
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_md, radius_sm, theme};
-use patchwork_design_components::dialog;
+use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_design_theme::{font_mono, fs_md, theme};
 
 /// How wide the dialog is.
 const WIDTH: f32 = 420.;
@@ -22,8 +21,10 @@ const WIDTH: f32 = 420.;
 /// The question shown, with the field its answer is typed in.
 struct Asked {
     request: CredentialRequest,
-    field: Entity<TextArea>,
+    field: Entity<InputState>,
     focus: FocusHandle,
+    /// Enter and changes in the field.
+    _typed: Subscription,
 }
 
 /// The last question was answered, so the window takes the focus back.
@@ -35,6 +36,8 @@ pub struct Answered;
 pub struct CredentialDialog {
     asked: Option<Asked>,
     waiting: VecDeque<CredentialRequest>,
+    /// Whether the kit dialog that shows the questions is open.
+    shown: bool,
 }
 
 impl std::fmt::Debug for CredentialDialog {
@@ -42,6 +45,7 @@ impl std::fmt::Debug for CredentialDialog {
         f.debug_struct("CredentialDialog")
             .field("open", &self.asked.is_some())
             .field("waiting", &self.waiting.len())
+            .field("shown", &self.shown)
             .finish()
     }
 }
@@ -61,20 +65,47 @@ impl CredentialDialog {
             return self.waiting.push_back(request);
         }
         let secret = request.kind == CredentialKind::Secret;
-        let prompt = request.prompt.clone();
-        let field = cx.new(|cx| {
-            let mut field = TextArea::new("", prompt, cx);
-            field.single_line = true;
-            field.masked = secret;
-            field
-        });
-        cx.subscribe_in(&field, window, |this, field, _: &Submitted, window, cx| {
-            let value = field.read(cx).content.clone();
-            this.answer(Some(value), window, cx);
-        })
-        .detach();
-        cx.subscribe(&field, |_, _, _: &Changed, cx| cx.notify())
-            .detach();
+        let field = cx.new(|cx| InputState::new(window, cx).masked(secret));
+        let typed =
+            cx.subscribe_in(
+                &field,
+                window,
+                |this, field, e: &InputEvent, window, cx| match e {
+                    InputEvent::PressEnter { .. } => {
+                        let value = field.read(cx).value().to_string();
+                        this.answer(Some(value), window, cx);
+                    }
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            );
+        if !self.shown {
+            self.shown = true;
+            let this = cx.entity();
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let confirm = this
+                    .read(cx)
+                    .asked
+                    .as_ref()
+                    .is_some_and(|a| a.request.kind == CredentialKind::Confirm);
+                let closed = this.clone();
+                dialog
+                    .title(if confirm {
+                        "Trust this host?"
+                    } else {
+                        "Sign in"
+                    })
+                    .w(px(WIDTH))
+                    .child(this.clone())
+                    // Escape, the close button and a press outside decline.
+                    .on_close(move |_, window, cx| {
+                        closed.update(cx, |this, cx| {
+                            this.shown = false;
+                            this.answer(None, window, cx);
+                        });
+                    })
+            });
+        }
         let focus = cx.focus_handle();
         if request.kind == CredentialKind::Confirm {
             window.focus(&focus, cx);
@@ -85,6 +116,7 @@ impl CredentialDialog {
             request,
             field,
             focus,
+            _typed: typed,
         });
         cx.notify();
     }
@@ -96,11 +128,17 @@ impl CredentialDialog {
             return;
         };
         // The field is dropped with what was typed in it.
-        asked.field.update(cx, |field, cx| field.set_text("", cx));
+        asked
+            .field
+            .update(cx, |field, cx| field.set_value("", window, cx));
         asked.request.answer(value);
-        match self.waiting.pop_front() {
-            Some(next) => self.ask(next, window, cx),
-            None => cx.emit(Answered),
+        if let Some(next) = self.waiting.pop_front() {
+            self.ask(next, window, cx);
+        } else {
+            if std::mem::take(&mut self.shown) {
+                window.close_dialog(cx);
+            }
+            cx.emit(Answered);
         }
         cx.notify();
     }
@@ -113,11 +151,6 @@ impl Render for CredentialDialog {
         };
         let t = *theme(cx);
         let confirm = asked.request.kind == CredentialKind::Confirm;
-        let title = if confirm {
-            "Trust this host?"
-        } else {
-            "Sign in"
-        };
         let (no, yes) = if confirm {
             ("No", "Yes")
         } else {
@@ -125,7 +158,6 @@ impl Render for CredentialDialog {
         };
         let field = asked.field.clone();
         let decline = Button::new("credential-decline")
-            .cursor_pointer()
             .small()
             .label(no)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -138,7 +170,6 @@ impl Render for CredentialDialog {
                 this.answer(said, window, cx);
             }));
         let accept = Button::new("credential-accept")
-            .cursor_pointer()
             .primary()
             .small()
             .label(yes)
@@ -146,33 +177,16 @@ impl Render for CredentialDialog {
                 let value = if confirm {
                     "yes".to_string()
                 } else {
-                    field.read(cx).content.clone()
+                    field.read(cx).value().to_string()
                 };
                 this.answer(Some(value), window, cx);
             }));
-        let card = dialog::card("credential-dialog", title, &asked.focus, &t)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.answer(None, window, cx);
-                }
-            }))
+        div()
+            .track_focus(&asked.focus)
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .w(px(WIDTH))
-            .p(px(16.))
+            .gap_3()
             .text_size(px(fs_md()))
-            .child(dialog::title_row(
-                title,
-                Button::new("credential-close")
-                    .cursor_pointer()
-                    .ghost()
-                    .small()
-                    .icon(IconName::X)
-                    .accessibility_label("Cancel")
-                    .on_click(cx.listener(|this, _, window, cx| this.answer(None, window, cx))),
-            ))
             .child(
                 div()
                     .text_color(t.text_muted)
@@ -180,31 +194,19 @@ impl Render for CredentialDialog {
             )
             .when(!confirm, |card| {
                 card.child(
-                    div()
-                        .min_w_0()
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .px(px(8.))
-                        .rounded(px(radius_sm()))
-                        .border_1()
-                        .border_color(t.border_strong)
-                        .bg(t.bg_input)
+                    Input::new(&asked.field)
                         .font_family(font_mono())
-                        .child(asked.field.clone()),
+                        .aria_label(asked.request.prompt.clone()),
                 )
             })
             .child(
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap_2()
                     .child(decline)
                     .child(accept),
-            );
-        dialog::backdrop("credential-backdrop", true)
-            .items_center()
-            .child(card)
+            )
             .into_any_element()
     }
 }

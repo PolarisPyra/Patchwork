@@ -7,14 +7,14 @@ use std::sync::Arc;
 
 use gpui::{
     Bounds, Entity, FocusHandle, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, RenderImage,
-    ScrollDelta, ScrollEvent, Task, Window, prelude::*,
+    ScrollDelta, ScrollEvent, Subscription, Task, Window, prelude::*,
 };
 use patchwork_client::local::core::browser::{
     BrowserCommand, BrowserEvent, BrowserFrame, BrowserMessage, BrowserSender, BrowserSession,
     Modifiers, MouseAction, PointerButton, address, find_browser,
 };
 
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// The pixels a wheel scrolls for one of its lines.
 const PIXELS_PER_LINE: f32 = 40.;
@@ -62,7 +62,12 @@ pub struct BrowserView {
     pub(super) missing: bool,
     pub(super) error: Option<String>,
     pub(super) image: Option<Arc<RenderImage>>,
-    pub(super) address: Entity<TextArea>,
+    /// The address bar's field, made on the first draw, which has a window to make it in.
+    pub(super) address: Option<Entity<InputState>>,
+    /// Enter in the address bar, which opens what is typed.
+    address_enter: Option<Subscription>,
+    /// The address the field shows from its next draw.
+    pub(super) address_text: Option<String>,
     pub(super) sender: Option<BrowserSender>,
     /// Where the page is drawn, which the pointer is placed in.
     pub(super) bounds: Option<Bounds<Pixels>>,
@@ -98,20 +103,6 @@ impl gpui::EventEmitter<PickingChanged> for BrowserView {}
 impl BrowserView {
     /// A view that starts the browser on `url`. `toolbar` gives it an address bar.
     pub fn new(url: String, label: String, toolbar: bool, cx: &mut Context<Self>) -> Self {
-        let address = cx.new(|cx| {
-            let mut field = TextArea::new("Address", "Address", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field.set_text(&url, cx);
-            field
-        });
-        cx.subscribe(&address, |this, field, _: &Submitted, cx| {
-            let typed = field.read(cx).content.trim().to_owned();
-            if !typed.is_empty() {
-                this.open(&typed, cx);
-            }
-        })
-        .detach();
         let mut view = Self {
             label,
             toolbar,
@@ -123,7 +114,9 @@ impl BrowserView {
             missing: false,
             error: None,
             image: None,
-            address,
+            address: None,
+            address_enter: None,
+            address_text: Some(url.clone()),
             sender: None,
             bounds: None,
             sent: None,
@@ -274,12 +267,39 @@ impl BrowserView {
         }
     }
 
+    /// The address bar's field, made the first time it is drawn, showing the latest address.
+    pub(super) fn address_field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let field = if let Some(field) = &self.address {
+            field.clone()
+        } else {
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder("Address"));
+            self.address_enter =
+                Some(cx.subscribe(&field, |this, field, event: &InputEvent, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        let typed = field.read(cx).value().trim().to_owned();
+                        if !typed.is_empty() {
+                            this.open(&typed, cx);
+                        }
+                    }
+                }));
+            self.address = Some(field.clone());
+            field
+        };
+        if let Some(url) = self.address_text.take() {
+            field.update(cx, |f, cx| f.set_value(url, window, cx));
+        }
+        field
+    }
+
     fn take(&mut self, message: BrowserMessage, cx: &mut Context<Self>) {
         match message {
             BrowserMessage::Frame(frame) => self.show(frame, cx),
             BrowserMessage::Event(BrowserEvent::Address { url }) => {
-                self.address
-                    .update(cx, |field, cx| field.set_text(&url, cx));
+                self.address_text = Some(url.clone());
                 self.url = url;
             }
             BrowserMessage::Event(BrowserEvent::Title { title }) => self.title = title,

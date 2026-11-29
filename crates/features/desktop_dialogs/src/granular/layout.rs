@@ -2,23 +2,19 @@
 
 // Rust guideline compliant 2026-11-23
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::menu::DropdownMenu as _;
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::{
-    AnyElement, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 
-use super::menus::below;
 use super::card::{GranularDialog, GranularScope, Part, Slot, agent_of, pick_of};
 use patchwork_design_text::effort_label;
-use patchwork_design_components::dialog;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius, Theme, theme};
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 
 /// The height of every select on the card.
@@ -44,30 +40,29 @@ impl Field {
 }
 
 /// A bordered dropdown named `label`, with its value at the left and a caret at the right.
-fn select(
-    id: SharedString,
-    label: String,
-    field: Field,
-    open: bool,
-    t: &Theme,
-) -> Stateful<gpui::Div> {
-    let hover = t.bg_hover;
-    button(id, label)
-        .aria_expanded(open)
+fn select(id: SharedString, label: String, field: Field, t: &Theme) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
         .w_full()
         .h(px(SELECT_HEIGHT))
-        .gap(px(8.))
-        .px(px(8.))
+        .px_2()
         .rounded(px(radius()))
         .border_1()
-        .border_color(if open { t.accent } else { t.border_strong })
+        .border_color(t.border_strong)
         .bg(t.bg_editor)
-        .text_size(px(fs_md()))
         .text_color(if field.unset { t.text_muted } else { t.text })
-        .hover(move |s| s.bg(hover))
-        .children(field.mark)
-        .child(div().flex_1().min_w_0().truncate().child(field.shown))
-        .child(icon(IconName::CaretDown, 12.).text_color(t.text_subtle))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_md()))
+                .children(field.mark)
+                .child(div().flex_1().min_w_0().truncate().child(field.shown))
+                .child(icon(IconName::CaretDown, 12.).text_color(t.text_subtle)),
+        )
 }
 
 impl GranularDialog {
@@ -75,27 +70,24 @@ impl GranularDialog {
     fn panel(&self, main: Slot, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let dialog = self;
         let value = &dialog.value;
+        let this = cx.entity().downgrade();
         let dropdown = |slot: Slot, part: Part, label: String, field: Field| {
             let key = SharedString::from(format!("granular-{label}"));
-            let menu = dialog.menu.as_ref().filter(|(k, _)| *k == key);
-            let field = select(key.clone(), label, field, menu.is_some(), t).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.toggle_menu(key.clone(), (slot, part), window, cx);
-                },
-            ));
             // The menu hangs from the select it belongs to.
-            div()
-                .relative()
-                .min_w_0()
-                .child(field)
-                .children(menu.map(|(_, menu)| below(menu.clone())))
+            div().min_w_0().child(
+                select(key, label, field, t).dropdown_menu(GranularDialog::menu(
+                    this.clone(),
+                    slot,
+                    part,
+                )),
+            )
         };
         // A select under its title.
         let row = |title: &'static str, field: gpui::Div| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     div()
                         .w(px(52.))
@@ -144,8 +136,8 @@ impl GranularDialog {
                 .flex()
                 .items_center()
                 .h(px(SELECT_HEIGHT))
-                .gap(px(8.))
-                .px(px(8.))
+                .gap_2()
+                .px_2()
                 .rounded(px(radius()))
                 .bg(t.bg_hover)
                 .text_size(px(fs_md()))
@@ -165,11 +157,11 @@ impl GranularDialog {
             "granular-reset-{}",
             main.name()
         )))
-        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::ArrowCounterClockwise)
         .accessibility_label(format!("Reset {}", main.name().to_lowercase()))
+        .tooltip(format!("Reset {}", main.name().to_lowercase()))
         .on_click(cx.listener(move |this, _, _, cx| this.reset(main, cx)));
         div()
             .id(SharedString::from(format!("granular-{}", main.name())))
@@ -179,8 +171,8 @@ impl GranularDialog {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p(px(12.))
+            .gap_2p5()
+            .p_3()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
@@ -190,7 +182,7 @@ impl GranularDialog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h(px(20.))
+                    .h_5()
                     .text_size(px(fs_md()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(main.name())
@@ -206,7 +198,7 @@ impl GranularDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .child(row("Agent", picker))
                     .children(rows(main)),
             )
@@ -224,9 +216,9 @@ impl Render for GranularDialog {
             .id("granular-panels")
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap_3()
             .max_h(viewport.height - px(180.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(dialog.panel(Slot::Main, &t, cx))
             .child(dialog.panel(Slot::Executor, &t, cx));
         let project = matches!(dialog.scope, GranularScope::Project(_));
@@ -248,7 +240,6 @@ impl Render for GranularDialog {
                 "Make default"
             };
             Button::new("granular-default")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Default for new chats")
                 .toggled(is_default)
@@ -264,10 +255,9 @@ impl Render for GranularDialog {
         let buttons = div()
             .flex()
             .justify_end()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 Button::new("granular-cancel")
-                    .cursor_pointer()
                     .small()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -280,35 +270,16 @@ impl Render for GranularDialog {
                     .primary()
                     .small()
                     .disabled(dialog.saving)
-                    .when(!dialog.saving, gpui::Styled::cursor_pointer)
                     .label(save)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.save(window, cx);
                     })),
             );
-        let card = dialog::card("granular-dialog", dialog.title.clone(), &dialog.focus, &t)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.close(false, cx);
-                }
-            }))
+        div()
+            .track_focus(&dialog.focus)
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .w(px(640.))
-            .max_w(viewport.width - px(48.))
-            .p(px(16.))
-            .child(dialog::title_row(
-                dialog.title.clone(),
-                Button::new("granular-close")
-                    .cursor_pointer()
-                    .ghost()
-                    .small()
-                    .icon(IconName::X)
-                    .accessibility_label("Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.close(false, cx))),
-            ))
+            .gap_3()
             .child(panels)
             .children(dialog.error.clone().map(|error| {
                 div()
@@ -318,13 +289,6 @@ impl Render for GranularDialog {
                     .text_color(t.danger)
                     .child(error)
             }))
-            .child(buttons);
-        dialog::backdrop("granular-dialog-backdrop", true)
-            .items_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close(false, cx)),
-            )
-            .child(card)
+            .child(buttons)
     }
 }

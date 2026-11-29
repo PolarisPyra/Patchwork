@@ -1,5 +1,5 @@
 //! The editor of Settings → Themes: the colors of one color scheme's file, changed with a
-//! color written out or three sliders, and written to the file as they change.
+//! kit color picker or three sliders, and written to the file as they change.
 //!
 //! The file is watched, so the app is drawn in the new colors while the scheme is the one
 //! showing. What is hard to read in it is listed under the sliders.
@@ -8,14 +8,18 @@
 
 use gpui::component::button::Button;
 use gpui::component::Sizable as _;
+use gpui::component::button::ButtonVariants as _;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Hsla, Rgba, Role, SharedString, Window, div, hsla, prelude::*, px, rgb};
+use gpui::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
+use gpui::{
+    AnyElement, Entity, Hsla, Rgba, Role, SharedString, Subscription, Window, div, prelude::*, px,
+};
 use patchwork_themes::{Color, ThemeFile};
 
-use super::slider::{Range, slider};
+use super::slider::{SLIDES, Sliders, color_of, slides_of};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{alert, token_row, radio};
+use crate::settings::controls::{token_row, radio, warning_alert};
 use patchwork_design_theme::{fs_sm, Theme as Colors, radius, radius_sm, theme};
 
 /// A color of a color scheme that the editor changes.
@@ -82,9 +86,6 @@ const TOKENS: [Token; 21] = [
     named!("Your messages", bubble),
 ];
 
-/// The three numbers a color is slid by, and what each goes up to.
-const SLIDES: [(&str, f32); 3] = [("Hue", 360.), ("Saturation", 100.), ("Lightness", 100.)];
-
 /// The color scheme being edited.
 pub(super) struct Editing {
     id: String,
@@ -97,13 +98,22 @@ pub(super) struct Editing {
     /// The file is being written, and it changed again since.
     saving: bool,
     dirty: bool,
+    /// The kit controls, made on the first draw, which has the window they need.
+    controls: Option<Controls>,
+}
+
+/// The editor's kit controls: the color picker and the three sliders.
+struct Controls {
+    picker: Entity<ColorPickerState>,
+    sliders: Sliders,
+    _picked: Subscription,
 }
 
 impl Editing {
     /// Shows the color of the token being edited on the sliders.
     fn read_slides(&mut self) {
         let shown = (TOKENS[self.token].shown)(&Colors::from_file(&self.file));
-        self.slides = [shown.h * 360., shown.s * 100., shown.l * 100.];
+        self.slides = slides_of(shown);
     }
 }
 
@@ -119,13 +129,6 @@ fn code(shown: Hsla) -> Color {
     Color(r << 16 | g << 8 | b)
 }
 
-/// The color written as `#rrggbb`, with or without its `#`.
-fn written(text: &str) -> Option<Color> {
-    let digits = text.trim().trim_start_matches('#');
-    let code = u32::from_str_radix(digits, 16).ok()?;
-    (digits.len() == 6).then_some(Color(code))
-}
-
 impl SettingsDialog {
     /// Opens the editor on the color scheme `id`, or closes it when it is open on it.
     pub(super) fn edit_theme(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -139,6 +142,7 @@ impl SettingsDialog {
                 slides: [0.; 3],
                 saving: false,
                 dirty: false,
+                controls: None,
             };
             editing.read_slides();
             self.themes.editing = Some(editing);
@@ -221,10 +225,10 @@ fn chips(
         )
         .flex_none()
         .h(px(26.))
-        .px(px(8.))
+        .px_2()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .rounded(px(radius_sm()))
         .border_1()
         .text_size(px(fs_sm()))
@@ -238,7 +242,7 @@ fn chips(
         .when(mixed && !checked, |chip| chip.text_color(t.text_muted))
         .child(
             div()
-                .size(px(12.))
+                .size_3()
                 .rounded_full()
                 .border_1()
                 .border_color(t.border_strong)
@@ -257,10 +261,10 @@ fn chips(
         .id("edit-tokens")
         .role(Role::RadioGroup)
         .aria_label("Color to edit")
-        .py(px(8.))
+        .py_2()
         .flex()
         .flex_wrap()
-        .gap(px(4.))
+        .gap_1()
         .children(chips)
         .into_any_element()
 }
@@ -281,29 +285,27 @@ pub(super) fn editor(
     let notes = editing.file.notes();
     let title = format!("Edit {}", editing.file.name);
     let picker = chips(token, &palette, &editing.file, cx);
-    let Color(hex) = named.unwrap_or_else(|| code(shown));
-    let field = d.text_field(
-        "edit-hex",
-        format!("{} as #rrggbb", entry.name),
-        &format!("#{hex:06x}"),
-        "#rrggbb",
-        Some(100.),
-        |d, text, cx| {
-            let Some(color) = written(&text) else {
-                return;
-            };
-            d.set_token(Some(color), cx);
-            if let Some(editing) = &mut d.themes.editing {
-                editing.read_slides();
-            }
-        },
-        window,
-        cx,
-    );
+    let controls = editing
+        .controls
+        .is_none()
+        .then(|| make_controls(shown, slides, window, cx));
+    let editing = d.themes.editing.as_mut()?;
+    if let Some(made) = controls {
+        editing.controls = Some(made);
+    }
+    let controls = editing.controls.as_ref()?;
+    // Bring the controls up to a color changed elsewhere, as by another token picked.
+    let in_picker = controls.picker.read(cx).value().map(code);
+    if in_picker != Some(code(shown)) {
+        controls
+            .picker
+            .update(cx, |p, cx| p.set_value(shown, window, cx));
+    }
+    controls.sliders.show(slides, window, cx);
     let mixed = (!entry.anchor && named.is_some()).then(|| {
         Button::new("edit-mixed")
-            .cursor_pointer()
             .small()
+            .ghost()
             .label("Use the mixed color")
             .on_click(cx.listener(|d, _, _, cx| {
                 d.set_token(None, cx);
@@ -314,55 +316,23 @@ pub(super) fn editor(
     });
     let color = token_row(entry.name, &t)
         .child(
-            div()
-                .flex_none()
-                .size(px(24.))
-                .rounded(px(radius_sm()))
-                .border_1()
-                .border_color(t.border_strong)
-                .bg(rgb(hex)),
+            div().w_40().child(
+                ColorSelect::new(&controls.picker)
+                    .small()
+                    .accessibility_label(format!("{} color", entry.name)),
+            ),
         )
-        .child(field)
         .children(mixed);
     let mixers: Vec<_> = SLIDES
         .into_iter()
         .enumerate()
-        .map(|(n, (name, max))| {
-            let range = Range {
-                min: 0.,
-                max,
-                step: 1.,
-            };
-            let slide = slider(
-                SharedString::from(format!("edit-slide-{n}")),
-                name,
-                slides[n],
-                range,
-                &t,
-                move |d, value, cx| {
-                    let Some(editing) = &mut d.themes.editing else {
-                        return;
-                    };
-                    editing.slides[n] = value;
-                    let [hue, saturation, lightness] = editing.slides;
-                    d.set_token(
-                        Some(code(hsla(
-                            hue / 360.,
-                            saturation / 100.,
-                            lightness / 100.,
-                            1.,
-                        ))),
-                        cx,
-                    );
-                },
-                cx,
-            );
-            token_row(name, &t).child(slide)
+        .map(|(n, (name, _))| {
+            token_row(name, &t).child(controls.sliders.slider(n, name, slides[n], &t))
         })
         .collect();
     let done = Button::new("edit-done")
-        .cursor_pointer()
         .small()
+        .ghost()
         .accessibility_label("Done editing")
         .child("Done")
         .on_click(cx.listener(|d, _, _, cx| {
@@ -374,8 +344,8 @@ pub(super) fn editor(
             .id("theme-editor")
             .role(Role::Group)
             .aria_label(title.clone())
-            .mb(px(10.))
-            .p(px(10.))
+            .mb_2p5()
+            .p_2p5()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
@@ -398,8 +368,62 @@ pub(super) fn editor(
                 notes
                     .into_iter()
                     .enumerate()
-                    .map(|(n, note)| alert(format!("edit-note-{n}"), note, t.warning)),
+                    .map(|(n, note)| warning_alert(format!("edit-note-{n}"), note)),
             )
             .into_any_element(),
     )
+}
+
+/// Makes the editor's color picker and sliders at `shown`, each writing the token it edits.
+fn make_controls(
+    shown: Hsla,
+    slides: [f32; 3],
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Controls {
+    let picker = cx.new(|cx| ColorPickerState::new(window, cx).default_value(shown));
+    let on_pick = cx.subscribe(&picker, |d, _, event: &ColorPickerEvent, cx| {
+        let ColorPickerEvent::Change(Some(color)) = event else {
+            return;
+        };
+        d.set_token(Some(code(*color)), cx);
+        if let Some(editing) = &mut d.themes.editing {
+            editing.read_slides();
+        }
+    });
+    let three = Sliders::new(
+        slides,
+        |d, n, value, cx| {
+            let Some(editing) = &mut d.themes.editing else {
+                return;
+            };
+            editing.slides[n] = value;
+            let color = color_of(editing.slides);
+            d.set_token(Some(code(color)), cx);
+        },
+        cx,
+    );
+    Controls {
+        picker,
+        sliders: three,
+        _picked: on_pick,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::hsla;
+
+    #[test]
+    fn a_color_is_written_as_its_rgb_code() {
+        assert_eq!(code(hsla(0., 1., 0.5, 1.)), Color(0x00ff_0000));
+        assert_eq!(code(hsla(0., 0., 1., 1.)), Color(0x00ff_ffff));
+        assert_eq!(code(hsla(0., 0., 0., 1.)), Color(0));
+    }
+
+    #[test]
+    fn a_slid_color_is_written_as_the_sliders_name_it() {
+        assert_eq!(code(color_of([120., 100., 50.])), Color(0x0000_ff00));
+    }
 }

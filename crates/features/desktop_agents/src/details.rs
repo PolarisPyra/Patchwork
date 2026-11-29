@@ -3,19 +3,22 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::avatar::Avatar;
 use gpui::component::button::ButtonVariants as _;
+use gpui::component::button::{Button, ButtonCustomVariant, Toggle, ToggleGroup, ToggleVariants as _};
 use gpui::component::checkbox::Checkbox;
-use gpui::component::Sizable as _;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::input::Input;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::spinner::Spinner;
+use gpui::component::tab::{self, TabBar};
+use gpui::component::Sizable as _;
 use gpui::{
-    AnyElement, Div, Focusable, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    AnyElement, Div, ElementId, Focusable, FontWeight, KeyDownEvent, Role, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
-use patchwork_design_components::{avatar::Mood, avatar::avatar};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xl, radius_sm, theme};
-use patchwork_design_components::{button, focus_ring, input_box};
 use patchwork_design_text::{display_title, format_relative, format_tokens};
 use patchwork_design_icons::icon;
 use patchwork_model::permissions::PermissionKind;
@@ -32,59 +35,40 @@ pub(super) fn heading(text: &'static str, t: &Theme) -> Stateful<Div> {
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(text)
-        .pt(px(20.))
-        .pb(px(6.))
+        .pt_5()
+        .pb_1p5()
         .text_size(px(fs_md()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text)
         .child(text)
 }
 
-/// One choice of a group where one is picked.
-pub(super) fn radio(
-    id: SharedString,
-    label: SharedString,
-    checked: bool,
-    t: &Theme,
-) -> Stateful<Div> {
-    let (hover, fg, muted) = (t.bg_hover, t.text, t.text_muted);
-    div()
-        .id(id)
-        .role(Role::RadioButton)
-        .aria_label(label.clone())
-        .aria_toggled(checked.into())
-        .tab_index(0)
-        .focus_visible(focus_ring)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .h(px(26.))
-        .px(px(12.))
-        .rounded(px(radius_sm()))
-        .border_1()
-        .whitespace_nowrap()
-        .text_size(px(fs_sm()))
-        .map(|d| {
-            if checked {
-                d.border_color(t.accent).bg(t.bg_accent_soft).text_color(fg)
-            } else {
-                d.border_color(t.border_strong)
-                    .text_color(muted)
-                    .hover(move |s| s.bg(hover).text_color(fg))
-            }
-        })
-        .child(label)
+/// The choice a single-pick toggle group reports as picked, if any.
+///
+/// The group sends every toggle's new state; a click on the picked toggle clears it, which a
+/// pick that always holds one value ignores.
+pub(super) fn picked(checks: &[bool]) -> Option<usize> {
+    checks.iter().position(|on| *on)
 }
 
-/// A row of radio choices under one name.
-pub(super) fn radio_group(id: &str, label: &str) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(format!("{id}-group")))
-        .role(Role::RadioGroup)
-        .aria_label(label.to_string())
-        .flex()
+/// One pick of several as a row of outlined toggles, `picked` on.
+pub(super) fn choice_group(
+    id: impl Into<ElementId>,
+    labels: impl IntoIterator<Item = (SharedString, SharedString)>,
+    picked: Option<usize>,
+) -> ToggleGroup {
+    ToggleGroup::new(id)
+        .single()
+        .outline()
+        .small()
         .flex_wrap()
-        .gap(px(6.))
+        .gap_1p5()
+        .children(
+            labels
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (id, label))| Toggle::new(id).label(label).checked(picked == Some(ix))),
+        )
 }
 
 impl AgentPage {
@@ -118,26 +102,26 @@ impl AgentPage {
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .px(px(8.))
-                    .pt(px(8.))
+                    .px_2()
+                    .pt_2()
                     .child(
                         Button::new("agent-background")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::Image)
                             .accessibility_label("Background")
+                            .tooltip("Background")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.emit(AgentEvent::EditBackground(this.agent.id.clone()));
                             })),
                     )
                     .child(
                         Button::new("agent-details-close")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
                             .accessibility_label("Close details")
+                            .tooltip("Close details")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
                     ),
             )
@@ -147,11 +131,15 @@ impl AgentPage {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .child(avatar(&self.agent.id, &self.agent.name, Mood::Idle, 72.))
+                    .gap_3()
+                    .px_4()
+                    .child(
+                        Avatar::new()
+                            .name(self.agent.name.clone())
+                            .with_size(px(72.)),
+                    )
                     .child(self.name_view(window, &t, cx))
-                    .child(self.tabs(&t, cx)),
+                    .child(self.tabs(cx)),
             )
             .child(
                 div()
@@ -160,10 +148,10 @@ impl AgentPage {
                     .aria_label(label)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(16.))
-                    .pt(px(8.))
-                    .pb(px(24.))
+                    .overflow_y_scrollbar()
+                    .px_4()
+                    .pt_2()
+                    .pb_6()
                     .child(body),
             )
     }
@@ -172,7 +160,7 @@ impl AgentPage {
     fn name_view(&self, window: &mut Window, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         // The name is a field while it has the cursor.
         if self.name.read(cx).focus_handle(cx).is_focused(window) {
-            return input_box(true, t)
+            return div()
                 .id("agent-name-field")
                 .w_full()
                 .text_size(px(fs_md()))
@@ -182,72 +170,43 @@ impl AgentPage {
                         this.cancel_name(window, cx);
                     }
                 }))
-                .child(div().flex_1().min_w_0().child(self.name.clone()))
+                .child(Input::new(&self.name).xsmall().aria_label("Name"))
                 .into_any_element();
         }
-        let hover = t.bg_hover;
-        button("agent-name", format!("Rename {}", self.agent.name))
+        Button::new("agent-name")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .hover(t.bg_hover)
+                    .active(t.bg_hover),
+            )
+            .accessibility_label(format!("Rename {}", self.agent.name))
             .max_w_full()
-            .px(px(8.))
-            .py(px(2.))
+            .h_auto()
+            .px_2()
+            .py_0p5()
             .rounded(px(radius_sm()))
-            .hover(move |s| s.bg(hover))
-            .text_size(px(fs_xl()))
-            .font_weight(FontWeight::BOLD)
-            .child(div().truncate().child(self.agent.name.clone()))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(fs_xl()))
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.agent.name.clone()),
+            )
             .on_click(cx.listener(|this, _, window, cx| this.edit_name(window, cx)))
             .into_any_element()
     }
 
-    /// The tabs as one pill, the open one raised.
-    fn tabs(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (fg, muted, selected) = (t.text, t.text_muted, t.bg_selected_muted);
-        div()
-            .id("agent-tabs")
-            .role(Role::TabList)
-            .aria_label("Agent settings")
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .p(px(3.))
-            .rounded_full()
-            .bg(t.bg_input)
-            .border_1()
-            .border_color(t.border)
-            .children(Tab::ALL.into_iter().map(|(tab, label)| {
-                let on = self.tab == tab;
-                div()
-                    .id(SharedString::from(format!("agent-tab-{label}")))
-                    .role(Role::Tab)
-                    .aria_label(label)
-                    .aria_selected(on)
-                    .tab_index(0)
-                    .focus_visible(focus_ring)
-                    .cursor_pointer()
-                    .h(px(26.))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .text_size(px(fs_md()))
-                    .text_color(if on { fg } else { muted })
-                    .when(on, |d| d.bg(selected))
-                    .hover(move |s| s.text_color(fg))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_tab(tab, cx)))
-                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                        let n = Tab::ALL.len();
-                        let i = Tab::ALL
-                            .iter()
-                            .position(|(x, _)| *x == this.tab)
-                            .unwrap_or(0);
-                        let i = match e.keystroke.key.as_str() {
-                            "left" => (i + n - 1) % n,
-                            "right" => (i + 1) % n,
-                            _ => return,
-                        };
-                        this.open_tab(Tab::ALL[i].0, cx);
-                    }))
+    /// The tabs as one segmented bar, the open one raised.
+    fn tabs(&self, cx: &mut Context<Self>) -> TabBar {
+        TabBar::new("agent-tabs")
+            .segmented()
+            .small()
+            .selected_index(self.tab.index())
+            .children(Tab::ALL.map(|(_, label)| tab::Tab::new().label(label)))
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                if let Some(tab) = Tab::from_index(*ix) {
+                    this.open_tab(tab, cx);
+                }
             }))
     }
 
@@ -270,28 +229,40 @@ impl AgentPage {
 
     /// New conversation, then each of the agent's runs, newest first.
     fn conversations(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let hover = t.bg_hover;
-        let row = |id: SharedString, label: String| {
-            button(id, label)
-                .gap(px(8.))
+        let row = |id: SharedString, label: String, children: Vec<AnyElement>| {
+            Button::new(id)
+                .ghost()
+                .accessibility_label(label)
                 .h(px(30.))
-                .px(px(8.))
+                .px_2()
                 // Its icon lines up with the first letter of the section's heading.
-                .mx(px(-8.))
+                .mx_neg_2()
                 .rounded(px(radius_sm()))
-                .hover(move |s| s.bg(hover))
-                .text_size(px(fs_md()))
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(fs_md()))
+                        .children(children),
+                )
         };
-        let new = row("agent-new-conversation".into(), "New conversation".into())
-            .text_color(t.text_muted)
-            .child(icon(IconName::NotePencil, 15.))
-            .child("New conversation")
-            .on_click(cx.listener(|this, _, window, cx| {
-                if let Some(editor) = this.host.composer_editor(cx) {
-                    editor.update(cx, |e, cx| e.clear(window, cx));
-                }
-                this.focus_composer(window, cx);
-            }));
+        let new = row(
+            "agent-new-conversation".into(),
+            "New conversation".into(),
+            vec![
+                icon(IconName::NotePencil, 15.).into_any_element(),
+                "New conversation".into_any_element(),
+            ],
+        )
+        .text_color(t.text_muted)
+        .on_click(cx.listener(|this, _, window, cx| {
+            if let Some(editor) = this.host.composer_editor(cx) {
+                editor.update(cx, |e, cx| e.clear(window, cx));
+            }
+            this.focus_composer(window, cx);
+        }));
         let Some(usage) = &self.usage else {
             return div()
                 .flex()
@@ -302,8 +273,13 @@ impl AgentPage {
                         .id("agent-runs-loading")
                         .role(Role::Status)
                         .aria_label("Loading conversations")
-                        .p(px(8.))
-                        .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted)),
+                        .p_2()
+                        .child(
+                            Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
+                                .with_size(gpui::px(16.))
+                                .color(t.text_muted),
+                        ),
                 )
                 .into_any_element();
         };
@@ -322,20 +298,26 @@ impl AgentPage {
                 row(
                     SharedString::from(format!("agent-run-{}", run.chat_id)),
                     format!("Open {title}"),
+                    vec![
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title)
+                            .into_any_element(),
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_muted)
+                            .child(format!(
+                                "{} · {}",
+                                format_tokens(tokens),
+                                format_relative(run.started_at),
+                            ))
+                            .into_any_element(),
+                    ],
                 )
                 .role(Role::ListItem)
-                .child(div().flex_1().min_w_0().truncate().child(title))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(fs_sm()))
-                        .text_color(t.text_muted)
-                        .child(format!(
-                            "{} · {}",
-                            format_tokens(tokens),
-                            format_relative(run.started_at),
-                        )),
-                )
                 .on_click(cx.listener(move |this, _, _, cx| this.open_run(&id, cx))),
             );
         }
@@ -356,15 +338,9 @@ impl AgentPage {
             .aria_label("Files")
             .flex()
             .flex_col()
-            .gap(px(2.));
+            .gap_0p5();
         if self.knowledge.is_empty() {
-            list = list.child(
-                div()
-                    .py(px(6.))
-                    .text_size(px(fs_md()))
-                    .text_color(t.text_muted)
-                    .child("No files yet"),
-            );
+            list = list.child(empty_state("No files yet"));
         }
         for file in &self.knowledge {
             let name = file.name.clone();
@@ -375,9 +351,9 @@ impl AgentPage {
                     .aria_label(file.name.clone())
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .h(px(30.))
-                    .px(px(8.))
+                    .px_2()
                     .rounded(px(radius_sm()))
                     .hover(|s| s.bg(t.bg_hover))
                     .child(
@@ -399,11 +375,11 @@ impl AgentPage {
                             "agent-file-remove-{}",
                             file.name
                         )))
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
                         .accessibility_label(format!("Remove {}", file.name))
+                        .tooltip(format!("Remove {}", file.name))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_file(&name, cx))),
                     ),
             );
@@ -412,11 +388,10 @@ impl AgentPage {
             .flex()
             .flex_col()
             .child(
-                div().pt(px(16.)).pb(px(8.)).child(
+                div().pt_4().pb_2().child(
                     Button::new("agent-add-files")
-                        .cursor_pointer()
                         .small()
-                        .label("Add files")
+                        .label("Add files…")
                         .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
                 ),
             )
@@ -440,21 +415,15 @@ impl AgentPage {
             .aria_label("Projects")
             .flex()
             .flex_col()
-            .gap(px(8.));
+            .gap_2();
         if local.is_empty() {
-            projects = projects.child(
-                div()
-                    .text_size(px(fs_md()))
-                    .text_color(t.text_muted)
-                    .child("No projects yet"),
-            );
+            projects = projects.child(empty_state("No projects yet"));
         }
         for project in local {
             let on = self.agent.projects.contains(&project.id);
             let click = project.id.clone();
             projects = projects.child(
                 Checkbox::new(SharedString::from(format!("agent-project-{}", project.id)))
-                    .cursor_pointer()
                     .label(project.name.clone())
                     .checked(on)
                     .text_size(px(fs_md()))
@@ -480,7 +449,7 @@ impl AgentPage {
             .aria_label("Tools")
             .flex()
             .flex_col()
-            .gap(px(8.));
+            .gap_2();
         for (kind, label) in [
             (PermissionKind::Command, "Run commands"),
             (PermissionKind::Edit, "Edit files"),
@@ -489,7 +458,6 @@ impl AgentPage {
             let on = !self.agent.blocked.kinds.contains(&kind);
             list = list.child(
                 Checkbox::new(SharedString::from(format!("agent-tool-{label}")))
-                    .cursor_pointer()
                     .label(label)
                     .checked(on)
                     .text_size(px(fs_md()))
@@ -508,7 +476,6 @@ impl AgentPage {
             let click = name.clone();
             list = list.child(
                 Checkbox::new(SharedString::from(format!("agent-mcp-{name}")))
-                    .cursor_pointer()
                     .label(format!("MCP: {name}"))
                     .checked(on)
                     .text_size(px(fs_md()))
@@ -519,11 +486,41 @@ impl AgentPage {
     }
 }
 
+/// A list's placeholder while it has nothing in it.
+fn empty_state(title: &'static str) -> Empty {
+    Empty::new()
+        .p_4()
+        .header(EmptyHeader::new().title(EmptyTitle::new().child(title)))
+}
+
 /// `bytes` as a person reads a file's size.
 fn format_size(bytes: u64) -> String {
     match bytes {
         0..1024 => format!("{bytes} B"),
         1024..1_048_576 => format!("{} KB", bytes / 1024),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tab, picked};
+
+    #[test]
+    fn picked_is_the_checked_choice() {
+        assert_eq!(picked(&[false, true, false]), Some(1));
+        assert_eq!(picked(&[true]), Some(0));
+        // A click on the picked toggle clears the group; the pick then stays as it was.
+        assert_eq!(picked(&[false, false]), None);
+        assert_eq!(picked(&[]), None);
+    }
+
+    #[test]
+    fn tabs_round_trip_through_their_bar_index() {
+        for (ix, (tab, _)) in Tab::ALL.into_iter().enumerate() {
+            assert_eq!(tab.index(), ix);
+            assert_eq!(Tab::from_index(ix), Some(tab));
+        }
+        assert_eq!(Tab::from_index(Tab::ALL.len()), None);
     }
 }

@@ -1,330 +1,164 @@
 //! Settings → Interface: how much room rows take, whether anything moves, whether the pages
-//! share one background, the font and size of the app's text, and the app icon. The font is picked from a list of the ones the computer has, narrowed by
-//! what is typed, that opens under the font's select.
+//! share one background, the font and size of the app's text, and the app icon. The font is
+//! picked from a searchable kit select of the fonts the computer has, each drawn in its face.
 
 // Rust guideline compliant 2026-10-09
 
-use std::ops::Range;
-use std::rc::Rc;
-
-use gpui::{
-    Anchor, AnyElement, App, Focusable, KeyDownEvent, MouseDownEvent, Role, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, anchored, deferred, div, point, prelude::*, px,
-    uniform_list,
-};
+use gpui::component::IndexPath;
+use gpui::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
+use gpui::{AnyElement, App, Entity, SharedString, Subscription, Window, div, prelude::*, px};
 
 use super::look::density_cards;
-use super::reading::{motion_row, text_size_cards};
+use super::reading::{blink_row, motion_row, text_size_cards};
 use crate::settings::SettingsDialog;
+use crate::settings::controls::{Section, empty, switch_row, token_row};
 use crate::settings::general::app_icon_row;
-use crate::settings::controls::{FieldKind, Section, select_box, switch_row, token_row};
-use patchwork_design_editor::Arrow;
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{FONT_UI, fs_md, radius_sm, theme};
-use patchwork_design_icons::icon;
-use patchwork_design_components::{popup, scrollbar};
+use patchwork_design_theme::{FONT_UI, theme};
 
 /// The family name that stands for the system's own font.
 const SYSTEM_FONT: &str = ".SystemUIFont";
 
-/// The field the list of fonts is narrowed from.
-const FILTER: &str = "font-filter";
-
+/// How tall a row of the kit's list is at its default size, so the menu's height counts rows.
 const ROW_H: f32 = 28.;
 /// Eight fonts show at once.
 const LIST_H: f32 = ROW_H * 8.;
+/// Wide enough for a long family name drawn in a wide face.
 const MENU_W: f32 = 280.;
+/// The width of the select itself, the same as the other selects of the pane.
+const SELECT_W: f32 = 220.;
 
 const TITLE: &str = "Font";
 
-/// What takes the keyboard: the list's filter once it opens, and the dialog once it closes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Focus {
-    Filter,
-    Dialog,
+/// A row of the font select: the family the settings keep, its name, and the family it is
+/// drawn in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FontChoice {
+    family: Option<String>,
+    name: SharedString,
+    face: SharedString,
 }
 
-/// The font picker of the pane: the fonts the computer has, and whether its list is open.
+impl FontChoice {
+    /// The name, drawn in the font it names.
+    fn sample(&self) -> gpui::Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .font_family(self.face.clone())
+            .child(self.name.clone())
+    }
+}
+
+impl SelectItem for FontChoice {
+    type Value = Option<String>;
+
+    fn title(&self) -> SharedString {
+        self.name.clone()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        Some(self.sample().into_any_element())
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.sample()
+    }
+
+    fn value(&self) -> &Option<String> {
+        &self.family
+    }
+}
+
+/// What the font select offers: the app's own font, the system's, then `all` in order.
+fn font_choices(all: &[SharedString]) -> Vec<FontChoice> {
+    let own = FontChoice {
+        family: None,
+        name: SharedString::new_static("Default"),
+        face: SharedString::new_static(FONT_UI),
+    };
+    let system = FontChoice {
+        family: Some(SYSTEM_FONT.to_string()),
+        name: SharedString::new_static("System"),
+        face: SharedString::new_static(SYSTEM_FONT),
+    };
+    let named = all.iter().map(|font| FontChoice {
+        family: Some(font.to_string()),
+        name: font.clone(),
+        face: font.clone(),
+    });
+    [own, system].into_iter().chain(named).collect()
+}
+
+/// The fonts the computer offers, without the system's private ones, in name order.
+fn public_fonts(mut names: Vec<String>) -> Vec<SharedString> {
+    // A name with a leading dot is one of the system's private fonts.
+    names.retain(|name| !name.starts_with('.'));
+    names.sort_by_key(|name| name.to_lowercase());
+    names.into_iter().map(SharedString::from).collect()
+}
+
+/// The font picker of the pane: a kit [`Select`] of the fonts the computer has.
 #[derive(Default)]
 pub(super) struct Fonts {
-    all: Vec<SharedString>,
-    open: bool,
-    filter: String,
-    /// The row of the open list the keyboard is on.
-    active: usize,
-    scroll: UniformListScrollHandle,
-    /// What takes the keyboard when the pane is next drawn, after the list opened or closed.
-    focus: Option<Focus>,
-    /// The pointer is over the select, whose click opens and closes the list.
-    over: bool,
+    /// The select's state, and the dialog's subscription to its picks.
+    select: Option<(FontSelect, Subscription)>,
 }
 
-impl Fonts {
-    /// Lists the fonts the computer has, once.
-    pub(super) fn load(&mut self, cx: &App) {
-        if !self.all.is_empty() {
-            return;
-        }
-        let mut names = cx.text_system().all_font_names();
-        // A name with a leading dot is one of the system's private fonts.
-        names.retain(|name| !name.starts_with('.'));
-        names.sort_by_key(|name| name.to_lowercase());
-        self.all = names.into_iter().map(SharedString::from).collect();
-    }
+type FontSelect = Entity<SelectState<SearchableVec<FontChoice>>>;
 
-    /// What the list offers: the family the settings keep, its name, and the family the name
-    /// is drawn in.
-    fn choices(&self) -> Vec<Choice> {
-        let wanted = self.filter.trim().to_lowercase();
-        let own = (
-            None,
-            SharedString::new_static("Default"),
-            SharedString::new_static(FONT_UI),
-        );
-        let system = (
-            Some(SYSTEM_FONT.to_string()),
-            SharedString::new_static("System"),
-            SharedString::new_static(SYSTEM_FONT),
-        );
-        let named = self
-            .all
-            .iter()
-            .map(|font| (Some(font.to_string()), font.clone(), font.clone()));
-        [own, system]
-            .into_iter()
-            .chain(named)
-            .filter(|(_, name, _)| name.to_lowercase().contains(&wanted))
-            .collect()
+/// The font select's state, made with the computer's fonts on first use and kept on the font
+/// the settings hold.
+fn font_state(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> FontSelect {
+    let current = d.settings.ui_font.clone();
+    if let Some(state) = d.themes.fonts.select.as_ref().map(|(s, _)| s.clone()) {
+        if state.read(cx).selected_value() != Some(&current) {
+            state.update(cx, |s, cx| s.set_selected_value(&current, window, cx));
+        }
+        return state;
     }
+    let choices = font_choices(&public_fonts(cx.text_system().all_font_names()));
+    let picked = choices
+        .iter()
+        .position(|c| c.family == current)
+        .map(IndexPath::new);
+    let state = cx.new(|cx| {
+        SelectState::new(SearchableVec::new(choices), picked, window, cx).searchable(true)
+    });
+    let confirm = cx.subscribe(
+        &state,
+        |d, _, event: &SelectEvent<SearchableVec<FontChoice>>, cx| {
+            if let SelectEvent::Confirm(Some(family)) = event {
+                let family = family.clone();
+                d.update(|s| s.ui_font = family, cx);
+            }
+        },
+    );
+    d.themes.fonts.select = Some((state.clone(), confirm));
+    state
 }
 
-/// A row of the list: the family the settings keep, its name, and the family it is drawn in.
-type Choice = (Option<String>, SharedString, SharedString);
-
-impl SettingsDialog {
-    /// Opens the list of fonts on the font the app has, or closes it when it is open.
-    fn toggle_fonts(&mut self, cx: &mut Context<Self>) {
-        if self.themes.fonts.open {
-            return self.close_fonts(cx);
-        }
-        if let Some(area) = self.field_area(FILTER) {
-            area.update(cx, |area, cx| area.set_text("", cx));
-        }
-        let current = self.settings.ui_font.clone();
-        let fonts = &mut self.themes.fonts;
-        fonts.filter.clear();
-        let choices = fonts.choices();
-        fonts.active = choices
-            .iter()
-            .position(|(family, _, _)| *family == current)
-            .unwrap_or(0);
-        fonts
-            .scroll
-            .scroll_to_item(fonts.active, ScrollStrategy::Center);
-        fonts.open = true;
-        fonts.focus = Some(Focus::Filter);
-        cx.notify();
-    }
-
-    fn close_fonts(&mut self, cx: &mut Context<Self>) {
-        self.themes.fonts.open = false;
-        self.themes.fonts.focus = Some(Focus::Dialog);
-        cx.notify();
-    }
-
-    /// Moves the keyboard's row of the open list `by` rows, keeping it in view.
-    fn step_fonts(&mut self, by: isize, cx: &mut Context<Self>) {
-        let fonts = &mut self.themes.fonts;
-        if !fonts.open {
-            return;
-        }
-        let last = fonts.choices().len().saturating_sub(1);
-        fonts.active = fonts.active.saturating_add_signed(by).min(last);
-        fonts
-            .scroll
-            .scroll_to_item(fonts.active, ScrollStrategy::Nearest);
-        cx.notify();
-    }
-
-    /// Sets the font of the open list's row `index`, and closes the list.
-    fn pick_font(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.themes.fonts.open {
-            return;
-        }
-        let Some((family, _, _)) = self.themes.fonts.choices().into_iter().nth(index) else {
-            return;
-        };
-        self.update(|s| s.ui_font = family, cx);
-        self.close_fonts(cx);
-    }
-}
-
-/// The row that shows the app's font, and opens the list to change it.
+/// The row that shows the app's font in its own face, with a searchable list of the fonts the
+/// computer has, each drawn in its face.
 fn font_row(
     d: &mut SettingsDialog,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let t = *theme(cx);
-    let current = d.settings.ui_font.as_ref();
-    let name = match current.map(String::as_str) {
-        None => SharedString::new_static("Default"),
-        Some(SYSTEM_FONT) => SharedString::new_static("System"),
-        Some(font) => SharedString::from(font.to_string()),
-    };
-    let family = current.map_or(SharedString::new_static(FONT_UI), SharedString::from);
-    let open = d.themes.fonts.open;
-    let select = select_box("font", TITLE, name, open, &t)
-        .w(px(220.))
-        .font_family(family)
-        .on_hover(cx.listener(|d, over: &bool, _, _| d.themes.fonts.over = *over))
-        .on_click(cx.listener(|d, _, _, cx| d.toggle_fonts(cx)));
-    let list = open.then(|| font_list(d, window, cx));
+    let state = font_state(d, window, cx);
+    let select = Select::new(&state)
+        .id("font")
+        .accessibility_label(TITLE)
+        .search_placeholder("Search fonts")
+        .menu_width(px(MENU_W))
+        .menu_max_h(px(LIST_H))
+        .empty(move |_, _| empty("No fonts match", &t));
     token_row(TITLE, &t)
-        .child(div().relative().child(select).children(list))
-        .into_any_element()
-}
-
-/// The open list of fonts, under the select: the filter, then each font that matches in its
-/// own face. Up and Down move through them from the filter, Enter picks one, and Escape closes the list.
-fn font_list(
-    d: &mut SettingsDialog,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
-    let t = *theme(cx);
-    let fresh = d.field_area(FILTER).is_none();
-    let filter = d.themes.fonts.filter.clone();
-    let kind = FieldKind {
-        live: true,
-        ..FieldKind::default()
-    };
-    let narrow = |d: &mut SettingsDialog, typed: String, _: &mut Context<SettingsDialog>| {
-        let fonts = &mut d.themes.fonts;
-        fonts.filter = typed;
-        fonts.active = 0;
-        fonts.scroll.scroll_to_item(0, ScrollStrategy::Top);
-    };
-    let field = d.field(
-        FILTER,
-        "Search fonts",
-        &filter,
-        "Search",
-        kind,
-        narrow,
-        window,
-        cx,
-    );
-    d.on_submit(FILTER, |d, _, cx| d.pick_font(d.themes.fonts.active, cx));
-    if let Some(area) = d.field_area(FILTER) {
-        if fresh {
-            cx.subscribe(&area, |d, _, step: &Arrow, cx| d.step_fonts(step.0, cx))
-                .detach();
-        }
-        if d.themes.fonts.focus == Some(Focus::Filter) {
-            d.themes.fonts.focus = None;
-            window.focus(&area.read(cx).focus_handle(cx), cx);
-        }
-    }
-    let current = d.settings.ui_font.clone();
-    let choices = Rc::new(d.themes.fonts.choices());
-    let active = d.themes.fonts.active.min(choices.len().saturating_sub(1));
-    let (count, rows) = (choices.len(), Rc::clone(&choices));
-    let options = uniform_list(
-        "font-options",
-        count,
-        cx.processor(move |_, range: Range<usize>, _, cx| {
-            range
-                .filter_map(|i| rows.get(i).map(|row| (i, row)))
-                .map(|(i, (family, name, face))| {
-                    let on = i == active;
-                    div()
-                        .id(i)
-                        .role(Role::ListBoxOption)
-                        .aria_label(name.clone())
-                        .aria_selected(on)
-                        .w_full()
-                        .h(px(ROW_H))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .rounded(px(radius_sm()))
-                        .cursor_pointer()
-                        .font_family(face.clone())
-                        .text_size(px(fs_md()))
-                        .when(on, |row| row.bg(t.bg_selected))
-                        .when(!on, |row| row.hover(move |s| s.bg(t.bg_hover)))
-                        .on_click(cx.listener(move |d, _, _, cx| d.pick_font(i, cx)))
-                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                        .children((*family == current).then(|| icon(IconName::Check, 14.)))
-                        .into_any_element()
-                })
-                .collect()
-        }),
-    )
-    .track_scroll(&d.themes.fonts.scroll)
-    .size_full();
-    let bar = d.themes.fonts.scroll.0.borrow().base_handle.clone();
-    let list = div()
-        .id("fonts")
-        .role(Role::ListBox)
-        .aria_label(TITLE)
-        .size_full()
-        .map(|list| {
-            if count == 0 {
-                list.child(
-                    div()
-                        .p(px(8.))
-                        .text_color(t.text_subtle)
-                        .child("No fonts match"),
-                )
-            } else {
-                list.child(options)
-            }
-        });
-    let menu = popup(&t)
-        .id("font-picker")
-        .occlude()
-        .w(px(MENU_W))
-        .gap(px(4.))
-        .text_color(t.text)
-        // A press on the select is left to its click, which closes this list.
-        .on_mouse_down_out(cx.listener(|d, _: &MouseDownEvent, _, cx| {
-            if !d.themes.fonts.over {
-                d.close_fonts(cx);
-            }
-        }))
-        .on_key_down(cx.listener(|d, e: &KeyDownEvent, _, cx| {
-            if e.keystroke.key == "escape" {
-                cx.stop_propagation();
-                d.close_fonts(cx);
-            }
-        }))
-        .child(field)
-        .child(
-            div()
-                .relative()
-                .h(px(LIST_H))
-                .child(list)
-                .children(scrollbar(&bar, 10., 2., t.border_strong)),
-        );
-    // Over the dialog, which is itself drawn over the window: its top-right corner 4px under
-    // the bottom-right one of the select.
-    div()
-        .absolute()
-        .top_full()
-        .right_0()
-        .child(
-            deferred(
-                anchored()
-                    .anchor(Anchor::TopRight)
-                    .offset(point(px(0.), px(4.)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu),
-            )
-            .with_priority(3),
-        )
+        .child(div().flex_none().w(px(SELECT_W)).child(select))
         .into_any_element()
 }
 
@@ -345,18 +179,67 @@ pub(crate) fn interface_pane(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    d.themes.fonts.load(cx);
-    if d.themes.fonts.focus == Some(Focus::Dialog) {
-        d.themes.fonts.focus = None;
-        window.focus(&d.focus, cx);
-    }
     let font = font_row(d, window, cx);
     Section::new("Interface")
         .child(density_cards(d, cx))
         .child(motion_row(d, cx))
+        .child(blink_row(d, cx))
         .child(sync_row(d, cx))
         .child(font)
         .child(text_size_cards(d, cx))
         .child(app_icon_row(d, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_and_system_fonts_lead_the_list() {
+        let all = [SharedString::from("Inter"), SharedString::from("Mono")];
+        let rows = font_choices(&all);
+        let named: Vec<(Option<&str>, &str, &str)> = rows
+            .iter()
+            .map(|c| (c.family.as_deref(), c.name.as_ref(), c.face.as_ref()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (None, "Default", FONT_UI),
+                (Some(SYSTEM_FONT), "System", SYSTEM_FONT),
+                (Some("Inter"), "Inter", "Inter"),
+                (Some("Mono"), "Mono", "Mono"),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_font_is_drawn_in_its_own_face() {
+        for choice in font_choices(&[SharedString::from("Fira Code")]) {
+            match choice.family.as_deref() {
+                None => assert_eq!(choice.face.as_ref(), FONT_UI),
+                Some(family) => assert_eq!(choice.face.as_ref(), family),
+            }
+        }
+    }
+
+    #[test]
+    fn private_fonts_are_hidden_and_the_rest_sorted_by_name() {
+        let names = ["zeta", ".Hidden", "Alpha", "beta"]
+            .map(String::from)
+            .to_vec();
+        let fonts = public_fonts(names);
+        assert_eq!(fonts, ["Alpha", "beta", "zeta"].map(SharedString::from));
+    }
+
+    #[test]
+    fn the_search_matches_a_font_by_any_part_of_its_name() {
+        let rows = font_choices(&[SharedString::from("JetBrains Mono")]);
+        let mono = rows.last().expect("the named font is listed");
+        assert!(mono.matches("brains"));
+        assert!(mono.matches("MONO"));
+        assert!(!mono.matches("serif"));
+        assert_eq!(*mono.value(), Some("JetBrains Mono".to_string()));
+    }
 }

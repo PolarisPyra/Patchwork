@@ -5,14 +5,13 @@
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone};
-use gpui::{AnyElement, ClickEvent, Div, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::agents::Agent;
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::scheduled::{RunOutcome, Schedule, Run, Task, Trigger, Weekday};
 use patchwork_platform::now_ms;
 use patchwork_model::chats::AccessMode;
 
-use crate::settings::controls::choice;
 use crate::settings::SettingsDialog;
 use patchwork_design_theme::{fs_xs, Theme};
 
@@ -70,9 +69,6 @@ pub(super) fn starts(trigger: &Trigger) -> Starts {
 /// The names of the editor's fields start with this.
 const PREFIX: &str = "sched-";
 
-/// What a choice in one of the editor's menus does to the task.
-pub(super) type Pick = Box<dyn Fn(&mut Task)>;
-
 #[derive(Default)]
 pub struct ScheduledState {
     pub(super) tasks: Option<Vec<Task>>,
@@ -81,7 +77,6 @@ pub struct ScheduledState {
     pub(super) asked: bool,
     /// The task being edited, or a new one with an empty id.
     pub(super) editing: Option<Task>,
-    pub(super) query: String,
     pub(super) error: Option<String>,
     /// A save is on its way, so a second press of Save does not make the task twice.
     pub(super) saving: bool,
@@ -143,18 +138,13 @@ pub(super) fn run_history(task: &Task, t: &Theme) -> AnyElement {
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(2.))
-                .children(
-                    runs.iter()
-                        .rev()
-                        .map(|r| div().size(px(6.)).rounded_full().bg(outcome(r, t).1)),
-                ),
+            div().flex().flex_none().items_center().gap_0p5().children(
+                runs.iter()
+                    .rev()
+                    .map(|r| div().size(px(6.)).rounded_full().bg(outcome(r, t).1)),
+            ),
         )
         .child(div().truncate().child(format!(
             "{} {} · {} recent {}",
@@ -195,7 +185,7 @@ pub(super) fn labelled(label: &'static str, control: impl IntoElement, t: &Theme
         .flex()
         .flex_col()
         .min_w_0()
-        .gap(px(4.))
+        .gap_1()
         .child(
             div()
                 .text_size(px(fs_xs()))
@@ -254,7 +244,6 @@ impl SettingsDialog {
 
     pub(super) fn edit_task(&mut self, task: Task, cx: &mut Context<Self>) {
         self.drop_fields(PREFIX);
-        self.scheduled.query.clear();
         self.scheduled.editing = Some(task);
         cx.notify();
     }
@@ -307,28 +296,5 @@ impl SettingsDialog {
             change(task);
         }
         cx.notify();
-    }
-
-    /// Opens a menu of `items` for the editor's select named `key`.
-    pub(super) fn task_menu(
-        &mut self,
-        key: &'static str,
-        label: &'static str,
-        items: Vec<(String, bool, Pick)>,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let weak = cx.entity().downgrade();
-        let items = items
-            .into_iter()
-            .map(|(text, checked, pick)| {
-                choice(weak.clone(), text, checked, move |d, cx| {
-                    d.menu = None;
-                    d.patch_task(|task| pick(task), cx);
-                })
-            })
-            .collect();
-        self.toggle_menu(key, label, items, e.position(), window, cx);
     }
 }

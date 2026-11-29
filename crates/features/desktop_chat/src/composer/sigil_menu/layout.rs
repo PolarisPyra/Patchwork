@@ -1,7 +1,7 @@
 //! The menu drawn over the chat box while a `/` command, `$` skill, `@` file or `&` agent is
 //! typed, as the web composer's slash and mention menus.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use super::commands::scored;
 use super::commands::Item;
@@ -22,8 +22,13 @@ use crate::host::Mention;
 use patchwork_views_chat::{sigils::SigilKind, sigils::Sigils};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_mono, fs_xs};
-use patchwork_design_components::button;
-use patchwork_design_components::menu::{Menu, MenuItem};
+use gpui::component::Selectable as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use crate::composer::choices::{self, Choice};
+use gpui::component::ThemeStyled as _;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::menu::PopupMenu;
+use gpui::Focusable as _;
 use patchwork_design_icons::icon;
 
 impl Composer {
@@ -131,38 +136,27 @@ impl Composer {
             SigilKind::Agents => ("Agents", "No matching agent.", IconName::Robot),
         };
         let sigil = sigils.of(kind);
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(t.text)
+            .hover(t.bg_hover)
+            .active(t.bg_hover);
         let rows = items.iter().enumerate().map(|(i, item)| {
             let active = i == self.sigil.highlight;
-            let hover = t.bg_hover;
             let files = kind == SigilKind::Files;
             let shown = format!("{sigil}{}", item.name.get(1..).unwrap_or_default());
-            let row = button(
-                SharedString::from(format!("sigil-item-{i}")),
-                if files {
-                    item.name.clone()
-                } else {
-                    shown.clone()
-                },
-            )
-            .role(Role::ListBoxOption)
-            .aria_selected(active)
-            .w_full()
-            .flex_none()
-            .h(px(if files { 28. } else { 32. }))
-            .gap(px(8.))
-            .px(px(8.))
-            .rounded(px(4.))
-            .text_size(px(fs_xs()))
-            .text_color(t.text)
-            .map(|b| {
-                if active {
-                    b.bg(t.bg_selected)
-                } else {
-                    b.hover(move |s| s.bg(hover))
-                }
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.sigil_select(i, window, cx)));
-            if files {
+            let aria = if files {
+                item.name.clone()
+            } else {
+                shown.clone()
+            };
+            let content = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_xs()));
+            let content = if files {
                 // The name first and its folder after it, quieter, as the web's mention rows.
                 let folder_at = item
                     .name
@@ -171,7 +165,8 @@ impl Composer {
                     .map_or(0, |at| at + 1);
                 let (folder, name) = item.name.split_at(folder_at);
                 let is_folder = item.name.ends_with('/');
-                row.font_family(font_mono())
+                content
+                    .font_family(font_mono())
                     .child(
                         icon(
                             if is_folder {
@@ -200,7 +195,8 @@ impl Composer {
                             .child(folder.to_owned()),
                     )
             } else {
-                row.child(icon(lead, 13.).flex_none().text_color(t.text_muted))
+                content
+                    .child(icon(lead, 13.).flex_none().text_color(t.text_muted))
                     .child(div().flex_none().font_family(font_mono()).child(shown))
                     .child(
                         div()
@@ -210,7 +206,22 @@ impl Composer {
                             .text_color(t.text_muted)
                             .child(item.description.clone()),
                     )
-            }
+            };
+            // The highlighted row keeps its fill and skips the hover one.
+            Button::new(SharedString::from(format!("sigil-item-{i}")))
+                .custom(look)
+                .accessibility_label(aria)
+                .role(Role::ListBoxOption)
+                .selected(active)
+                .w_full()
+                .flex_none()
+                .h(px(if files { 28. } else { 32. }))
+                .px_2()
+                .rounded(px(4.))
+                .text_color(t.text)
+                .when(active, |b| b.bg(t.bg_selected))
+                .child(content)
+                .on_click(cx.listener(move |this, _, window, cx| this.sigil_select(i, window, cx)))
         });
         let list = div()
             .id("sigil-menu")
@@ -224,8 +235,8 @@ impl Composer {
             .when(items.is_empty(), |list| {
                 list.child(
                     div()
-                        .px(px(8.))
-                        .py(px(6.))
+                        .px_2()
+                        .py_1p5()
                         .text_size(px(fs_xs()))
                         .text_color(t.text_muted)
                         .child(empty),
@@ -238,35 +249,43 @@ impl Composer {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .popover_style(cx)
             .rounded(px(8.))
             .border_1()
             .border_color(t.border_strong)
             .bg(t.bg_elevated)
-            .p(px(4.))
-            .shadow(patchwork_design_components::suggestion_shadow(t))
+            .p_1()
             .font_weight(FontWeight::NORMAL)
             .child(
                 div()
-                    .px(px(8.))
-                    .py(px(4.))
+                    .px_2()
+                    .py_1()
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(label),
             )
-            .child(list);
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .child(list)
+                    .vertical_scrollbar(&self.sigil.scroll),
+            );
         div()
             .absolute()
             .left_0()
             .right_0()
             .bottom(relative(1.))
-            .pb(px(6.))
+            .pb_1p5()
             .child(deferred(card).with_priority(1))
             .into_any_element()
     }
 }
 
 impl Composer {
-    /// The app's menu over the chat box, listing the host's places for the `@` word `token`:
+    /// gpui-kit's menu over the chat box, listing the host's places for the `@` word `token`:
     /// each with its own places in a menu beside it, or, once a name is typed, every place with
     /// it in its name or where it is.
     fn mention_menu(
@@ -292,7 +311,17 @@ impl Composer {
         self.sigil.open = Some((tk, Vec::new()));
         let made_for = (query, ids);
         if self.sigil.mentions.as_ref().map(|m| &m.made_for) != Some(&made_for) {
-            let menu = Menu::attached("Projects and chats", items, window, cx);
+            // The keys stay in the draft, and go back there when the menu closes.
+            let draft = self.editor.focus_handle(cx);
+            let menu = PopupMenu::build(window, cx, move |m, window, cx| {
+                let m = m
+                    .min_w(px(220.))
+                    .max_h(px(420.))
+                    .scrollable(true)
+                    .action_context(draft)
+                    .label("Projects and chats");
+                choices::fill(m, &items, window, cx)
+            });
             self.sigil.mentions = Some(Mentions::new(made_for, menu, cx));
         }
         let menu = self.sigil.mentions.as_ref()?.menu.clone();
@@ -301,8 +330,8 @@ impl Composer {
                 .absolute()
                 .left_0()
                 .bottom(relative(1.))
-                .pb(px(6.))
-                .child(deferred(menu).with_priority(1))
+                .pb_1p5()
+                .child(deferred(menu).with_priority(gpui::base::POPUP_PRIORITY))
                 .into_any_element(),
         )
     }
@@ -315,12 +344,12 @@ fn mention_items(
     mentions: &[Mention],
     query: &str,
     composer: &WeakEntity<Composer>,
-) -> (Vec<String>, Vec<MenuItem>) {
+) -> (Vec<String>, Vec<Choice>) {
     let mut ids = Vec::new();
     let mut pick = |m: &Mention| {
         ids.push(m.id.clone());
         let (id, composer) = (m.id.clone(), composer.clone());
-        MenuItem::new(m.label.clone(), move |window, cx| {
+        Choice::new(m.label.clone(), move |window, cx| {
             let (id, composer) = (id.clone(), composer.clone());
             // The menu runs its row inside the composer's own key handling, so the pick waits
             // until that is done.
@@ -331,12 +360,12 @@ fn mention_items(
         .icon(m.icon)
     };
     let items = if query.is_empty() {
-        fn tree(m: &Mention, pick: &mut dyn FnMut(&Mention) -> MenuItem) -> MenuItem {
+        fn tree(m: &Mention, pick: &mut dyn FnMut(&Mention) -> Choice) -> Choice {
             let item = if m.children.is_empty() {
                 pick(m)
             } else {
                 let rows = m.children.iter().map(|c| tree(c, pick)).collect();
-                MenuItem::submenu(m.label.clone(), rows).icon(m.icon)
+                Choice::submenu(m.label.clone(), rows).icon(m.icon)
             };
             if m.separated { item.separated() } else { item }
         }

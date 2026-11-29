@@ -13,7 +13,8 @@ use super::rules::kind_label;
 use gpui::{Div, SharedString, Window, div, prelude::*, px};
 use patchwork_model::permissions::{PermissionRule, PermissionScope};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, choices, segmented, select_box};
+use crate::settings::controls::{FieldKind, choice, segmented};
+use gpui::component::menu::DropdownMenu as _;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, radius_sm, theme};
 
@@ -62,52 +63,47 @@ pub(super) fn rule_row(
         },
         cx,
     );
-    let menu_key = SharedString::from(format!("perm-move-{id}"));
-    let open = d.menu_open(&menu_key);
+    let dialog = cx.entity().downgrade();
     let targets = targets.to_vec();
-    let move_button = Button::new(menu_key.clone())
-        .cursor_pointer()
+    let move_scope = scope.clone();
+    let move_id = id.clone();
+    let move_button = Button::new(SharedString::from(format!("perm-move-{id}")))
         .ghost()
         .small()
         .icon(IconName::DotsThree)
         .accessibility_label(format!("Move {}", rule.pattern))
-        .aria_expanded(open)
+        .tooltip(format!("Move {}", rule.pattern))
         .text_color(t.text_muted)
-        .on_click(choices(
-            menu_key,
-            "Move rule",
-            targets
-                .iter()
-                .map(|(to, name)| (Some(to.clone()), format!("Move to {name}").into()))
-                .collect(),
-            None,
-            {
-                let (scope, id) = (scope.clone(), id.clone());
-                move |d, to, cx| {
-                    if let Some(to) = to {
+        .dropdown_menu(move |menu, _, _| {
+            targets.iter().fold(menu, |menu, (to, name)| {
+                let (scope, to, id) = (move_scope.clone(), to.clone(), move_id.clone());
+                menu.item(choice(
+                    dialog.clone(),
+                    format!("Move to {name}"),
+                    false,
+                    move |d, cx| {
                         d.move_rule(&scope, &to, &id, cx);
-                    }
-                }
-            },
-            cx,
-        ));
+                    },
+                ))
+            })
+        });
     let delete = Button::new(SharedString::from(format!("perm-delete-{id}")))
-        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::X)
         .accessibility_label(format!("Delete {}", rule.pattern))
+        .tooltip(format!("Delete {}", rule.pattern))
         .on_click(cx.listener(move |d, _, _, cx| {
             d.change_scope(&scope, |s| s.rules.retain(|r| r.id != id), cx);
         }));
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .mx(px(-6.))
         .rounded(px(radius_sm()))
-        .px(px(6.))
-        .py(px(2.))
+        .px_1p5()
+        .py_0p5()
         .when(picked, |row| row.bg(t.bg_selected_muted))
         .child(field.flex_1())
         .child(effect)
@@ -121,7 +117,6 @@ pub(super) fn add_rule_row(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Div {
-    let t = *theme(cx);
     let kind = d.permissions.kind;
     let placeholder = PERMISSION_KINDS
         .iter()
@@ -147,7 +142,6 @@ pub(super) fn add_rule_row(
     );
     d.on_submit(ADD_FIELD, |d, _, cx| d.add_rule(cx));
     let key = "perm-kind";
-    let open = d.menu_open(key);
     let options = PERMISSION_KINDS
         .iter()
         .map(|&(k, label, _)| (k, label.into()))
@@ -156,28 +150,31 @@ pub(super) fn add_rule_row(
         d.permissions.kind = k;
         cx.notify();
     };
-    let select = select_box(key, "Kind of rule", kind_label(kind), open, &t).on_click(choices(
-        key,
-        "Kind of rule",
-        options,
-        kind,
-        set,
-        cx,
-    ));
+    let select = d
+        .select(
+            key,
+            "Kind of rule",
+            kind_label(kind),
+            options,
+            &kind,
+            set,
+            window,
+            cx,
+        )
+        .w_40();
     let empty = pattern.trim().is_empty();
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(16.))
-        .py(px(10.))
+        .gap_1p5()
+        .px_4()
+        .py_2p5()
         .child(select)
         .child(field.flex_1().font_family(font_mono()))
         .child(
             Button::new("perm-add-rule")
                 .small()
                 .disabled(empty)
-                .when(!empty, gpui::Styled::cursor_pointer)
                 .label("Add rule")
                 .when(!empty, |b| {
                     b.on_click(cx.listener(|d, _, _, cx| d.add_rule(cx)))

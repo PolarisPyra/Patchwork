@@ -6,17 +6,18 @@
 use patchwork_client::AppState;
 use std::sync::Arc;
 use std::f32::consts::TAU;
+use gpui::component::menu::PopupMenu;
 use gpui::{
-    AnyElement, ClickEvent, Div, Focusable, MouseButton, PathBuilder, Stateful, Window, canvas,
-    div, point, prelude::*, px,
+    Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, PathBuilder, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs};
-use patchwork_design_components::{above, button};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
-use super::menus::{Menu, Pick, Row};
+use super::choices::{self, Choice};
+use super::menus::{Menu, Pick};
 use super::model_picker::rows::picker_agents;
-use patchwork_design_components::menu::{Dismissed, Menu as ContextMenu, MenuItem};
 use patchwork_client::local::core::settings::Settings;
 use crate::host::ChatEvent;
 use super::draft::{Composer, Picks, offered};
@@ -52,21 +53,16 @@ impl Composer {
         }
         self.menu = Some(menu);
         self.context_menu = None;
-        self.highlight = usize::MAX;
         match menu {
             Menu::Model => {
                 let picks = self.picks(cx);
                 let agents = offered(self.host.as_ref(), picks.agent, cx);
                 self.reload_bare_models(&picker_agents(&agents, picks.agent), cx);
-                self.open_context_menu(menu, window, cx);
             }
-            Menu::Agent => {
-                self.load_roles(cx);
-                self.open_context_menu(menu, window, cx);
-            }
-            Menu::Access => self.open_context_menu(menu, window, cx),
-            _ => window.focus(&self.menu_focus, cx),
+            Menu::Agent => self.load_roles(cx),
+            _ => {}
         }
+        // The menu is built where it is drawn, which has the theme and the picks in hand.
         cx.notify();
     }
 
@@ -77,44 +73,61 @@ impl Composer {
         cx.notify();
     }
 
-    /// The rows of the model, agent or permissions menu, its name, and whether typing narrows
-    /// it.
-    fn context_items(&self, menu: Menu, cx: &Context<Self>) -> (&'static str, Vec<MenuItem>, bool) {
-        let picks = self.picks(cx);
+    /// The rows of the open menu, in order.
+    fn menu_items(
+        &self,
+        menu: Menu,
+        picks: &Picks,
+        can_compact: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Choice> {
         match menu {
             Menu::Model => {
                 let agents = offered(self.host.as_ref(), picks.agent, cx);
                 let current = (picks.agent, picks.model.as_deref(), picks.effort.as_deref());
-                let (items, filtered) = self.model_items(&agents, current, cx);
-                ("Model", items, filtered)
+                self.model_items(&agents, current, cx)
             }
-            Menu::Agent => {
-                let (items, filtered) = self.agent_items(picks.role.as_deref(), cx);
-                ("Agent", items, filtered)
+            Menu::Agent => self.agent_items(picks.role.as_deref(), cx),
+            Menu::Access => self.access_items(picks.access, cx),
+            Menu::Project => {
+                let current = self.host.project(cx).map(|p| p.id.clone());
+                self.project_rows(&AppState::get(cx).settings, current.as_deref(), cx)
             }
-            _ => ("Permissions", self.access_items(picks.access, cx), false),
+            _ => self.rows(menu, picks, can_compact, t, cx),
         }
     }
 
-    /// Opens the model, agent or permissions menu in the app's context-menu look. It closes
-    /// itself after a pick, on Escape or on a press outside it.
-    fn open_context_menu(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
-        let (label, items, filtered) = self.context_items(menu, cx);
-        let made_for = shape(&items);
-        let shown = ContextMenu::open(label, items, window, cx);
-        if filtered {
-            shown.update(cx, |m, _| m.take_filter());
-        }
+    /// Opens a chip's rows in gpui-kit's menu, with the keys on it. It closes itself after a
+    /// pick, on Escape or on a press outside it.
+    fn open_context_menu(
+        &mut self,
+        menu: Menu,
+        items: Vec<Choice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let made_for = choices::shape(&items);
+        let shown = PopupMenu::build(window, cx, move |m, window, cx| {
+            choices::fill(
+                m.min_w(px(200.)).max_h(px(420.)).scrollable(true),
+                &items,
+                window,
+                cx,
+            )
+        });
+        window.focus(&shown.focus_handle(cx), cx);
         cx.subscribe_in(
             &shown,
             window,
-            move |this, from, e: &Dismissed, window, cx| {
+            move |this, from, _: &DismissEvent, window, cx| {
+                // A pick closes the menu first, so only a press outside or Escape lands here.
                 if this.context_menu.as_ref().is_none_or(|(m, _)| m != from) {
                     return;
                 }
                 this.context_menu = None;
                 this.menu = None;
-                this.dismissed = e.0.map(|at| (menu, at));
+                this.dismissed = Some((menu, window.mouse_position()));
                 this.restore_focus(window, cx);
                 cx.notify();
             },
@@ -250,7 +263,7 @@ impl Composer {
     pub(super) fn chip_with_menu(
         &mut self,
         menu: Menu,
-        chip: Stateful<Div>,
+        chip: Button,
         picks: &Picks,
         can_compact: bool,
         t: &Theme,
@@ -267,40 +280,36 @@ impl Composer {
                 cx.listener(move |this, e, window, cx| this.toggle_menu(menu, e, window, cx)),
             );
         let body = open.then(|| {
-            if matches!(menu, Menu::Model | Menu::Agent | Menu::Access) {
-                // The models or agents were still being listed when the menu opened.
-                let (_, items, _) = self.context_items(menu, cx);
-                if self
-                    .context_menu
-                    .as_ref()
-                    .is_some_and(|(_, made_for)| *made_for != shape(&items))
-                {
-                    self.open_context_menu(menu, window, cx);
-                }
-                return self.context_menu.as_ref().map_or_else(
-                    || div().into_any_element(),
-                    |(m, _)| m.clone().into_any_element(),
-                );
+            // Built again when its rows change, as when the models or agents are listed.
+            let items = self.menu_items(menu, picks, can_compact, t, cx);
+            if self
+                .context_menu
+                .as_ref()
+                .is_none_or(|(_, made_for)| *made_for != choices::shape(&items))
+            {
+                self.open_context_menu(menu, items, window, cx);
             }
-            let rows = if menu == Menu::Project {
-                let current = self.host.project(cx).map(|p| p.id.clone());
-                self.project_rows(&AppState::get(cx).settings, current.as_deref(), t)
-            } else {
-                self.rows(menu, picks, can_compact, t)
-            };
-            self.menu_picks = rows.iter().map(|r| r.pick.clone()).collect();
-            if self.highlight >= rows.len() {
-                self.highlight = rows.iter().position(|r| r.checked).unwrap_or(0);
-            }
-            let focus = self.menu_focus.clone();
-            self.menu_box(menu, rows, &focus, t, cx)
+            self.context_menu.as_ref().map(|(m, _)| m.clone())
         });
         div()
             .relative()
             .flex()
             .min_w_0()
             .child(chip)
-            .when_some(body, |d, body| d.child(above(body)))
+            .when_some(body.flatten(), |d, body| {
+                d.child(
+                    div().absolute().top_0().left_0().child(
+                        deferred(
+                            anchored()
+                                .anchor(Anchor::BottomLeft)
+                                .offset(point(px(0.), px(-4.)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(body),
+                        )
+                        .with_priority(gpui::base::POPUP_PRIORITY),
+                    ),
+                )
+            })
     }
 }
 
@@ -312,32 +321,50 @@ pub(super) fn chip(
     lead: AnyElement,
     label: String,
     t: &Theme,
-) -> Stateful<Div> {
-    trigger(id, aria, t)
-        .child(div().flex_none().child(lead))
-        .child(div().min_w_0().max_w(px(180.)).truncate().child(label))
-        .child(
-            icon(IconName::CaretDown, 12.)
-                .flex_none()
-                .text_color(t.text_muted),
-        )
+    cx: &App,
+) -> Button {
+    trigger(
+        id,
+        aria,
+        div()
+            .child(div().flex_none().child(lead))
+            .child(div().min_w_0().max_w(px(180.)).truncate().child(label))
+            .child(
+                icon(IconName::CaretDown, 12.)
+                    .flex_none()
+                    .text_color(t.text_muted),
+            ),
+        t,
+        cx,
+    )
 }
 
-/// The bare button a picker opens from, for a caller to fill.
-pub(super) fn trigger(id: &'static str, aria: String, t: &Theme) -> Stateful<Div> {
+/// The bare button a picker opens from, holding `row`, which it lays out as a row.
+pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &App) -> Button {
     let hover = t.bg_hover;
-    button(id, aria)
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(t.text)
+                .hover(hover)
+                .active(hover),
+        )
+        .accessibility_label(aria)
         .h(px(TRIGGER_H))
         .flex_none()
         .min_w_0()
-        .gap(px(6.))
-        .pl(px(10.))
-        .pr(px(8.))
+        .pl_2p5()
+        .pr_2()
         .rounded(px(10.))
-        .text_size(px(fs(14.)))
         .text_color(t.text)
-        .hover(move |s| s.bg(hover))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .child(
+            row.size_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs(14.))),
+        )
 }
 
 /// How full the context is against where it compacts, as a ring that turns the warning colour
@@ -376,55 +403,41 @@ pub(super) fn fill_ring(fill: f32, t: &Theme) -> AnyElement {
             }
         },
     )
-    .size(px(14.))
+    .size_3p5()
     .flex_none()
     .into_any_element()
 }
 
 impl Composer {
     /// The project menu's rows, as the web composer's `ProjectSelector`: the projects under a
-    /// "Projects" heading, then "No project" below a rule.
-    pub(super) fn project_rows(
+    /// "Projects" heading, then "No project" below a line.
+    fn project_rows(
         &self,
         settings: &Settings,
         current: Option<&str>,
-        t: &Theme,
-    ) -> Vec<Row> {
+        cx: &Context<Self>,
+    ) -> Vec<Choice> {
         let row = |id: Option<String>, name: &str, glyph: IconName| {
             let checked = current == id.as_deref();
-            let body = div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(icon(glyph, 14.).flex_none().text_color(t.text_muted))
-                .child(div().max_w(px(240.)).truncate().child(name.to_string()))
-                .into_any_element();
-            Row::new(Pick::Project(id), body, name.to_string(), checked)
+            self.pick_row(Pick::Project(id), name.to_string(), cx)
+                .icon(glyph)
+                .radio(checked)
         };
-        let mut rows: Vec<Row> = settings
+        let mut rows: Vec<Choice> = settings
             .projects
             .iter()
-            .map(|p| row(Some(p.id.clone()), &p.name, IconName::Folder))
+            .enumerate()
+            .map(|(i, p)| {
+                let row = row(Some(p.id.clone()), &p.name, IconName::Folder);
+                if i == 0 { row.heading("Projects") } else { row }
+            })
             .collect();
-        if let Some(first) = rows.first_mut() {
-            first.heading = Some("Projects");
-        }
-        let mut none = row(None, "No project", IconName::ChatCircle);
-        none.ruled = !rows.is_empty();
-        rows.push(none);
+        let none = row(None, "No project", IconName::ChatCircle);
+        rows.push(if rows.is_empty() {
+            none
+        } else {
+            none.separated()
+        });
         rows
     }
-}
-
-/// The rows' names, and their submenus' in brackets, to tell when a menu's rows have changed.
-fn shape(items: &[MenuItem]) -> String {
-    items
-        .iter()
-        .map(|item| match &item.submenu {
-            Some(sub) => format!("{}[{}]", item.label, shape(sub)),
-            None => item.label.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("|")
 }

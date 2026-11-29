@@ -87,9 +87,7 @@ impl SettingsDialog {
                 if out.is_ok() && !removed {
                     d.gateway.just_saved.insert((platform, key));
                     // A saved credential is not kept in the window, or read into it.
-                    if let Some(area) = d.field_area(&format!("gw-{}-{key}", platform.id())) {
-                        area.update(cx, |a, cx| a.set_text("", cx));
-                    }
+                    d.clear_field(&format!("gw-{}-{key}", platform.id()), cx);
                 }
                 d.gateway.error = out.err().map(|e| e.to_string());
                 d.read_credentials(cx);

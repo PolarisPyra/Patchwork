@@ -1,13 +1,11 @@
 //! The composer's menus (`AddContext`, `EffortPicker`, `CompactPicker`, `AccessPicker`,
-//! `AgentPicker`, `ProjectSelector`): what each offers, and the keys that move through them. Each
-//! opens up from its button.
+//! `AgentPicker`, `ProjectSelector`): what each offers. Each opens up from its button in
+//! gpui-kit's menu.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
-use gpui::{
-    AnyElement, FocusHandle, FontWeight, KeyDownEvent, MouseDownEvent, Role, SharedString, Window,
-    div, prelude::*, px,
-};
+use gpui::component::kbd::Kbd;
+use gpui::{AnyElement, App, Keystroke, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::extensions::agents::Agent;
 use patchwork_model::provider::AgentKind;
 use patchwork_model::chats::AccessMode;
@@ -15,9 +13,9 @@ use patchwork_model::chats::AccessMode;
 use super::{Composer, Picks};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_xs};
-use patchwork_design_components::{menu_item, popup};
 use patchwork_design_text::{effort_label, format_tokens};
-use patchwork_design_icons::icon;
+
+use super::choices::Choice;
 
 /// The chips that open a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,10 +69,17 @@ const ATTACH: [(bool, &str, IconName); 2] = [
 /// glyph drawn in the icon's place, as the web's `At` and `Command` icons are not in the set.
 const SIGILS: [(&str, &str); 2] = [("@", "Mentions"), ("/", "Actions")];
 
-/// The format rows: label, icon, the marks put before and after the selection, and the shortcut.
+/// The format rows: label, icon, the marks put before and after the selection, and the keys that
+/// do the same in the editor (`secondary` is Cmd on macOS and Ctrl elsewhere).
 const FORMATS: [(&str, IconName, &str, &str, Option<&str>); 7] = [
-    ("Bold", IconName::TextB, "**", "**", Some("Ctrl+B")),
-    ("Italic", IconName::TextItalic, "*", "*", Some("Ctrl+I")),
+    ("Bold", IconName::TextB, "**", "**", Some("secondary-b")),
+    (
+        "Italic",
+        IconName::TextItalic,
+        "*",
+        "*",
+        Some("secondary-i"),
+    ),
     (
         "Strikethrough",
         IconName::TextStrikethrough,
@@ -103,113 +108,144 @@ pub enum Roles {
     Loaded(Vec<Agent>),
 }
 
-/// One row of an open menu, and what picking it does.
-pub struct Row {
-    pub pick: Pick,
-    pub body: AnyElement,
-    pub label: SharedString,
-    pub checked: bool,
-    /// A rule goes above it.
-    pub ruled: bool,
-    /// A small label goes above it (below the rule), naming the rows it starts.
-    pub heading: Option<&'static str>,
-    /// The shortcut that does the same, shown at the row's end.
-    pub hint: Option<&'static str>,
-}
-
-impl Row {
-    /// A row with no rule, heading or hint.
-    pub fn new(
-        pick: Pick,
-        body: AnyElement,
-        label: impl Into<SharedString>,
-        checked: bool,
-    ) -> Self {
-        Self {
-            pick,
-            body,
-            label: label.into(),
-            checked,
-            ruled: false,
-            heading: None,
-            hint: None,
-        }
+/// A row's body: `lead` in the icon's place, muted, before `label`, and `hint` muted at the end.
+fn lead_body(
+    lead: &'static str,
+    label: &'static str,
+    hint: Option<&'static str>,
+    t: &Theme,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    let (muted, subtle) = (t.text_muted, t.text_subtle);
+    move |_, _| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(
+                div()
+                    .w_3p5()
+                    .flex()
+                    .justify_center()
+                    .text_color(muted)
+                    .child(lead),
+            )
+            .child(label)
+            .when_some(hint, |d, hint| {
+                d.child(div().flex_1())
+                    .child(div().text_size(px(fs_xs())).text_color(subtle).child(hint))
+            })
+            .into_any_element()
     }
 }
 
-/// A row's body: its icon, muted, before its label.
-pub fn with_icon(name: IconName, label: impl Into<SharedString>, t: &Theme) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(icon(name, 14.).text_color(t.text_muted))
-        .child(label.into())
-        .into_any_element()
+/// A row's body: `label`, and `keys` at the row's end drawn as the kit menu draws a shortcut, in
+/// the platform's own notation.
+fn keys_body(
+    label: &'static str,
+    keys: &'static str,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    move |_, cx| {
+        let keys = Keystroke::parse_with_os(keys, cx.platform_info().os).ok();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(label)
+            .child(div().flex_1())
+            .children(keys.map(|keys| {
+                Kbd::new(keys)
+                    .p_0()
+                    .border_0()
+                    .bg(gpui::transparent_white())
+            }))
+            .into_any_element()
+    }
+}
+
+/// A row's body: `label`, and `hint` muted at the row's end.
+fn hint_body(
+    label: &'static str,
+    hint: &'static str,
+    t: &Theme,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    let subtle = t.text_subtle;
+    move |_, _| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(label)
+            .child(div().flex_1())
+            .child(div().text_size(px(fs_xs())).text_color(subtle).child(hint))
+            .into_any_element()
+    }
 }
 
 impl Composer {
+    /// A row that applies `pick` when picked.
+    pub(super) fn pick_row(
+        &self,
+        pick: Pick,
+        label: impl Into<SharedString>,
+        cx: &Context<Self>,
+    ) -> Choice {
+        let composer = cx.entity().downgrade();
+        Choice::new(label, move |window, cx| {
+            let _ = composer.update(cx, |c, cx| c.apply(pick.clone(), window, cx));
+        })
+    }
+
     /// The rows of the open menu, in order.
-    pub(super) fn rows(&self, menu: Menu, picks: &Picks, can_compact: bool, t: &Theme) -> Vec<Row> {
-        let text = |label: String| div().child(label).into_any_element();
+    pub(super) fn rows(
+        &self,
+        menu: Menu,
+        picks: &Picks,
+        can_compact: bool,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Vec<Choice> {
         let row = |pick: Pick, label: String, checked: bool| {
-            Row::new(pick, text(label.clone()), label, checked)
+            self.pick_row(pick, label, cx).radio(checked)
         };
         match menu {
             Menu::Model | Menu::Project | Menu::Agent | Menu::Access => Vec::new(),
             Menu::Attach => {
-                let glyph = |sigil: &'static str, label: &'static str| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .w(px(14.))
-                                .flex()
-                                .justify_center()
-                                .text_color(t.text_muted)
-                                .child(sigil),
-                        )
-                        .child(label)
-                        .into_any_element()
-                };
                 let attach = ATTACH
                     .iter()
                     .enumerate()
                     .map(|(i, &(folder, label, name))| {
-                        let mut row = Row::new(
-                            Pick::Attach(folder),
-                            with_icon(name, label, t),
-                            label,
-                            false,
-                        );
+                        let row = self.pick_row(Pick::Attach(folder), label, cx).icon(name);
                         if i == 0 {
-                            row.heading = Some("Add context");
-                            row.hint = Some("attach");
+                            row.heading("Add context")
+                                .body(hint_body(label, "attach", t))
+                        } else {
+                            row
                         }
-                        row
                     });
                 let sigils = SIGILS.iter().map(|&(sigil, label)| {
-                    Row::new(Pick::Insert(sigil), glyph(sigil, label), label, false)
+                    self.pick_row(Pick::Insert(sigil), label, cx)
+                        .body(lead_body(sigil, label, None, t))
                 });
                 let formats =
                     FORMATS
                         .iter()
                         .enumerate()
-                        .map(|(i, &(label, name, before, after, hint))| {
-                            let mut row = Row::new(
-                                Pick::Format(before, after),
-                                with_icon(name, label, t),
-                                label,
-                                false,
-                            );
-                            row.hint = hint;
+                        .map(|(i, &(label, name, before, after, keys))| {
+                            let row = self
+                                .pick_row(Pick::Format(before, after), label, cx)
+                                .icon(name);
+                            let row = match keys {
+                                Some(keys) => row.body(keys_body(label, keys)),
+                                None => row,
+                            };
                             if i == 0 {
-                                row.ruled = true;
-                                row.heading = Some("Format");
+                                row.separated().heading("Format")
+                            } else {
+                                row
                             }
-                            row
                         });
                 attach.chain(sigils).chain(formats).collect()
             }
@@ -229,7 +265,7 @@ impl Composer {
                     .collect()
             }
             Menu::Compact => {
-                let mut rows: Vec<Row> = std::iter::once(row(
+                let mut rows: Vec<Choice> = std::iter::once(row(
                     Pick::Compact(None),
                     format!("Default ({})", compact_label(picks.fallback_window)),
                     picks.compact.is_none(),
@@ -243,35 +279,32 @@ impl Composer {
                 }))
                 .collect();
                 if can_compact {
-                    let mut now = row(Pick::CompactNow, "Compact now".into(), false);
-                    now.ruled = true;
-                    rows.push(now);
+                    rows.push(row(Pick::CompactNow, "Compact now".into(), false).separated());
                 }
                 rows
             }
             Menu::Send => {
                 let queue_next = self.queues;
-                let mode = |queue: bool, label: &'static str, description: &'static str| Row {
-                    heading: None,
-                    hint: None,
-                    pick: Pick::SendMode(queue),
-                    body: div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(2.))
-                        .min_w(px(192.))
-                        .child(label)
-                        .child(
+                let subtle = t.text_subtle;
+                let mode = |queue: bool, label: &'static str, description: &'static str| {
+                    self.pick_row(Pick::SendMode(queue), label, cx)
+                        .radio(queue == queue_next)
+                        .body(move |_, _| {
                             div()
-                                .text_size(px(fs_xs()))
-                                .text_color(t.text_subtle)
-                                .child(description),
-                        )
-                        .into_any_element(),
-                    label: label.into(),
-                    checked: queue == queue_next,
-                    ruled: false,
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap_0p5()
+                                .min_w_48()
+                                .child(label)
+                                .child(
+                                    div()
+                                        .text_size(px(fs_xs()))
+                                        .text_color(subtle)
+                                        .child(description),
+                                )
+                                .into_any_element()
+                        })
                 };
                 vec![
                     mode(
@@ -288,130 +321,51 @@ impl Composer {
             }
         }
     }
+}
 
-    /// The open menu's box and its rows.
-    pub(super) fn menu_box(
-        &self,
-        menu: Menu,
-        rows: Vec<Row>,
-        focus: &FocusHandle,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let label = match menu {
-            Menu::Model => "Choose model",
-            Menu::Effort => "Effort",
-            Menu::Compact => "Compact at",
-            Menu::Access => "Access",
-            Menu::Agent => "Agent",
-            Menu::Send => "Send mode",
-            Menu::Project => "Project",
-            Menu::Attach => "Add context",
-        };
-        let items = rows.into_iter().enumerate().map(|(i, row)| {
-            let pick = row.pick.clone();
-            let item = menu_item(
-                SharedString::from(format!("menu-{i}")),
-                row.label,
-                row.checked,
-                self.highlight == i,
-                t,
-            )
-            .flex_1()
-            .min_w_0()
-            .child(row.body)
-            .when_some(row.hint, |item, hint| {
-                item.child(div().flex_1()).child(
-                    div()
-                        .text_size(px(fs_xs()))
-                        .text_color(t.text_subtle)
-                        .child(hint),
-                )
-            })
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.highlight != i {
-                    this.highlight = i;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| this.apply(pick.clone(), window, cx)));
-            div()
-                .flex()
-                .flex_col()
-                .when(row.ruled, |d| {
-                    d.child(div().my(px(4.)).h(px(1.)).bg(t.border))
-                })
-                .when_some(row.heading, |d, heading| {
-                    d.child(
-                        div()
-                            .px(px(8.))
-                            .pt(px(6.))
-                            .pb(px(4.))
-                            .text_size(px(fs_xs()))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .child(heading),
-                    )
-                })
-                .child(item)
-        });
-        popup(t)
-            .id("menu")
-            .role(Role::Menu)
-            .aria_label(label)
-            .track_focus(focus)
-            .occlude()
-            .on_key_down(cx.listener(Self::menu_key))
-            // Tab leaves a menu the way Escape does, rather than moving on with it still open.
-            .on_action(
-                cx.listener(|this, _: &patchwork_views_actions::FocusNext, window, cx| {
-                    this.close_menu(window, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &patchwork_views_actions::FocusPrev, window, cx| {
-                    this.close_menu(window, cx);
-                }),
-            )
-            .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                this.dismissed = this.menu.take().map(|m| (m, e.position));
-                this.restore_focus(window, cx);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("menu-rows")
-                    .flex()
-                    .flex_col()
-                    .max_h(px(384.))
-                    .overflow_y_scroll()
-                    .children(items),
-            )
-            .into_any_element()
-    }
+#[cfg(test)]
+mod tests {
+    use super::{FORMATS, compact_label};
+    use gpui::component::kbd::Kbd;
+    use gpui::{Keystroke, OperatingSystem};
 
-    /// Up and Down move the highlight, Enter or Space picks it, and Escape closes the menu.
-    pub(super) fn menu_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let count = self.menu_picks.len();
-        match event.keystroke.key.as_str() {
-            "down" if count > 0 => self.highlight = (self.highlight + 1) % count,
-            "up" if count > 0 => self.highlight = (self.highlight + count - 1) % count,
-            "home" => self.highlight = 0,
-            "end" => self.highlight = count.saturating_sub(1),
-            "enter" | "space" => {
-                if let Some(pick) = self.menu_picks.get(self.highlight).cloned() {
-                    self.apply(pick, window, cx);
+    #[test]
+    fn format_keys_parse_on_every_desktop() {
+        for os in [
+            OperatingSystem::Mac,
+            OperatingSystem::Linux,
+            OperatingSystem::Windows,
+        ] {
+            for (label, _, _, _, keys) in FORMATS {
+                if let Some(keys) = keys {
+                    assert!(
+                        Keystroke::parse_with_os(keys, os).is_ok(),
+                        "{label}: {keys} on {os:?}"
+                    );
                 }
             }
-            "escape" => self.close_menu(window, cx),
-            _ => return,
         }
-        cx.stop_propagation();
-        cx.notify();
+    }
+
+    #[test]
+    fn format_keys_are_cmd_on_mac_and_ctrl_elsewhere() {
+        let mac = Keystroke::parse_with_os("secondary-b", OperatingSystem::Mac).expect("parses");
+        assert!(mac.modifiers.platform && !mac.modifiers.control);
+        let linux =
+            Keystroke::parse_with_os("secondary-b", OperatingSystem::Linux).expect("parses");
+        assert!(linux.modifiers.control && !linux.modifiers.platform);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn bold_shows_as_ctrl_b() {
+        let bold = Keystroke::parse_with_os("secondary-b", OperatingSystem::Linux).expect("parses");
+        assert_eq!(Kbd::format(&bold), "Ctrl+B");
+    }
+
+    #[test]
+    fn compact_at_zero_is_when_full() {
+        assert_eq!(compact_label(0), "When full");
+        assert_ne!(compact_label(200_000), "When full");
     }
 }

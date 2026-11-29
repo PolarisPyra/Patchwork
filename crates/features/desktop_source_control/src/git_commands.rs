@@ -5,10 +5,12 @@
 use patchwork_client::AppState;
 use std::sync::Arc;
 
-use gpui::{ClickEvent, Pixels, Point, PromptLevel, Window, prelude::*};
+use gpui::{
+    ClickEvent, DismissEvent, Focusable as _, Pixels, Point, PromptLevel, Window, prelude::*, px,
+};
 use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, RepoAction};
 
-use patchwork_design_components::{menu::Dismissed, menu::Menu, menu::MenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use patchwork_design_text::base_name;
 use crate::host::SourceControlEvent;
 use super::git_status::{ChangesView, GitAction, PANE_MIN};
@@ -56,7 +58,7 @@ impl ChangesView {
                     .into_iter()
                     .map(|remote| {
                         let entity = entity.clone();
-                        MenuItem::new(remote.clone(), move |_, cx| {
+                        PopupMenuItem::new(remote.clone()).on_click(move |_, _, cx| {
                             let remote = Some(remote.clone());
                             let _ = entity.update(cx, |this, cx| {
                                 this.run(action, remote, CommitOptions::default(), cx);
@@ -117,7 +119,7 @@ impl ChangesView {
         };
         let chat = self.chat_id(cx);
         let shown = self.root.clone();
-        let message = self.message.read(cx).content.clone();
+        let message = self.message_text(cx);
         let commit = matches!(
             action,
             GitAction::Commit | GitAction::CommitPush | GitAction::CommitPushPr
@@ -174,7 +176,8 @@ impl ChangesView {
                                 this.drafts.remove(root);
                             }
                             if this.root == shown {
-                                this.message.update(cx, |m, cx| m.set_text("", cx));
+                                this.message_next = Some(String::new());
+                                cx.notify();
                             }
                         });
                     }
@@ -260,7 +263,7 @@ impl ChangesView {
                     Ok(text) => {
                         // The folder showing now may not be the one the message is for.
                         if here {
-                            this.message.update(cx, |m, cx| m.set_text(&text, cx));
+                            this.message_next = Some(text.clone());
                         }
                         if let Some(root) = shown {
                             this.drafts.insert(root, text);
@@ -543,16 +546,23 @@ impl ChangesView {
     /// Opens a menu at `at`; `commit` names the commit an undo menu is for.
     pub fn open_menu(
         &mut self,
-        label: &str,
-        items: Vec<MenuItem>,
+        _label: &str,
+        items: Vec<PopupMenuItem>,
         at: Point<Pixels>,
         commit: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let menu = Menu::open(label.to_string(), items, window, cx);
-        cx.subscribe_in(&menu, window, |this, menu, e: &Dismissed, _, cx| {
-            this.dismissed = e.0;
+        let menu = PopupMenu::build(window, cx, |menu, _, _| {
+            items.into_iter().fold(
+                menu.min_w(px(180.)).max_h(px(420.)).scrollable(true),
+                PopupMenu::item,
+            )
+        });
+        window.focus(&menu.focus_handle(cx), cx);
+        cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+            // The press that closed it, so the trigger under it does not open it again.
+            this.dismissed = Some(window.mouse_position());
             // A row of this menu may have opened another in its place by now.
             if this.menu.as_ref().is_some_and(|(open, ..)| open == menu) {
                 this.menu = None;

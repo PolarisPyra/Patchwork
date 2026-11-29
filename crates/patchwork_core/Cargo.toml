@@ -45,7 +45,6 @@ zeroize = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 # Watching the open project for changes.
 notify = { workspace = true, default-features = true }
-globset = { workspace = true, default-features = true }
 regex = { workspace = true, default-features = true }
 # Debug log folder names and line times in local time.
 chrono = { workspace = true, features = ["clock"] }

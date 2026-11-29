@@ -121,11 +121,15 @@ impl Composer {
             let find = Button::new("find-server")
                 .small()
                 .disabled(finding)
-                .when(!finding, gpui::Styled::cursor_pointer)
                 .accessibility_label("Find server")
                 .map(|b| {
                     if finding {
-                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                        b.child(
+                            Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
+                                .with_size(gpui::px(13.))
+                                .color(t.text_muted),
+                        )
                     } else {
                         b.child(icon(IconName::MagnifyingGlass, 13.))
                     }
@@ -149,7 +153,6 @@ impl Composer {
                 .map(|m| {
                     let pick = format!("{provider}/{m}");
                     Button::new(format!("use-model-{m}"))
-                        .cursor_pointer()
                         .small()
                         .label(format!("Use {m}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -172,13 +175,13 @@ impl Composer {
                 t.shadow.opacity(0.5),
             )
             .role(Role::Status)
-            .mb(px(6.))
+            .mb_1p5()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.))
-            .px(px(14.))
-            .py(px(6.))
+            .gap_2()
+            .px_3p5()
+            .py_1p5()
             .text_size(px(fs_sm()))
             .child(
                 icon(IconName::Warning, 14.)
@@ -196,7 +199,6 @@ impl Composer {
             .children(actions)
             .child(
                 Button::new("choose-model")
-                    .cursor_pointer()
                     .small()
                     .label("Choose model")
                     .on_click(cx.listener(|this, e, window, cx| {

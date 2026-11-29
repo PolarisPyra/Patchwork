@@ -23,8 +23,12 @@ pub(super) fn cli_kinds() -> impl Iterator<Item = AgentKind> {
 }
 
 /// Agents whose models can read a message's images for an API model.
-pub(super) const VISION_AGENTS: [AgentKind; 3] =
-    [AgentKind::Api, AgentKind::Claude, AgentKind::Codex];
+pub(super) const VISION_AGENTS: [AgentKind; 4] = [
+    AgentKind::Api,
+    AgentKind::Claude,
+    AgentKind::Codex,
+    AgentKind::Antigravity,
+];
 
 /// The field the open system prompt is typed in.
 pub(super) const PROMPT_FIELD: &str = "provider-prompt";

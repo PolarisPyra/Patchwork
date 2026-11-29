@@ -1,19 +1,19 @@
 //! The composer's state: its draft per chat, and the agent, model and options it sends with.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Window, prelude::*};
+use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, Window, prelude::*};
 use patchwork_client::local::core::agents::Agent;
 use patchwork_model::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
 use patchwork_client::local::core::chats::{AccessMode, Attachment, NewChat};
 use patchwork_design_editor::{Arrow, Changed, Edge, Submitted, Tabbed, TextArea};
 use crate::host::{ChatEvent, ChatHost};
-use super::menus::{Menu, Pick, Roles};
+use super::menus::{Menu, Roles};
 use super::model_picker::ordered;
 use super::model_notice;
 use super::sigil_menu;
@@ -53,6 +53,8 @@ pub struct Picks {
 
 /// The box a message is written in, with the agent, model and options it sends with.
 pub struct Composer {
+    /// The editor's events, held for as long as the composer lives.
+    _subscriptions: Vec<Subscription>,
     pub(super) host: Rc<dyn ChatHost>,
     /// The editor the message is written in.
     pub editor: Entity<TextArea>,
@@ -64,19 +66,14 @@ pub struct Composer {
     /// Where the press that last closed a menu by landing outside it was, so the same press on
     /// the menu's own chip does not open it again; a press on another chip opens that one.
     pub(super) dismissed: Option<(Menu, Point<Pixels>)>,
-    pub(super) menu_focus: FocusHandle,
     /// What had the keys when a chip's menu opened, which gets them back when it closes.
     pub(super) menu_came_from: Option<FocusHandle>,
-    /// The row under the keyboard, or `usize::MAX` until the open menu is drawn.
-    pub(super) highlight: usize,
-    /// What each row of the open menu picks, in order, for the keyboard.
-    pub(super) menu_picks: Vec<Pick>,
     pub(super) roles: Roles,
     /// The project `roles` were listed for, so a refresh for the same one keeps showing them.
     pub(super) roles_project: Option<String>,
-    /// The model, agent or permissions menu while open, and the shape of the rows it was built
-    /// with, so it is built again when they change, as when the models or agents are listed.
-    pub(super) context_menu: Option<(Entity<patchwork_design_components::menu::Menu>, String)>,
+    /// The open chip's menu, and the shape of the rows it was built with, so it is built again
+    /// when they change, as when the models or agents are listed.
+    pub(super) context_menu: Option<(Entity<gpui::component::menu::PopupMenu>, String)>,
     /// Whether the next send while a turn runs queues rather than steers, when picked from the
     /// send menu. Each send, and each turn starting or ending, puts it back to the default.
     pub(super) queue_next: Option<bool>,
@@ -111,33 +108,32 @@ impl Composer {
             area.markdown = true;
             area
         });
-        cx.subscribe_in(&editor, window, |this, _, _: &Submitted, window, cx| {
-            let m = window.modifiers();
-            let alternate = m.control || m.platform;
-            // Ctrl+Enter always sends; plain Enter picks from an open sigil menu first.
-            if !alternate && this.sigil_enter(window, cx) {
-                return;
-            }
-            this.send(alternate, window, cx);
-        })
-        .detach();
-        cx.subscribe(&editor, |this, _, _: &Changed, cx| {
-            this.draft_changed();
-            cx.notify();
-        })
-        .detach();
-        cx.subscribe_in(&editor, window, |this, _, e: &Arrow, window, cx| {
-            this.sigil_arrow(e.0, window, cx);
-        })
-        .detach();
-        cx.subscribe_in(&editor, window, |this, _, e: &Edge, window, cx| {
-            this.recall(e.0, window, cx);
-        })
-        .detach();
-        cx.subscribe_in(&editor, window, |this, _, _: &Tabbed, window, cx| {
-            this.sigil_tab(window, cx);
-        })
-        .detach();
+        let subscriptions = vec![
+            cx.subscribe_in(&editor, window, |this, _, _: &Submitted, window, cx| {
+                let m = window.modifiers();
+                let alternate = m.control || m.platform;
+                // Ctrl+Enter always sends; plain Enter picks from an open sigil menu first.
+                if !alternate && this.sigil_enter(window, cx) {
+                    return;
+                }
+                this.send(alternate, window, cx);
+            }),
+            cx.subscribe(&editor, |this, _, _: &Changed, cx| {
+                this.draft_changed();
+                cx.notify();
+            }),
+            cx.subscribe_in(&editor, window, |this, _, e: &Arrow, window, cx| {
+                this.sigil_arrow(e.0, window, cx);
+            }),
+            cx.subscribe_in(&editor, window, |this, _, e: &Edge, window, cx| {
+                this.recall(e.0, window, cx);
+            }),
+            cx.subscribe_in(&editor, window, |this, _, _: &Tabbed, window, cx| {
+                this.sigil_tab(window, cx);
+            }),
+            // The caret moving changes the word a menu is for.
+            cx.observe(&editor, |_, _, cx| cx.notify()),
+        ];
         // The saved favourites, read off the UI thread.
         cx.spawn(async move |this, cx| {
             let Ok(core) = this.update(cx, |_, cx| Arc::clone(AppState::get(cx).core())) else {
@@ -152,8 +148,6 @@ impl Composer {
             });
         })
         .detach();
-        // The caret moving changes the word a menu is for.
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
         // Each agent's list arrives on its own, so a slow CLI holds up only its own label.
         for kind in patchwork_views_logos::AGENT_KINDS {
             load_models(kind, cx);
@@ -173,10 +167,7 @@ impl Composer {
             },
             menu: None,
             dismissed: None,
-            menu_focus: cx.focus_handle(),
             menu_came_from: None,
-            highlight: usize::MAX,
-            menu_picks: Vec::new(),
             roles: Roles::Loading,
             roles_project: None,
             context_menu: None,
@@ -187,6 +178,7 @@ impl Composer {
             sigil: sigil_menu::SigilMenu::default(),
             recalled: None,
             favorites: Vec::new(),
+            _subscriptions: subscriptions,
         }
     }
 

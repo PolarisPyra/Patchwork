@@ -6,12 +6,13 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
+use gpui::component::tab::{self, TabBar};
 use gpui::component::tag::Tag;
-use gpui::{FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{FontWeight, div, prelude::*, px};
 use patchwork_model::chats::Message;
 use patchwork_design_text::highlight::file_label;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_lg, fs_sm, radius, Theme};
+use patchwork_design_theme::{Theme, fs_lg, fs_sm};
 use patchwork_design_text::{base_name, dir_name};
 use patchwork_design_icons::icon;
 use super::diff::Review;
@@ -42,10 +43,10 @@ impl Canvas {
         div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap_3()
             .flex_none()
-            .py(px(12.))
-            .px(px(20.))
+            .py_3()
+            .px_5()
             .border_b_1()
             .border_color(t.border)
             .child(
@@ -54,7 +55,7 @@ impl Canvas {
                     .items_center()
                     .justify_center()
                     .flex_none()
-                    .size(px(36.))
+                    .size_9()
                     .rounded(px(8.))
                     .bg(t.bg_accent_soft)
                     .text_color(t.accent_text)
@@ -84,12 +85,11 @@ impl Canvas {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .flex_none()
                     .when(review > 0, |d| {
                         d.child(
                             Button::new("send-review")
-                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .accessibility_label(format!("Send review ({review})"))
@@ -103,7 +103,6 @@ impl Canvas {
                         |d| {
                             d.child(
                                 Button::new("open-in-editor")
-                                    .cursor_pointer()
                                     .small()
                                     .accessibility_label("Open in editor")
                                     .child(icon(IconName::ArrowSquareOut, 14.))
@@ -128,11 +127,11 @@ impl Canvas {
                     )
                     .child(
                         Button::new("close-canvas")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
                             .accessibility_label("Close canvas")
+                            .tooltip("Close canvas")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ),
             )
@@ -162,87 +161,59 @@ impl Canvas {
         } else {
             change.map_or(0, |c| (c.additions + c.deletions) as usize)
         };
-        let tabs: Vec<(CanvasTab, &str, usize)> = match (self.path.is_some(), self.preview()) {
-            (false, _) => vec![(CanvasTab::Plan, "Plan", plan)],
-            (true, Some(preview)) => vec![
-                (CanvasTab::Plan, "Plan", plan),
-                (
-                    preview,
-                    match preview {
-                        CanvasTab::Image => "Image",
-                        CanvasTab::Pdf => "PDF",
-                        _ => "Video",
-                    },
-                    0,
-                ),
-            ],
-            (true, None) => vec![
-                (CanvasTab::Plan, "Plan", plan),
-                (CanvasTab::Code, "Code", 0),
-                (CanvasTab::Diff, "Diff", diff_count),
-                (CanvasTab::History, "History", 0),
-            ],
-        };
-        let (fg, muted, selected) = (t.text, t.text_muted, t.bg_selected_muted);
-        div()
-            .id("canvas-tabs")
-            .role(Role::TabList)
-            .aria_label("File views")
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .flex_none()
-            .h(px(40.))
-            .px(px(12.))
-            .border_b_1()
-            .border_color(t.border)
+        let tabs = tab_list(self.path.is_some(), self.preview(), plan, diff_count);
+        let ids: Vec<CanvasTab> = tabs.iter().map(|(id, _, _)| *id).collect();
+        let (fg, selected) = (t.text, t.bg_selected_muted);
+        let bar = TabBar::new("canvas-tabs")
+            .pill()
+            .small()
+            .when_some(
+                ids.iter().position(|id| *id == active),
+                TabBar::selected_index,
+            )
             .children(tabs.into_iter().map(|(id, label, count)| {
-                let on = active == id;
                 let aria = if count > 0 {
                     format!("{label} ({count})")
                 } else {
                     label.to_string()
                 };
-                div()
-                    .id(SharedString::from(format!("canvas-tab-{label}")))
-                    .role(Role::Tab)
+                tab::Tab::new()
+                    .label(label)
                     .aria_label(aria)
-                    .aria_selected(on)
-                    .tab_index(0)
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .rounded(px(radius()))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .text_color(if on { fg } else { muted })
-                    .when(on, |d| d.bg(selected))
-                    .hover(move |s| s.text_color(fg))
-                    .child(label.to_string())
-                    .when(count > 0, |d| {
-                        let b = Tag::secondary().small().child(count.to_string());
-                        d.child(if on {
-                            b.bg(t.border_strong).text_color(t.text)
+                    .when(count > 0, |tab| {
+                        let badge = Tag::secondary().small().child(count.to_string());
+                        tab.suffix(if id == active {
+                            badge.bg(t.border_strong).text_color(t.text)
                         } else {
-                            b
+                            badge
                         })
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = id;
-                        if id == CanvasTab::History && this.history.is_none() {
-                            this.load_history(false, cx);
-                        }
-                        cx.notify();
-                    }))
             }))
+            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                let Some(&id) = ids.get(*ix) else {
+                    return;
+                };
+                this.tab = id;
+                if id == CanvasTab::History && this.history.is_none() {
+                    this.load_history(false, cx);
+                }
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .h_10()
+            .px_3()
+            .border_b_1()
+            .border_color(t.border)
+            .child(bar)
             .when(active == CanvasTab::Code, |d| {
                 let on = self.blame_on;
                 d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
                     .child(
                         Button::new("toggle-blame")
-                            .cursor_pointer()
                             .small()
                             .accessibility_label("Blame")
                             .toggled(on)
@@ -258,25 +229,25 @@ impl Canvas {
                         .ml_auto()
                         .flex()
                         .flex_none()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(
                             Button::new("previous-change")
-                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretUp)
                                 .accessibility_label("Previous change")
+                                .tooltip("Previous change")
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.jump_to_change(-1, cx)),
                                 ),
                         )
                         .child(
                             Button::new("next-change")
-                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::CaretDown)
                                 .accessibility_label("Next change")
+                                .tooltip("Next change")
                                 .on_click(cx.listener(|this, _, _, cx| this.jump_to_change(1, cx))),
                         ),
                 )
@@ -290,5 +261,74 @@ impl Canvas {
     ) -> Option<patchwork_client::local::core::source_control::FileChange> {
         let path = self.path.as_ref()?;
         self.host.change(path, cx)
+    }
+}
+
+/// The canvas's tabs in order, each with its label and the count its badge shows: only Plan with
+/// no file, Plan and the preview for a file the canvas previews, else Plan, Code, Diff and History.
+fn tab_list(
+    has_file: bool,
+    preview: Option<CanvasTab>,
+    plan: usize,
+    diff: usize,
+) -> Vec<(CanvasTab, &'static str, usize)> {
+    match (has_file, preview) {
+        (false, _) => vec![(CanvasTab::Plan, "Plan", plan)],
+        (true, Some(preview)) => vec![
+            (CanvasTab::Plan, "Plan", plan),
+            (
+                preview,
+                match preview {
+                    CanvasTab::Image => "Image",
+                    CanvasTab::Pdf => "PDF",
+                    _ => "Video",
+                },
+                0,
+            ),
+        ],
+        (true, None) => vec![
+            (CanvasTab::Plan, "Plan", plan),
+            (CanvasTab::Code, "Code", 0),
+            (CanvasTab::Diff, "Diff", diff),
+            (CanvasTab::History, "History", 0),
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CanvasTab, tab_list};
+
+    #[test]
+    fn no_file_shows_only_the_plan() {
+        assert_eq!(
+            tab_list(false, None, 3, 9),
+            vec![(CanvasTab::Plan, "Plan", 3)]
+        );
+    }
+
+    #[test]
+    fn a_previewed_file_shows_its_preview_after_the_plan() {
+        let tabs = tab_list(true, Some(CanvasTab::Pdf), 0, 9);
+        assert_eq!(
+            tabs,
+            vec![(CanvasTab::Plan, "Plan", 0), (CanvasTab::Pdf, "PDF", 0)]
+        );
+    }
+
+    #[test]
+    fn a_code_file_counts_its_diff_on_the_diff_tab() {
+        let tabs = tab_list(true, None, 1, 7);
+        let ids: Vec<_> = tabs.iter().map(|(id, _, _)| *id).collect();
+        assert_eq!(
+            ids,
+            [
+                CanvasTab::Plan,
+                CanvasTab::Code,
+                CanvasTab::Diff,
+                CanvasTab::History
+            ]
+        );
+        assert_eq!(tabs[2].2, 7);
     }
 }

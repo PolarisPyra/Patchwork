@@ -12,7 +12,6 @@ categories.workspace = true
 
 [dependencies]
 serde = { workspace = true, default-features = true, features = ["derive", "rc"] }
-serde_json = { workspace = true, default-features = true }
 
 [lints]
 workspace = true

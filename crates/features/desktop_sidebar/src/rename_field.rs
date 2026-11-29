@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Window, div, prelude::*, px};
 use patchwork_client::AppState;
-use patchwork_design_editor::{Changed, Submitted, TextArea};
 use patchwork_design_theme::{radius_sm, theme};
 
 use crate::{Row, Sidebar, SidebarEvent};
@@ -14,7 +14,7 @@ use crate::{Row, Sidebar, SidebarEvent};
 /// The name field in place of a row's name.
 pub(crate) struct Renaming {
     pub(crate) row: Row,
-    field: Entity<TextArea>,
+    field: Entity<InputState>,
     /// What it was called, so an unchanged name saves nothing.
     current: String,
 }
@@ -47,17 +47,20 @@ impl Sidebar {
             return;
         };
         let field = cx.new(|cx| {
-            let mut field = TextArea::new("", "Name", cx);
-            field.single_line = true;
-            field.set_text(&current, cx);
+            let mut field = InputState::new(window, cx);
+            field.set_value(current.clone(), window, cx);
             field
         });
-        cx.subscribe_in(&field, window, |this, _, _: &Submitted, window, cx| {
-            this.finish_rename(true, window, cx);
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => this.finish_rename(true, window, cx),
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        )
         .detach();
-        cx.subscribe(&field, |_, _, _: &Changed, cx| cx.notify())
-            .detach();
         let focus = field.read(cx).focus_handle(cx);
         cx.on_blur(&focus, window, |this, window, cx| {
             this.finish_rename(true, window, cx);
@@ -77,7 +80,7 @@ impl Sidebar {
         let Some(renaming) = self.renaming.take() else {
             return;
         };
-        let name = renaming.field.read(cx).content.trim().to_string();
+        let name = renaming.field.read(cx).value().trim().to_string();
         let changed = save && !name.is_empty() && name != renaming.current;
         if let (true, Row::Agent(id)) = (changed, &renaming.row) {
             // An agent's page shows its name too.
@@ -108,12 +111,12 @@ impl Sidebar {
         Some(
             div()
                 .id("rename")
-                .h(px(28.))
+                .h_7()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .items_center()
-                .px(px(4.))
+                .px_1()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(t.accent)
@@ -125,7 +128,11 @@ impl Sidebar {
                         this.finish_rename(false, window, cx);
                     }
                 }))
-                .child(renaming.field.clone())
+                .child(
+                    Input::new(&renaming.field)
+                        .appearance(false)
+                        .aria_label("Name"),
+                )
                 .into_any_element(),
         )
     }

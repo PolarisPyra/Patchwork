@@ -5,6 +5,9 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::agent_label;
+use gpui::component::Sizable as _;
+use gpui::component::description_list::DescriptionList;
+use gpui::component::separator::Separator;
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role, SharedString, Stateful, div,
     prelude::*, px, relative,
@@ -48,7 +51,7 @@ pub(super) fn swatch(name: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .min_w_0()
         .child(div().flex_none().size(px(7.)).rounded_full().bg(color))
         .child(div().min_w_0().truncate().child(name.into()))
@@ -63,8 +66,8 @@ pub(super) fn legend(id: &'static str, report: &CostReport, t: &Theme) -> Option
             .aria_label("Providers")
             .flex()
             .flex_wrap()
-            .gap_x(px(12.))
-            .gap_y(px(4.))
+            .gap_x_3()
+            .gap_y_1()
             .text_size(px(fs_xs()))
             .text_color(t.text_muted)
             .children(report.providers.iter().enumerate().map(|(ix, p)| {
@@ -169,7 +172,7 @@ fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) ->
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap_3()
             .child(name)
             .child(div().flex_none().text_color(t.text).child(figure))
     };
@@ -181,16 +184,16 @@ fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) ->
         .top(px(4.))
         .map(|d| {
             if at < 0.5 {
-                d.left(relative(at)).ml(px(10.))
+                d.left(relative(at)).ml_2p5()
             } else {
-                d.right(relative(1. - at)).mr(px(10.))
+                d.right(relative(1. - at)).mr_2p5()
             }
         })
         .w(px(170.))
         .flex()
         .flex_col()
-        .gap(px(4.))
-        .p(px(10.))
+        .gap_1()
+        .p_2p5()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border_strong)
@@ -210,7 +213,7 @@ fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) ->
                 amount(value(tally, by_cost), by_cost),
             )
         }))
-        .child(div().h(px(1.)).bg(t.border))
+        .child(Separator::horizontal())
         .child(
             line(
                 div().child("Total"),
@@ -219,21 +222,6 @@ fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) ->
             .font_weight(FontWeight::MEDIUM),
         )
         .child(div().child(format!("{} replies", b.tally.replies)))
-}
-
-/// A figure under the chart: its name, then its value.
-fn fact(name: &str, figure: String, t: &Theme) -> Div {
-    div()
-        .flex()
-        .gap(px(6.))
-        .min_w_0()
-        .child(
-            div()
-                .flex_none()
-                .text_color(t.text_subtle)
-                .child(name.to_string()),
-        )
-        .child(div().min_w_0().truncate().child(figure))
 }
 
 pub(super) fn chart(
@@ -307,7 +295,6 @@ pub(super) fn chart(
         .role(Role::List)
         .aria_label(SharedString::from(title.clone()))
         .tab_index(0)
-        .focus_visible(patchwork_design_components::focus_ring)
         .relative()
         .flex_1()
         .min_w_0()
@@ -361,24 +348,22 @@ pub(super) fn chart(
     } else {
         amount(report.daily_tokens as f64, false)
     };
-    let facts = div()
-        .flex()
-        .flex_wrap()
-        .gap_x(px(20.))
-        .gap_y(px(4.))
-        .pt(px(4.))
-        .text_size(px(fs_sm()))
-        .child(fact(&format!("Peak {unit}"), peak, t))
-        .child(fact("Daily average", average, t))
-        .child(fact(
-            &format!("Active {unit}s"),
+    // The figures under the chart, each name over its value, in three columns.
+    let facts = DescriptionList::vertical()
+        .bordered(false)
+        .columns(3)
+        .small()
+        .item(format!("Peak {unit}"), peak, 1)
+        .item("Daily average", average, 1)
+        .item(
+            format!("Active {unit}s"),
             format!("{} of {n}", report.active_periods()),
-            t,
-        ));
+            1,
+        );
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap_2()
         .flex_1()
         .min_w_0()
         .child(
@@ -386,7 +371,7 @@ pub(super) fn chart(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     div()
                         .text_size(px(fs_sm()))
