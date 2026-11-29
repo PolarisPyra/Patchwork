@@ -440,6 +440,9 @@ fn tab<W: ChatWindow>(
         .relative()
         .h(px(STRIP_HEIGHT))
         .pl_2p5()
+        // gpui-kit sets a tab's title 16px past its prefix: its 4px gap and the title's 12px
+        // padding. Drawn into that padding, the mark sits 6px from the title, the pair it is.
+        .mr(px(-10.))
         .flex()
         .items_center()
         .child(
@@ -468,6 +471,9 @@ fn tab<W: ChatWindow>(
             .icon(IconName::X)
             .tooltip("Close tab")
             .accessibility_label(format!("Close tab {title}"))
+            // Into the title's 12px end padding, as the mark is at its start, to leave the
+            // title more of the tab.
+            .ml(px(-8.))
             .mr_1()
             .when(!on, |b| {
                 b.opacity(0.)

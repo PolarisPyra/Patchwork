@@ -7,7 +7,7 @@ use gpui::{Context, IntoElement, ParentElement, Render, SharedString, Styled, Wi
 use patchwork_design_theme::{fs_sm, radius, theme};
 
 /// How wide a chat's tab is, which the dragged chat's ghost matches.
-pub const TAB_WIDTH: f32 = 180.;
+pub const TAB_WIDTH: f32 = 240.;
 
 /// A chat being dragged: its id, and its title for what follows the pointer.
 #[derive(Clone, Debug)]
