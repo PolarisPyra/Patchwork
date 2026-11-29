@@ -18,6 +18,7 @@ use gpui::{
 use patchwork_design_theme::{Theme, font_mono, fs_lg, fs_md, fs_sm, fs_xs, radius, radius_sm, theme};
 
 use super::store::state_for;
+use super::tree::{self, TreeBlock};
 use crate::highlight::{Token, highlight_code};
 use crate::links::{clickable, open_link};
 use crate::selection::{Owner, claim};
@@ -227,8 +228,8 @@ fn highlighter(t: &Theme, cx: &mut App) -> Highlighter {
     highlighter
 }
 
-/// The blocks Patchwork draws itself: an `svg` block as its drawing, a `choices` block as nothing
-/// (the choices show above the composer). Made once, so a text is not parsed again every frame.
+/// The blocks Patchwork draws itself: an `svg` block as its drawing, a tree such as a folder
+/// layout as gpui-kit's tree, a `choices` block as nothing (the choices show above the composer). Made once, so a text is not parsed again every frame.
 struct Extensions(MarkdownExtensions);
 
 impl Global for Extensions {}
@@ -240,6 +241,10 @@ fn extensions(cx: &mut App) -> MarkdownExtensions {
     let extensions = MarkdownExtensions::default()
         .block_parser(parse_block)
         .block_renderer("svg", draw_svg)
+        .block_renderer("tree", |node, window, cx| match node.data::<TreeBlock>() {
+            Some(block) => tree::draw(block, hash_of(&block.source), window, cx),
+            None => gpui::Empty.into_any_element(),
+        })
         .block_renderer("choices", |_, _, _| gpui::Empty);
     cx.set_global(Extensions(extensions.clone()));
     extensions
@@ -272,6 +277,17 @@ fn parse_block(node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>) -> Opti
             )
         }
         Some("choices") => Some(MarkdownNode::new("choices", ()).markdown(source)),
+        lang if tree::may_be_tree(lang) => tree::parse(&code.value).map(|roots| {
+            MarkdownNode::new(
+                "tree",
+                TreeBlock {
+                    roots,
+                    source: code.value.clone().into(),
+                },
+            )
+            .text(code.value.clone())
+            .markdown(source)
+        }),
         _ => None,
     }
 }

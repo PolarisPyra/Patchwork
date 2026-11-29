@@ -12,6 +12,7 @@ mod chips;
 mod find;
 mod parts;
 mod store;
+mod tree;
 mod view;
 
 #[doc(inline)]
