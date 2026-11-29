@@ -12,7 +12,7 @@
 // Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::base::slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
@@ -49,6 +49,8 @@ pub struct RailState {
     sent: Option<usize>,
     /// Whether the pointer holds the slider, which then keeps its value from the scroll.
     held: bool,
+    /// The rows last seen in view, for a frame where the list cannot say.
+    seen: Cell<Option<(usize, usize)>>,
 }
 
 impl RailState {
@@ -60,6 +62,7 @@ impl RailState {
             rows: RefCell::new(Rc::from([])),
             sent: None,
             held: false,
+            seen: Cell::new(None),
         }
     }
 
@@ -69,6 +72,7 @@ impl RailState {
         self.hover = None;
         self.sent = None;
         self.held = false;
+        self.seen.set(None);
     }
 }
 
@@ -166,6 +170,19 @@ fn rows_in_view<W: ChatWindow>(w: &W) -> Option<(usize, usize)> {
     seen
 }
 
+/// The rows in view: `fresh` from the list's last layout, or while the list is `past_end`, the
+/// rows seen before.
+///
+/// A list following its end that is scrolled on down puts its scroll top past its last row for a
+/// frame, and has no rows in view until it lays out again; the rows before still stand then.
+fn seen_rows(
+    fresh: Option<(usize, usize)>,
+    past_end: bool,
+    last: Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    fresh.or(last.filter(|_| past_end))
+}
+
 /// The first turn that starts in view, or else the one being read above it.
 fn current_turn(starts: &[usize], seen: Option<(usize, usize)>) -> Option<usize> {
     let (first, last) = seen?;
@@ -219,7 +236,9 @@ pub fn turn_rail<W: ChatWindow>(
     }
     let height = ((count - 1) as f32 * SPACING).min(view - ROOM).floor();
     let top = ((view - height) / 2.).round();
-    let seen = rows_in_view(w);
+    let past_end = w.transcript.list.logical_scroll_top().item_ix >= w.transcript.rows.1.len();
+    let seen = seen_rows(rows_in_view(w), past_end, w.transcript.rail.seen.get());
+    w.transcript.rail.seen.set(seen);
     let starts: Rc<[usize]> = turns.iter().map(|turn| turn.index).collect();
     let current = current_turn(&starts, seen);
     let rail = &w.transcript.rail;
@@ -447,7 +466,7 @@ pub fn turn_rail<W: ChatWindow>(
 
 #[cfg(test)]
 mod tests {
-    use super::{current_turn, flipped, strip_groups, turn_at};
+    use super::{current_turn, flipped, seen_rows, strip_groups, turn_at};
 
     #[test]
     fn the_newest_turn_is_the_sliders_lowest_value() {
@@ -466,6 +485,19 @@ mod tests {
         assert_eq!(current_turn(&starts, Some((10, 13))), Some(2));
         assert_eq!(current_turn(&starts, Some((16, 20))), Some(3));
         assert_eq!(current_turn(&starts, None), None);
+    }
+
+    #[test]
+    fn a_list_past_its_end_keeps_the_rows_seen_before() {
+        // Scrolled on down at the end: the list has no rows for a frame, and the last stand.
+        assert_eq!(seen_rows(None, true, Some((38, 40))), Some((38, 40)));
+        // Rows from the list always win.
+        assert_eq!(
+            seen_rows(Some((10, 12)), true, Some((38, 40))),
+            Some((10, 12))
+        );
+        // Anywhere else, no rows in view means none.
+        assert_eq!(seen_rows(None, false, Some((38, 40))), None);
     }
 
     #[test]
