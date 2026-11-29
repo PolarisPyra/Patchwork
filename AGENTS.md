@@ -12,6 +12,15 @@ Run all Git commands from the repository root.
 - **Ask before deleting, moving, or renaming files.**
 - **No AI attribution.** Never add `Co-Authored-By: Claude` or "Generated with" lines to commits or PRs.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
+- **Sync local `main` after your PRs merge.** Work ships from branches built off `origin/main`, so
+  the working tree still holds the merged edits and `git status` lists them as uncommitted. Once
+  the PRs have merged (and any release you started has pushed), run `git fetch origin`, then check
+  that the shipped files match: `git diff origin/main -- <shipped files>` must print nothing.
+  If they match, run `git reset origin/main` (a mixed reset; it keeps the files), then
+  `git checkout origin/main -- CHANGELOG.md Cargo.toml Cargo.lock` if the release changed those and
+  the tree has no edits of its own to them. This rule stands as the confirmation for those two
+  commands, here only. If any shipped file differs, or the tree has edits that weren't shipped,
+  leave those edits in place and ask before doing anything that would drop them.
 
 # Patchwork: Running things
 
