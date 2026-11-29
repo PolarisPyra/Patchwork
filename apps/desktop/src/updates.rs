@@ -4,14 +4,14 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 use patchwork_views_logos::agent_label;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::component::notification::Notification;
 use gpui::component::WindowExt as _;
-use gpui::{App, PromptLevel, Window, prelude::*};
+use gpui::{App, PromptLevel, Window, prelude::*, px};
+use patchwork_design_theme::fs_md;
 use patchwork_core::Core;
 use patchwork_core::updates::{RELEASES_URL, RestartResult, UpdateState};
 use patchwork_lifecycle::restart::restart_path;
@@ -150,11 +150,19 @@ impl Workspace {
             .icon(IconName::ArrowCircleUp)
             .message(notice.title())
             .autohide(false)
+            // gpui-kit pins the icon 18px down, the middle of a toast with its small button. The
+            // larger Restart adds 8px, so the toast's padding gives them back to keep the icon on
+            // the line of the words.
+            .py_2p5()
             .action(move |_, _, _| {
                 let acting = acting.clone();
+                // gpui-kit makes a notification's action small; this one is the point of the
+                // notice, so it is drawn larger, over the kit's sizing.
                 patchwork_design_theme::button("update-action")
                     .primary()
-                    .small()
+                    .h_8()
+                    .px_4()
+                    .text_size(px(fs_md()))
                     .label(UpdateNotice::action(ready))
                     .on_click(move |_, window, cx| {
                         if ready {
