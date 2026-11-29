@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.177] - 2026-11-29
+
+## What's Changed
+* fix(settings): round the page list's corners to the popup's by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/420
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.176...26.11.177
+
 ## [26.11.176] - 2026-11-29
 
 ## What's Changed
