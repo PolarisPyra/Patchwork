@@ -27,7 +27,7 @@ use crate::host::ChatEvent;
 /// The height of a line of the draft: the web's 15px at `leading-[1.45]`.
 const LINE: f32 = 22.;
 /// The widest the composer grows, as the web's `max-w-[760px]`.
-const MAX_W: f32 = 760.;
+pub(crate) const MAX_W: f32 = 760.;
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

@@ -558,6 +558,26 @@ impl Core {
         self.runner.stop_jobs(chat_id);
     }
 
+    /// Stops chat `chat_id`'s background task `task_id`, such as a command the agent left
+    /// running, and leaves the rest of the turn as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the chat's agent is no longer running or cannot stop one task.
+    pub fn stop_background_task(&self, chat_id: &str, task_id: &str) -> Result<(), Error> {
+        CHAT_LOG.text(
+            LogLevel::Info,
+            chat_id,
+            "chat",
+            format!("background task {task_id} stopped by the person"),
+        );
+        if self.runner.stop_task(chat_id, task_id) {
+            Ok(())
+        } else {
+            Err(Error::from("This task can no longer be stopped from here."))
+        }
+    }
+
     /// Drops the note on chat `chat_id`'s background task `tool_id` that Patchwork closing ended
     /// it, once the user has dismissed it or asked for it again.
     ///

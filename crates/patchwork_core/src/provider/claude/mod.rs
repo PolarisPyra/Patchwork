@@ -18,7 +18,9 @@ pub use patchwork_provider_claude::{
 };
 pub(crate) use patchwork_provider_claude::{credentials, mcp_signed_in};
 #[doc(inline)]
-pub use input::{approval_reply, background_task, interrupt, steer_message, turn_args, user_message};
+pub use input::{
+    approval_reply, background_task, interrupt, steer_message, stop_task, turn_args, user_message,
+};
 #[doc(inline)]
 pub use stream::parse;
 #[doc(inline)]
