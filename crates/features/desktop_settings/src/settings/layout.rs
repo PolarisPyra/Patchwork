@@ -155,6 +155,9 @@ impl Render for SettingsDialog {
                             .w(px(NAV_WIDTH))
                             .border_r_1()
                             .border_color(t.border)
+                            // The popup's `overflow_hidden` clips to a rectangle, so the column
+                            // rounds its own outer corners to match the popup's.
+                            .rounded_l(px(radius_lg()))
                             .bg(t.bg_app)
                             .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
                             .child(
