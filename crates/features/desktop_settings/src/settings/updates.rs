@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 use gpui::{AnyElement, App, ElementId, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateState, UpdateStatus};
 
-use patchwork_design_text::markdown::{Markdown, markdown};
+use patchwork_design_text::markdown::markdown;
 use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, theme};
@@ -98,12 +98,6 @@ struct Release {
     notes: ReleaseNotes,
 }
 
-/// Release notes as markdown, without the top margin a leading heading keeps: the row above
-/// already spaces them.
-fn notes_markdown(text: &str, key: impl Into<SharedString>) -> Markdown {
-    markdown(text.to_owned(), key).when(text.starts_with('#'), |d| d.mt(px(-12.)))
-}
-
 /// The link under notes that leave changes out, to the release's page.
 fn read_more(id: impl Into<ElementId>, url: &str, cx: &App) -> Button {
     let url = url.to_string();
@@ -181,7 +175,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                             .flex()
                             .flex_col()
                             .items_start()
-                            .child(notes_markdown(&r.notes.text, format!("release-notes-{i}")))
+                            .child(markdown(r.notes.text.clone(), format!("release-notes-{i}")))
                             .children(
                                 r.notes
                                     .more
@@ -369,7 +363,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                         .flex()
                         .flex_col()
                         .items_start()
-                        .child(notes_markdown(&release_notes(&notes.text), "update-notes"))
+                        .child(markdown(release_notes(&notes.text), "update-notes"))
                         .children(
                             notes
                                 .more
