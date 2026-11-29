@@ -7,9 +7,7 @@ use gpui::component::collapsible::Collapsible;
 use std::rc::Rc;
 
 use gpui::base::ResizeHandleRenderer;
-use gpui::component::resizable::{
-    ResizablePanelGroup, ResizableState, resizable_panel, resize_handle_appearance, v_resizable,
-};
+use gpui::component::resizable::{ResizablePanelGroup, ResizableState, resizable_panel, v_resizable};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, KeyDownEvent, Pixels, Role,
@@ -61,15 +59,15 @@ fn split(
         )
 }
 
-/// The kit's divider with the keyboard's part over it: a splitter the arrow keys move.
+/// The divider with the keyboard's part over it: a splitter the arrow keys move.
 ///
 /// The kit's group gives its divider the pointer alone. What it draws there is the caller's,
 /// so the layer that takes focus and the keys is drawn with it, over the same band.
 fn splitter(state: &Entity<ResizableState>, focused: Hsla) -> ResizeHandleRenderer {
-    let kit = resize_handle_appearance();
+    let draw = patchwork_design_theme::divider();
     let state = state.clone();
     Rc::new(move |handle, window, cx| {
-        let line = kit(handle, window, cx)?;
+        let line = draw(handle, window, cx)?;
         let height = graph_height(state.read(cx));
         let state = state.clone();
         let keys = div()

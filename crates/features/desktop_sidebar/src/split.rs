@@ -6,9 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::base::ResizeHandleRenderer;
-use gpui::component::resizable::{
-    ResizablePanelGroup, ResizableState, h_resizable, resizable_panel, resize_handle_appearance,
-};
+use gpui::component::resizable::{ResizablePanelGroup, ResizableState, h_resizable, resizable_panel};
 use gpui::{
     AnyElement, App, ClickEvent, Entity, Hsla, KeyDownEvent, Pixels, Role, Window, div, prelude::*,
     px,
@@ -46,17 +44,17 @@ fn set_width(state: &Entity<ResizableState>, width: f32, window: &mut Window, cx
     });
 }
 
-/// The kit's divider with the rest of a splitter over it: focus, the arrow keys, and a double
+/// The divider with the rest of a splitter over it: focus, the arrow keys, and a double
 /// click that gives the sidebar its first width back.
 ///
 /// The kit's group gives its divider the pointer's drag alone. What it draws there is the
 /// caller's, so the layer that takes focus, the keys and the clicks is drawn with it, over the
 /// same band.
 fn edge(state: &Entity<ResizableState>, room: f32, focused: Hsla) -> ResizeHandleRenderer {
-    let kit = resize_handle_appearance();
+    let draw = patchwork_design_theme::divider();
     let state = state.clone();
     Rc::new(move |handle, window, cx| {
-        let line = kit(handle, window, cx)?;
+        let line = draw(handle, window, cx)?;
         let range = width_range(room);
         let width = sidebar_width(state.read(cx)).clamp(range.start, range.end);
         let keys = div()

@@ -1,12 +1,12 @@
 //! Patchwork's theme, mirrored into gpui-component's, so the kit's buttons, checkboxes,
 //! tooltips and lists draw in the window's palette, fonts and corners.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use gpui::base::input::CursorBlink;
 use gpui::component::highlighter::HighlightTheme;
 use gpui::component::theme::{Theme as KitTheme, ThemeMode};
-use gpui::{App, Hsla, px};
+use gpui::{App, Hsla, Pixels, px};
 
 use crate::palette::{Theme, border_focus};
 use crate::sizes::{STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
@@ -190,4 +190,29 @@ pub(crate) fn mirror(theme: &Theme, blink: bool, cx: &mut App) {
         c.tab_bar_segmented = t.bg_hover;
         c.chart_grid = t.border;
     });
+    // Last: every kit update above rebuilds the Base theme, scrollbars included, from scratch.
+    slim_scrollbars(cx);
+}
+
+/// How wide a scrollbar's thumb is at rest: under the kit's 6px.
+const THUMB: Pixels = px(4.);
+/// How wide it is under the pointer or in a drag: under the kit's 8px.
+const THUMB_ENGAGED: Pixels = px(6.);
+/// How far the thumb sits in from the edge of what it scrolls: under the kit's 4px.
+const THUMB_INSET: Pixels = px(3.);
+
+/// Makes every scrollbar's thumb slimmer than the kit draws it.
+///
+/// The kit fixes the widths where it projects its theme onto Base, which paints the scrollbars,
+/// so they are set on that projection. The band the pointer can grab stays as wide as before.
+fn slim_scrollbars(cx: &mut App) {
+    let base = gpui::base::Theme::global_mut(cx);
+    let styles = base
+        .scrollbar
+        .styles()
+        .clone()
+        .thumb(|s| s.width(THUMB).inset(THUMB_INSET))
+        .thumb_hover(|s| s.width(THUMB_ENGAGED).inset(THUMB_INSET))
+        .thumb_active(|s| s.width(THUMB_ENGAGED).inset(THUMB_INSET));
+    base.scrollbar = base.scrollbar.clone().with_styles(styles);
 }
