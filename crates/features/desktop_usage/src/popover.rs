@@ -45,6 +45,8 @@ fn name_line() -> f32 {
 const MAX_H: f32 = 520.;
 /// The height of the button in the footer.
 const ROW_H: f32 = 28.;
+/// The space between the button and the popover above it.
+const GAP: f32 = 10.;
 /// The width a used limit's bar keeps at the least, so a sliver of use still shows.
 const MIN_FILL: f64 = 2.;
 
@@ -68,8 +70,11 @@ fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
         .border_t_1()
         .border_color(t.border)
         .child(
+            // Centred over the full-width button, so over the sidebar; a sidebar narrower than
+            // the popover leaves it clamped inside the window instead.
             Popover::new("usage-popover")
-                .anchor(Anchor::BottomLeft)
+                .anchor(Anchor::BottomCenter)
+                .offset(px(GAP))
                 .open(open)
                 .on_open_change(move |&open, _, cx| {
                     _ = usage.update(cx, |w, cx| w.set_open(open, cx));
