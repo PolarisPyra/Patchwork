@@ -13,14 +13,16 @@ Run all Git commands from the repository root.
 - **No AI attribution.** Never add `Co-Authored-By: Claude` or "Generated with" lines to commits or PRs.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
 - **Sync local `main` after your PRs merge.** Work ships from branches built off `origin/main`, so
-  the working tree still holds the merged edits and `git status` lists them as uncommitted. Once
-  the PRs have merged (and any release you started has pushed), run `git fetch origin`, then check
-  that the shipped files match: `git diff origin/main -- <shipped files>` must print nothing.
-  If they match, run `git reset origin/main` (a mixed reset; it keeps the files), then
-  `git checkout origin/main -- CHANGELOG.md Cargo.toml Cargo.lock` if the release changed those and
-  the tree has no edits of its own to them. This rule stands as the confirmation for those two
-  commands, here only. If any shipped file differs, or the tree has edits that weren't shipped,
-  leave those edits in place and ask before doing anything that would drop them.
+  the working tree still holds the merged edits and `git status` lists them as uncommitted. As soon
+  as the PRs have merged, run `git fetch origin`, then check that the shipped files match:
+  `git diff origin/main -- <shipped files>` must print nothing. Don't wait for a release to start
+  or finish. If they match, run `git reset origin/main` (a mixed reset; it keeps the files). When
+  a release later pushes its commit, run `git pull --ff-only` to pick it up. If the tree then shows
+  the release's `CHANGELOG.md`, `Cargo.toml` or `Cargo.lock` as changed and has no edits of its own
+  to them, run `git checkout origin/main -- CHANGELOG.md Cargo.toml Cargo.lock`. This rule stands
+  as the confirmation for the reset and the checkout, here only. If any shipped file differs, or
+  the tree has edits that weren't shipped, leave those edits in place and ask before doing anything
+  that would drop them.
 
 # Patchwork: Running things
 
