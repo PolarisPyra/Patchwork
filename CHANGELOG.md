@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.173] - 2026-11-29
+
+## What's Changed
+* chore: remove the pre-push hook by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/414
+* fix(chat): cards over the composer are centred with it, commands line up with replies by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/413
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.172...26.11.173
+
 ## [26.11.172] - 2026-11-29
 
 ## What's Changed
