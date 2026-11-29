@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.170] - 2026-11-29
+
+## What's Changed
+* fix(chat): long words no longer overflow user messages and questions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/403
+* fix(settings): wider page list, scrollbar clear of rows, steady icon colour by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/405
+* feat(chat): stop a background task from its row by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/402
+* fix(ui): design pass on spacing, type, contrast, errors and kit overlays by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/404
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.169...26.11.170
+
 ## [26.11.169] - 2026-11-29
 
 ## What's Changed
