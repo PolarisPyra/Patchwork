@@ -1,6 +1,6 @@
 //! Chats, their goals, and how much they may do unasked.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::sync::Arc;
 
@@ -270,14 +270,22 @@ impl Chat {
 
     /// The reply the app's closing cut off, while it is the last thing sent in the chat: once
     /// anything follows it the conversation has moved on, and there is nothing to resume. A
-    /// message still queued waits behind the reply, so it does not count.
+    /// message still queued waits behind the reply, and a reply that said nothing moved nothing
+    /// on, so neither counts.
     #[must_use]
     pub fn interrupted_reply(&self) -> Option<&Message> {
+        self.last_said()
+            .filter(|m| m.role == Role::Assistant && m.status == MessageStatus::Interrupted)
+    }
+
+    /// The last message sent in the chat that has anything in it: queued messages have not been
+    /// sent, and a reply that said nothing, such as one the agent started by itself and ended at
+    /// once, is passed over.
+    fn last_said(&self) -> Option<&Message> {
         self.messages
             .iter()
             .map(Arc::as_ref)
-            .rfind(|m| !m.queued)
-            .filter(|m| m.role == Role::Assistant && m.status == MessageStatus::Interrupted)
+            .rfind(|m| !m.queued && !m.said_nothing())
     }
 
     /// The reply whose turn can be carried on in the agent's session: the last thing sent in the
@@ -285,10 +293,7 @@ impl Chat {
     /// chat has none, since its turn belongs to the chat that started it.
     #[must_use]
     pub fn resumable_reply(&self) -> Option<&Message> {
-        self.messages
-            .iter()
-            .map(Arc::as_ref)
-            .rfind(|m| !m.queued)
+        self.last_said()
             .filter(|_| self.parent.is_none())
             .filter(|m| m.role == Role::Assistant)
             .filter(|m| matches!(m.status, MessageStatus::Interrupted | MessageStatus::Error))
@@ -367,4 +372,70 @@ pub enum LastPlace {
     Chat(String),
     /// An agent's page, by the agent's id.
     Agent(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Chat;
+
+    /// A chat holding `messages`, each given as `(role, status, text)`.
+    fn chat(messages: &[(&str, &str, &str)]) -> Chat {
+        let messages: Vec<_> = messages
+            .iter()
+            .enumerate()
+            .map(|(i, (role, status, text))| {
+                serde_json::json!({
+                    "id": format!("m{i}"),
+                    "role": role,
+                    "status": status,
+                    "text": text,
+                    "createdAt": i,
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": "c",
+            "title": "Chat",
+            "agent": "claude",
+            "createdAt": 0,
+            "messages": messages,
+        }))
+        .expect("a chat")
+    }
+
+    #[test]
+    fn a_failed_reply_is_resumable() {
+        let c = chat(&[("user", "complete", "go"), ("assistant", "error", "limit")]);
+        assert_eq!(c.resumable_reply().map(|m| m.id.as_str()), Some("m1"));
+    }
+
+    #[test]
+    fn a_reply_that_said_nothing_after_it_leaves_it_resumable() {
+        let c = chat(&[
+            ("user", "complete", "go"),
+            ("assistant", "error", "limit"),
+            ("assistant", "complete", ""),
+        ]);
+        assert_eq!(c.resumable_reply().map(|m| m.id.as_str()), Some("m1"));
+    }
+
+    #[test]
+    fn a_reply_with_text_after_it_moves_the_chat_on() {
+        let c = chat(&[
+            ("user", "complete", "go"),
+            ("assistant", "error", "limit"),
+            ("assistant", "complete", "Done."),
+        ]);
+        assert!(c.resumable_reply().is_none());
+    }
+
+    #[test]
+    fn a_cut_off_reply_followed_by_an_empty_one_is_still_interrupted() {
+        let c = chat(&[
+            ("user", "complete", "go"),
+            ("assistant", "interrupted", "half"),
+            ("assistant", "complete", " "),
+        ]);
+        assert_eq!(c.interrupted_reply().map(|m| m.id.as_str()), Some("m1"));
+    }
 }

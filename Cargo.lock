@@ -6406,6 +6406,7 @@ name = "patchwork-model"
 version = "26.11.177"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
