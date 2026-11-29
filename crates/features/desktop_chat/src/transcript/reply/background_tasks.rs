@@ -3,7 +3,7 @@
 //! They keep the turn going, so the user can follow them from here. Tasks that Patchwork closing
 //! ended stay listed until the user runs them again or dismisses them.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -50,6 +50,19 @@ pub trait BackgroundTasksExt: ChatWindow {
         self.change(
             "dismiss a stopped background task",
             move |core| core.dismiss_cut_off_task(&chat, &tool_id),
+            cx,
+        );
+    }
+
+    /// Asks the agent to stop its background task `task_id`. The agent reports the task ended,
+    /// which takes its row away.
+    fn stop_background_task(&mut self, task_id: String, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat.as_ref().map(|t| t.id.clone()) else {
+            return;
+        };
+        self.change(
+            "stop a background task",
+            move |core| core.stop_background_task(&chat, &task_id),
             cx,
         );
     }
@@ -158,7 +171,7 @@ pub fn background_tasks<W: ChatWindow>(
         .map(|(i, task)| cut_off_row(i, task, t, cx))
         .collect();
     let now = now_ms();
-    let rows = live.into_iter().map(|task| {
+    let rows = live.into_iter().enumerate().map(|(i, task)| {
         let lead = if task.status == TaskStatus::Running {
             div()
                 .flex_none()
@@ -207,12 +220,29 @@ pub fn background_tasks<W: ChatWindow>(
                     .text_color(t.text_muted)
                     .child(elapsed(now.saturating_sub(task.started_at))),
             )
+            // Only a task the agent gave an id can be stopped on its own.
+            .children(task.task_id.clone().map(|task_id| {
+                Button::new(SharedString::from(format!("stop-task-{i}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::StopFill)
+                    .accessibility_label(format!("Stop {}", task.description))
+                    .tooltip("Stop")
+                    .flex_none()
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.stop_background_task(task_id.clone(), cx);
+                    }))
+            }))
     });
     Some(
         div()
             .id("background-tasks")
             .role(Role::Region)
             .aria_label("Background tasks")
+            // As wide as the composer it sits on, not the whole chat.
+            .w_full()
+            .max_w(px(crate::composer::layout::MAX_W))
+            .mx_auto()
             .mb_1p5()
             .flex()
             .flex_col()

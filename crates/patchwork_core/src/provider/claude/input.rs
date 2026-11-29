@@ -106,6 +106,18 @@ pub fn background_task(tool_id: &str, request_id: &str) -> String {
     .to_string()
 }
 
+/// Asks Claude to stop its background task `task_id`, such as a command it left running. Claude
+/// then reports the task ended.
+#[must_use]
+pub fn stop_task(task_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": crate::system::new_id(),
+        "request": {"subtype": "stop_task", "task_id": task_id},
+    })
+    .to_string()
+}
+
 /// Asks Claude to stop its reply. It ends the reply with a `result` whose `terminal_reason` is
 /// `aborted_streaming` or `aborted_tools`, and stays up for the next message.
 #[must_use]
@@ -148,4 +160,18 @@ pub fn approval_reply(
         },
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_task_names_the_task_in_a_control_request() {
+        let line: serde_json::Value = serde_json::from_str(&stop_task("b7x2")).unwrap();
+        assert_eq!(line["type"], "control_request");
+        assert_eq!(line["request"]["subtype"], "stop_task");
+        assert_eq!(line["request"]["task_id"], "b7x2");
+        assert!(line["request_id"].as_str().is_some_and(|id| !id.is_empty()));
+    }
 }

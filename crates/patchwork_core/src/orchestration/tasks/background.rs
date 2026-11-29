@@ -375,3 +375,19 @@ fn finished_call(message_id: String, tool_id: String, is_error: bool) -> ChatEve
         output: None,
     }
 }
+
+impl crate::orchestration::Runner {
+    /// Asks the agent running chat `chat_id` to stop its background task `task_id`. The agent
+    /// reports the task ended, which takes it off the list. False when no Claude turn is running
+    /// to take the request, the only agent that can stop one task on its own.
+    pub(in crate::orchestration) fn stop_task(&self, chat_id: &str, task_id: &str) -> bool {
+        self.with_turn(chat_id, |turn| {
+            turn.agent == crate::provider::AgentKind::Claude
+                && crate::orchestration::turn::process::write_line(
+                    &turn.stdin,
+                    &crate::provider::claude::stop_task(task_id),
+                )
+        })
+        .unwrap_or(false)
+    }
+}
