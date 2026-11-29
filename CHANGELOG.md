@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.171] - 2026-11-29
+
+## What's Changed
+* feat(sidebar): delete every archived agent from the Agents header by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/406
+* docs(agents): sync local main once shipped PRs merge by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/408
+* fix(canvas): tab counts sit inside the pill, and the tabs no longer clip as they switch by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/407
+* feat(chat): no sending while a background command runs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/409
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.170...26.11.171
+
 ## [26.11.170] - 2026-11-29
 
 ## What's Changed
