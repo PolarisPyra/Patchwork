@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.174] - 2026-11-29
+
+## What's Changed
+* feat(ui): buttons show the pointing hand on hover by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/415
+* fix(chat): tabs show more of their title by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/417
+* fix(updates): a larger Restart, a narrower toast, the icon in line by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/416
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.173...26.11.174
+
 ## [26.11.173] - 2026-11-29
 
 ## What's Changed
