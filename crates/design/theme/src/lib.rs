@@ -1,12 +1,13 @@
 //! Patchwork's look: the palette, sizes, fonts and buttons, a child drawn in another scheme,
 //! and the files built into the binary that the window draws with.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 mod alert;
 mod assets;
 mod button;
 mod component_theme;
+mod divider;
 mod in_scheme;
 mod measured_list;
 mod palette;
@@ -15,6 +16,7 @@ mod sizes;
 pub use alert::alert_with_actions;
 pub use assets::{Assets, asset, fonts};
 pub use button::button;
+pub use divider::divider;
 pub use in_scheme::{InSchemeElement, in_scheme};
 pub use measured_list::{MeasuredList, RenderRow};
 #[doc(inline)]
