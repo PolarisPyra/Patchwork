@@ -1,6 +1,6 @@
 //! The scheduled tasks pane drawn: each task as a card, and the list of them.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::scheduled::Task;
 
-use crate::settings::controls::{Section, alert, empty_icon, loading_row, switch};
+use crate::settings::controls::{Section, alert, empty_icon_action, loading_row, switch};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, theme};
@@ -273,7 +273,16 @@ pub fn render(
                 .child("New task")
                 .on_click(cx.listener(move |d, _, _, cx| d.edit_task(blank(default_agent), cx))),
         );
-    let empty_state = empty_icon(IconName::Clock, "No scheduled tasks yet", &t);
+    // The empty list offers the header's New task again, as the step that fills it.
+    let empty_state = empty_icon_action(
+        IconName::Clock,
+        "No scheduled tasks yet",
+        patchwork_design_theme::button("sched-new-empty")
+            .small()
+            .label("New task")
+            .on_click(cx.listener(move |d, _, _, cx| d.edit_task(blank(default_agent), cx))),
+        &t,
+    );
 
     div()
         .flex()

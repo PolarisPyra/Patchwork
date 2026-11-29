@@ -1,7 +1,7 @@
 //! The diff drawn with gpui-kit's viewer: its notes as the viewer's annotations, and each
 //! change's actions in a menu on the change's first line.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use super::parse::{Kind, Parsed, Row};
 use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
@@ -14,7 +14,8 @@ use gpui::component::diff::{
 };
 use gpui::component::input::Textarea;
 use gpui::component::WindowExt as _;
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui::component::notification::Notification;
 use std::rc::Rc;
 
@@ -357,7 +358,34 @@ impl Canvas {
                 .child(patchwork_design_icons::icon(name, 13.))
         };
         let (id, text) = (note.id, note.text.clone());
-        let project = self.project_id.clone();
+        let place = note.place.clone();
+        // The hover buttons' commands, for a pointer that rests elsewhere on the note.
+        let menu = {
+            let canvas = cx.entity().downgrade();
+            let text = text.clone();
+            move |m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let (edit, delete, text) = (canvas.clone(), canvas.clone(), text.clone());
+                m.item(
+                    PopupMenuItem::new("Edit note")
+                        .icon(IconName::PencilSimple)
+                        .on_click(move |_, window, cx| {
+                            let text = text.clone();
+                            let _ =
+                                edit.update(cx, |this, cx| this.edit_note(id, text, window, cx));
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::element(|_, cx| {
+                        div().text_color(cx.theme().danger).child("Delete note")
+                    })
+                    .icon(IconName::Trash)
+                    .on_click(move |_, window, cx| {
+                        let _ = delete.update(cx, |this, cx| this.delete_note(id, window, cx));
+                    }),
+                )
+            }
+        };
         div()
             .id(SharedString::from(format!("note-card-{}", note.id)))
             .group(group.clone())
@@ -386,33 +414,43 @@ impl Canvas {
             .child(
                 small(
                     format!("edit-note-{id}"),
-                    format!("Edit note on {}", note.place),
+                    format!("Edit note on {place}"),
                     IconName::PencilSimple,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.draft = None;
-                    this.editing = Some(id);
-                    let text = text.clone();
-                    this.note_input
-                        .update(cx, |n, cx| n.set_value(text, window, cx));
-                    window.focus(&this.note_input.focus_handle(cx), cx);
-                    cx.notify();
+                    this.edit_note(id, text.clone(), window, cx);
                 })),
             )
             .child(
                 small(
                     format!("delete-note-{id}"),
-                    format!("Delete note on {}", note.place),
+                    format!("Delete note on {place}"),
                     IconName::Trash,
                 )
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    if cx.default_global::<Review>().delete(&project, id) {
-                        undo_toast(project.clone(), cx.entity().downgrade(), window, cx);
-                    }
-                    cx.notify();
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.delete_note(id, window, cx);
                 })),
             )
+            .context_menu(menu)
             .into_any_element()
+    }
+
+    /// Opens note `id`, which says `text`, in the editor in its place.
+    fn edit_note(&mut self, id: usize, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft = None;
+        self.editing = Some(id);
+        self.note_input
+            .update(cx, |n, cx| n.set_value(text, window, cx));
+        window.focus(&self.note_input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Deletes note `id`, with a toast offering to put it back.
+    fn delete_note(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.default_global::<Review>().delete(&self.project_id, id) {
+            undo_toast(self.project_id.clone(), cx.entity().downgrade(), window, cx);
+        }
+        cx.notify();
     }
 }
 
@@ -492,14 +530,16 @@ fn hunk_menu(
                     }),
             )
             .item(
-                PopupMenuItem::new(format!("Discard change {n}…"))
-                    .disabled(busy)
-                    .on_click(act(HunkAction::Discard)),
-            )
-            .item(
                 PopupMenuItem::new(stage)
                     .disabled(busy)
                     .on_click(act(stage_action)),
+            )
+            // Discarding loses work, so it comes last, under a line.
+            .separator()
+            .item(
+                PopupMenuItem::new(format!("Discard change {n}…"))
+                    .disabled(busy)
+                    .on_click(act(HunkAction::Discard)),
             )
         })
 }

@@ -3,7 +3,8 @@
 // Rust guideline compliant 2026-11-29
 
 use gpui::{AnyElement, Div, ExternalPaths, Role, div, prelude::*, px};
-use gpui::component::button::ButtonVariants as _;
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use patchwork_design_icons::{IconName, icon};
@@ -112,6 +113,19 @@ pub(crate) fn empty_row(text: &'static str, t: &Theme) -> Empty {
         .text_size(px(fs_md()))
         .text_color(t.text_muted)
         .child(text)
+}
+
+/// An empty list's line, then `action`, the button that adds its first item.
+pub(crate) fn empty_state(text: &'static str, action: Button, t: &Theme) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .pb_1()
+        .child(empty_row(text, t))
+        // In line with the text above it.
+        .child(action.outline().small().ml_1p5())
 }
 
 /// A section's label: a small uppercase heading with its action on the right.

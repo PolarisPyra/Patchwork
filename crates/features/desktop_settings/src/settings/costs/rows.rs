@@ -1,6 +1,6 @@
 //! The Costs pane's tiles, and the rows of its breakdowns.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::{agent_label, agent_logo};
 use gpui::component::Sizable as _;
@@ -12,7 +12,7 @@ use patchwork_client::local::core::costs::{ChatCost, CostFilter, ProviderCost, T
 use crate::settings::SettingsDialog;
 use crate::settings::controls::list_box;
 use crate::settings::dialog::SettingsEvent;
-use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius};
+use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius, radius_lg};
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::format_tokens;
 
@@ -263,10 +263,18 @@ fn detail(text: String, t: &Theme) -> Div {
         .child(text)
 }
 
+/// Rounds the outer corners of a list's first and last row button to the list's box, which
+/// clips to a rectangle, so the fill a picked or hovered row paints keeps the box's corners.
+/// `(ix, rows)` is the row's place in a list of `rows` rows.
+fn round_ends(row: Button, (ix, rows): (usize, usize)) -> Button {
+    row.when(ix == 0, |b| b.rounded_t(px(radius_lg())))
+        .when(ix + 1 == rows, |b| b.rounded_b(px(radius_lg())))
+}
+
 /// A breakdown row that narrows the page to `filter`, or back to every reply while it is the
-/// filter set.
+/// filter set. `(ix, rows)` is its place in a list of `rows` rows.
 fn filter_row(
-    ix: usize,
+    (ix, rows): (usize, usize),
     label: String,
     filter: CostFilter,
     on: Option<&CostFilter>,
@@ -283,6 +291,7 @@ fn filter_row(
         .px_3()
         .py_2()
         .rounded_none()
+        .map(|b| round_ends(b, (ix, rows)))
         .when(on, |d| d.bg(t.bg_selected))
         .child(
             div()
@@ -302,8 +311,9 @@ fn filter_row(
 
 /// A model's or project's row, which narrows the page to it. A model's shows what a reply costs
 /// and how its tokens split. `pick` is the filter the row sets, then the one set now.
+/// `(ix, rows)` is its place in a list of `rows` rows.
 pub(super) fn pick_row(
-    ix: usize,
+    (ix, rows): (usize, usize),
     name: String,
     tally: &Tally,
     whole: &Tally,
@@ -324,13 +334,14 @@ pub(super) fn pick_row(
     .into_iter()
     .chain(more.map(|m| detail(m, t).into_any_element()))
     .collect();
-    filter_row(ix, label, filter, on, content, t, cx).into_any_element()
+    filter_row((ix, rows), label, filter, on, content, t, cx).into_any_element()
 }
 
 /// A provider's row: its share of the range in its chart colour, what a reply costs, then its
-/// today, this month and all time. It narrows the page to the provider.
+/// today, this month and all time. It narrows the page to the provider. `(ix, rows)` is its
+/// place in a list of `rows` rows.
 pub(super) fn provider_row(
-    ix: usize,
+    (ix, rows): (usize, usize),
     p: &ProviderCost,
     whole: &Tally,
     on: Option<&CostFilter>,
@@ -363,7 +374,16 @@ pub(super) fn provider_row(
         detail(each, t).into_any_element(),
         detail(periods, t).into_any_element(),
     ];
-    filter_row(ix, label, CostFilter::Provider(p.agent), on, content, t, cx).into_any_element()
+    filter_row(
+        (ix, rows),
+        label,
+        CostFilter::Provider(p.agent),
+        on,
+        content,
+        t,
+        cx,
+    )
+    .into_any_element()
 }
 
 /// The range's cost split between the agents' own replies and their subagents and background
@@ -419,9 +439,10 @@ pub(super) fn kinds(all: &Tally, t: &Theme) -> AnyElement {
     .into_any_element()
 }
 
-/// A chat's row, which opens the chat while it is still there.
+/// A chat's row, which opens the chat while it is still there. `(ix, rows)` is its place in
+/// a list of `rows` rows.
 pub(super) fn chat_row(
-    ix: usize,
+    (ix, rows): (usize, usize),
     chat: &ChatCost,
     whole: &Tally,
     t: &Theme,
@@ -477,6 +498,7 @@ pub(super) fn chat_row(
         .px_3()
         .py_2()
         .rounded_none()
+        .map(|b| round_ends(b, (ix, rows)))
         .child(body().w_full().min_w_0().items_stretch().text_base())
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenChat(id.clone()))))
         .into_any_element()

@@ -2,7 +2,7 @@
 //! and the apps they ask for. A bundle is a folder with a `hooks.json`, or a `plugin.json` when it
 //! carries more.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -18,7 +18,7 @@ use patchwork_design_theme::{font_mono, fs_xs, radius, radius_sm, Theme, theme};
 
 use patchwork_design_icons::icon;
 
-use crate::settings::controls::{empty_described, loading_row};
+use crate::settings::controls::{empty_described_action, loading_row};
 use crate::settings::extensions::{example, list_box};
 
 /// How a bundle is laid out: a folder with a `hooks.json`, whose commands get the event as JSON on
@@ -380,7 +380,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let t = *theme(cx);
     let list = d.extensions.bundles.clone();
     let dir = hooks::dir(&d.settings);
-    let (open_top, open_row) = (dir.clone(), dir);
+    let (open_top, open_row, open_empty) = (dir.clone(), dir.clone(), dir);
     let tools = div()
         .flex()
         .items_center()
@@ -408,9 +408,14 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             let cards: Vec<AnyElement> = list.iter().map(|p| bundle_card(p, d, &t, cx)).collect();
             div().flex().flex_col().gap_2().children(cards)
         }
-        Some(_) => empty_described(
+        // The empty list opens the hooks folder, where the first hook is dropped.
+        Some(_) => empty_described_action(
             "No hooks yet",
             "Drop a folder with a hooks.json in the hooks folder",
+            patchwork_design_theme::button("hooks-open-empty")
+                .small()
+                .label("Open folder")
+                .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_empty.clone(), cx))),
             &t,
         ),
         None => loading_row("Reading hooks…", &t),

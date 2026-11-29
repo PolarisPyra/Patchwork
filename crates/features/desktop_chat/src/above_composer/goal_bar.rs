@@ -1,6 +1,6 @@
 //! The goal on the composer's top edge: its state and usage, then the objective.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::collapsible::Collapsible;
 use crate::prelude::*;
@@ -252,6 +252,16 @@ pub fn goal_banner<W: ChatWindow>(
                             .min_w_0()
                             .items_center()
                             .gap_2()
+                            // The strip's `overflow_hidden` clips to a rectangle, so the row
+                            // rounds its own corners to match the strip's: only the top two
+                            // while the objective is open under it.
+                            .map(|d| {
+                                if open {
+                                    d.rounded_t(px(radius_sm()))
+                                } else {
+                                    d.rounded(px(radius_sm()))
+                                }
+                            })
                             .bg(t.bg_app)
                             .px_2p5()
                             .child(toggle)

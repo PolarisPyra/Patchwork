@@ -1,7 +1,7 @@
 //! The sidebar's Agents section: each agent, which opens its page and is renamed or deleted from its
 //! menu, with its latest runs under it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -15,7 +15,7 @@ use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{fs_sm, radius_sm, theme};
 
 use crate::chat_row::{chat_app_presence, chat_row, phone_mark, presence_word};
-use crate::frame::{empty_row, section_label};
+use crate::frame::{empty_state, section_label};
 use crate::{Row, Sidebar};
 
 /// The most runs listed under an agent; its page lists them all.
@@ -49,7 +49,17 @@ pub(crate) fn agents_section(
         .filter(|b| b.archived_at.is_none())
         .collect();
     if agents.is_empty() {
-        out.push(empty_row("No agents yet", &t).into_any_element());
+        out.push(
+            empty_state(
+                "No agents yet",
+                patchwork_design_theme::button("empty-new-agent")
+                    .icon(IconName::Plus)
+                    .label("New agent")
+                    .on_click(cx.listener(|this, _, _, cx| this.new_agent(cx))),
+                &t,
+            )
+            .into_any_element(),
+        );
     }
     for agent in agents {
         let mut mine: Vec<&Chat> = runs
