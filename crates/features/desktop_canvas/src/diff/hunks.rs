@@ -9,7 +9,8 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::diff::{
-    Diff, DiffAnnotation, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffSide,
+    Diff, DiffAnnotation, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition, DiffSide,
+    DiffSpanHighlight,
 };
 use gpui::component::input::Textarea;
 use gpui::component::WindowExt as _;
@@ -41,15 +42,6 @@ fn position_of(path: &SharedString, row: &Row) -> Option<DiffLinePosition> {
         Kind::Add | Kind::Ctx => (DiffSide::Modified, row.new_no?),
     };
     Some(DiffLinePosition::new(path.clone(), side, line as usize))
-}
-
-/// The row at `side` and `line`, as the viewer numbers them.
-fn row_at(rows: &[Row], side: DiffSide, line: usize) -> Option<usize> {
-    let line = u32::try_from(line).ok()?;
-    rows.iter().position(|r| match side {
-        DiffSide::Original => r.old_no == Some(line) && r.kind != Kind::Hunk,
-        DiffSide::Modified => r.new_no == Some(line) && r.kind != Kind::Hunk,
-    })
 }
 
 impl Canvas {
@@ -111,8 +103,26 @@ impl Canvas {
         // review.
         let notable = self.revision.is_none() && self.since.is_none();
         let canvas = cx.entity().downgrade();
+        // The find field's text, marked wherever it is in the diff's lines.
+        let query = self.diff_find.read(cx).value().trim().to_string();
+        let found: Vec<DiffSpanHighlight> = rows
+            .iter()
+            .filter_map(|r| Some((position_of(&file, r)?, r)))
+            .flat_map(|(pos, r)| {
+                super::toolbar::find_in(&r.text, &query)
+                    .into_iter()
+                    .map(move |span| DiffSpanHighlight::new(pos.clone(), span))
+            })
+            .collect();
+        let toolbar = self.diff_toolbar(found.len(), t, cx);
         let mut viewer = Diff::new(&self.diff_state)
-            .header_visible(false)
+            .soft_wrap(self.diff_wrap)
+            .hover_highlight(if self.diff_hover {
+                DiffHoverHighlight::Both
+            } else {
+                DiffHoverHighlight::None
+            })
+            .span_highlights(found)
             .annotations(annotations)
             .render_annotation({
                 let canvas = canvas.clone();
@@ -148,25 +158,8 @@ impl Canvas {
                     )
                 })
                 .collect();
-            let on_add = {
-                let canvas = canvas.clone();
-                let parsed = Rc::clone(&parsed);
-                move |range: &DiffLineRange, window: &mut Window, cx: &mut App| {
-                    let rows = &parsed.rows;
-                    let (Some(a), Some(b)) = (
-                        row_at(rows, range.side(), range.start()),
-                        row_at(rows, range.end_side(), range.end()),
-                    ) else {
-                        return;
-                    };
-                    if let Some(draft) = note_for(rows, a.min(b), a.max(b)) {
-                        let _ = canvas.update(cx, |this, cx| this.start_draft(draft, window, cx));
-                    }
-                }
-            };
             let marker_parsed = Rc::clone(&parsed);
             viewer = viewer
-                .on_add_annotation(on_add)
                 .gutter_markers(markers)
                 .render_gutter_marker(move |marker, _, cx| {
                     let hunk = marker
@@ -191,12 +184,17 @@ impl Canvas {
                     )
                 });
         }
+        // As gpui-kit's example lays it out: the bar, then the bordered viewer with the file's
+        // header, filling the rest.
         div()
             .size_full()
             .flex()
             .flex_col()
+            .gap_3()
+            .p_3()
+            .child(toolbar)
             .when(!orphans.is_empty(), |d| {
-                d.child(div().flex_none().flex().flex_col().py_1().children(orphans))
+                d.child(div().flex_none().flex().flex_col().children(orphans))
             })
             .child(div().flex_1().min_h_0().child(viewer))
             .into_any_element()

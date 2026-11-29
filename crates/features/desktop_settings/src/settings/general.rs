@@ -1,13 +1,13 @@
 //! The app icon picker of Settings → Interface, and the state the section list keeps.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::sync::OnceLock;
 
-use gpui::{AnyElement, FocusHandle, FontWeight, Role, SharedString, div, img, prelude::*, px};
+use gpui::{AnyElement, FocusHandle, FontWeight, SharedString, div, img, prelude::*, px};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{anchored, radio};
+use crate::settings::controls::{RadioSet, anchored, radio};
 use patchwork_design_theme::{radius_sm, theme};
 
 /// The pane's own state.
@@ -16,6 +16,9 @@ pub struct GeneralState {
     /// The section list, so Up and Down move along it while it has focus.
     pub nav_focus: Option<FocusHandle>,
 }
+
+/// How many app icons a row of the picker holds.
+const ICONS_A_ROW: usize = 8;
 
 /// One app icon of `assets/logos/manifest.json`.
 struct Logo {
@@ -69,6 +72,26 @@ fn logos() -> &'static (Vec<Logo>, String) {
     })
 }
 
+/// The icons in rows of [`ICONS_A_ROW`], which share each row's width.
+fn icon_rows(icons: Vec<AnyElement>) -> Vec<AnyElement> {
+    let mut icons = icons.into_iter().peekable();
+    let mut rows = Vec::new();
+    while icons.peek().is_some() {
+        let row: Vec<AnyElement> = icons.by_ref().take(ICONS_A_ROW).collect();
+        // A short last row keeps its icons the size of the others.
+        let rest = (row.len()..ICONS_A_ROW).map(|_| div().flex_1().into_any_element());
+        rows.push(
+            div()
+                .flex()
+                .gap_1()
+                .children(row)
+                .children(rest)
+                .into_any_element(),
+        );
+    }
+    rows
+}
+
 /// The App icon row: every app icon, with the picked one marked.
 pub(in crate::settings) fn app_icon_row(
     d: &mut SettingsDialog,
@@ -82,62 +105,54 @@ pub(in crate::settings) fn app_icon_row(
         .clone()
         .unwrap_or_else(|| default_logo.clone());
 
-    let icons = div()
-        .id("app-icons")
-        .role(Role::RadioGroup)
-        .aria_label("App icon")
+    let icons: Vec<_> = logos
+        .iter()
+        .map(|l| {
+            let checked = l.id == logo;
+            let id = l.id.clone();
+            radio(
+                SharedString::from(format!("logo-{}", l.id)),
+                l.name.clone(),
+                checked,
+            )
+            // Eight to a row share its width, so the row ends where the pane does.
+            .flex_1()
+            .min_w_0()
+            .aspect_square()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius_sm()))
+            .border_1()
+            .map(|b| {
+                if checked {
+                    b.border_color(t.accent).bg(t.bg_accent_soft)
+                } else {
+                    b.border_color(gpui::transparent_black())
+                        .hover(move |s| s.bg(t.bg_hover))
+                }
+            })
+            .child(
+                img(patchwork_design_theme::asset(format!(
+                    "app-icons/{}.svg",
+                    l.id
+                )))
+                .size_16(),
+            )
+            .on_click(cx.listener(move |d, _, _, cx| {
+                let id = id.clone();
+                d.update(|s| s.logo = Some(id), cx);
+                show_app_icon(&d.core.settings(), cx);
+            }))
+        })
+        .collect();
+    let icons = RadioSet::new("app-icons", "App icon")
         .mt_2()
         .flex()
         .flex_col()
         .gap_1()
-        .children(logos.chunks(8).map(|row| {
-            div().flex().gap_1().children(
-                row.iter()
-                    .map(|l| {
-                        let checked = l.id == logo;
-                        let id = l.id.clone();
-                        radio(
-                            SharedString::from(format!("logo-{}", l.id)),
-                            l.name.clone(),
-                            checked,
-                        )
-                        // Eight to a row share its width, so the row ends where the pane does.
-                        .flex_1()
-                        .min_w_0()
-                        .aspect_square()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(radius_sm()))
-                        .border_1()
-                        .map(|b| {
-                            if checked {
-                                b.border_color(t.accent).bg(t.bg_accent_soft)
-                            } else {
-                                b.border_color(gpui::transparent_black())
-                                    .hover(move |s| s.bg(t.bg_hover))
-                            }
-                        })
-                        .child(
-                            img(patchwork_design_theme::asset(format!(
-                                "app-icons/{}.svg",
-                                l.id
-                            )))
-                            .size_16(),
-                        )
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            let id = id.clone();
-                            d.update(|s| s.logo = Some(id), cx);
-                            show_app_icon(&d.core.settings(), cx);
-                        }))
-                        .into_any_element()
-                    })
-                    .chain(
-                        // A short last row keeps its icons the size of the others.
-                        (row.len()..8).map(|_| div().flex_1().into_any_element()),
-                    ),
-            )
-        }));
+        .items(icons)
+        .arrange(icon_rows);
 
     anchored(div().id("row-app-icon"), "App icon")
         .px_4()

@@ -1,6 +1,6 @@
 //! Moving through Settings with the keyboard.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::{App, Context, Focusable, KeyDownEvent, Window};
 use super::dialog::{SettingsDialog, SettingsEvent};
@@ -63,7 +63,7 @@ impl SettingsDialog {
         if next != self.section {
             self.open_section(next, cx);
         }
-        self.focus_row(next, window, cx);
+        self.focus_pages(window, cx);
     }
 
     /// Tab and Shift+Tab go round the dialog's own controls, never on to the window behind it.

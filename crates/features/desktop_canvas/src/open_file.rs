@@ -8,7 +8,7 @@ use gpui::{
 };
 use patchwork_model::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent, InputState, TextareaState};
 use patchwork_design_text::{
     highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file,
     highlight::split_lines,
@@ -96,6 +96,14 @@ pub struct Canvas {
     _note_events: Subscription,
     /// The placeholder the note field shows, so it is set only when it changes.
     pub(super) note_label: std::cell::RefCell<String>,
+    /// The diff's find field; what it holds is marked in the diff.
+    pub(super) diff_find: Entity<InputState>,
+    /// Redraws the diff's marks as the find field changes.
+    _find_events: Subscription,
+    /// Whether the diff wraps its long lines rather than scrolling sideways.
+    pub(super) diff_wrap: bool,
+    /// Whether the diff marks the line under the pointer.
+    pub(super) diff_hover: bool,
     pub(super) focus: FocusHandle,
 }
 
@@ -138,6 +146,12 @@ impl Canvas {
                 }
             },
         );
+        let diff_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in the diff"));
+        let find_events = cx.subscribe(&diff_find, |_, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
         let was_streaming = message.as_ref().is_some_and(Message::is_streaming);
         let mut this = Self {
             host,
@@ -176,6 +190,10 @@ impl Canvas {
             note_input,
             _note_events: note_events,
             note_label: std::cell::RefCell::default(),
+            diff_find,
+            _find_events: find_events,
+            diff_wrap: false,
+            diff_hover: true,
             focus: cx.focus_handle(),
         };
         this.load(cx);

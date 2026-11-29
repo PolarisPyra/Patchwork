@@ -1,6 +1,6 @@
 //! The dock's state: its tabs, its terminals, and showing or hiding it.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use std::sync::Arc;
 use gpui::{App, EventEmitter, FocusHandle, Pixels, Point, Task, Window, prelude::*};
@@ -69,6 +69,8 @@ pub struct Dock {
     /// The columns and rows the panel has room for, which `grid` takes once they hold still.
     pub(crate) target: Option<(u16, u16)>,
     pub(crate) resize_timer: Option<Task<()>>,
+    /// Where the active shell's view is in its kept lines, as the terminal's scrollbar reads it.
+    pub(crate) term_scroll: crate::terminal::TermScroll,
     pub(crate) find: crate::terminal::FindState,
     /// A drag selecting on the screen is under way, and how it goes.
     pub(crate) selecting: bool,
@@ -136,6 +138,7 @@ impl Dock {
             origin: Point::default(),
             target: None,
             resize_timer: None,
+            term_scroll: crate::terminal::TermScroll::default(),
             find: crate::terminal::FindState::default(),
             selecting: false,
             drag: crate::terminal::Drag::default(),

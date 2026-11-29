@@ -2,15 +2,15 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::{Selectable as _, Sizable as _};
 use gpui::component::clipboard::Clipboard;
-use gpui::component::tab::{self, TabBar};
-use gpui::{FontWeight, div, prelude::*, px};
+
+use gpui::{FontWeight, SharedString, div, prelude::*, px};
 use patchwork_model::chats::Message;
 use patchwork_design_text::highlight::file_label;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius_lg, tabular_figures};
+use patchwork_design_theme::{Theme, fs_lg, fs_sm, radius_lg, tabular_figures};
 use patchwork_design_text::{base_name, dir_name};
 use patchwork_design_icons::icon;
 use super::diff::Review;
@@ -161,49 +161,69 @@ impl Canvas {
             change.map_or(0, |c| (c.additions + c.deletions) as usize)
         };
         let tabs = tab_list(self.path.is_some(), self.preview(), plan, diff_count);
-        let ids: Vec<CanvasTab> = tabs.iter().map(|(id, _, _)| *id).collect();
         let (fg, selected) = (t.text, t.bg_selected_muted);
-        // Holds its width while the controls beside it change with the tab, so the tabs and
-        // the sliding pill are never cut off.
-        let bar = TabBar::new("canvas-tabs")
-            .pill()
-            .small()
+        // Pills, not the kit's segmented tabs: those fix their highlight's corners and draw over
+        // any style given them. A light track holds a pill per tab; the shown one is darker and
+        // in the text colour, the others muted. Holds its width while the controls beside it
+        // change with the tab, so the tabs are never cut off.
+        let bar = div()
+            .id("canvas-tabs")
+            .flex()
+            .items_center()
             .flex_none()
-            .when_some(
-                ids.iter().position(|id| *id == active),
-                TabBar::selected_index,
-            )
-            .children(tabs.into_iter().map(|(_, label, count)| {
+            .gap_0p5()
+            .p(px(3.))
+            .rounded_full()
+            .bg(t.bg_hover)
+            .children(tabs.into_iter().map(|(id, label, count)| {
+                let on = id == active;
                 let aria = if count > 0 {
                     format!("{label} ({count})")
                 } else {
                     label.to_string()
                 };
-                tab::Tab::new()
-                    .label(label)
-                    .aria_label(aria)
-                    // The count reads as part of the label, inside the tab's padding, and takes
-                    // the label's colour as the pill slides under it.
-                    .when(count > 0, |tab| {
-                        tab.child(
-                            div()
-                                .ml_1p5()
-                                .text_size(px(fs_xs()))
-                                .font_features(tabular_figures())
-                                .opacity(0.75)
-                                .child(count.to_string()),
-                        )
-                    })
-            }))
-            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
-                let Some(&id) = ids.get(*ix) else {
-                    return;
-                };
-                this.tab = id;
-                if id == CanvasTab::History && this.history.is_none() {
-                    this.load_history(false, cx);
-                }
-                cx.notify();
+                patchwork_design_theme::button(SharedString::from(format!("canvas-tab-{label}")))
+                    // Pressed, a tab takes the shown tab's pill rather than the kit's blue.
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(t.text_muted)
+                            .hover(t.bg_hover)
+                            .active(t.bg_app),
+                    )
+                    .accessibility_label(aria)
+                    .toggled(on)
+                    // Selected, so the kit leaves the shown tab's pill as it is under the
+                    // pointer. The button sets its own hover style; a second one panics.
+                    .selected(on)
+                    .h(px(26.))
+                    .px_4()
+                    .rounded_full()
+                    .text_sm()
+                    .text_color(if on { t.text } else { t.text_muted })
+                    .when(on, |b| b.bg(t.bg_app).shadow_xs())
+                    // The count reads as part of the label, at its size and colour, so it sits
+                    // on the label's line rather than above it.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(label)
+                            .when(count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .ml_1p5()
+                                        .font_features(tabular_figures())
+                                        .child(count.to_string()),
+                                )
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = id;
+                        if id == CanvasTab::History && this.history.is_none() {
+                            this.load_history(false, cx);
+                        }
+                        cx.notify();
+                    }))
             }));
         div()
             .flex()
@@ -228,35 +248,6 @@ impl Canvas {
                             .child("Blame")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_blame(cx))),
                     )
-            })
-            .when(active == CanvasTab::Diff, |d| {
-                d.child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .flex_none()
-                        .gap_1()
-                        .child(
-                            patchwork_design_theme::button("previous-change")
-                                .ghost()
-                                .small()
-                                .icon(IconName::CaretUp)
-                                .accessibility_label("Previous change")
-                                .tooltip("Previous change")
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.jump_to_change(-1, cx)),
-                                ),
-                        )
-                        .child(
-                            patchwork_design_theme::button("next-change")
-                                .ghost()
-                                .small()
-                                .icon(IconName::CaretDown)
-                                .accessibility_label("Next change")
-                                .tooltip("Next change")
-                                .on_click(cx.listener(|this, _, _, cx| this.jump_to_change(1, cx))),
-                        ),
-                )
             })
     }
 

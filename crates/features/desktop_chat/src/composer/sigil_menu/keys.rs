@@ -1,9 +1,10 @@
 //! The menu's keys, and what picking a row does.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_client::AppState;
 use super::commands::{Runs, runs_of};
+use super::rows;
 use std::ops::Range;
 use std::sync::Arc;
 use gpui::base::actions::{Confirm, SelectDown, SelectUp};
@@ -28,7 +29,9 @@ impl Composer {
         if count > 0 {
             let next = (self.sigil.highlight as isize + step).rem_euclid(count as isize) as usize;
             self.sigil.highlight = next;
-            self.sigil.scroll.scroll_to_item(next);
+            if let Some(list) = &self.sigil.list {
+                rows::highlight(&list.state, next, window, cx);
+            }
             cx.notify();
         }
     }

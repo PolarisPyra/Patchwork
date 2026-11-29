@@ -1,6 +1,6 @@
 //! Source Control's actions: committing, pushing, staging, discarding, and handing work to an agent.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use patchwork_client::AppState;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, 
 
 use patchwork_design_text::base_name;
 use crate::host::SourceControlEvent;
-use super::git_status::{ChangesView, GitAction, PANE_MIN};
+use super::git_status::{ChangesView, GitAction};
 
 impl ChangesView {
     /// Starts one of the Commit button's actions, after asking what it needs first: which remote
@@ -553,9 +553,5 @@ impl ChangesView {
             self.menu_open = None;
         }
         cx.notify();
-    }
-
-    pub(super) fn set_graph_height(&mut self, height: f32, total: f32) {
-        self.graph_height = height.min(total - PANE_MIN).max(PANE_MIN).round();
     }
 }

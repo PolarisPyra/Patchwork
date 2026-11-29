@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Builds the Android client and opens it on a device. `cargo run android` runs it through
-# scripts/cargo-runner.sh; it also runs on its own.
+# Builds the Android client and opens it on a device.
 #
-# Usage: cargo run [--release] android [--abi x86_64|arm64-v8a]... [--no-run]
-#        scripts/cargo-android [--release] [--abi x86_64|arm64-v8a]... [--no-run]
+# Usage: scripts/cargo-android [--release] [--abi x86_64|arm64-v8a]... [--no-run]
 #
 # With no device connected it starts an emulator first: $PATCHWORK_AVD, or the first AVD. It builds
 # the connected device's ABI unless --abi is given. --no-run only writes target/android/Patchwork.apk,

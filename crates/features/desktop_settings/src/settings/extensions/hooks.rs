@@ -6,6 +6,7 @@
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::collapsible::Collapsible;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::extensions::hooks::{self, HookEvent, Bundle, Hook, HookHandler};
@@ -266,10 +267,11 @@ fn hook_row(
                 _ => d,
             })
     });
-    div()
+    Collapsible::new()
+        .open(open)
         .text_size(px(fs_xs()))
         .child(summary)
-        .children(details)
+        .when_some(details, Collapsible::content)
         .into_any_element()
 }
 

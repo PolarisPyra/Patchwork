@@ -236,7 +236,7 @@ pub trait FindBarExt: ChatWindow {
         };
         let item = self.item_of_text(m.row, &m.key);
         cx.on_next_frame(window, move |this, _, cx| {
-            let list = &this.transcript.list;
+            let list = this.transcript.list.clone();
             // Rows out of sight are not laid out, so the row goes to the top first.
             if list.bounds_for_item(item).is_none() && list.logical_scroll_top().item_ix != item {
                 list.scroll_to(ListOffset {

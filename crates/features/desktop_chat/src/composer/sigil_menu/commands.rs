@@ -1,6 +1,6 @@
 //! What the menu can list: the slash commands, the files and skills of a project, and how well each matches what is typed.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -116,6 +116,7 @@ pub(super) fn token(content: &str, caret: usize, sigils: &Sigils) -> Option<Toke
 }
 
 /// One entry: a path, or a command, skill or agent with the default sigil.
+#[derive(PartialEq, Eq)]
 pub(super) struct Item {
     pub(super) name: String,
     pub(super) description: String,

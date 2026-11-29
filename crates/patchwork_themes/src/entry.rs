@@ -1,4 +1,4 @@
-//! A theme, scene or code theme file that can be picked, and one that cannot be read.
+//! A theme or scene file that can be picked, and one that cannot be read.
 
 // Rust guideline compliant 2026-10-09
 

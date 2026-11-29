@@ -68,7 +68,7 @@ pub(super) fn parse_diff(diff: &str) -> (Vec<Row>, Vec<String>) {
         let hunk = hunks.len();
         let row = |kind, text: &str, old_no, new_no| Row {
             kind,
-            text: text.replace('\t', "  "),
+            text: text.to_string(),
             hunk,
             old_no,
             new_no,

@@ -2,6 +2,7 @@
 
 // Rust guideline compliant 2026-11-28
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{KeyDownEvent, Role, Window, div, prelude::*, px};
@@ -35,7 +36,11 @@ impl Canvas {
         let body = self.body(message.as_ref(), window, cx);
         let footer = self.footer(&t, cx);
         // The code and the diff are lists that scroll themselves and draw only what is in view.
-        let scrolls = !matches!(self.active_tab(), CanvasTab::Code | CanvasTab::Diff);
+        // The PDF's pages do too, under a scrollbar of their own.
+        let scrolls = !matches!(
+            self.active_tab(),
+            CanvasTab::Code | CanvasTab::Diff | CanvasTab::Pdf
+        );
         div()
             .id("canvas")
             .role(Role::Complementary)
@@ -58,12 +63,18 @@ impl Canvas {
             .child(tabs)
             .child(
                 div()
-                    .id("canvas-body")
-                    .role(Role::TabPanel)
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .when(scrolls, |d| d.overflow_scroll().track_scroll(&self.body))
-                    .child(body),
+                    .child(
+                        div()
+                            .id("canvas-body")
+                            .role(Role::TabPanel)
+                            .size_full()
+                            .when(scrolls, |d| d.overflow_scroll().track_scroll(&self.body))
+                            .child(body),
+                    )
+                    .when(scrolls, |d| d.vertical_scrollbar(&self.body)),
             )
             .when_some(self.action_error.clone(), |d, e| {
                 d.child(

@@ -81,7 +81,6 @@ pub(super) const PAGES: &[Page] = &[
             "Palette",
             "Switch with",
             "Generate with",
-            "Syntax theme",
             "Orchestrator theme",
             "Chat theme",
             "Quilts theme",
@@ -324,7 +323,7 @@ const OLD_IDS: &[(&str, &str, Option<&str>)] = &[
     ("chat", "general", None),
     ("terminal", "general", Some("Terminal")),
     ("themes", "appearance", None),
-    ("code-theme", "appearance", Some("Syntax theme")),
+    ("code-theme", "appearance", None),
     (
         "orchestrator-background",
         "appearance",

@@ -1,11 +1,11 @@
-//! What a color scheme or code theme file holds: colors, fonts, and whether its text reads.
+//! What a color scheme file holds: colors, fonts, and whether its text reads.
 
 // Rust guideline compliant 2026-10-09
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::backdrop::BackdropChoice;
-use crate::entry::Entry;
 
 /// A color, written `#rrggbb` in a theme file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -135,36 +135,17 @@ pub struct Overrides {
     pub warning: Option<Color>,
     /// The user's message bubble.
     pub bubble: Option<Color>,
-    /// The colors of highlighted code, unless a code theme is picked.
-    pub syntax: Option<Syntax>,
+    /// The code colors a file written before code was colored by gpui-kit's syntax theme may
+    /// still hold. They are read past, so such a file still loads, and never written.
+    #[doc(hidden)]
+    #[serde(skip_serializing, deserialize_with = "read_past")]
+    pub syntax: (),
 }
 
-/// The colors of highlighted code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Syntax {
-    pub keyword: Color,
-    pub string: Color,
-    pub property: Color,
-    /// The names of types.
-    pub ty: Color,
-    pub number: Color,
-    pub comment: Color,
-    pub function: Color,
-    pub tag: Color,
+/// Reads past a value without keeping it.
+fn read_past<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    IgnoredAny::deserialize(deserializer).map(|_| ())
 }
-
-/// A code theme as its file holds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeThemeFile {
-    pub name: String,
-    /// The kind of window its colors read on.
-    #[serde(default)]
-    pub scheme: Scheme,
-    pub colors: Syntax,
-}
-
-/// A code theme that can be picked for light windows or for dark ones.
-pub type CodeTheme = Entry<CodeThemeFile>;
 
 /// The least contrast the main text needs on the surface, and the least the faint text needs.
 const TEXT: f32 = 4.5;

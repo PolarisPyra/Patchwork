@@ -1,6 +1,6 @@
 //! The sidebar: made with its view of the window, and what the window does when it asks.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_desktop_chat::prelude::*;
 use std::rc::Rc;
@@ -19,14 +19,6 @@ struct Host(WeakEntity<Workspace>);
 impl SidebarHost for Host {
     fn view(&self, cx: &App) -> Option<View> {
         self.0.upgrade()?.read(cx).sidebar_view()
-    }
-
-    fn width(&self, cx: &App) -> f32 {
-        self.0
-            .upgrade()
-            .map_or(patchwork_desktop_sidebar::SIDEBAR_WIDTH, |w| {
-                w.read(cx).sidebar_width
-            })
     }
 
     fn open_chat(&self, cx: &App) -> Option<String> {
@@ -96,11 +88,6 @@ impl Workspace {
         match event {
             SidebarEvent::Search => self.toggle_palette(window, cx),
             SidebarEvent::AddFolders(paths) => self.add_dropped_folders(paths, cx),
-            SidebarEvent::StartResize(x) => self.start_resize(*x),
-            SidebarEvent::SetWidth(width) => {
-                self.sidebar_width = *width;
-                cx.notify();
-            }
             SidebarEvent::OpenChat(id) => self.open_chat(id, cx),
             SidebarEvent::Archive(id) => self.archive(id, cx),
             SidebarEvent::NewChat { project, folder } => {

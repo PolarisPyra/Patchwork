@@ -1,15 +1,15 @@
 //! The composer's pickers: the buttons in its footer and workspace row, the menus they open, and
 //! what a pick does.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_client::AppState;
 use std::sync::Arc;
-use std::f32::consts::TAU;
 use gpui::component::menu::PopupMenu;
+use gpui::component::progress::ProgressCircle;
+use gpui::base::Popup;
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, PathBuilder, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, Window, div, prelude::*, px,
 };
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md};
@@ -21,6 +21,9 @@ use super::model_picker::rows::picker_agents;
 use patchwork_client::local::core::settings::Settings;
 use crate::host::ChatEvent;
 use super::draft::{Composer, Picks, offered};
+
+/// The gap between a chip and the menu open above it.
+const MENU_GAP: f32 = 4.;
 
 /// The height of a picker button in the footer, as the web composer's `h-8`.
 pub(super) const TRIGGER_H: f32 = 32.;
@@ -256,6 +259,11 @@ impl Composer {
     }
 
     /// A chip, with its menu open above it when it is the open one.
+    ///
+    /// gpui-kit's `Popup` measures the chip and places the menu over it, kept inside the window.
+    /// The composer keeps the open state itself: a command opens the model menu with no press on
+    /// its chip, and an open menu is built again when its rows change, neither of which the kit's
+    /// `DropdownMenu` can do.
     #[expect(
         clippy::too_many_arguments,
         reason = "each argument is a separate piece of what it draws"
@@ -269,7 +277,7 @@ impl Composer {
         t: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Popup {
         // The Orchestrator page's menus are drawn there.
         let open = self.menu == Some(menu);
         let hover = t.bg_hover;
@@ -291,26 +299,20 @@ impl Composer {
             }
             self.context_menu.as_ref().map(|(m, _)| m.clone())
         });
-        div()
-            .relative()
-            .flex()
-            .min_w_0()
-            .child(chip)
-            .when_some(body.flatten(), |d, body| {
-                d.child(
-                    div().absolute().top_0().left_0().child(
-                        deferred(
-                            anchored()
-                                .anchor(Anchor::BottomLeft)
-                                .offset(point(px(0.), px(-4.)))
-                                .snap_to_window_with_margin(px(8.))
-                                .child(body),
-                        )
-                        .with_priority(gpui::base::POPUP_PRIORITY),
-                    ),
-                )
-            })
+        over_chip(menu, chip, body.flatten())
     }
+}
+
+/// `chip` with `body`, its open menu, above it: gpui-kit's `Popup` measures the chip and keeps the
+/// menu inside the window.
+fn over_chip(menu: Menu, chip: impl IntoElement, body: Option<impl IntoElement>) -> Popup {
+    Popup::new(("composer-menu", menu as usize), chip)
+        .anchor(Anchor::BottomLeft)
+        .offset(px(MENU_GAP))
+        .relative()
+        .flex()
+        .min_w_0()
+        .when_some(body, Popup::content)
 }
 
 /// A picker's button in the footer: its icon, the value chosen and a caret, quiet until hovered,
@@ -375,37 +377,13 @@ pub(super) fn fill_ring(fill: f32, t: &Theme) -> AnyElement {
     } else {
         t.text_muted
     };
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window: &mut Window, _| {
-            let c = bounds.center();
-            let r = 5.5;
-            let at = |turn: f32| {
-                let a = (turn - 0.25) * TAU;
-                point(c.x + px(r * a.cos()), c.y + px(r * a.sin()))
-            };
-            let radii = point(px(r), px(r));
-            let mut ring = PathBuilder::stroke(px(2.));
-            ring.move_to(at(0.));
-            ring.arc_to(radii, px(0.), false, true, at(0.5));
-            ring.arc_to(radii, px(0.), false, true, at(0.));
-            if let Ok(path) = ring.build() {
-                window.paint_path(path, color.opacity(0.25));
-            }
-            let fill = fill.min(1.);
-            if fill > 0. {
-                let mut arc = PathBuilder::stroke(px(2.));
-                arc.move_to(at(0.));
-                arc.arc_to(radii, px(0.), fill > 0.5, true, at(fill.min(0.9999)));
-                if let Ok(path) = arc.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .size_3p5()
-    .flex_none()
-    .into_any_element()
+    ProgressCircle::new("context-fill")
+        .value(fill * 100.)
+        .color(color)
+        .accessibility_label("Context used")
+        .size_3p5()
+        .flex_none()
+        .into_any_element()
 }
 
 impl Composer {
@@ -439,5 +417,87 @@ impl Composer {
             none.separated()
         });
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MENU_GAP, Menu, fill_ring, over_chip};
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{Pixels, Role, TestAppContext, Window, div, prelude::*, px, size};
+    use patchwork_design_theme::Theme;
+
+    /// The context ring beside a count, as the footer draws it.
+    struct Ring(f32);
+
+    impl Render for Ring {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().items_center().child(
+                div()
+                    .id("ring")
+                    .test_support()
+                    .child(fill_ring(self.0, &Theme::dark())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_context_ring_keeps_its_size_and_is_a_named_progress_indicator(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+        });
+        // Past full, as a context over its compact window is.
+        for fill in [0., 0.5, 1.4] {
+            let (_, cx) = cx.add_window_view(move |_, _| Ring(fill));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.find("ring").bounds().size, size(px(14.), px(14.)));
+                let ring = gpui::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|s| s.role() == Some(Role::ProgressIndicator))
+                    .expect("the ring is a progress indicator");
+                assert_eq!(ring.label(), Some("Context used"));
+            });
+        }
+    }
+    /// A chip at the foot of the window, `left` from its side, with a menu open over it.
+    struct Open(Pixels);
+
+    impl Render for Open {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chip = div().id("chip").test_support().w_16().h_8();
+            let body = div().id("body").test_support().w(px(240.)).h(px(120.));
+            div()
+                .size_full()
+                .flex()
+                .items_end()
+                .pl(self.0)
+                .child(over_chip(Menu::Model, chip, Some(body)))
+        }
+    }
+
+    #[gpui::test]
+    fn an_open_menu_sits_over_its_chip_inside_the_window(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let (_, cx) = cx.add_window_view(|_, _| Open(px(24.)));
+        cx.update(|window, cx| {
+            // The chip is measured on one frame and the menu placed on the next.
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let (chip, body) = (window.find("chip").bounds(), window.find("body").bounds());
+            assert_eq!(body.left(), chip.left());
+            assert_eq!(body.bottom(), chip.top() - px(MENU_GAP));
+        });
+        // A chip at the right edge keeps its menu in the window.
+        let (_, cx) = cx.add_window_view(|window, _| Open(window.viewport_size().width - px(64.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let (chip, body) = (window.find("chip").bounds(), window.find("body").bounds());
+            assert!(body.right() <= window.viewport_size().width, "{body:?}");
+            assert!(body.left() < chip.left(), "{body:?} over {chip:?}");
+            assert_eq!(body.bottom(), chip.top() - px(MENU_GAP));
+        });
     }
 }

@@ -87,10 +87,6 @@ pub struct Settings {
     /// The color scheme `theme` System draws while the system is dark, by its id: `oled`, or a
     /// file's. None is Dark.
     pub system_dark: Option<String>,
-    /// The code theme of light windows, by its id. None uses the color scheme's own colors.
-    pub code_theme_light: Option<String>,
-    /// The code theme of dark windows, by its id. None uses the color scheme's own colors.
-    pub code_theme_dark: Option<String>,
     /// What the chats that write a theme or a background run on. None is what a new chat runs on.
     pub generator: Option<AgentPick>,
     /// How large the app's text is.
@@ -192,8 +188,6 @@ impl Default for Settings {
             theme_id: None,
             system_light: None,
             system_dark: None,
-            code_theme_light: None,
-            code_theme_dark: None,
             generator: None,
             text_size: TextSize::default(),
             reduce_motion: false,

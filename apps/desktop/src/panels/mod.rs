@@ -3,7 +3,7 @@
 //! `panels.chat` with `panels.details` beside the chat and `panels.dock` under it, and the status
 //! bar, the error notification and the dialogs over them all.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 mod chat;
 pub(crate) use chat::ChatPanel;
@@ -13,10 +13,7 @@ pub(crate) mod dock;
 mod home;
 mod keys;
 
-use gpui::{
-    MouseButton, MouseMoveEvent, MouseUpEvent, StyleRefinement, Window, div, prelude::*, px,
-    relative,
-};
+use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
 use gpui::component::{Sizable as _, WindowExt as _};
@@ -25,7 +22,7 @@ use patchwork_design_text::display_title;
 use patchwork_design_theme::{STATUSBAR_H, font_ui, fs_md, theme};
 
 use crate::nav::Page;
-use crate::window::{SIDEBAR_MAX, SIDEBAR_MIN, Workspace};
+use crate::window::Workspace;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -62,15 +59,16 @@ impl Workspace {
             self.cool_browser_unless_shown(cx);
         }
         let chats = self.page == Page::Chats;
+        // The sidebar shares the room beside the activity bar with the page. The kit's group
+        // keeps its width and draws the edge that drags it; a narrow window gives it at most
+        // half the room, and the width set by dragging comes back as the window widens.
+        let beside =
+            f32::from(window.viewport_size().width) - patchwork_design_theme::ACTIVITY_BAR_W;
         let sidebar = self.sidebar_view().map(|_| {
-            // A narrow window gives the sidebar at most half the room beside the activity bar,
-            // so the chat keeps the rest; the width set by dragging comes back as it widens.
-            let room =
-                f32::from(window.viewport_size().width) - patchwork_design_theme::ACTIVITY_BAR_W;
-            let width = px(self.sidebar_width.min((room / 2.).max(160.)));
             self.sidebar
                 .clone()
-                .cached(StyleRefinement::default().flex_none().w(width))
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
         });
         let agent_page = if chats {
             self.agent_page_view(window, cx)
@@ -85,6 +83,13 @@ impl Workspace {
             self.sync_dock_area(window, cx);
         }
         let quilt_chat = self.quilt_chat_card(&t, cx);
+        let page: Vec<AnyElement> = orchestrating
+            .then(|| self.home_panel(cx).into_any_element())
+            .into_iter()
+            .chain(quilts.map(|page| self.quilts_panel(page, quilt_chat, cx).into_any_element()))
+            .chain(agent_page)
+            .chain(chat_shown.then(|| self.chat_panel().into_any_element()))
+            .collect();
         let root = div()
             .id("workspace")
             .track_focus(&self.focus)
@@ -99,11 +104,6 @@ impl Workspace {
             .text_size(px(fs_md()))
             .line_height(relative(1.5))
             .text_color(t.text)
-            .on_mouse_move(cx.listener(Self::on_resize))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
-            )
             .child(self.toolbar(window, cx))
             .child(
                 div()
@@ -111,11 +111,15 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(self.activity_bar(cx))
-                    .children(sidebar)
-                    .children(orchestrating.then(|| self.home_panel(cx)))
-                    .children(quilts.map(|page| self.quilts_panel(page, quilt_chat, cx)))
-                    .children(agent_page)
-                    .children(chat_shown.then(|| self.chat_panel())),
+                    .child(div().flex_1().min_w_0().child(
+                        patchwork_desktop_sidebar::sidebar_split(
+                            &self.sidebar_split,
+                            sidebar,
+                            page,
+                            beside,
+                            t.accent.opacity(0.4),
+                        ),
+                    )),
             )
             .child(
                 self.status_region.clone().cached(
@@ -230,30 +234,5 @@ impl Workspace {
             }
         })
         .detach();
-    }
-
-    /// Lets go of the sidebar's edge. The dock area drags its own edges.
-    fn end_resize(&mut self, cx: &mut Context<Self>) {
-        if self.resizing.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn on_resize(
-        &mut self,
-        event: &MouseMoveEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A release the window never heard, as over the title bar or outside the window, still
-        // ends the drag: the next move comes without the button held.
-        if event.pressed_button != Some(MouseButton::Left) {
-            return self.end_resize(cx);
-        }
-        if let Some((start_x, start_width)) = self.resizing {
-            let width = start_width + f32::from(event.position.x) - start_x;
-            self.sidebar_width = width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-            cx.notify();
-        }
     }
 }

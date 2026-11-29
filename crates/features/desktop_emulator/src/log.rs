@@ -6,6 +6,7 @@
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
+use gpui::component::scroll::ScrollableElement as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -288,13 +289,15 @@ impl AndroidPanel {
                         .track_focus(&log.focus)
                         .tab_index(0)
                         .on_key_down(cx.listener(Self::log_key))
+                        .relative()
                         .flex_1()
                         .min_h_0()
                         .px_5()
                         .pb_2()
                         .font_family(font_mono())
                         .text_size(px(fs_xs()))
-                        .child(list),
+                        .child(list)
+                        .vertical_scrollbar(&log.scroll),
                 )
                 .into_any_element(),
         )

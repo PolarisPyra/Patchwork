@@ -17,5 +17,8 @@ patchwork-themes.workspace = true
 gpui = { workspace = true, default-features = true }
 rust-embed = { workspace = true, default-features = true, features = ["include-exclude"] }
 
+[dev-dependencies]
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
 [lints]
 workspace = true

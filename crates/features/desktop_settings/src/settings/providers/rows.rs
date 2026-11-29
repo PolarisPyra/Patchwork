@@ -10,12 +10,12 @@ use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_model::provider::api::{ApiProvider, ProviderView};
 use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::switch;
-use patchwork_design_theme::{fs, fs_sm, fs_xs, radius_sm, Theme, theme};
+use crate::settings::controls::{accent_tag, switch};
+use patchwork_design_theme::{fs, fs_sm, Theme, theme};
 
 use patchwork_views_logos::provider_logo;
 use super::AntigravityAuth;
@@ -29,15 +29,8 @@ const ACTION_W: f32 = 128.;
 const TITLE_MIN_W: f32 = 120.;
 
 /// The mark on the agent new chats start with, which is picked under General.
-fn default_badge(t: &Theme) -> Div {
-    div()
-        .flex_none()
-        .rounded(px(radius_sm()))
-        .bg(t.bg_accent_soft)
-        .px_1p5()
-        .text_size(px(fs_xs()))
-        .text_color(t.accent_text)
-        .child("Default")
+fn default_badge(t: &Theme) -> Tag {
+    accent_tag("Default", t)
 }
 
 /// `.badge`, green when `ok`, red when `bad`.

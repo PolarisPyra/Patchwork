@@ -23,7 +23,7 @@ use crate::prelude::*;
 use patchwork_client::AppState;
 use std::collections::HashSet;
 
-use gpui::{App, Context, FollowMode};
+use gpui::{App, Context};
 use patchwork_client::local::core::chats::Chat;
 
 use crate::transcript::view_state::TranscriptView;
@@ -128,8 +128,8 @@ pub struct PaneChat {
 impl PaneChat {
     /// `chat` with its transcript at the end, not yet laid out.
     fn new(chat: Option<Chat>, cx: &mut App) -> Self {
+        // A new transcript follows its end from the start.
         let transcript = TranscriptView::new(cx);
-        transcript.list.set_follow_mode(FollowMode::Tail);
         Self {
             chat,
             folder: None,

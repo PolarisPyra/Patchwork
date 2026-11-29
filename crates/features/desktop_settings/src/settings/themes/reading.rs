@@ -1,115 +1,21 @@
-//! The cards that show how text reads: each code theme of Settings → Themes, and each size of
-//! a chat's text and whether anything moves of Settings → Interface.
+//! The cards that show how text reads in Settings → Interface: each size of a chat's text, and
+//! whether anything moves.
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, rgb};
-use patchwork_client::local::core::settings::Settings;
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 use patchwork_themes::TextSize;
-use patchwork_themes::Scheme;
 
-use super::cards::{Extras, add_card, card, grid};
-use super::files::{Filed, file_tools};
+use super::cards::{Extras, card, grid};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{switch_row};
-use patchwork_design_theme::{fs_md, fs_xs, Theme as Colors, font_mono, theme};
+use patchwork_design_theme::{fs_md, Theme as Colors, theme};
 
 const SIZES: [(TextSize, &str); 3] = [
     (TextSize::Small, "Small"),
     (TextSize::Medium, "Medium"),
     (TextSize::Large, "Large"),
 ];
-
-/// The picture of a code theme on its card: a line of code in its colors.
-fn code_swatch(colors: [Hsla; 4], t: &Colors) -> Div {
-    let [keyword, function, string, comment] = colors;
-    let part = |text: &'static str, color: Hsla| div().text_color(color).child(text);
-    div()
-        .bg(t.bg_editor)
-        .px_2p5()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .font_family(font_mono())
-        .text_size(px(fs_xs()))
-        .child(part("// hello", comment))
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(part("fn", keyword))
-                .child(part("main", function)),
-        )
-        .child(part("\"text\"", string))
-}
-
-/// The code themes made for light windows or for dark ones: the color scheme's own, then each
-/// file. The pane shows the ones for the kind of window that is showing.
-pub(super) fn code_theme_cards(
-    d: &SettingsDialog,
-    scheme: Scheme,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
-    let t = *theme(cx);
-    let (key, title, current, set): (_, _, _, fn(&mut Settings, Option<String>)) = match scheme {
-        Scheme::Light => (
-            "code-theme-light",
-            "Syntax theme",
-            d.settings.code_theme_light.clone(),
-            |s, id| s.code_theme_light = id,
-        ),
-        Scheme::Dark => (
-            "code-theme-dark",
-            "Syntax theme",
-            d.settings.code_theme_dark.clone(),
-            |s, id| s.code_theme_dark = id,
-        ),
-    };
-    let own = [t.syn_keyword, t.syn_function, t.syn_string, t.syn_comment];
-    let mut cards = vec![card(
-        format!("{key}-own"),
-        "Default",
-        code_swatch(own, &t),
-        current.is_none(),
-        Extras::default(),
-        move |d, cx| d.update(|s| set(s, None), cx),
-        cx,
-    )];
-    for code in d.themes.codes.iter().filter(|c| c.file.scheme == scheme) {
-        let colors = code.file.colors;
-        let inks = [
-            colors.keyword,
-            colors.function,
-            colors.string,
-            colors.comment,
-        ]
-        .map(|color| Hsla::from(rgb(color.0)));
-        let id = code.id.clone();
-        let card_key = format!("{key}-{id}");
-        let state = (code.custom, code.edited);
-        let tools = file_tools(&card_key, &code.file.name, Filed::Code, &id, state);
-        cards.push(card(
-            card_key,
-            code.file.name.clone(),
-            code_swatch(inks, &t),
-            current.as_deref() == Some(id.as_str()),
-            Extras { notes: &[], tools },
-            move |d, cx| {
-                let id = id.clone();
-                d.update(|s| set(s, Some(id)), cx);
-            },
-            cx,
-        ));
-    }
-    let add = add_card("import-code-theme", "Add code theme", &t)
-        .on_click(cx.listener(|d, _, _, cx| d.pick_themes(cx)))
-        .into_any_element();
-    // The row that writes a code theme comes right under the cards, with no line between.
-    div()
-        .pt_2p5()
-        .child(grid(key, title, cards, Some(add)))
-        .into_any_element()
-}
 
 /// A grid of cards under its name, as one row of a section's card.
 pub(super) fn titled(title: &'static str, cards: AnyElement, t: &Colors) -> AnyElement {

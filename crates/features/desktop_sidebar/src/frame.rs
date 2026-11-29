@@ -1,20 +1,17 @@
 //! The sidebar drawn: its sections and their labels.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
-use gpui::{
-    AnyElement, Axis, Div, ExternalPaths, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
-};
+use gpui::{AnyElement, Div, ExternalPaths, Role, div, prelude::*, px};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
-use gpui::component::resizable::{HandleEdge, resize_handle};
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, theme};
 
 use crate::archived_list::archived_view;
 use crate::task_list::tasks_view;
-use crate::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH, Sidebar, SidebarEvent, View};
+use crate::{Sidebar, SidebarEvent, View};
 
 /// The sidebar showing `view`.
 pub(crate) fn render(
@@ -23,7 +20,6 @@ pub(crate) fn render(
     cx: &mut Context<Sidebar>,
 ) -> impl IntoElement + use<> {
     let t = *theme(cx);
-    let width = w.host.width(cx);
     let body = match view {
         View::Tasks => tasks_view(w, cx).into_any_element(),
         View::Archived => archived_view(w, cx).into_any_element(),
@@ -42,11 +38,10 @@ pub(crate) fn render(
         .relative()
         .flex()
         .flex_col()
-        // The window gives the sidebar its width and the full height beside the activity bar.
+        // The window gives the sidebar its width and the full height beside the activity bar,
+        // and draws the edge that resizes it: the divider of the kit's group it sits in.
         .size_full()
         .min_h_0()
-        .border_r_1()
-        .border_color(t.border)
         .bg(t.bg_panel)
         .text_size(px(patchwork_design_theme::fs_md()))
         // Folders held over the project list light it up; dropped, each becomes a project. A
@@ -63,38 +58,6 @@ pub(crate) fn render(
                 cx.stop_propagation();
             }))
         })
-        .child(
-            resize_handle::<(), gpui::Empty>("sidebar-resize", Axis::Horizontal)
-                .inside(HandleEdge::Trailing)
-                .role(Role::Splitter)
-                .aria_orientation(gpui::Orientation::Vertical)
-                .aria_label("Resize sidebar")
-                .aria_numeric_value(f64::from(width))
-                .aria_min_numeric_value(f64::from(SIDEBAR_MIN))
-                .aria_max_numeric_value(f64::from(SIDEBAR_MAX))
-                .tab_index(0)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, e: &MouseDownEvent, _, cx| {
-                        cx.emit(SidebarEvent::StartResize(f32::from(e.position.x)));
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
-                    let step = match e.keystroke.key.as_str() {
-                        "left" => -16.,
-                        "right" => 16.,
-                        _ => return,
-                    };
-                    let width = (this.host.width(cx) + step).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-                    cx.emit(SidebarEvent::SetWidth(width));
-                }))
-                .on_click(cx.listener(|_, e: &gpui::ClickEvent, _, cx| {
-                    if e.click_count() == 2 {
-                        cx.emit(SidebarEvent::SetWidth(SIDEBAR_WIDTH));
-                    }
-                })),
-        )
         .when(matches!(view, View::Tasks | View::Archived), |s| {
             s.child(
                 patchwork_design_theme::button("search")

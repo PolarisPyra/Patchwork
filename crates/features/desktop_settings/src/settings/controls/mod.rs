@@ -1,22 +1,24 @@
 //! The controls every settings pane draws: a section's card of rows, a switch, a row of
 //! choices, a text field, a dropdown, and the badges around them.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 mod fields;
 mod found;
+mod radio_set;
 mod section;
 mod select;
 mod widgets;
 
 pub use fields::{Field, FieldKind};
 pub use found::{anchored, center_when_drawn, flashing, seek, sought};
+pub use radio_set::{RadioItem, RadioSet, radio};
 pub use section::{Section, key_cap, tint};
 pub(in crate::settings) use select::SelectSlot;
 pub use select::{menu_of, select_box};
 pub use widgets::{
-    ACCESS_MODES, letter_badge, token_row, section_heading, switch, segmented, choice, switch_row,
-    radio, form_footer, remove_button, empty, empty_described, loading_row, empty_icon, search_box,
-    detail_header, minutes_stepper, alert, warning_alert, labeled, chip, list_box, tildify, tile,
-    tile_grid, example, vault_notice, submenu,
+    ACCESS_MODES, accent_tag, letter_badge, token_row, section_heading, switch, segmented, choice,
+    switch_row, form_footer, remove_button, empty, empty_described, loading_row, empty_icon,
+    search_box, detail_header, minutes_stepper, alert, warning_alert, labeled, chip, list_box,
+    tildify, tile, tile_grid, example, vault_notice, submenu,
 };

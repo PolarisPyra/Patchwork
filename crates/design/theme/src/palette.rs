@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use gpui::{App, Global, Hsla, Rgba, SharedString, WindowAppearance, hsla};
-use patchwork_themes::{Applied, Color, Paint, Palette, Scheme, Syntax, ThemeFile};
+use patchwork_themes::{Applied, Color, Paint, Palette, Scheme, ThemeFile};
 use super::sizes::{CORNER, DENSITY, FONTS, FONT_MONO, FONT_UI, MAX_RADIUS, RADIUS, TEXT_SCALE};
 
 /// The colors one of `theme.css`'s three palettes gives each token.
@@ -43,14 +43,9 @@ pub struct Theme {
     pub danger_soft: Hsla,
     pub warning: Hsla,
     pub warning_soft: Hsla,
-    pub syn_keyword: Hsla,
-    pub syn_string: Hsla,
-    pub syn_property: Hsla,
-    pub syn_type: Hsla,
-    pub syn_number: Hsla,
-    pub syn_comment: Hsla,
-    pub syn_function: Hsla,
-    pub syn_tag: Hsla,
+    /// Seven colours told apart at a glance, for letter badges and chart series. Code is
+    /// coloured by gpui-kit's syntax theme, not these.
+    pub hues: [Hsla; 7],
     pub diff_add_bg: Hsla,
     pub diff_del_bg: Hsla,
     /// The user's message bubble: `color-mix(in srgb, var(--text) 10%, var(--bg-editor))`.
@@ -130,14 +125,15 @@ impl Theme {
             danger_soft: hexa(0xdb5c_5c24),
             warning: hex(0x00f2_c55c),
             warning_soft: hexa(0xf2c5_5c24),
-            syn_keyword: hex(0x00cf_8e6d),
-            syn_string: hex(0x006a_ab73),
-            syn_property: hex(0x00c7_7dbb),
-            syn_type: hex(0x0016_baac),
-            syn_number: hex(0x002a_acb8),
-            syn_comment: hex(0x007a_7e85),
-            syn_function: hex(0x0056_a8f5),
-            syn_tag: hex(0x00d5_b778),
+            hues: [
+                hex(0x00cf_8e6d),
+                hex(0x006a_ab73),
+                hex(0x00c7_7dbb),
+                hex(0x0016_baac),
+                hex(0x002a_acb8),
+                hex(0x0056_a8f5),
+                hex(0x00d5_b778),
+            ],
             diff_add_bg: hexa(0x549b_5a2e),
             diff_del_bg: hexa(0xdb5c_5c2e),
             bubble: mix(0x00df_e1e5, 0x001e_1f22, 0.10),
@@ -194,14 +190,15 @@ impl Theme {
             danger_soft: hex(0x00fd_eef0),
             warning: hex(0x00c2_7d04),
             warning_soft: hex(0x00fd_f5e1),
-            syn_keyword: hex(0x0000_33b3),
-            syn_string: hex(0x0006_7d17),
-            syn_property: hex(0x0087_1094),
-            syn_type: hex(0x0000_8080),
-            syn_number: hex(0x0017_50eb),
-            syn_comment: hex(0x008c_8c8c),
-            syn_function: hex(0x0000_627a),
-            syn_tag: hex(0x0000_33b3),
+            hues: [
+                hex(0x0000_33b3),
+                hex(0x0006_7d17),
+                hex(0x0087_1094),
+                hex(0x0000_8080),
+                hex(0x0017_50eb),
+                hex(0x0000_627a),
+                hex(0x00b0_6a00),
+            ],
             diff_add_bg: hex(0x00e6_f5ea),
             diff_del_bg: hex(0x00fd_eef0),
             bubble: mix(0x0000_0000, 0x00ff_ffff, 0.10),
@@ -288,9 +285,6 @@ impl Theme {
         if let Some(color) = named.warning {
             theme.warning_soft = tint(color.0, 0.14);
         }
-        if let Some(syntax) = named.syntax {
-            theme.highlight(syntax);
-        }
         theme
     }
 
@@ -306,18 +300,6 @@ impl Theme {
         self.tree_selected = tint(accent, 0.30);
         self.bg_accent_soft = tint(accent, 0.16);
         self.text_on_accent = hex(if bright { 0x0010_1114 } else { 0x00ff_ffff });
-    }
-
-    /// Highlights code in a code theme's colors.
-    fn highlight(&mut self, syntax: Syntax) {
-        self.syn_keyword = hex(syntax.keyword.0);
-        self.syn_string = hex(syntax.string.0);
-        self.syn_property = hex(syntax.property.0);
-        self.syn_type = hex(syntax.ty.0);
-        self.syn_number = hex(syntax.number.0);
-        self.syn_comment = hex(syntax.comment.0);
-        self.syn_function = hex(syntax.function.0);
-        self.syn_tag = hex(syntax.tag.0);
     }
 
     /// Text marked by a drag or a double click, in read-only text and in text fields.
@@ -570,14 +552,6 @@ pub fn apply(mut applied: Applied, appearance: WindowAppearance, cx: &mut App) {
     let corner = file.and_then(|f| f.radius).unwrap_or(RADIUS);
     CORNER.store(corner.clamp(0., MAX_RADIUS).to_bits(), Ordering::Relaxed);
     let finish = |theme: &mut Theme| {
-        let code = if theme.is_dark() {
-            applied.code_dark
-        } else {
-            applied.code_light
-        };
-        if let Some(syntax) = code {
-            theme.highlight(syntax);
-        }
         if let Some(accent) = applied.accent {
             theme.accented(accent);
         }

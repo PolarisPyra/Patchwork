@@ -1,6 +1,6 @@
 //! The Settings dialog's state: the page showing, the search, and each page's own state.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -66,8 +66,8 @@ pub struct SettingsDialog {
     pub(super) search_watch: Option<Subscription>,
     /// The search result the arrow keys have highlighted.
     pub(super) search_at: usize,
-    /// The focus of each page's row in the list, by the page's id.
-    pub(super) rows: HashMap<&'static str, FocusHandle>,
+    /// The focus of the list of pages, made when the list is first drawn.
+    pub(super) page_list: Option<FocusHandle>,
     pub(super) scroll: ScrollHandle,
     /// The text fields drawn, by a name each pane gives them.
     pub(super) fields: HashMap<SharedString, Field>,
@@ -137,7 +137,7 @@ impl SettingsDialog {
             search: None,
             search_watch: None,
             search_at: 0,
-            rows: HashMap::new(),
+            page_list: None,
             scroll: ScrollHandle::new(),
             fields: HashMap::new(),
             selects: RefCell::default(),

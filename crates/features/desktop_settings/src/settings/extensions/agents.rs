@@ -11,7 +11,7 @@ use futures::channel::mpsc;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, Section, letter_badge, token_row};
+use crate::settings::controls::{FieldKind, Section, accent_tag, letter_badge, token_row};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_xs, theme};
 
@@ -252,18 +252,7 @@ pub fn render(
                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(
                                 format!("{}{}", default_sigil(SigilKind::Agents), agent.name),
                             ))
-                            .when(agent.primary, |row| {
-                                row.child(
-                                    div()
-                                        .flex_none()
-                                        .rounded(px(4.))
-                                        .bg(t.bg_accent_soft)
-                                        .px_1p5()
-                                        .text_size(px(fs_xs()))
-                                        .text_color(t.accent_text)
-                                        .child("Primary"),
-                                )
-                            }),
+                            .when(agent.primary, |row| row.child(accent_tag("Primary", &t))),
                     ),
                 )
                 .children(agent.model.clone().map(|model| {

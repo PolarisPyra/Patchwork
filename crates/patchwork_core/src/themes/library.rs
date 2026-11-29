@@ -10,10 +10,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
-use patchwork_themes::{
-    CodeTheme, CodeThemeFile, Syntax, Entry, Palette, SavedScene, SceneFile, Scheme, Theme,
-    ThemeFile, Unreadable,
-};
+use patchwork_themes::{Entry, Palette, SavedScene, SceneFile, Theme, ThemeFile, Unreadable};
 use notify::RecursiveMode;
 
 use crate::logging::THEME_LOG;
@@ -96,56 +93,6 @@ pub(super) const SCENES: Shelf<SceneFile> = Shelf {
         ),
     ],
     check: SceneFile::check,
-    notes: |_| Vec::new(),
-};
-
-/// The code themes.
-pub(super) const CODE: Shelf<CodeThemeFile> = Shelf {
-    noun: "code theme",
-    folder: "code-themes",
-    presets: &[
-        (
-            "github-light",
-            include_str!("../../../../assets/code-themes/github-light.json"),
-        ),
-        (
-            "catppuccin-latte",
-            include_str!("../../../../assets/code-themes/catppuccin-latte.json"),
-        ),
-        (
-            "rose-pine-dawn",
-            include_str!("../../../../assets/code-themes/rose-pine-dawn.json"),
-        ),
-        (
-            "light-high-contrast",
-            include_str!("../../../../assets/code-themes/light-high-contrast.json"),
-        ),
-        (
-            "light-colorblind",
-            include_str!("../../../../assets/code-themes/light-colorblind.json"),
-        ),
-        (
-            "github-dark",
-            include_str!("../../../../assets/code-themes/github-dark.json"),
-        ),
-        (
-            "catppuccin-mocha",
-            include_str!("../../../../assets/code-themes/catppuccin-mocha.json"),
-        ),
-        (
-            "rose-pine",
-            include_str!("../../../../assets/code-themes/rose-pine.json"),
-        ),
-        (
-            "dark-high-contrast",
-            include_str!("../../../../assets/code-themes/dark-high-contrast.json"),
-        ),
-        (
-            "dark-colorblind",
-            include_str!("../../../../assets/code-themes/dark-colorblind.json"),
-        ),
-    ],
-    check: |_| Ok(()),
     notes: |_| Vec::new(),
 };
 
@@ -412,8 +359,7 @@ impl<T: DeserializeOwned + Serialize + PartialEq> Shelf<T> {
     }
 }
 
-/// Puts the color schemes, animated backgrounds and code themes Patchwork comes with in their
-/// folders. Call it once the config folder is known.
+/// Puts the color schemes and animated backgrounds Patchwork comes with in their folders. Call it once the config folder is known.
 pub fn init() {
     let path = crate::system::dirs().data.join("themes-seeded.json");
     let before: Seeded = std::fs::read_to_string(&path)
@@ -423,7 +369,6 @@ pub fn init() {
     let mut seeded = before.clone();
     THEMES.seed(&mut seeded);
     SCENES.seed(&mut seeded);
-    CODE.seed(&mut seeded);
     if seeded == before {
         return;
     }
@@ -455,27 +400,13 @@ impl Core {
         SCENES.list()
     }
 
-    /// The code themes that can be picked: the ones Patchwork comes with, then the files in the
-    /// code themes folder by name. Reads files, so call it off the UI thread.
-    #[must_use]
-    pub fn list_code_themes(&self) -> Vec<CodeTheme> {
-        CODE.list()
-    }
-
-    /// The files in the themes, scenes and code themes folders that cannot be used, and why.
+    /// The files in the themes and scenes folders that cannot be used, and why.
     /// Reads files, so call it off the UI thread.
     #[must_use]
     pub fn unreadable_themes(&self) -> Vec<Unreadable> {
         let mut out = THEMES.unreadable();
         out.extend(SCENES.unreadable());
-        out.extend(CODE.unreadable());
         out
-    }
-
-    /// The folder the code themes are in.
-    #[must_use]
-    pub fn code_themes_dir(&self) -> PathBuf {
-        CODE.dir()
     }
 
     /// The folder the color schemes are in.
@@ -502,12 +433,6 @@ impl Core {
         SCENES.written(id)
     }
 
-    /// Whether the code themes folder has a file for the code theme with this id.
-    #[must_use]
-    pub fn code_theme_written(&self, id: &str) -> bool {
-        CODE.written(id)
-    }
-
     /// Deletes a color scheme's file. A setting that picked it falls back to Light, Dark,
     /// OLED or System.
     ///
@@ -525,15 +450,6 @@ impl Core {
     /// Returns an error when `id` is not a background's id or its file cannot be deleted.
     pub fn remove_scene(&self, id: &str) -> Result<(), Error> {
         SCENES.remove(id)
-    }
-
-    /// Deletes a code theme's file. A setting that picked it uses the color scheme's colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `id` is not a code theme's id or its file cannot be deleted.
-    pub fn remove_code_theme(&self, id: &str) -> Result<(), Error> {
-        CODE.remove(id)
     }
 
     /// Puts a color scheme Patchwork comes with back as it came.
@@ -554,15 +470,6 @@ impl Core {
         SCENES.reset(id)
     }
 
-    /// Puts a code theme Patchwork comes with back as it came.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when Patchwork has no such code theme or its file cannot be written.
-    pub fn reset_code_theme(&self, id: &str) -> Result<(), Error> {
-        CODE.reset(id)
-    }
-
     /// Writes a color scheme over the file with this id, as the editor in Settings changes it.
     ///
     /// # Errors
@@ -579,12 +486,6 @@ pub(super) fn palette(id: &str) -> Option<Palette> {
         .load(id)
         .map(|theme| Palette::File(Box::new(theme.file)))
         .or_else(|| Palette::built_in(id))
-}
-
-/// The colors of the code theme with this id, when it is one for `scheme` windows.
-pub(super) fn syntax(id: Option<&str>, scheme: Scheme) -> Option<Syntax> {
-    let theme = CODE.load(id?)?;
-    (theme.file.scheme == scheme).then_some(theme.file.colors)
 }
 
 /// The first 40 characters of `description` as an id: lowercase letters and digits, with a dash
@@ -608,7 +509,7 @@ pub struct Watcher {
 }
 
 impl Core {
-    /// Watches the themes, scenes and code themes folders in place of any watch before, and
+    /// Watches the themes and scenes folders in place of any watch before, and
     /// runs `on_change` on a thread of its own once each burst of changes settles.
     ///
     /// # Errors
@@ -618,7 +519,7 @@ impl Core {
     pub fn watch_themes(&self, on_change: impl Fn() + Send + 'static) -> Result<(), Error> {
         let mut current = self.themes_watch.locked();
         *current = None;
-        let dirs = [THEMES.dir(), SCENES.dir(), CODE.dir()];
+        let dirs = [THEMES.dir(), SCENES.dir()];
         let watcher = settled(
             "themes-watch",
             &dirs,

@@ -1,14 +1,17 @@
 //! The Settings list: its search at the top, then either the pages under their group headers or
 //! what the search finds.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::{AnyElement, Entity, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*, px};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, Entity, Focusable, Role, SharedString, Window, div, prelude::*, px};
 use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui::component::sidebar::{SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_md, fs_xs, radius, radius_sm, theme};
+use patchwork_design_theme::{Theme, fs_md, fs_xs, radius, theme};
 use gpui::component::Selectable as _;
 use patchwork_design_icons::icon;
 use super::controls::{center_when_drawn, empty, seek};
@@ -99,7 +102,7 @@ impl SettingsDialog {
         };
         self.clear_search(window, cx);
         self.open_section(hit.page.id, cx);
-        self.focus_row(hit.page.id, window, cx);
+        self.focus_pages(window, cx);
         if let Some(id) = hit.command {
             self.show_command(id, cx);
             return;
@@ -118,19 +121,13 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Focuses the list's row for the page `id`.
-    pub(super) fn focus_row(
-        &mut self,
-        id: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let row = self
-            .rows
-            .entry(id)
-            .or_insert_with(|| cx.focus_handle())
+    /// Focuses the list of pages, whose open page is the one the keys act on.
+    pub(super) fn focus_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self
+            .page_list
+            .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        window.focus(&row, cx);
+        window.focus(&list, cx);
     }
 
     /// The search field, made and focused the first time the list is drawn, so typing at once
@@ -222,11 +219,15 @@ impl SettingsDialog {
     }
 
     /// The list under the search: the results while something is typed, else the pages.
-    pub(super) fn nav_list(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn nav_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let t = *theme(cx);
         let query = self.query(cx);
         if query.is_empty() {
-            self.pages(&t, cx)
+            self.pages(&t, window, cx)
         } else {
             vec![self.results(&query, &t, cx)]
         }
@@ -308,71 +309,147 @@ impl SettingsDialog {
             .into_any_element()
     }
 
-    /// The pages under their group headers. The open page's row is lit and its icon filled.
-    fn pages(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let section = self.section;
-        let (hover, fg, muted, subtle) = (t.bg_hover, t.text, t.text_muted, t.text_subtle);
-        // The web list lightens a row only partly under the pointer, so the open row still stands out.
-        let mut rows = Vec::with_capacity(PAGES.len() + 4);
-        for (at, page) in PAGES.iter().enumerate() {
-            if at == 0 || PAGES[at - 1].group != page.group {
-                rows.push(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .pt(px(if at == 0 { 8. } else { 16. }))
-                        .pb_1()
-                        .text_size(px(fs_xs()))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(subtle)
-                        .child(page.group)
-                        .into_any_element(),
-                );
-            }
-            let id = page.id;
-            let on = id == section;
-            let focus = self
-                .rows
-                .entry(id)
-                .or_insert_with(|| cx.focus_handle())
-                .clone();
-            rows.push(
-                patchwork_design_theme::button(SharedString::from(format!("page-{id}")))
-                    .ghost()
-                    .accessibility_label(page.label)
-                    .track_focus(&focus)
-                    .selected(on)
-                    .flex_none()
-                    .h_8()
-                    .rounded(px(radius_sm()))
-                    .px_2()
-                    .map(|b| {
-                        if on {
-                            b.bg(hover).text_color(fg)
-                        } else {
-                            b.text_color(muted)
-                        }
+    /// The pages under their group headers, as one tab stop.
+    ///
+    /// The kit's items take no focus of their own, so the list does: Up and Down open the page
+    /// before or after, and the open page's item is outlined while the keyboard is in the list.
+    fn pages(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let focus = self
+            .page_list
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let dialog = cx.entity().downgrade();
+        let open: Open = Rc::new(move |id, _, cx| {
+            // The dialog is gone only while it closes, when the click opens nothing.
+            let _ = dialog.update(cx, |d, cx| d.open_section(id, cx));
+        });
+        vec![
+            div()
+                .id("settings-page-tree")
+                .role(Role::Tree)
+                .aria_label("Pages")
+                .track_focus(&focus)
+                .tab_index(0)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(page_groups(self.section, keyed, t, &open, window, cx))
+                .into_any_element(),
+        ]
+    }
+}
+
+/// Opens the page with the id it is given, from a click on the page's item.
+type Open = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+
+/// Every group of pages as the kit's sidebar group, its pages as the kit's menu items.
+///
+/// The item of the page `section` is lit and its icon filled, and outlined when `keyed`. The
+/// group at `g` has the id `pages-{g}`, and its page at `p` the id `pages-{g}-0-{p}`.
+fn page_groups(
+    section: &str,
+    keyed: bool,
+    t: &Theme,
+    open: &Open,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let (muted, ring) = (t.text_muted, t.accent);
+    PAGES
+        .chunk_by(|a, b| a.group == b.group)
+        .enumerate()
+        .map(|(at, pages)| {
+            let items = pages.iter().map(|page| {
+                let id = page.id;
+                let on = id == section;
+                let open = Rc::clone(open);
+                SidebarMenuItem::new(page.label)
+                    .icon(if on { page.icon_on } else { page.icon })
+                    .active(on)
+                    // The border is always there, so the outline does not move the item.
+                    .border_1()
+                    .border_color(if on && keyed {
+                        ring
+                    } else {
+                        gpui::transparent_black()
                     })
-                    .child(
-                        div()
-                            .size_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .text_size(px(fs_md()))
-                            .child(
-                                div()
-                                    // The row's fill marks the page open; the icon keeps its colour.
-                                    .text_color(subtle)
-                                    .child(icon(if on { page.icon_on } else { page.icon }, 16.)),
-                            )
-                            .child(div().flex_1().min_w_0().truncate().child(page.label)),
-                    )
-                    .on_click(cx.listener(move |d, _, _, cx| d.open_section(id, cx)))
-                    .into_any_element(),
-            );
+                    .when(!on, |item| item.text_color(muted))
+                    .on_click(move |_, window, cx| open(id, window, cx))
+            });
+            let group = pages.first().map_or("", |page| page.group);
+            SidebarGroup::new(group)
+                .child(SidebarMenu::new().gap_0p5().children(items))
+                .render(SharedString::from(format!("pages-{at}")), window, cx)
+                .into_any_element()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use gpui::test::TestWindowExt as _;
+    use gpui::{TestAppContext, Window, div, prelude::*, px};
+    use patchwork_design_theme::Theme;
+
+    use super::{Open, PAGES, page_groups};
+
+    /// The list of pages, with the page a click opened.
+    struct Pages {
+        section: &'static str,
+    }
+
+    impl Render for Pages {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::dark();
+            let view = cx.entity().downgrade();
+            let open: Open = Rc::new(move |id, _, cx| {
+                let _ = view.update(cx, |pages, cx| {
+                    pages.section = id;
+                    cx.notify();
+                });
+            });
+            div()
+                .w(px(220.))
+                .children(page_groups(self.section, false, &t, &open, window, cx))
         }
-        rows
+    }
+
+    /// The id of the item of the page at `at` of [`PAGES`].
+    fn item(at: usize) -> String {
+        let mut group = 0;
+        let mut first = 0;
+        for i in 1..=at {
+            if PAGES[i].group != PAGES[i - 1].group {
+                group += 1;
+                first = i;
+            }
+        }
+        format!("pages-{group}-0-{}", at - first)
+    }
+
+    #[gpui::test]
+    fn every_page_has_an_item_and_a_click_opens_its_page(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        cx.update(|cx| cx.set_global(gpui::component::Theme::default()));
+        let (view, cx) = cx.add_window_view(|_, _| Pages {
+            section: PAGES[0].id,
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut below = px(0.);
+            for (at, page) in PAGES.iter().enumerate() {
+                let bounds = window.find(item(at)).bounds();
+                assert!(bounds.size.width > px(0.), "{} is drawn", page.id);
+                assert!(bounds.top() >= below, "{} is under the last", page.id);
+                below = bounds.bottom();
+            }
+            let last = PAGES.len() - 1;
+            window.click(item(last), cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).section, PAGES[last].id);
+        });
     }
 }

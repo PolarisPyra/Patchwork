@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Div, ObjectFit, PromptLevel, SharedString, Window, div, img, prelude::*, px,
+    AnyElement, Div, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img, prelude::*, px,
     relative,
 };
 use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
@@ -257,6 +257,29 @@ pub(crate) fn shown_text(m: &Message, expanded: bool) -> String {
     }
 }
 
+/// The bubble around a message's `text`, at the right of the message's column.
+///
+/// A row lays the bubble out, so its width is the text's width on one line, capped by the
+/// column, and the text wraps at the width it is drawn at. In the column itself the bubble would
+/// shrink to its wrapped lines, which leaves it a fraction narrower than its widest line: that
+/// line then wraps once more, below the bubble's bottom, and is cut off.
+fn bubble(bg: Hsla, text: impl IntoElement) -> Div {
+    div().w_full().flex().justify_end().child(
+        div()
+            // At most the column's width, so a wide code block or table in the message scrolls
+            // inside the bubble instead of pushing it past the transcript's left edge.
+            .max_w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .rounded(px(16.))
+            .bg(bg)
+            .px_4()
+            .py_2p5()
+            .line_height(relative(1.55))
+            .child(text),
+    )
+}
+
 /// The key of a user message's text, under which find in chat searches and marks it.
 pub(crate) fn user_text_key(id: &str) -> SharedString {
     SharedString::from(format!("u-{id}"))
@@ -356,7 +379,9 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
     div().flex().flex_col().items_end().child(
         div()
             .group(group)
-            .max_w(relative(0.75))
+            // A set width, not a cap: the bubble's row needs it to wrap the text at the width
+            // the text is then drawn at. What the column holds sits at its right.
+            .w(relative(0.75))
             .min_w_0()
             .flex()
             .flex_col()
@@ -378,22 +403,122 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
             )
             .children(attachments)
             .when(full_len > 0, |d| {
-                d.child(
-                    div()
-                        // At most the column's width, so a wide code block or table in the
-                        // message scrolls inside the bubble instead of pushing it past the
-                        // transcript's left edge.
-                        .max_w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .rounded(px(16.))
-                        .bg(t.bubble)
-                        .px_4()
-                        .py_2p5()
-                        .line_height(relative(1.55))
-                        .child(user_markdown(text, user_text_key(&m.id))),
-                )
+                d.child(bubble(t.bubble, user_markdown(text, user_text_key(&m.id))))
             })
             .children(toggle),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bubble;
+    use gpui::base::text::{TextView, TextViewState};
+    use gpui::base::test_support::texts;
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{
+        AppContext as _, Bounds, Entity, ListAlignment, ListState, Pixels, Point, TestAppContext,
+        Window, WindowBounds, WindowOptions, div, hsla, list, prelude::*, px, relative, size,
+    };
+
+    /// A pasted log: long paths that break inside words, inline code and soft line breaks.
+    const LOG: &str = "thread 'main' (1865378) panicked at /home/me/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-0.3.14/src/elements/div.rs:867:9:\nhover style already set\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n~/Projects/PatchworkADE main <1 !15 > cargo run   7s 10:23:40 AM\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s\n     Running `target/debug/patchwork`\n\nthread 'main' (1867152) panicked at /home/me/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-0.3.14/src/elements/div.rs:867:9:\nhover style already set\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\nnow its crashing whenever i open a changed file in the git view";
+
+    /// A transcript row as the chat draws one: a list item holding the message's column, three
+    /// quarters of the row wide, with the bubble at its right and nothing below it.
+    struct Row {
+        text: Entity<TextViewState>,
+        list: ListState,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text = self.text.clone();
+            div().size_full().flex().flex_col().child(
+                list(self.list.clone(), move |_, _, _| {
+                    div()
+                        .px_6()
+                        .child(
+                            div().flex().flex_col().items_end().child(
+                                div()
+                                    .id("column")
+                                    .test_support()
+                                    .w(relative(0.75))
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .child(bubble(hsla(0., 0., 0.5, 1.), TextView::new(&text))),
+                            ),
+                        )
+                        .into_any_element()
+                })
+                .flex_1(),
+            )
+        }
+    }
+
+    /// The message's column and the box around all the text drawn in it, with `source` in a
+    /// window `width` wide.
+    fn drawn(
+        cx: &mut TestAppContext,
+        source: &str,
+        width: f32,
+    ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        let source = source.to_owned();
+        let window = cx.update(|cx| {
+            gpui::init(cx);
+            let bounds = Bounds {
+                origin: Point::default(),
+                size: size(px(width), px(1200.)),
+            };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, move |_, cx| {
+                cx.new(|cx| Row {
+                    text: cx.new(|cx| TextViewState::markdown(&source, cx)),
+                    list: ListState::new(1, ListAlignment::Top, px(800.)),
+                })
+            })
+            .expect("a test window")
+            .0
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let text = texts(window)
+                .iter()
+                .map(gpui::base::test_support::TextSnapshot::bounds)
+                .reduce(|a, b| a.union(&b))
+                .expect("the message's text is drawn");
+            (window.find("column").bounds(), text)
+        })
+        .expect("the window draws")
+    }
+
+    #[gpui::test]
+    fn a_wrapped_message_draws_every_line_inside_its_bubble(cx: &mut TestAppContext) {
+        // Widths at which the bubble, sized to its wrapped lines, cut off its last line.
+        for width in [449., 552., 565., 604., 617., 760., 900., 1072.] {
+            let (column, text) = drawn(cx, LOG, width);
+            assert!(
+                text.bottom() <= column.bottom(),
+                "at {width}px the text ends at {:?}, below the bubble's {:?}",
+                text.bottom(),
+                column.bottom()
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_short_message_hugs_the_right_edge(cx: &mut TestAppContext) {
+        let (column, text) = drawn(cx, "hello there", 760.);
+        assert!(text.bottom() <= column.bottom());
+        assert!(
+            text.left() > column.center().x,
+            "the bubble spans the column: text from {:?} in {column:?}",
+            text.left()
+        );
+    }
 }

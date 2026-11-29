@@ -2,7 +2,7 @@
 //! a summary row that opens to list them. They are their own step rather than rows in a work
 //! group, since each has a chat of its own behind it.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use patchwork_views_logos::agent_logo;
@@ -15,6 +15,8 @@ use crate::top_right::subagent_list::{is_active, status_label, title_of};
 use patchwork_views_chat::turn_contents::tool_label;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
+use gpui::base::{Avatar, AvatarFallback};
+use gpui::component::badge::Badge;
 use gpui::component::collapsible::Collapsible;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::full_elapsed;
@@ -33,6 +35,12 @@ fn span_of(subagents: &[&ToolCall]) -> Option<u64> {
     })
 }
 
+/// Most avatars a row of subagents shows before it counts the rest.
+const AVATARS_SHOWN: usize = 3;
+
+/// How far an avatar in a row sits over the one before it; its ring keeps the two apart.
+const AVATAR_OVERLAP: f32 = -6.;
+
 fn dot_of(status: StepStatus, t: &Theme) -> Hsla {
     match status {
         StepStatus::Pending => t.text_subtle,
@@ -42,37 +50,56 @@ fn dot_of(status: StepStatus, t: &Theme) -> Hsla {
     }
 }
 
-/// A round logo ringed in the editor's colour, so overlapping avatars stay apart.
-fn avatar(agent: AgentKind, dot: Option<Hsla>, t: &Theme) -> Div {
-    div()
-        .relative()
+/// The ringed disc of an avatar, holding `content` in its middle.
+///
+/// The ring is the editor's color, so overlapping avatars stay apart.
+fn disc(content: AvatarFallback, t: &Theme) -> Avatar {
+    Avatar::new()
         .flex_none()
         .rounded_full()
         .bg(t.bg_editor)
         .p_0p5()
-        .child(
-            div()
-                .size_6()
+        .fallback(
+            content
+                .h_6()
+                .min_w_6()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .border_1()
-                .border_color(t.border)
-                .bg(t.bg_panel)
-                .child(agent_logo(agent, None, 13.)),
+                .bg(t.bg_panel),
         )
-        .children(dot.map(|dot| {
-            div()
-                .absolute()
-                .right_0()
-                .bottom_0()
-                .size_3()
-                .rounded_full()
-                .border_2()
-                .border_color(t.bg_editor)
-                .bg(dot)
-        }))
+}
+
+/// The agent's logo as a round avatar.
+///
+/// gpui-kit's styled avatar draws a picture across its whole disc, initials or one of its own
+/// icons, so the logo sits in the fallback slot of the base avatar instead.
+fn avatar(agent: AgentKind, t: &Theme) -> Avatar {
+    disc(
+        AvatarFallback::new()
+            .border_1()
+            .border_color(t.border)
+            .child(agent_logo(agent, None, 13.)),
+        t,
+    )
+}
+
+/// The agent's avatar with a dot at its corner in the color of its subagent's status.
+fn status_avatar(agent: AgentKind, dot: Hsla, t: &Theme) -> Badge {
+    Badge::new().dot().color(dot).child(avatar(agent, t))
+}
+
+/// The avatar that closes a row of them, saying how many more there are.
+fn more_avatar(more: usize, t: &Theme) -> Avatar {
+    disc(
+        AvatarFallback::new()
+            .px_1()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_muted)
+            .child(format!("+{more}")),
+        t,
+    )
 }
 
 /// One subagent: what it was asked to do, what it is doing or found, and for how long. It opens
@@ -113,7 +140,7 @@ fn card<W: ChatWindow>(
             .flex()
             .items_center()
             .gap_2p5()
-            .child(avatar(agent, Some(dot_of(tool.status, t)), t))
+            .child(status_avatar(agent, dot_of(tool.status, t), t))
             .child(
                 div()
                     .flex()
@@ -258,32 +285,12 @@ pub fn subagents<W: ChatWindow>(
         .children(
             subagents
                 .iter()
-                .take(3)
+                .take(AVATARS_SHOWN)
                 .enumerate()
-                .map(|(i, _)| avatar(agent, None, t).when(i > 0, |d| d.ml(px(-6.)))),
+                .map(|(i, _)| avatar(agent, t).when(i > 0, |d| d.ml(px(AVATAR_OVERLAP)))),
         )
-        .when(count > 3, |d| {
-            d.child(
-                div()
-                    .ml(px(-6.))
-                    .rounded_full()
-                    .bg(t.bg_editor)
-                    .p_0p5()
-                    .child(
-                        div()
-                            .h_6()
-                            .min_w_6()
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(t.bg_panel)
-                            .text_size(px(patchwork_design_theme::fs_xs()))
-                            .text_color(t.text_muted)
-                            .child(format!("+{}", count - 3)),
-                    ),
-            )
+        .when(count > AVATARS_SHOWN, |d| {
+            d.child(more_avatar(count - AVATARS_SHOWN, t).ml(px(AVATAR_OVERLAP)))
         });
     let ink = if open || active { t.text } else { t.text_muted };
     let row = patchwork_design_theme::button(SharedString::from(format!("subagents-{key}")))
@@ -381,4 +388,58 @@ pub fn subagents<W: ChatWindow>(
                 ),
         )
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{avatar, more_avatar, status_avatar};
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{TestAppContext, Window, div, prelude::*, px, size};
+    use patchwork_client::local::core::provider::AgentKind;
+    use patchwork_design_theme::Theme;
+
+    /// The avatars a subagent's card and a row of subagents draw, side by side.
+    struct Avatars;
+
+    impl Render for Avatars {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::dark();
+            div()
+                .flex()
+                .items_start()
+                .child(
+                    div()
+                        .id("plain")
+                        .test_support()
+                        .child(avatar(AgentKind::Claude, &t)),
+                )
+                .child(div().id("status").test_support().child(status_avatar(
+                    AgentKind::Claude,
+                    t.success,
+                    &t,
+                )))
+                .child(div().id("more").test_support().child(more_avatar(12, &t)))
+        }
+    }
+
+    #[gpui::test]
+    fn an_avatar_keeps_its_size_under_a_status_dot(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Avatars);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            // A 24px disc inside a 2px ring.
+            let plain = window.find("plain").bounds();
+            assert_eq!(plain.size, size(px(28.), px(28.)));
+            // The dot is laid over the avatar, so it takes no room of its own.
+            assert_eq!(window.find("status").bounds().size, plain.size);
+            // A count is as tall as a logo, and grows sideways for its digits.
+            let more = window.find("more").bounds();
+            assert_eq!(more.size.height, plain.size.height);
+            assert!(more.size.width >= plain.size.width);
+        });
+    }
 }

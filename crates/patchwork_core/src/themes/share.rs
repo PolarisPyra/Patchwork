@@ -6,10 +6,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::foreign::{
-    code_theme_from_base16 as code_base16, from_base16, from_color_theme, from_zed_family, relaxed,
-};
-use super::library::{CODE, SCENES, THEMES};
+use super::foreign::{from_base16, from_color_theme, from_zed_family, relaxed};
+use super::library::{SCENES, THEMES};
 use patchwork_themes::{SceneFile, ThemeFile};
 use crate::logging::THEME_LOG;
 use crate::{Error, Core};
@@ -27,7 +25,6 @@ struct Bundle {
 pub enum ImportedKind {
     Scheme,
     Scene,
-    Code,
 }
 
 /// A file that was imported.
@@ -71,7 +68,7 @@ impl Core {
     }
 
     /// Adds the file at `path` to the folder it belongs in: an exported color scheme with its
-    /// background, a color scheme's, an animated background's or a code theme's own file, or
+    /// background, a color scheme's, or an animated background's own file, or
     /// another editor's theme: a base16 scheme, a JSON color theme or a Zed theme family.
     ///
     /// # Errors
@@ -97,9 +94,7 @@ fn read_theme(path: &Path) -> Result<Imported, Error> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("couldn't read {name}: {e}"))?;
     let strict = serde_json::from_str::<serde_json::Value>(&text).ok();
     let Some(json) = strict.or_else(|| relaxed(&text)) else {
-        let code = code_base16(&text).ok_or_else(|| format!("{name} is not a theme"))?;
-        CODE.add(&code.name, &code)?;
-        let theme = from_base16(&text, &code).ok_or_else(|| format!("{name} is not a theme"))?;
+        let theme = from_base16(&text).ok_or_else(|| format!("{name} is not a theme"))?;
         return add_foreign(vec![theme], &name);
     };
     let unusable = |e: String| format!("{name} cannot be used: {e}");
@@ -116,10 +111,6 @@ fn read_theme(path: &Path) -> Result<Imported, Error> {
         let theme = THEMES.parse(&text).map_err(unusable)?;
         let id = THEMES.add(&theme.name, &theme)?;
         Ok(imported(ImportedKind::Scheme, id, theme.name))
-    } else if json.pointer("/colors/keyword").is_some() {
-        let code = CODE.parse(&text).map_err(unusable)?;
-        let id = CODE.add(&code.name, &code)?;
-        Ok(imported(ImportedKind::Code, id, code.name))
     } else if let Some(theme) = from_color_theme(&json, stem(path).as_str()) {
         add_foreign(vec![theme], &name)
     } else if json.get("themes").is_some() {

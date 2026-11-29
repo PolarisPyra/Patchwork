@@ -22,13 +22,13 @@ from crates.io through Longbridge's `gpui-kit`, which bundles GPUI, gpui-base an
   - `src/screens/` — one file per feature crate (`sidebar.rs`, `chat.rs`, `agents.rs`, `canvas.rs`,
     `orchestrator.rs`, `source_control.rs`, `usage.rs`, `quilts.rs`, …) that makes its view,
     implements its host trait over the `Workspace`, and does what its events ask
-  - `src/bars.rs`, `src/dialogs.rs`, `src/shortcuts.rs`, `src/updates.rs`, `src/hot_reload.rs` —
-    the toolbar and activity bar, the dialogs, what shortcuts and menus do, the update card and
-    restart, and the hot reload bar
+  - `src/bars.rs`, `src/dialogs.rs`, `src/shortcuts.rs`, `src/updates.rs` —
+    the toolbar and activity bar, the dialogs, what shortcuts and menus do, the update card
+    and restart
   - `src/row_menu/`, `src/machines.rs` — the sidebar rows' context menu and the machines view
 - `apps/android` (`patchwork-android`) — the Android client, a GPUI app that connects to a running
   Patchwork. It runs on `crates/patchwork_android_platform`, GPUI's Android backend, and is built
-  into an APK by `cargo run android` (`scripts/cargo-android`). It reads `patchwork_client::Session`, draws with
+  into an APK by `scripts/cargo-android`. It reads `patchwork_client::Session`, draws with
   the design and view crates, and never links the engine.
   - `src/app.rs` — loads the shared fonts and theme and opens the window
   - `src/nav.rs` — the root view, which switches between the `mobile` crate's screens on their
@@ -118,7 +118,7 @@ Pieces drawn from Patchwork's data. They may read `patchwork-model`, never the c
   `local::core` re-exports the core, the server and the gateway for the features.
 - `crates/patchwork_android_platform` (`patchwork-android-platform`) — GPUI's platform on Android:
   the activity's looper, input, fonts, and a Vulkan surface through wgpu.
-- `crates/patchwork_themes` (`patchwork-themes`) — theme, scene, and code theme files as data.
+- `crates/patchwork_themes` (`patchwork-themes`) — theme and scene files as data.
 - `crates/patchwork_vault` (`patchwork-vault`) — encrypted secret vault (XChaCha20-Poly1305,
   Argon2id passwords, and recovery keys).
 - `crates/patchwork_git` (`patchwork-git`) — git repository operations, hunk staging, conflict

@@ -6,7 +6,7 @@
 //! Matching the system, light windows and dark ones each have their own background, and the
 //! cards pick for the kind of window that is showing.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::sync::Arc;
 
@@ -16,6 +16,7 @@ use patchwork_client::local::core::settings::Theme as ThemeSetting;
 use patchwork_themes::{BackdropChoice, Scheme};
 
 use super::cards::{DELETE, Extras, Tool, add_card, card, grid};
+use crate::settings::controls::RadioItem;
 use super::files::{Filed, file_tools};
 use crate::settings::themes::{Kind, generator};
 use crate::settings::{SettingsDialog, SettingsEvent};
@@ -87,7 +88,7 @@ impl SettingsDialog {
 pub(super) fn backdrop_cards(
     d: &SettingsDialog,
     cx: &mut Context<SettingsDialog>,
-) -> Vec<AnyElement> {
+) -> Vec<RadioItem> {
     let t = *theme(cx);
     let slot = d.backdrop_slot(cx);
     let current = d.settings.backdrop_of(slot).clone();

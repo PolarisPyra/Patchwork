@@ -1,6 +1,6 @@
 [package]
 name = "patchwork-themes"
-description = "Patchwork's theme, scene and code theme files as data, which the core keeps and the views draw"
+description = "Patchwork's theme and scene files as data, which the core keeps and the views draw"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

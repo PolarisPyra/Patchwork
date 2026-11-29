@@ -1,6 +1,6 @@
 //! The controls every settings pane is drawn with: rows, headings, switches, segmented choices, steppers, alerts and chips.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -8,6 +8,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use gpui::component::switch::Switch;
+use gpui::component::tag::Tag;
 use gpui::component::alert::{Alert, AlertVariant};
 use gpui::component::button::ButtonGroup;
 use gpui::component::empty::{
@@ -35,17 +36,9 @@ pub const ACCESS_MODES: [(AccessMode, &str); 4] = [
 
 /// A letter on a colour picked from the name, so each row is easy to spot.
 ///
-/// The colour is one of the theme's syntax colours, so the badges follow the theme.
+/// The colour is one of the theme's hues, so the badges follow light and dark.
 pub fn letter_badge(name: &str, size: f32, t: &Theme) -> Div {
-    let hues = [
-        t.syn_keyword,
-        t.syn_string,
-        t.syn_property,
-        t.syn_type,
-        t.syn_number,
-        t.syn_function,
-        t.syn_tag,
-    ];
+    let hues = t.hues;
     let ink = hues[badge_slot(name, hues.len())];
     let letter = name
         .chars()
@@ -131,6 +124,14 @@ pub fn switch(
         .accessibility_label(label.into())
         .color(t.accent)
         .flex_none()
+}
+
+/// A small mark on the one row of a list that is picked, in the accent color: gpui-kit's [`Tag`].
+pub fn accent_tag(text: impl Into<SharedString>, t: &Theme) -> Tag {
+    Tag::custom(t.bg_accent_soft, t.accent_text, t.bg_accent_soft)
+        .small()
+        .flex_none()
+        .child(text.into())
 }
 
 /// A detail page's heading: Back, then the item's `logo` and `title`. Back runs `back`.
@@ -278,20 +279,6 @@ pub fn remove_button(
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| click(d, confirm, cx)))
         })
-}
-
-/// A radio button named `label`, reachable by keyboard, marked when `checked`.
-pub fn radio(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    checked: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .role(Role::RadioButton)
-        .aria_label(label.into())
-        .aria_toggled(checked.into())
-        .tab_index(0)
 }
 
 /// A row titled `title` with a switch named after it; a click runs `flip` with the new state.

@@ -1,6 +1,6 @@
 //! Settings → Appearance: its state, asking an agent for a theme, and drawing the page: light or
-//! dark and the accent, then the themes, one kind at a time (the palettes, and the themes of
-//! code, of the Orchestrator, of chats and of Quilts), and the interface.
+//! dark and the accent, then the themes, one kind at a time (the palettes, and the themes of the
+//! Orchestrator, of chats and of Quilts), and the interface.
 
 // Rust guideline compliant 2026-10-09
 
@@ -19,14 +19,13 @@ use gpui::{
 use patchwork_client::local::core::backgrounds::BackgroundImage;
 use patchwork_client::local::core::logging::THEME_LOG;
 use patchwork_client::local::core::settings::{LogLevel, Theme as ThemeSetting};
-use patchwork_themes::{CodeTheme, SavedScene, Scheme, Theme, Unreadable};
+use patchwork_themes::{SavedScene, Scheme, Theme, Unreadable};
 
 use super::cards::{Slot, add_card, grid, scheme_cards};
 use super::editor::{Editing, editor};
 use super::generator_pick::generator_row;
 use super::interface::Fonts;
 use super::look::{accent_row, schedule_rows};
-use super::reading::code_theme_cards;
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_backgrounds::PreviewFlight;
 use crate::settings::controls::{FieldKind, Section, alert, anchored, segmented, sought, token_row};
@@ -47,7 +46,6 @@ const PANE: &str = "themes-pane";
 pub(super) enum Kind {
     Scheme,
     Scene,
-    Code,
     Picture,
 }
 
@@ -57,7 +55,6 @@ impl Kind {
         match self {
             Self::Scheme => "describe-scheme",
             Self::Scene => "describe-scene",
-            Self::Code => "describe-code-theme",
             Self::Picture => "describe-chat-background",
         }
     }
@@ -66,7 +63,6 @@ impl Kind {
         match self {
             Self::Scheme => "color scheme",
             Self::Scene => "background",
-            Self::Code => "code theme",
             Self::Picture => "chat background",
         }
     }
@@ -82,7 +78,6 @@ pub struct ThemesState {
     pub(super) picker_watch: Vec<Subscription>,
     pub(super) themes: Vec<Theme>,
     pub(super) scenes: Vec<Arc<SavedScene>>,
-    pub(super) codes: Vec<CodeTheme>,
     /// The files in the folders that cannot be used.
     pub(super) unreadable: Vec<Unreadable>,
     /// The butterfly on its backdrop's card.
@@ -93,11 +88,11 @@ pub struct ThemesState {
     pub(super) editing: Option<Editing>,
     /// The lists were asked for. Cleared to read them again.
     pub(crate) loaded: bool,
-    /// The id of the color scheme a chat is writing, of the background, of the code theme and
-    /// of the chat background.
-    pub(super) writing: [Option<String>; 4],
+    /// The id of the color scheme a chat is writing, of the background and of the chat
+    /// background, by `Kind`.
+    pub(super) writing: [Option<String>; 3],
     /// What is typed in each kind's description, kept so a redraw does not clear it.
-    pub(super) drafts: [String; 4],
+    pub(super) drafts: [String; 3],
     pub(super) error: Option<String>,
     /// The kind of theme showing.
     pub(super) shelf: Shelf,
@@ -111,10 +106,10 @@ impl SettingsDialog {
         self.run(
             move || {
                 let pictures = core.list_background_images().unwrap_or_default();
-                let files = (core.list_code_themes(), core.unreadable_themes());
-                (core.list_themes(), core.list_scenes(), pictures, files)
+                let unreadable = core.unreadable_themes();
+                (core.list_themes(), core.list_scenes(), pictures, unreadable)
             },
-            |d, (themes, scenes, pictures, (codes, unreadable)), cx| {
+            |d, (themes, scenes, pictures, unreadable), cx| {
                 // A background added or written from another pane shows in every picker.
                 for picker in [&d.themes.picker, &d.themes.quilts_picker]
                     .into_iter()
@@ -125,7 +120,6 @@ impl SettingsDialog {
                 d.themes.themes = themes;
                 d.themes.scenes = scenes.into_iter().map(Arc::new).collect();
                 d.themes.pictures = pictures;
-                d.themes.codes = codes;
                 d.themes.unreadable = unreadable;
             },
             cx,
@@ -147,7 +141,7 @@ impl SettingsDialog {
         self.themes.error = None;
         self.themes.drafts[kind as usize].clear();
         self.clear_field(kind.field(), cx);
-        // A code theme and a chat background are made for the kind of window that is showing.
+        // A chat background is made for the kind of window that is showing.
         let scheme = if theme(cx).is_dark() {
             Scheme::Dark
         } else {
@@ -158,7 +152,6 @@ impl SettingsDialog {
             move || match kind {
                 Kind::Scheme => core.theme_prompt(&description),
                 Kind::Scene => core.scene_prompt(&description),
-                Kind::Code => core.code_theme_prompt(&description, scheme),
                 Kind::Picture => core.chat_background_prompt(&description, scheme),
             },
             move |d, (prompt, id), cx| {
@@ -191,7 +184,6 @@ impl SettingsDialog {
                         match kind {
                             Kind::Scheme => core.theme_written(&id),
                             Kind::Scene => core.scene_written(&id),
-                            Kind::Code => core.code_theme_written(&id),
                             Kind::Picture => core.chat_background_drawn(&id),
                         }
                     })
@@ -207,24 +199,19 @@ impl SettingsDialog {
                 return;
             }
             let listed = Arc::clone(&core);
-            let (themes, scenes, codes) = cx
-                .background_spawn(async move {
-                    let codes = listed.list_code_themes();
-                    (listed.list_themes(), listed.list_scenes(), codes)
-                })
+            let (themes, scenes) = cx
+                .background_spawn(async move { (listed.list_themes(), listed.list_scenes()) })
                 .await;
             let _ = this.update(cx, |d, cx| {
                 let readable = match kind {
                     Kind::Scheme => themes.iter().any(|t| t.custom && t.id == id),
                     Kind::Scene => scenes.iter().any(|s| s.custom && s.id == id),
-                    Kind::Code => codes.iter().any(|c| c.custom && c.id == id),
                     Kind::Picture => false,
                 };
                 let noun = kind.noun();
                 d.themes.writing[kind as usize] = None;
                 d.themes.themes = themes;
                 d.themes.scenes = scenes.into_iter().map(Arc::new).collect();
-                d.themes.codes = codes;
                 d.themes.error = match (written, readable) {
                     (_, true) => None,
                     (true, false) => Some(format!("The {noun} the chat wrote cannot be read.")),
@@ -366,15 +353,13 @@ const MODES: [(Mode, &str); 3] = [
 pub(super) enum Shelf {
     #[default]
     Palette,
-    Syntax,
     Orchestrator,
     Chat,
     Quilts,
 }
 
-const SHELVES: [(Shelf, &str); 5] = [
+const SHELVES: [(Shelf, &str); 4] = [
     (Shelf::Palette, "Palette"),
-    (Shelf::Syntax, "Syntax"),
     (Shelf::Orchestrator, "Orchestrator"),
     (Shelf::Chat, "Chat"),
     (Shelf::Quilts, "Quilts"),
@@ -386,7 +371,6 @@ impl Shelf {
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "palette" | "light palette" | "dark palette" => Some(Self::Palette),
-            "syntax theme" => Some(Self::Syntax),
             "orchestrator theme" => Some(Self::Orchestrator),
             "chat theme" => Some(Self::Chat),
             "quilts theme" => Some(Self::Quilts),
@@ -398,7 +382,6 @@ impl Shelf {
     fn found_as(self) -> &'static str {
         match self {
             Self::Palette => "Palette",
-            Self::Syntax => "Syntax theme",
             Self::Orchestrator => "Orchestrator theme",
             Self::Chat => "Chat theme",
             Self::Quilts => "Quilts theme",
@@ -505,7 +488,6 @@ fn themes(
     );
     let shown = match shelf {
         Shelf::Palette => palettes(d, window, cx),
-        Shelf::Syntax => code_theme_pane(d, window, cx),
         Shelf::Orchestrator => super::orchestrator_background_pane(d, window, cx),
         Shelf::Chat => super::chat_background_pane(d, window, cx),
         Shelf::Quilts => super::quilts_background_pane(d, cx),
@@ -569,36 +551,6 @@ fn palettes(
         .children(grids)
         .children(editing)
         .child(new_scheme)
-        .into_any_element()
-}
-
-/// The code themes, for the kind of window that is showing, and the row that writes one.
-fn code_theme_pane(
-    d: &mut SettingsDialog,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
-    let t = *theme(cx);
-    let scheme = if t.is_dark() {
-        Scheme::Dark
-    } else {
-        Scheme::Light
-    };
-    let code = code_theme_cards(d, scheme, cx);
-    let code_dir = d.core.code_themes_dir();
-    let new_code = generator(
-        d,
-        Kind::Code,
-        "Soft pastels, quiet comments",
-        code_dir,
-        window,
-        cx,
-    );
-    div()
-        .flex()
-        .flex_col()
-        .child(code)
-        .child(new_code)
         .into_any_element()
 }
 

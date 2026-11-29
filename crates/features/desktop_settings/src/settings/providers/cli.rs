@@ -1,19 +1,23 @@
 //! A CLI's Details: its version and path, its flags or settings, its
 //! models, and its own read-only diagnostics. It takes the pane while it is open.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Disableable as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
+use gpui::component::table::{Table, TableBody, TableCell, TableRow};
 use patchwork_client::local::core::provider::{AgentKind, ProviderKind};
 use patchwork_client::local::core::provider::cli_info::{
     CliPage, InfoCommand, CliFeature as Feature, CliRows as Rows, CliReading as Info,
 };
-use gpui::{prelude::*, px, AnyElement, FontWeight, Role, SharedString, Window, div};
+use gpui::{
+    prelude::*, px, AnyElement, FontWeight, Length, Role, SharedString, TestSupportExt as _,
+    Window, div,
+};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
+use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
 
 use patchwork_design_icons::icon;
 
@@ -24,6 +28,10 @@ use crate::settings::controls::{FieldKind, alert, detail_header, empty, tildify}
 
 /// The field the rows are searched with.
 const SEARCH_FIELD: &str = "cli-search";
+/// The widest a row's detail is drawn.
+const DETAIL: f32 = 260.;
+/// The width of the column that says whether a row is on.
+const STATE: f32 = 32.;
 
 /// What `kind`'s Details page offers, when Patchwork can read its CLI.
 fn cli(kind: AgentKind) -> Option<CliPage> {
@@ -392,49 +400,7 @@ pub fn render(
 
     let rows: Vec<_> = features
         .iter()
-        .map(|f| {
-            div()
-                .id(SharedString::from(format!("feature-{}", f.name)))
-                .role(Role::Row)
-                .flex()
-                .items_center()
-                .gap_2()
-                .border_b_1()
-                .border_color(t.border)
-                .px_2()
-                .py_1()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(font_mono())
-                        .text_size(px(patchwork_design_theme::fs_sm()))
-                        .child(f.name.clone()),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("feature-detail-{}", f.name)))
-                        .max_w(px(260.))
-                        .truncate()
-                        .font_family(font_mono())
-                        .text_size(px(fs_xs()))
-                        .text_color(t.text_muted)
-                        .child(f.detail.clone()),
-                )
-                .child(
-                    div()
-                        .w_8()
-                        .flex()
-                        .justify_end()
-                        .text_size(px(fs_sm()))
-                        .map(|c| match f.enabled {
-                            Some(true) => c.text_color(t.accent_text).child("on"),
-                            Some(false) => c.text_color(t.text_subtle).child("off"),
-                            None => c,
-                        }),
-                )
-        })
+        .map(|f| feature_row(&f.name, &f.detail, f.enabled, &t))
         .collect();
     let table = spec.rows.map(|kind| {
         let what = if kind == Rows::Flags {
@@ -442,27 +408,34 @@ pub fn render(
         } else {
             "Settings"
         };
+        // The kit's table does not scroll, so the box around it does.
         div()
             .id("cli-features")
-            .role(Role::Table)
-            .aria_label(what)
             .max_h(px(300.))
             .overflow_y_scrollbar()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
             .text_size(px(fs_sm()))
-            .children(rows)
-            .when(features.is_empty(), |b| {
-                b.child(empty(
-                    if all.is_empty() {
-                        // The providers' own notes end in a period; an empty state's title does not.
-                        spec.empty.trim_end_matches('.')
-                    } else {
-                        "Nothing matches"
-                    },
-                    &t,
-                ))
+            .map(|b| {
+                if features.is_empty() {
+                    b.child(empty(
+                        if all.is_empty() {
+                            // The providers' own notes end in a period; an empty state's title does not.
+                            spec.empty.trim_end_matches('.')
+                        } else {
+                            "Nothing matches"
+                        },
+                        &t,
+                    ))
+                } else {
+                    b.child(
+                        Table::new()
+                            .accessibility_label(what)
+                            .small()
+                            .child(TableBody::new().children(rows)),
+                    )
+                }
             })
     });
 
@@ -537,4 +510,116 @@ pub fn render(
         .children(models)
         .children(details.error.clone().map(|e| alert("details-error", e)))
         .into_any_element()
+}
+
+/// One flag or setting as a row of the kit's table: its name, its detail and whether it is on.
+///
+/// The kit's cells split a row evenly and pad themselves; these keep the name wide, the detail
+/// to its text and the state narrow, so the row sets the padding.
+fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> TableRow {
+    TableRow::new()
+        .id(SharedString::from(format!("feature-{name}")))
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .child(
+            TableCell::new()
+                .flex_1()
+                .min_w_0()
+                .p_0()
+                .font_family(font_mono())
+                .text_size(px(patchwork_design_theme::fs_sm()))
+                .child(div().flex_1().min_w_0().truncate().child(name.to_string())),
+        )
+        .child(
+            TableCell::new()
+                .flex_none()
+                .flex_basis(Length::Auto)
+                .min_w_0()
+                .max_w(px(DETAIL))
+                .p_0()
+                .font_family(font_mono())
+                .text_size(px(fs_xs()))
+                .text_color(t.text_muted)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("feature-detail-{name}")))
+                        .test_support()
+                        .min_w_0()
+                        .truncate()
+                        .child(detail.to_string()),
+                ),
+        )
+        .child(
+            TableCell::new()
+                .text_right()
+                .flex_none()
+                .w(px(STATE))
+                .min_w_0()
+                .p_0()
+                .text_size(px(fs_sm()))
+                .map(|c| match enabled {
+                    Some(true) => c.text_color(t.accent_text).child("on"),
+                    Some(false) => c.text_color(t.text_subtle).child("off"),
+                    None => c,
+                }),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::component::table::{Table, TableBody};
+    use gpui::test::TestWindowExt as _;
+    use gpui::{TestAppContext, TestSupportExt as _, Window, div, prelude::*, px};
+    use patchwork_design_theme::Theme;
+
+    use super::{DETAIL, STATE, feature_row};
+
+    /// Two flags in the kit's table, one with a detail longer than its column.
+    struct Flags;
+
+    impl Render for Flags {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::dark();
+            let long = "a detail far too long for its column ".repeat(8);
+            div()
+                .id("flags")
+                .test_support()
+                .w(px(480.))
+                .child(Table::new().child(TableBody::new().children([
+                    feature_row("short", "stable", Some(true), &t),
+                    feature_row("long", &long, None, &t),
+                ])))
+        }
+    }
+
+    #[gpui::test]
+    fn a_detail_keeps_to_its_column_before_the_state(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Flags);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let table = window.find("flags").bounds();
+            let short = window.find("feature-detail-short").bounds();
+            let long = window.find("feature-detail-long").bounds();
+            assert!(
+                short.size.width < px(DETAIL),
+                "a short detail is as wide as its text"
+            );
+            assert_eq!(
+                long.size.width,
+                px(DETAIL),
+                "a long detail is cut at the column"
+            );
+            // Both end where the state's column starts: the row's padding and gap are 8px each.
+            let state = table.right() - px(8. + STATE + 8.);
+            assert_eq!(short.right(), state);
+            assert_eq!(long.right(), state);
+            assert!(long.top() > short.top(), "the rows are one under the other");
+        });
+    }
 }

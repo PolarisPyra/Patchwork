@@ -10,7 +10,6 @@ use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px}
 use patchwork_client::local::core::agents::Agent;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
-use gpui::component::avatar::Avatar;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_text::display_title;
@@ -346,7 +345,6 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
             .rounded(px(radius_sm()))
             .text_color(t.text)
             .hover(move |s| s.bg(row_hover))
-            .child(Avatar::new().name(agent.name.clone()).with_size(px(16.)))
             .child(
                 div()
                     .flex_1()

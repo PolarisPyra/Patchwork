@@ -37,9 +37,6 @@ pub trait SidebarHost {
     /// The view the sidebar shows, or None while it is closed.
     fn view(&self, cx: &App) -> Option<View>;
 
-    /// The sidebar's width.
-    fn width(&self, cx: &App) -> f32;
-
     /// The open chat's id.
     fn open_chat(&self, cx: &App) -> Option<String>;
 
@@ -81,10 +78,6 @@ pub enum SidebarEvent {
     Search,
     /// Folders were dropped on the task list, each to become a project.
     AddFolders(Vec<PathBuf>),
-    /// A drag of the sidebar's edge started at this x.
-    StartResize(f32),
-    /// The sidebar's edge was moved with the keyboard, or reset, to this width.
-    SetWidth(f32),
     /// A chat's row was clicked.
     OpenChat(String),
     /// A chat's archive button was pressed.

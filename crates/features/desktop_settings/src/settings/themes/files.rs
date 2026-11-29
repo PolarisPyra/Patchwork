@@ -15,7 +15,6 @@ use crate::settings::SettingsDialog;
 pub(super) enum Filed {
     Scheme,
     Scene,
-    Code,
 }
 
 impl SettingsDialog {
@@ -28,7 +27,6 @@ impl SettingsDialog {
                 match kind {
                     Filed::Scheme => core.remove_theme(&removing),
                     Filed::Scene => core.remove_scene(&removing),
-                    Filed::Code => core.remove_code_theme(&removing),
                 }
                 .map_err(|e| e.to_string())
             },
@@ -39,7 +37,6 @@ impl SettingsDialog {
                     |s| match kind {
                         Filed::Scheme => s.drop_theme(&id),
                         Filed::Scene => s.drop_scene(&id),
-                        Filed::Code => s.drop_code_theme(&id),
                     },
                     cx,
                 );
@@ -58,7 +55,6 @@ impl SettingsDialog {
                 match kind {
                     Filed::Scheme => core.reset_theme(&id),
                     Filed::Scene => core.reset_scene(&id),
-                    Filed::Code => core.reset_code_theme(&id),
                 }
                 .map_err(|e| e.to_string())
             },

@@ -37,7 +37,6 @@ const SECTIONS: &[&str] = &[
     "notifications",
     "updates",
     "themes",
-    "code-theme",
     "orchestrator-background",
     "chat-background",
     "interface",

@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use gpui::{AnyElement, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::ToolInfo;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, Section, alert, empty, list_box, search_box};
+use crate::settings::controls::{FieldKind, Section, alert, empty, list_box, search_box, warning_alert};
 use crate::settings::extensions::filter_select;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, radius, theme};
+use patchwork_design_theme::theme;
 
 use patchwork_design_icons::icon;
 use super::form::Draft;
@@ -149,19 +149,15 @@ pub fn render(
         );
 
     let warning = over.then(|| {
-        div()
-            .mb_3()
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.warning.opacity(0.4))
-            .bg(t.warning_soft)
-            .px_3()
-            .py_2()
-            .text_size(px(fs_sm()))
-            .child(format!(
+        warning_alert(
+            "mcp-over-budget",
+            format!(
                 "{on_count} tools are on, and an API request takes {budget}. The last {} are left out; turn some off on a server's page.",
                 on_count - budget
-            ))
+            ),
+        )
+        .pt_0()
+        .mb_3()
     });
     let rows: Vec<AnyElement> = shown
         .iter()
