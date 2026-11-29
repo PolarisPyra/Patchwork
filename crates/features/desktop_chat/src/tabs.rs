@@ -12,8 +12,9 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
+use gpui::component::tab::{Tab, TabBar};
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use crate::prelude::*;
@@ -21,13 +22,15 @@ use patchwork_client::AppState;
 use std::sync::Arc;
 use patchwork_views_logos::agent_logo;
 use gpui::{
-    AnyElement, ClickEvent, DragMoveEvent, MouseButton, MouseDownEvent, Role, SharedString, Window,
-    div, prelude::*, px,
+    AnyElement, ClickEvent, DragMoveEvent, MouseButton, Role, SharedString, Window, div,
+    prelude::*, px,
 };
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
+use std::cell::RefCell;
+use std::rc::Rc;
 use patchwork_client::local::core::chats::{ApprovalStatus, Chat};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_sm, radius};
-use patchwork_design_components::button;
 use patchwork_design_text::display_title;
 use patchwork_design_icons::icon;
 
@@ -36,8 +39,8 @@ use crate::window::MenuTarget as Target;
 use patchwork_views_chat::chat_drag::TAB_WIDTH;
 use crate::window::{is_busy};
 
-/// The strip's height, the same as the file views' tabs.
-pub const STRIP_HEIGHT: f32 = 40.;
+/// The strip's height: gpui-kit's tab bar at its default size.
+pub const STRIP_HEIGHT: f32 = 32.;
 
 /// The window's tabs methods, for any [`ChatWindow`].
 pub trait TabsExt: ChatWindow {
@@ -220,9 +223,10 @@ pub trait TabsExt: ChatWindow {
 
 impl<W: ChatWindow> TabsExt for W {}
 
-/// The strip of pane `pane`'s tabs, led by the button that adds one. A pane alone shows it while
-/// a chat is open or it has tabs; one of several always does. The top-right pane's ends with the
-/// layout button.
+/// The strip of pane `pane`'s tabs: gpui-kit's tab bar, led by the button that adds one.
+///
+/// A pane alone shows it while a chat is open or it has tabs; one of several always does. The
+/// top-right pane's ends with the layout button.
 pub fn tab_strip<W: ChatWindow>(
     w: &W,
     pane: PaneId,
@@ -248,108 +252,137 @@ pub fn tab_strip<W: ChatWindow>(
         layout.pane(pane).and_then(|p| p.shown.clone())
     };
     let count = tabs.len();
+    let selected = tabs
+        .iter()
+        .position(|c| open.as_deref() == Some(c.id.as_str()));
+    let broadcast = focused && w.broadcasting && !alone;
+    let maximized = layout.maximized.is_some();
+    let add = Button::new(SharedString::from(format!("chat-tab-add-{pane}")))
+        .ghost()
+        .xsmall()
+        .icon(IconName::Plus)
+        .tooltip("Add a tab")
+        .accessibility_label("Add a tab")
+        .dropdown_menu(menu_of(Target::Tabs(project), cx));
+    // The tab right-clicked this frame, which the strip's menu is for; none for the strip itself.
+    let pressed: Rc<RefCell<Option<String>>> = Rc::default();
+    let bar = TabBar::new(SharedString::from(format!("chat-tabs-{pane}")))
+        .h(px(STRIP_HEIGHT))
+        .max_width(px(TAB_WIDTH))
+        // The box around it paints the bar, so a tab held over it can light it up.
+        .bg(gpui::transparent_black())
+        .prefix(div().flex().items_center().px_1p5().child(add))
+        .when_some(selected, TabBar::selected_index)
+        .children(tabs.into_iter().enumerate().map(|(i, chat)| {
+            let drop_here =
+                cx.has_active_drag() && w.tab_drop_before.as_deref() == Some(chat.id.as_str());
+            let on = selected == Some(i);
+            tab(chat, (on, drop_here), (i, count), &pressed, t, cx)
+        }))
+        .when(broadcast || corner, |bar| {
+            bar.suffix(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .when(broadcast, |s| s.child(broadcast_pill(t, cx)))
+                    .when(corner && maximized, |s| s.child(restore_button(cx)))
+                    .when(corner, |s| s.child(layouts_button(cx))),
+            )
+        });
     let drop_bg = t.bg_hover;
     let strip = div()
-        .id(SharedString::from(format!("chat-tabs-{pane}")))
-        .role(Role::TabList)
-        .aria_label("Chat tabs")
-        .flex()
+        .id(SharedString::from(format!("chat-tab-strip-{pane}")))
         .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .h(px(STRIP_HEIGHT))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(t.border)
-        .overflow_x_scroll()
+        .bg(t.bg_panel)
         .drag_over::<TabDrag>(move |s, _, _, _| s.bg(drop_bg))
         .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
             w.tab_drop_before = None;
             w.dock_tab(&drag.chat, pane, Zone::Middle, cx);
         }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |w, e: &MouseDownEvent, window, cx| {
-                w.open_context_menu(Target::Pane(pane), e.position, window, cx);
-            }),
-        )
-        .child(
-            Button::new(SharedString::from(format!("chat-tab-add-{pane}")))
-                .cursor_pointer()
-                .ghost()
-                .small()
-                .icon(IconName::Plus)
-                .accessibility_label("Add a tab")
-                .flex_none()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |w, e: &MouseDownEvent, window, cx| {
-                        let target = Target::Tabs(project.clone());
-                        w.open_context_menu(target, e.position, window, cx);
-                    }),
-                ),
-        )
-        .children(tabs.into_iter().enumerate().map(|(i, chat)| {
-            let on = open.as_deref() == Some(chat.id.as_str());
-            let drop_here =
-                cx.has_active_drag() && w.tab_drop_before.as_deref() == Some(chat.id.as_str());
-            tab(chat, (on, focused, drop_here), (i, count), t, cx)
-        }))
-        .when(focused && w.broadcasting && !alone, |s| {
-            s.child(div().flex_1()).child(broadcast_pill(t, cx))
-        })
-        .when(corner, |s| {
-            s.child(div().flex_1())
-                .when(layout.maximized.is_some(), |s| s.child(restore_button(cx)))
-                .child(layouts_button(cx))
-        });
+        .child(bar);
+    let this = cx.weak_entity();
+    let strip = strip.context_menu(move |menu, window, cx| {
+        let target = strip_target(pane, pressed.borrow_mut().take());
+        match this.upgrade() {
+            Some(this) => W::context_menu(&this, target, menu, window, cx),
+            None => menu,
+        }
+    });
     Some(strip.into_any_element())
+}
+
+/// What a right-click on pane `pane`'s strip is about: the tab it pressed, else the pane.
+fn strip_target(pane: PaneId, tab: Option<String>) -> Target {
+    tab.map_or(Target::Pane(pane), Target::Chat)
+}
+
+/// A menu builder that fills the kit's menu with `target`'s items from window `W`.
+fn menu_of<W: ChatWindow>(
+    target: Target,
+    cx: &Context<W>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let this = cx.weak_entity();
+    move |menu, window, cx| match this.upgrade() {
+        Some(this) => W::context_menu(&this, target.clone(), menu, window, cx),
+        None => menu,
+    }
 }
 
 /// The button at the right of the top-right pane's tabs that lays the panes out as a preset.
 fn layouts_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
     Button::new("chat-layouts")
-        .cursor_pointer()
         .ghost()
-        .small()
+        .xsmall()
         .icon(IconName::SquareGridFour)
+        .tooltip("Layouts")
         .accessibility_label("Layouts")
-        .flex_none()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|w, e: &MouseDownEvent, window, cx| {
-                w.open_context_menu(Target::Layouts, e.position, window, cx);
-            }),
-        )
+        .dropdown_menu(menu_of(Target::Layouts, cx))
 }
 
 /// The mark on the focused pane's tabs while each message goes to every pane, that turns it off.
 fn broadcast_pill<W: ChatWindow>(t: &Theme, cx: &mut Context<W>) -> impl IntoElement + use<W> {
-    let hover = t.bg_hover;
-    button("chat-broadcast", "Sending to every pane. Stop")
-        .flex_none()
-        .h(px(24.))
-        .px(px(8.))
-        .gap(px(6.))
+    // Outlined in the accent, the hover fill on hover.
+    let look = ButtonCustomVariant::new(cx)
+        .color(t.accent)
+        .foreground(t.accent_text)
+        .hover(t.bg_hover)
+        .active(t.bg_hover);
+    Button::new("chat-broadcast")
+        .custom(look)
+        .accessibility_label("Sending to every pane. Stop")
+        .h_6()
+        .px_2()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.accent)
-        .text_size(px(fs_sm()))
+        .bg(gpui::transparent_black())
         .text_color(t.accent_text)
-        .hover(move |s| s.bg(hover))
-        .child(icon(IconName::PaperPlaneRight, 12.))
-        .child("To every pane")
-        .child(icon(IconName::X, 10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs_sm()))
+                .child(icon(IconName::PaperPlaneRight, 12.))
+                .child("To every pane")
+                .child(icon(IconName::X, 10.)),
+        )
         .on_click(cx.listener(|w, _, _, cx| w.toggle_broadcast(cx)))
 }
 
 /// The button beside the layout button while one pane shows alone, that shows every pane again.
 fn restore_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<W> {
     Button::new("chat-restore-panes")
-        .cursor_pointer()
         .ghost()
-        .small()
+        .xsmall()
         .icon(IconName::ArrowsInSimple)
+        .tooltip_with_action(
+            "Show all panes",
+            &patchwork_views_actions::MaximizePane,
+            None,
+        )
         .accessibility_label("Show all panes")
         .flex_none()
         .on_click(cx.listener(|w, _, _, cx| w.toggle_maximized(cx)))
@@ -357,25 +390,20 @@ fn restore_button<W: ChatWindow>(cx: &mut Context<W>) -> impl IntoElement + use<
 
 /// One tab: the agent's logo, a spinner while it replies, or a shield while it waits for an
 /// answer, the title, and its close button.
+///
 /// Right-click opens the chat's menu, as on its row in the task list, and a double-click shows
 /// its pane alone. A tab dropped on it goes before it; one held over it a moment shows it.
 ///
-/// `on` is whether it is its pane's shown tab, `focused` whether that pane has the focus, and
-/// `drop_here` whether a dragged tab would land before it; `i` of `count` is its place.
+/// `on` is whether it is its pane's shown tab, and `drop_here` whether a dragged tab would land
+/// before it; `i` of `count` is its place.
 fn tab<W: ChatWindow>(
     chat: &Chat,
-    (on, focused, drop_here): (bool, bool, bool),
+    (on, drop_here): (bool, bool),
     (i, count): (usize, usize),
+    pressed: &Rc<RefCell<Option<String>>>,
     t: &Theme,
     cx: &mut Context<W>,
-) -> impl IntoElement + use<W> {
-    let (fg, muted, hover) = (t.text, t.text_muted, t.bg_hover);
-    // The focused pane's open tab stands out; another pane's shown tab only a little.
-    let selected = if focused {
-        t.bg_selected_muted
-    } else {
-        t.bg_hover
-    };
+) -> Tab {
     let title = display_title(&chat.title);
     let title = if title.trim().is_empty() {
         "New chat".to_owned()
@@ -383,6 +411,7 @@ fn tab<W: ChatWindow>(
         title
     };
     let (id, close_id, menu_id) = (chat.id.clone(), chat.id.clone(), chat.id.clone());
+    let pressed = Rc::clone(pressed);
     let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent);
     let waiting = chat.messages.last().is_some_and(|m| {
         m.approvals
@@ -401,122 +430,127 @@ fn tab<W: ChatWindow>(
             .id("tab-busy")
             .role(Role::Status)
             .aria_label("Working")
-            .child(Spinner::new().with_size(gpui::px(12.)).color(muted))
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(12.))
+                    .color(t.text_muted),
+            )
             .into_any_element()
     } else {
         agent_logo(chat.agent, chat.model.as_deref(), 12.).into_any_element()
     };
-    button(
-        SharedString::from(format!("chat-tab-{}", chat.id)),
-        format!("{title}, tab {} of {count}", i + 1),
-    )
-    .role(Role::Tab)
-    .aria_selected(on)
-    .group("chat-tab")
-    .relative()
-    .flex_none()
-    .w(px(TAB_WIDTH))
-    .h(px(28.))
-    .gap(px(6.))
-    .pl(px(10.))
-    .pr(px(4.))
-    .rounded(px(radius()))
-    .text_size(px(fs_sm()))
-    .map(|b| {
-        if on {
-            b.bg(selected).text_color(fg)
-        } else {
-            b.text_color(muted)
-                .hover(move |s| s.bg(hover).text_color(fg))
-        }
-    })
-    .child(
-        div()
-            .flex_none()
-            .size(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark),
-    )
-    // Where a dragged tab lands: a straight line in the gap before this tab.
-    .child(
-        div()
-            .absolute()
-            .left(px(-3.))
-            .top_0()
-            .bottom_0()
-            .w(px(2.))
-            .when(drop_here, |l| l.bg(accent)),
-    )
-    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-    .child(
-        Button::new(SharedString::from(format!("chat-tab-close-{}", chat.id)))
-            .cursor_pointer()
-            .ghost()
-            .small()
-            .icon(IconName::X)
-            .accessibility_label(format!("Close tab {title}"))
-            .flex_none()
-            .size(px(20.))
-            .when(!on, |b| {
-                b.opacity(0.)
-                    .group_hover("chat-tab", |s| s.opacity(1.))
-                    .focus(|s| s.opacity(1.))
-            })
-            .on_click(cx.listener(move |w, _, _, cx| {
-                cx.stop_propagation();
-                w.close_tab(&close_id, cx);
-            })),
-    )
-    .on_mouse_down(
-        MouseButton::Right,
-        cx.listener(move |w, e: &MouseDownEvent, window, cx| {
-            // The strip under it has a menu of its own.
+    // The mark, and where a dragged tab lands: a line at the tab's start edge.
+    let lead = div()
+        .relative()
+        .h(px(STRIP_HEIGHT))
+        .pl_2p5()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size_3p5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_1()
+                .bottom_1()
+                .w_0p5()
+                .when(drop_here, |l| l.bg(accent)),
+        );
+    // Shown on the open tab, and on another while the pointer is over it, at one place so the
+    // tab keeps its width.
+    let close = Button::new(SharedString::from(format!("chat-tab-close-{}", chat.id)))
+        .ghost()
+        .xsmall()
+        .icon(IconName::X)
+        .tooltip("Close tab")
+        .accessibility_label(format!("Close tab {title}"))
+        .mr_1()
+        .when(!on, |b| {
+            b.opacity(0.)
+                .group_hover("chat-tab", |s| s.opacity(1.))
+                .focus(|s| s.opacity(1.))
+        })
+        .on_click(cx.listener(move |w, _, _, cx| {
             cx.stop_propagation();
-            w.open_context_menu(Target::Chat(menu_id.clone()), e.position, window, cx);
-        }),
-    )
-    .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
-        w.tab_drop_before = None;
-        w.drop_tab_before(&drag.chat, &onto, cx);
-    }))
-    .on_drag_move::<TabDrag>(
-        cx.listener(move |w, e: &DragMoveEvent<TabDrag>, window, cx| {
-            let over = e.bounds.contains(&e.event.position);
-            let own = e.drag(cx).chat == hover_id;
-            let here = w.tab_drop_before.as_deref() == Some(hover_id.as_str());
-            if over && !own {
-                if !here {
-                    w.tab_drop_before = Some(hover_id.clone());
+            w.close_tab(&close_id, cx);
+        }));
+    Tab::new()
+        .label(title.clone())
+        .aria_label(format!("{title}, tab {} of {count}", i + 1))
+        .prefix(lead)
+        .suffix(close)
+        .group("chat-tab")
+        // The strip's menu opens for the chat: the press goes on to the strip, which asks the
+        // window for the menu of the tab it finds here.
+        .on_mouse_down(MouseButton::Right, move |_, _, _| {
+            pressed.replace(Some(menu_id.clone()));
+        })
+        .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
+            w.tab_drop_before = None;
+            w.drop_tab_before(&drag.chat, &onto, cx);
+        }))
+        .on_drag_move::<TabDrag>(
+            cx.listener(move |w, e: &DragMoveEvent<TabDrag>, window, cx| {
+                let over = e.bounds.contains(&e.event.position);
+                let own = e.drag(cx).chat == hover_id;
+                let here = w.tab_drop_before.as_deref() == Some(hover_id.as_str());
+                if over && !own {
+                    if !here {
+                        w.tab_drop_before = Some(hover_id.clone());
+                        cx.notify();
+                    }
+                    w.hold_tab_over(&hover_id, e.bounds, window, cx);
+                } else if here {
+                    w.tab_drop_before = None;
                     cx.notify();
                 }
-                w.hold_tab_over(&hover_id, e.bounds, window, cx);
-            } else if here {
-                w.tab_drop_before = None;
-                cx.notify();
+            }),
+        )
+        .on_drag(
+            TabDrag {
+                chat: chat.id.clone(),
+                title: title.clone().into(),
+            },
+            |drag, _, _, cx| {
+                let title = drag.title.clone();
+                cx.new(|_| TabGhost(title))
+            },
+        )
+        .on_click(cx.listener(move |w, e: &ClickEvent, _, cx| {
+            if e.click_count() == 2 {
+                w.toggle_maximized(cx);
+            } else {
+                w.open_chat(&id, cx);
             }
-        }),
-    )
-    .on_drag(
-        TabDrag {
-            chat: chat.id.clone(),
-            title: title.clone().into(),
-        },
-        |drag, _, _, cx| {
-            let title = drag.title.clone();
-            cx.new(|_| TabGhost(title))
-        },
-    )
-    .on_click(cx.listener(move |w, e: &ClickEvent, _, cx| {
-        if e.click_count() == 2 {
-            w.toggle_maximized(cx);
-        } else {
-            w.open_chat(&id, cx);
-        }
-    }))
+        }))
 }
 
 /// What follows the pointer while a tab, or a task from the sidebar, is dragged: its title in a
 /// tab's shape.
 pub use patchwork_views_chat::chat_drag::ChatGhost as TabGhost;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_right_click_on_a_tab_opens_its_chats_menu() {
+        assert_eq!(
+            strip_target(3, Some("c1".into())),
+            Target::Chat("c1".into())
+        );
+    }
+
+    #[test]
+    fn a_right_click_beside_the_tabs_opens_the_panes_menu() {
+        assert_eq!(strip_target(3, None), Target::Pane(3));
+    }
+}

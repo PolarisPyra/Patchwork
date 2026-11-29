@@ -8,8 +8,8 @@ use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_model::platform::Platform;
 
 use crate::settings::SettingsDialog;
-use patchwork_design_theme::{font_mono, fs_sm, radius_sm, theme};
-use patchwork_design_components::button;
+use patchwork_design_theme::{font_mono, fs_md, fs_sm, radius_sm, theme};
+use gpui::component::button::{Button, ButtonVariants as _};
 
 /// One step: what to do, a command to run, and the page to do it on.
 struct Step {
@@ -195,11 +195,11 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap_1()
                 .child(
                     div()
-                        .px(px(8.))
-                        .py(px(4.))
+                        .px_2()
+                        .py_1()
                         .rounded(px(radius_sm()))
                         .bg(t.bg_panel)
                         .font_family(font_mono())
@@ -214,23 +214,32 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
                 )
         });
         let link = step.link.map(|(label, url)| {
-            button(SharedString::from(format!("gw-{id}-link-{number}")), label)
+            let group = SharedString::from(format!("gw-{id}-link-{number}"));
+            Button::new(group.clone())
+                .text()
+                .cursor_pointer()
                 .role(Role::Link)
-                .text_color(t.accent_text)
-                .hover(gpui::Styled::underline)
-                .child(label)
+                .accessibility_label(label)
+                .group(group.clone())
+                .child(
+                    div()
+                        .text_size(px(fs_md()))
+                        .text_color(t.accent_text)
+                        .group_hover(group, gpui::Styled::underline)
+                        .child(label),
+                )
                 .on_click(move |_, _, cx| cx.open_url(url))
         });
         div()
             .id(SharedString::from(format!("gw-{id}-step-{number}")))
             .role(Role::ListItem)
             .flex()
-            .gap(px(10.))
-            .py(px(6.))
+            .gap_2p5()
+            .py_1p5()
             .child(
                 div()
                     .flex_none()
-                    .size(px(20.))
+                    .size_5()
                     .rounded_full()
                     .flex()
                     .items_center()
@@ -246,7 +255,7 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
                     .flex()
                     .flex_col()
                     .items_start()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .child(step.text)
                     .children(command)
                     .children(link),
@@ -258,7 +267,7 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
         .aria_label(format!("Set up {}", platform.label()))
         .flex()
         .flex_col()
-        .py(px(6.))
+        .py_1p5()
         .children(items)
         .into_any_element()
 }

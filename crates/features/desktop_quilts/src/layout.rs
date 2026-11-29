@@ -3,21 +3,24 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::button::{Button, ButtonCustomVariant};
+
+use gpui::component::Disableable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::input::Input;
 use gpui::component::clipboard::Clipboard;
+use gpui::component::tab::{Tab, TabBar};
 use gpui::{
-    AnyElement, Div, KeyDownEvent, Role, SharedString, Stateful, StyledText, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, Div, KeyDownEvent, Role, SharedString, StyledText, Window, div, prelude::*, px,
+    uniform_list,
 };
 use patchwork_client::local::core::quilts::{Quilt, QuiltKind, ChangeRow};
 
 use super::catalog::{QuiltsPage, Show};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm, theme};
-use patchwork_design_components::menu::Menu;
-use patchwork_design_components::{button, focus_ring, input_box, scrollbar};
 use patchwork_design_text::format_relative;
 
 /// The height of a line of the changes.
@@ -52,64 +55,36 @@ pub fn kind_icon(kind: QuiltKind) -> IconName {
     }
 }
 
+/// The views a quilt has, in tab order: Preview only when its kind is `drawn`.
+pub(super) fn shows(drawn: bool) -> &'static [(Show, &'static str)] {
+    if drawn {
+        &[
+            (Show::Preview, "Preview"),
+            (Show::Code, "Code"),
+            (Show::Changes, "Changes"),
+        ]
+    } else {
+        &[(Show::Code, "Code"), (Show::Changes, "Changes")]
+    }
+}
+
 impl QuiltsPage {
     /// Preview, when the kind is drawn, Code and Changes, as tabs.
-    fn tabs(&self, drawn: bool, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (fg, muted, selected) = (t.text, t.text_muted, t.bg_selected_muted);
-        let shows: &'static [(Show, &str)] = if drawn {
-            &[
-                (Show::Preview, "Preview"),
-                (Show::Code, "Code"),
-                (Show::Changes, "Changes"),
-            ]
-        } else {
-            &[(Show::Code, "Code"), (Show::Changes, "Changes")]
-        };
-        let tab = |show: Show, label: &'static str, cx: &mut Context<Self>| {
-            let on = self.show == show;
-            div()
-                .id(label)
-                .role(Role::Tab)
-                .aria_label(label)
-                .aria_selected(on)
-                .tab_index(0)
-                .focus_visible(focus_ring)
-                .cursor_pointer()
-                .h(px(24.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(fs_sm()))
-                .text_color(if on { fg } else { muted })
-                .when(on, |d| d.bg(selected))
-                .hover(move |s| s.text_color(fg))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_show(show, cx)))
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                    let by = match e.keystroke.key.as_str() {
-                        "left" => shows.len() - 1,
-                        "right" => 1,
-                        _ => return,
-                    };
-                    let at = shows.iter().position(|(s, _)| *s == this.show).unwrap_or(0);
-                    this.set_show(shows[(at + by) % shows.len()].0, cx);
-                    cx.stop_propagation();
-                }))
-        };
-        div()
-            .id("quilt-tabs")
-            .role(Role::TabList)
-            .aria_label("Show")
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded_full()
-            .bg(t.bg_input)
-            .border_1()
-            .border_color(t.border)
-            .children(shows.iter().map(|&(show, label)| tab(show, label, cx)))
+    fn tabs(&self, drawn: bool, cx: &mut Context<Self>) -> TabBar {
+        let shows = shows(drawn);
+        TabBar::new("quilt-tabs")
+            .segmented()
+            .xsmall()
+            .when_some(
+                shows.iter().position(|(show, _)| *show == self.show),
+                TabBar::selected_index,
+            )
+            .children(shows.iter().map(|(_, label)| Tab::new().label(*label)))
+            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                if let Some((show, _)) = shows.get(*ix) {
+                    this.set_show(*show, cx);
+                }
+            }))
     }
 
     /// The version shown, with arrows to the one before and after, and Restore on an old one.
@@ -129,12 +104,12 @@ impl QuiltsPage {
                     to: Option<u32>,
                     cx: &mut Context<Self>| {
             Button::new(id)
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(glyph)
+                .tooltip(label)
                 .accessibility_label(label)
-                .when(to.is_none(), |b| b.opacity(0.4).cursor_default())
+                .disabled(to.is_none())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(n) = to {
                         this.show(n, cx);
@@ -148,7 +123,7 @@ impl QuiltsPage {
         div()
             .flex()
             .items_center()
-            .gap(px(2.))
+            .gap_0p5()
             .child(step(
                 "quilt-older",
                 "Older version",
@@ -166,8 +141,7 @@ impl QuiltsPage {
                     .aria_min_numeric_value(1.)
                     .aria_max_numeric_value(numbers.len() as f64)
                     .tab_index(0)
-                    .focus_visible(focus_ring)
-                    .px(px(4.))
+                    .px_1()
                     .rounded(px(radius_sm()))
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
@@ -194,10 +168,9 @@ impl QuiltsPage {
             .when(after.is_some(), |d| {
                 d.child(
                     Button::new("quilt-restore")
-                        .cursor_pointer()
                         .small()
                         .accessibility_label("Restore")
-                        .ml(px(6.))
+                        .ml_1p5()
                         .on_click(cx.listener(|this, _, _, cx| this.restore(cx))),
                 )
             })
@@ -216,7 +189,7 @@ impl QuiltsPage {
                         cx.stop_propagation();
                     }
                 }))
-                .child(input_box(true, t).child(div().flex_1().min_w_0().child(field.clone()))),
+                .child(Input::new(field).aria_label("Title")),
             None => div()
                 .flex_1()
                 .min_w_0()
@@ -228,19 +201,19 @@ impl QuiltsPage {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap_2p5()
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(t.border)
             .when(!docked, |d| {
                 d.child(
                     Button::new("quilt-back")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowLeft)
                         .accessibility_label("Back to quilts")
+                        .tooltip("Back to quilts")
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
             })
@@ -249,11 +222,11 @@ impl QuiltsPage {
                 let id = id.clone();
                 d.child(
                     Button::new("quilt-rename")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::PencilSimple)
-                        .accessibility_label("Rename")
+                        .accessibility_label("Rename…")
+                        .tooltip("Rename…")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.start_rename(&id, window, cx);
                         })),
@@ -263,11 +236,11 @@ impl QuiltsPage {
                 let id = id.clone();
                 d.child(
                     Button::new("quilt-pin")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::PushPin)
                         .accessibility_label("Pin")
+                        .tooltip("Pin")
                         .toggled(pinned)
                         .when(pinned, |b| b.bg(t.bg_selected_muted))
                         .on_click(
@@ -276,7 +249,7 @@ impl QuiltsPage {
                 )
             })
             .child(self.versions(t, cx))
-            .child(self.tabs(quilt.kind.drawn(), t, cx))
+            .child(self.tabs(quilt.kind.drawn(), cx))
             .when(!docked, |d| {
                 d.when(self.version().is_some(), |d| {
                     let page = cx.entity().downgrade();
@@ -296,31 +269,31 @@ impl QuiltsPage {
                 })
                 .child(
                     Button::new("quilt-save")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Export)
                         .accessibility_label("Save as")
+                        .tooltip("Save as")
                         .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
                 )
                 .child(
                     Button::new("quilt-chat")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ChatCircle)
                         .accessibility_label("Chat")
+                        .tooltip("Chat")
                         .aria_expanded(chat_shown)
                         .when(chat_shown, |b| b.bg(t.bg_selected_muted))
                         .on_click(cx.listener(|this, _, _, cx| this.open_chat(cx))),
                 )
                 .child(
                     Button::new("quilt-delete")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Trash)
                         .accessibility_label("Delete")
+                        .tooltip("Delete")
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.delete(id.clone(), window, cx);
                         })),
@@ -329,11 +302,11 @@ impl QuiltsPage {
             .when(quilt.kind == QuiltKind::Slides, |d| {
                 d.child(
                     Button::new("quilt-present")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Play)
                         .accessibility_label("Present")
+                        .tooltip("Present")
                         .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                 )
             })
@@ -341,11 +314,11 @@ impl QuiltsPage {
                 let picking = self.picking(cx);
                 d.child(
                     Button::new("quilt-pick")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Target)
                         .accessibility_label("Pick an element")
+                        .tooltip("Pick an element")
                         .toggled(picking)
                         .when(picking, |b| b.bg(t.bg_selected_muted))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_picking(cx))),
@@ -354,31 +327,31 @@ impl QuiltsPage {
             .when(quilt.kind.drawn(), |d| {
                 d.child(
                     Button::new("quilt-open")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::ArrowSquareOut)
                         .accessibility_label("Open in browser")
+                        .tooltip("Open in browser")
                         .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
                 )
             })
             .when(docked, |d| {
                 d.child(
                     Button::new("quilt-full")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CodeBlock)
                         .accessibility_label("Open on Quilts page")
+                        .tooltip("Open on Quilts page")
                         .on_click(cx.listener(|this, _, _, cx| this.open_full(cx))),
                 )
                 .child(
                     Button::new("quilt-close")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Close quilt")
+                        .tooltip("Close quilt")
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
             })
@@ -395,9 +368,9 @@ impl QuiltsPage {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(6.))
+                .gap_2p5()
+                .px_3()
+                .py_1p5()
                 .bg(t.danger_soft)
                 .text_size(px(fs_sm()))
                 .child(
@@ -414,15 +387,21 @@ impl QuiltsPage {
                         }),
                 )
                 .child(
-                    button("quilt-ask-fix", "Ask to fix")
-                        .flex_none()
-                        .px(px(8.))
-                        .py(px(2.))
+                    Button::new("quilt-ask-fix")
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(fg)
+                                .hover(hover)
+                                .active(hover),
+                        )
+                        .accessibility_label("Ask to fix")
+                        .h_auto()
+                        .px_2()
+                        .py_0p5()
                         .rounded(px(radius_sm()))
                         .border_1()
                         .border_color(t.border)
-                        .hover(move |s| s.bg(hover).text_color(fg))
-                        .child("Ask to fix")
+                        .child(div().text_size(px(fs_sm())).child("Ask to fix"))
                         .on_click(cx.listener(|this, _, _, cx| this.ask_fix(cx))),
                 ),
         )
@@ -451,16 +430,15 @@ impl QuiltsPage {
                     .role(Role::Document)
                     .aria_label(format!("{} source", quilt.title))
                     .tab_index(0)
-                    .focus_visible(focus_ring)
                     .size_full()
                     .overflow_scroll()
                     .track_scroll(&self.code_scroll)
-                    .p(px(12.))
+                    .p_3()
                     .font_family(font_mono())
                     .text_size(px(fs_sm()))
                     .child(text),
             )
-            .children(scrollbar(&self.code_scroll, 10., 2., t.border_strong))
+            .vertical_scrollbar(&self.code_scroll)
             .into_any_element()
     }
 
@@ -493,7 +471,7 @@ impl QuiltsPage {
                             .whitespace_nowrap()
                             .text_color(fg)
                             .when_some(bg, gpui::Styled::bg)
-                            .child(div().flex_none().w(px(20.)).pl(px(6.)).child(mark))
+                            .child(div().flex_none().w_5().pl_1p5().child(mark))
                             .child(SharedString::from(text))
                             .into_any_element()
                     })
@@ -507,10 +485,9 @@ impl QuiltsPage {
             .role(Role::Document)
             .aria_label(format!("{} changes", quilt.title))
             .tab_index(0)
-            .focus_visible(focus_ring)
             .flex_1()
             .min_h_0()
-            .py(px(8.))
+            .py_2()
             .bg(t.bg_editor)
             .font_family(font_mono())
             .text_size(px(fs_sm()))
@@ -547,8 +524,8 @@ impl QuiltsPage {
                 div()
                     .id("quilt-error")
                     .role(Role::Alert)
-                    .px(px(12.))
-                    .py(px(6.))
+                    .px_3()
+                    .py_1p5()
                     .bg(t.danger_soft)
                     .text_size(px(fs_sm()))
                     .child(e)
@@ -559,7 +536,7 @@ impl QuiltsPage {
 }
 
 impl Render for QuiltsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let open = self.current().is_some();
         div()
@@ -586,9 +563,26 @@ impl Render for QuiltsPage {
                     // Beside a chat, the quilt shows once it is read; there is no gallery.
                     d
                 } else {
-                    d.child(self.gallery(&t, window, cx))
+                    d.child(self.gallery(&t, cx))
                 }
             })
-            .children(self.menu.as_ref().map(|(menu, at)| Menu::view(menu, *at)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Show, shows};
+
+    #[test]
+    fn a_drawn_quilt_opens_on_preview_first() {
+        let tabs: Vec<_> = shows(true).iter().map(|(show, _)| *show).collect();
+        assert!(tabs == [Show::Preview, Show::Code, Show::Changes]);
+    }
+
+    #[test]
+    fn an_undrawn_quilt_has_no_preview_tab() {
+        let tabs: Vec<_> = shows(false).iter().map(|(show, _)| *show).collect();
+        assert!(tabs == [Show::Code, Show::Changes]);
+        assert!(shows(false).iter().all(|(_, label)| *label != "Preview"));
     }
 }

@@ -1,5 +1,5 @@
-//! Patchwork's text: Markdown, syntax highlighting, selectable text, and how times, sizes and
-//! paths are written.
+//! Patchwork's text: Markdown through gpui-kit's text view, syntax highlighting, selection, and
+//! how times, sizes and paths are written.
 
 // Rust guideline compliant 2026-11-27
 

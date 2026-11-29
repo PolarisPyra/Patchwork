@@ -3,14 +3,16 @@
 
 // Rust guideline compliant 2026-11-27
 
+use gpui::base::input::CursorBlink;
 use gpui::component::theme::{Theme as KitTheme, ThemeMode};
 use gpui::{App, Hsla, px};
 
 use crate::palette::{Theme, border_focus};
-use crate::sizes::{font_mono, font_ui, fs_md, radius, radius_lg};
+use crate::sizes::{STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
 
-/// Copies `theme` into gpui-component's global theme. Does nothing before `gpui::init`.
-pub(crate) fn mirror(theme: &Theme, cx: &mut App) {
+/// Copies `theme` into gpui-component's global theme, with the caret blinking when `blink` is on.
+/// Does nothing before `gpui::init`.
+pub(crate) fn mirror(theme: &Theme, blink: bool, cx: &mut App) {
     if !cx.has_global::<KitTheme>() {
         return;
     }
@@ -25,10 +27,20 @@ pub(crate) fn mirror(theme: &Theme, cx: &mut App) {
     KitTheme::update(cx, |kit| {
         kit.font_family = font_ui();
         kit.mono_font_family = font_mono();
-        kit.font_size = px(fs_md());
+        // The kit's root makes this the window's rem, which its components size their text and
+        // padding by: GPUI's 16px, at the text size in Settings.
+        kit.font_size = px(fs(16.));
         kit.radius = px(radius());
         kit.radius_lg = px(radius_lg());
         kit.shadow = false;
+        kit.cursor_blink = if blink {
+            CursorBlink::default()
+        } else {
+            CursorBlink::steady()
+        };
+        // Notifications rise from the bottom right, clear of the status bar.
+        kit.notification.placement = gpui::Anchor::BottomRight;
+        kit.notification.margins.bottom = px(STATUSBAR_H + 12.);
 
         let c = &mut kit.colors;
         c.background = t.bg_app;
@@ -127,5 +139,45 @@ pub(crate) fn mirror(theme: &Theme, cx: &mut App) {
         c.skeleton = t.bg_hover;
         c.drop_target = t.bg_accent_soft;
         c.drag_border = t.accent;
+        // Every scrollbar: a plain grey thumb that reads on light and dark, over no track. The
+        // kit's own default is tinted.
+        c.scrollbar = gpui::transparent_black();
+        c.scrollbar_thumb = t.scrollbar_thumb();
+        c.scrollbar_thumb_hover = t.scrollbar_thumb_hover();
+
+        // Information takes the accent: the palette has no separate blue for it.
+        c.info = t.accent;
+        c.info_hover = t.accent_hover;
+        c.info_active = t.accent_hover;
+        c.info_foreground = t.text_on_accent;
+        c.button_info = t.accent;
+        c.button_info_hover = t.accent_hover;
+        c.button_info_active = t.accent_hover;
+        c.button_info_foreground = t.text_on_accent;
+        c.button_warning = t.warning;
+        c.button_warning_hover = t.warning;
+        c.button_warning_active = t.warning;
+        c.button_warning_foreground = t.text_on_accent;
+
+        // Tables, such as a reply's Markdown tables, draw as the panels' lists do.
+        c.table = t.bg_editor;
+        c.table_hover = t.bg_hover;
+        c.table_active = t.bg_selected;
+        c.table_active_border = t.bg_selected;
+        c.table_even = t.bg_editor;
+        c.table_head = t.bg_panel;
+        c.table_head_foreground = t.text_muted;
+        c.table_foot = t.bg_panel;
+        c.table_foot_foreground = t.text_muted;
+        c.table_row_border = t.border;
+        c.list_highlight_foreground = t.accent_text;
+
+        c.group_box = t.bg_panel;
+        c.group_box_foreground = t.text;
+        c.accordion = t.bg_panel;
+        c.description_list_label = t.bg_panel;
+        c.description_list_label_foreground = t.text_muted;
+        c.tab_bar_segmented = t.bg_hover;
+        c.chart_grid = t.border;
     });
 }

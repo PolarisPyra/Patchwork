@@ -3,10 +3,10 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Div, MouseButton, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_xs};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 use super::chips::TRIGGER_H;
@@ -37,30 +37,39 @@ impl Composer {
             Some((name, _)) => name.clone(),
             None => "No project".to_owned(),
         };
-        let project = button("project", format!("Select project, current: {name}"))
+        let project = Button::new("project")
+            .custom(ButtonCustomVariant::new(cx).foreground(fg))
+            .accessibility_label(format!("Select project, current: {name}"))
             .h(px(TRIGGER_H))
             .min_w_0()
             .max_w(px(300.))
-            .gap(px(4.))
-            .px(px(6.))
+            .px_1p5()
             .rounded(px(8.))
-            .text_size(px(fs_xs()))
             .line_height(px(16.))
             .text_color(t.text_muted)
-            .hover(move |s| s.text_color(fg))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .child(div().min_w_0().flex_1().truncate().child(name))
-            .child(icon(IconName::CaretDown, 12.));
+            .child(
+                div()
+                    .size_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(fs_xs()))
+                    .child(div().min_w_0().flex_1().truncate().child(name))
+                    .child(icon(IconName::CaretDown, 12.)),
+            );
         let project = self
             .host
             .picks_project(cx)
             .then(|| self.chip_with_menu(Menu::Project, project, picks, false, t, window, cx));
-        let machine = button("machine", "Machine")
-            .size(px(20.))
-            .flex_none()
-            .justify_center()
+        // Muted at rest, the full text on hover, with no fill.
+        let machine = Button::new("machine")
+            .custom(ButtonCustomVariant::new(cx).foreground(fg))
+            .accessibility_label("Machine")
+            .tooltip("Machine")
+            .size_5()
+            .px_0()
             .text_color(t.text_muted)
-            .hover(move |s| s.text_color(fg))
             .child(icon(IconName::Desktop, 13.))
             .on_click(cx.listener(|_, _, _, cx| {
                 // Settings' Devices pane, where the machines are added and picked.
@@ -74,21 +83,21 @@ impl Composer {
                 .child(child)
         };
         div()
-            .h(px(40.))
+            .h_10()
             .flex_none()
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(4.))
-            .pl(px(4.))
-            .pr(px(6.))
+            .gap_1()
+            .pl_1()
+            .pr_1p5()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .children(project)
                     .child(small(s.worktree_pick))
                     .children(s.worktree.map(small)),

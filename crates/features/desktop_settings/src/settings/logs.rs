@@ -7,11 +7,11 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::sync::Arc;
 
-use gpui::{AnyElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, SharedString, Window, div, prelude::*};
 use patchwork_model::logging::{LOG_LEVELS, LogLevel, LoggingSettings};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, alert, choices, select_box, switch_row, token_row};
+use crate::settings::controls::{Section, alert, switch_row, token_row};
 use patchwork_design_theme::theme;
 
 /// The log files Patchwork writes: their title, what each holds, and its field of the settings.
@@ -61,37 +61,35 @@ impl SettingsDialog {
     }
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let t = *theme(cx);
     let s = &d.settings;
-    let log_rows = LOGS.iter().enumerate().map(|(i, &(title, field))| {
+    let log_rows = LOGS.iter().map(|&(title, field)| {
         let mut logging = s.logging.clone();
         let level = *field(&mut logging);
         let current = LOG_LEVELS
             .iter()
             .find(|(l, _)| *l == level)
             .map_or("", |(_, label)| label);
-        let key = SharedString::from(format!("log-{i}"));
-        let open = d.menu_open(&key);
+        let key = SharedString::from(format!("log-{title}"));
         token_row(title, &t).child(
-            select_box(
-                key.clone(),
-                format!("{title} log level: {current}"),
-                current,
-                open,
-                &t,
-            )
-            .on_click(choices(
+            d.select(
                 key,
                 format!("{title} log level"),
+                current,
                 LOG_LEVELS
                     .iter()
                     .map(|&(l, label)| (l, label.into()))
                     .collect(),
-                level,
+                &level,
                 move |d, l, cx| d.update(|s| *field(&mut s.logging) = l, cx),
+                window,
                 cx,
-            )),
+            ),
         )
     });
     let log_rows: Vec<_> = log_rows.collect();
@@ -108,7 +106,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 "Log folder",&t,
             )
             .child(
-                Button::new("export-logs").small().disabled(exporting).when(!exporting, gpui::Styled::cursor_pointer).accessibility_label("Export…")
+                Button::new("export-logs").small().disabled(exporting).accessibility_label("Export…")
                     .child(if exporting {
                         "Exporting…"
                     } else {
@@ -119,7 +117,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     }),
             )
             .child(
-                Button::new("open-logs").cursor_pointer().small().label("Open")
+                Button::new("open-logs").small().label("Open")
                     .on_click(|_, _, cx| match patchwork_client::local::core::logging::logs_folder() {
                         Ok(folder) => cx.open_with_system(&folder),
                         Err(e) => {
@@ -135,7 +133,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             d.logs
                 .error
                 .clone()
-                .map(|e| alert("log-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("log-error", e).pt_0().pb_3()),
         )
         .child(levels)
         .child(folder)

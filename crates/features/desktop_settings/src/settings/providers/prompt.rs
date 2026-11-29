@@ -7,7 +7,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::agent_label;
-use gpui::{Div, Focusable, Window, div, prelude::*, px};
+use gpui::{Div, Window, div, prelude::*};
 use patchwork_client::local::core::provider::api::{self, ApiProvider, KeyChange};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert};
@@ -39,8 +39,8 @@ impl SettingsDialog {
         });
         // Draw the field now, so it can take focus as the web editor's `autoFocus` does.
         let _ = self.prompt_field(window, cx);
-        if let Some(area) = self.field_area(PROMPT_FIELD) {
-            area.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(focus) = self.field_focus(PROMPT_FIELD, cx) {
+            focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -166,31 +166,28 @@ impl SettingsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap_2()
             .border_b_1()
             .border_color(t.border)
-            .py(px(10.))
+            .py_2p5()
             .child(field)
-            .children(p.error.clone().map(|e| alert("prompt-error", e, t.danger)))
+            .children(p.error.clone().map(|e| alert("prompt-error", e)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .child(
                         Button::new("prompt-clear")
                             .small()
                             .disabled(busy || empty)
-                            .when(!(busy || empty), gpui::Styled::cursor_pointer)
                             .label("Clear")
                             .when(!busy && !empty, |b| {
                                 b.on_click(cx.listener(|d, _, _, cx| {
                                     if let Some(p) = &mut d.providers.prompt {
                                         p.draft.clear();
                                     }
-                                    if let Some(area) = d.field_area(PROMPT_FIELD) {
-                                        area.update(cx, |a, cx| a.set_text("", cx));
-                                    }
+                                    d.clear_field(PROMPT_FIELD, cx);
                                     cx.notify();
                                 }))
                             }),
@@ -199,7 +196,6 @@ impl SettingsDialog {
                         Button::new("prompt-cancel")
                             .small()
                             .disabled(busy)
-                            .when(!busy, gpui::Styled::cursor_pointer)
                             .label("Cancel")
                             .when(!busy, |b| {
                                 b.on_click(cx.listener(|d, _, _, cx| {
@@ -214,7 +210,6 @@ impl SettingsDialog {
                             .primary()
                             .small()
                             .disabled(busy || unchanged)
-                            .when(!(busy || unchanged), gpui::Styled::cursor_pointer)
                             .accessibility_label("Save")
                             .child(if busy { "Saving…" } else { "Save" })
                             .when(!busy && !unchanged, |b| {

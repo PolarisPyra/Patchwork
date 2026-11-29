@@ -5,27 +5,24 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::checkbox::Checkbox;
+use gpui::component::input::Input;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::progress::Progress;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::spinner::Spinner;
 use gpui::component::tag::Tag;
-use gpui::{AnyElement, FontWeight, Role, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Role, ScrollHandle, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::android::SystemImage;
 
 use super::picks::{Create, Install, Step};
 use crate::rows::radio_row;
 use crate::devices::AndroidPanel;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, Theme};
-use patchwork_design_components::input_box;
 
 impl AndroidPanel {
     /// The flow drawn in place of the device list.
-    pub(crate) fn create_view(
-        &self,
-        t: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(crate) fn create_view(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let create = self.create.as_ref()?;
         let body = if let Some(install) = &create.install {
             self.install_view(install, t, cx)
@@ -34,7 +31,7 @@ impl AndroidPanel {
         } else {
             match create.step {
                 Step::Profile => self.profile_step(create, t, cx),
-                Step::Image => self.image_step(create, t, window, cx),
+                Step::Image => self.image_step(create, t, cx),
             }
         };
         let title = match create.step {
@@ -48,7 +45,7 @@ impl AndroidPanel {
                 .aria_label("New device")
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap_2p5()
                 .child(
                     div()
                         .id("android-create-title")
@@ -95,11 +92,11 @@ impl AndroidPanel {
                             .text_color(t.text_muted)
                             .child(profile.oem.clone()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(create) = &mut this.create {
                             create.profile = Some(picked.clone());
                         }
-                        this.name_device(cx);
+                        this.name_device(window, cx);
                         cx.notify();
                     }))
             }))
@@ -109,13 +106,12 @@ impl AndroidPanel {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap_2p5()
             .child(list)
             .child(
                 buttons()
                     .child(
                         Button::new("create-cancel")
-                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -128,7 +124,6 @@ impl AndroidPanel {
                             .primary()
                             .small()
                             .disabled(!ready)
-                            .when(ready, gpui::Styled::cursor_pointer)
                             .label("Next")
                             .when(ready, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| {
@@ -143,13 +138,7 @@ impl AndroidPanel {
             .into_any_element()
     }
 
-    fn image_step(
-        &self,
-        create: &Create,
-        t: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn image_step(&self, create: &Create, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let shown: Vec<&SystemImage> = create
             .images
             .iter()
@@ -194,11 +183,11 @@ impl AndroidPanel {
                 } else {
                     "Download"
                 }))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(create) = &mut this.create {
                         create.image = Some(image.clone());
                     }
-                    this.name_device(cx);
+                    this.name_device(window, cx);
                     cx.notify();
                 }))
         });
@@ -209,11 +198,10 @@ impl AndroidPanel {
             Some(image) if !image.installed => "Download and create",
             _ => "Create",
         };
-        let focused = gpui::Focusable::focus_handle(create.name.read(cx), cx).is_focused(window);
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap_2p5()
             .child(list)
             .when(create.fetching, |d| {
                 d.child(working("Fetching the images to download", t))
@@ -226,7 +214,6 @@ impl AndroidPanel {
             )
             .child(
                 Checkbox::new("android-every-abi")
-                    .cursor_pointer()
                     .label("Other architectures")
                     .checked(create.every_abi)
                     .text_size(px(fs_sm()))
@@ -237,12 +224,11 @@ impl AndroidPanel {
                         cx.notify();
                     })),
             )
-            .child(input_box(focused, t).child(div().flex_1().min_w_0().child(create.name.clone())))
+            .child(Input::new(&create.name).aria_label("Device name"))
             .child(
                 buttons()
                     .child(
                         Button::new("create-back")
-                            .cursor_pointer()
                             .small()
                             .label("Back")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -257,7 +243,6 @@ impl AndroidPanel {
                             .primary()
                             .small()
                             .disabled(!ready)
-                            .when(ready, gpui::Styled::cursor_pointer)
                             .label(action)
                             .when(ready, |b| {
                                 b.on_click(cx.listener(|this, _, _, cx| this.submit_create(cx)))
@@ -272,34 +257,31 @@ impl AndroidPanel {
             return div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap_2p5()
                 .child(
                     div()
                         .id("android-license")
                         .role(Role::Region)
                         .aria_label("Licence")
                         .tab_index(0)
-                        .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .max_h_80()
+                        .overflow_y_scrollbar()
                         .rounded(px(radius()))
                         .border_1()
                         .border_color(t.border)
                         .bg(t.bg_app)
-                        .p(px(10.))
+                        .p_2p5()
                         .font_family(font_mono())
                         .text_size(px(fs_xs()))
                         .text_color(t.text_muted)
                         .children(license.lines().map(|line| {
-                            div()
-                                .min_h(px(8.))
-                                .child(SharedString::from(line.to_string()))
+                            div().min_h_2().child(SharedString::from(line.to_string()))
                         })),
                 )
                 .child(
                     buttons()
                         .child(
                             Button::new("license-decline")
-                                .cursor_pointer()
                                 .small()
                                 .label("Decline")
                                 .on_click(
@@ -308,7 +290,6 @@ impl AndroidPanel {
                         )
                         .child(
                             Button::new("license-accept")
-                                .cursor_pointer()
                                 .primary()
                                 .small()
                                 .accessibility_label("Accept the licence")
@@ -320,7 +301,6 @@ impl AndroidPanel {
                 )
                 .into_any_element();
         }
-        let percent = f32::from(install.percent);
         div()
             .id("android-download")
             .role(Role::Status)
@@ -330,13 +310,18 @@ impl AndroidPanel {
             ))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap_1p5()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                    .gap_2()
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(14.))
+                            .color(t.text_muted),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -352,23 +337,9 @@ impl AndroidPanel {
                     ),
             )
             .child(
-                div()
-                    .id("android-download-bar")
-                    .role(Role::ProgressIndicator)
-                    .aria_label("Download")
-                    .aria_numeric_value(f64::from(install.percent))
-                    .aria_min_numeric_value(0.)
-                    .aria_max_numeric_value(100.)
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(t.bg_selected_muted)
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(t.accent)
-                            .w(gpui::relative(percent / 100.)),
-                    ),
+                Progress::new("android-download-bar")
+                    .accessibility_label("Download")
+                    .value(bar_value(install.percent)),
             )
             .into_any_element()
     }
@@ -382,10 +353,15 @@ fn working(what: &'static str, t: &Theme) -> AnyElement {
         .aria_label(what)
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
-        .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+        .child(
+            Spinner::new()
+                .icon(gpui::component::IconName::LoaderCircle)
+                .with_size(gpui::px(14.))
+                .color(t.text_muted),
+        )
         .child(what)
         .into_any_element()
 }
@@ -409,10 +385,33 @@ fn list_box(
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
-        .p(px(4.))
+        .p_1()
+        .vertical_scrollbar(scroll)
 }
 
 /// A step's buttons, at its right edge.
 fn buttons() -> gpui::Div {
-    div().flex().justify_end().gap(px(8.))
+    div().flex().justify_end().gap_2()
+}
+
+/// The download bar's value, 0 to 100, from the percent the download reports.
+fn bar_value(percent: u8) -> f32 {
+    f32::from(percent.min(100))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bar_value;
+
+    #[test]
+    fn the_bar_shows_the_reported_percent() {
+        assert!((bar_value(0) - 0.).abs() < f32::EPSILON);
+        assert!((bar_value(42) - 42.).abs() < f32::EPSILON);
+        assert!((bar_value(100) - 100.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_bar_stops_at_full() {
+        assert!((bar_value(250) - 100.).abs() < f32::EPSILON);
+    }
 }

@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -19,7 +20,8 @@ use patchwork_themes::{Applied, Scene, Scheme, Shown};
 
 use super::requests::Orchestrator;
 use patchwork_design_backgrounds::{Fallback, butterfly_field, preset_fill, scene_field};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+
 use patchwork_design_icons::IconName;
 use patchwork_design_icons::icon;
 use patchwork_design_text::display_title;
@@ -112,7 +114,7 @@ impl Place {
     /// The place drawn: a folder and the project's name before a chat in a project, and a chat
     /// bubble before one in none.
     fn shown(&self) -> gpui::Div {
-        let row = div().min_w_0().flex().items_center().gap(px(6.));
+        let row = div().min_w_0().flex().items_center().gap_1p5();
         let chat = div().min_w_0().truncate().child(self.chat.clone());
         match &self.project {
             Some(project) => row
@@ -147,8 +149,8 @@ fn chip_frame() -> gpui::Div {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .px(px(10.))
+        .gap_1p5()
+        .px_2p5()
         .rounded_full()
         .bg(ink(0.08))
         .text_size(px(fs_sm()))
@@ -243,13 +245,14 @@ impl Orchestrator {
     /// The place `@` pinned, in the chat box's row, with a button that unpins it.
     pub(super) fn pinned_chip(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let place = self.place(self.pinned.as_ref()?, cx);
-        let (hover, fg) = (t.bg_hover, t.text);
-        let unpin = button("orchestrator-unpin", "Unpin")
-            .size(px(16.))
-            .flex_none()
-            .justify_center()
+        let unpin = Button::new("orchestrator-unpin")
+            .ghost()
+            .accessibility_label("Unpin")
+            .tooltip("Unpin")
+            .size_4()
+            .p_0()
             .rounded_full()
-            .hover(move |s| s.bg(hover).text_color(fg))
+            .text_color(t.text_muted)
             .child(icon(IconName::X, 10.))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.pinned = None;
@@ -259,18 +262,18 @@ impl Orchestrator {
             .id("orchestrator-route")
             .role(Role::Status)
             .aria_label(format!("Goes to {}, pinned", place.spoken))
-            .h(px(28.))
+            .h_7()
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .pl(px(8.))
-            .pr(px(6.))
+            .gap_1()
+            .pl_2()
+            .pr_1p5()
             // Concentric with the composer frame's 20px corner, 7px in from its edge.
             .rounded(px(13.))
             .border_1()
-            .border_color(t.text.opacity(0.07))
-            .bg(t.text.opacity(0.045))
+            .border_color(t.border_tint())
+            .bg(t.bg_tint())
             .text_color(t.text_muted)
             .child(div().flex_none().child("→"))
             .child(place.shown())
@@ -288,9 +291,13 @@ impl Orchestrator {
                 div()
                     .flex()
                     .child(
-                        button("orchestrator-waiting", format!("{count} waiting. Answer"))
-                            .child(chip(format!("{count} waiting")).text_color(warm()))
+                        Button::new("orchestrator-waiting")
+                            .custom(ButtonCustomVariant::new(cx))
+                            .accessibility_label(format!("{count} waiting. Answer"))
+                            .h_auto()
+                            .p_0()
                             .rounded_full()
+                            .child(chip(format!("{count} waiting")).text_color(warm()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.declined = false;
                                 cx.notify();
@@ -300,23 +307,27 @@ impl Orchestrator {
             });
         }
         let (index, waiting) = self.asked()?;
-        let action = |id: &'static str, label: &'static str, strong: bool| {
-            button(id, label)
-                .h(px(28.))
-                .flex_none()
-                .px(px(12.))
+        let strong_face = ButtonCustomVariant::new(cx)
+            .foreground(glass(1.))
+            .hover(ink(1.))
+            .active(ink(1.));
+        let soft_face = ButtonCustomVariant::new(cx)
+            .foreground(ink(0.9))
+            .hover(ink(0.14))
+            .active(ink(0.14));
+        let quiet_face = ButtonCustomVariant::new(cx)
+            .foreground(ink(0.6))
+            .hover(ink(0.08))
+            .active(ink(0.08));
+        let action = move |id: &'static str, label: &'static str, strong: bool| {
+            Button::new(id)
+                .custom(if strong { strong_face } else { soft_face })
+                .accessibility_label(label)
+                .h_7()
+                .px_3()
                 .rounded_full()
-                .text_size(px(fs_sm()))
-                .map(|b| {
-                    if strong {
-                        b.bg(ink(0.9))
-                            .text_color(glass(1.))
-                            .hover(|s| s.bg(ink(1.)))
-                    } else {
-                        b.bg(ink(0.08)).hover(|s| s.bg(ink(0.14)))
-                    }
-                })
-                .child(label)
+                .bg(ink(if strong { 0.9 } else { 0.08 }))
+                .child(div().text_size(px(fs_sm())).child(label))
         };
         let actions: Vec<AnyElement> = match &waiting.ask.kind {
             AskKind::Permission => vec![
@@ -335,15 +346,21 @@ impl Orchestrator {
             // The chat box answers it.
             AskKind::Question(_) => Vec::new(),
         };
-        let quiet = |id: &'static str, label: &'static str, glyph: IconName| {
-            button(id, label)
-                .size(px(28.))
-                .flex_none()
-                .justify_center()
+        let quiet = move |id: &'static str, label: &'static str, glyph: IconName| {
+            Button::new(id)
+                .custom(quiet_face)
+                .accessibility_label(label)
+                .tooltip(label)
+                .size_7()
+                .p_0()
                 .rounded_full()
-                .text_color(ink(0.6))
-                .hover(|s| s.bg(ink(0.08)).text_color(ink(0.9)))
-                .child(icon(glyph, 14.))
+                .group(id)
+                .child(
+                    div()
+                        .flex()
+                        .group_hover(id, |s| s.text_color(ink(0.9)))
+                        .child(icon(glyph, 14.)),
+                )
         };
         let several = count > 1;
         let strip = div()
@@ -352,13 +369,13 @@ impl Orchestrator {
             .aria_label(waiting.question())
             .occlude()
             .w_full()
-            .min_h(px(44.))
+            .min_h_11()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .pl(px(14.))
-            .pr(px(8.))
-            .py(px(8.))
+            .gap_2()
+            .pl_3p5()
+            .pr_2()
+            .py_2()
             .rounded(px(radius_lg()))
             .border_1()
             .border_color(ink(0.10))
@@ -433,7 +450,7 @@ impl Orchestrator {
                 .w_full()
                 .max_w(px(BOX_W))
                 .mx_auto()
-                .pb(px(8.))
+                .pb_2()
                 .child(strip)
         });
         let requests = div()
@@ -442,21 +459,32 @@ impl Orchestrator {
             .aria_label("Requests")
             .w_full()
             .max_w(px(BOX_W))
-            .py(px(12.))
+            .py_3()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap_1()
             .when(!cards.is_empty(), |list| {
                 list.child(
                     div().flex().child(
-                        button("orchestrator-clear", "Clear all")
-                            .px(px(8.))
-                            .py(px(2.))
+                        Button::new("orchestrator-clear")
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .foreground(ink(0.6))
+                                    .hover(ink(0.06))
+                                    .active(ink(0.06)),
+                            )
+                            .accessibility_label("Clear all")
+                            .h_auto()
+                            .px_2()
+                            .py_0p5()
                             .rounded_full()
-                            .text_size(px(fs_sm()))
-                            .text_color(ink(0.6))
-                            .hover(|s| s.bg(ink(0.06)).text_color(ink(0.9)))
-                            .child("Clear all")
+                            .group("orchestrator-clear")
+                            .child(
+                                div()
+                                    .text_size(px(fs_sm()))
+                                    .group_hover("orchestrator-clear", |s| s.text_color(ink(0.9)))
+                                    .child("Clear all"),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.requests.clear();
                                 cx.notify();
@@ -486,7 +514,7 @@ impl Orchestrator {
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .flex()
                             .flex_col()
                             .items_center()

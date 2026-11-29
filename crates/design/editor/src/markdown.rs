@@ -101,3 +101,53 @@ impl TextArea {
         (self.markdown && !self.masked && !self.content.is_empty()).then(|| styles(&self.content))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BOLD, CODE, ITALIC, MARK, STRIKE, item_marker, styles};
+
+    #[test]
+    fn bold_text_keeps_its_marks_dimmed() {
+        let flags = styles("a **b** c");
+
+        assert_eq!(flags[0], 0);
+        assert_eq!(flags[2], BOLD | MARK);
+        assert_eq!(flags[3], BOLD | MARK);
+        assert_eq!(flags[4], BOLD);
+        assert_eq!(flags[6], BOLD | MARK);
+        assert_eq!(flags[8], 0);
+    }
+
+    #[test]
+    fn italic_code_and_strike_take_their_flags() {
+        assert_eq!(styles("_i_")[1], ITALIC);
+        assert_eq!(styles("`c`")[1], CODE);
+        assert_eq!(styles("`c`")[0], CODE | MARK);
+        assert_eq!(styles("~~s~~")[2], STRIKE);
+    }
+
+    #[test]
+    fn headings_dim_their_hashes() {
+        let flags = styles("## Title");
+
+        assert_eq!(flags[0], BOLD | MARK);
+        assert_eq!(flags[1], BOLD | MARK);
+        assert_eq!(flags[3], BOLD);
+    }
+
+    #[test]
+    fn list_and_quote_markers_are_dimmed() {
+        assert_eq!(styles("- item")[0], MARK);
+        assert_eq!(styles("- item")[2], 0);
+        assert_eq!(styles("> quoted")[0], MARK);
+        assert_eq!(styles("> quoted")[2], 0);
+    }
+
+    #[test]
+    fn item_markers_measure_bullets_and_numbers() {
+        assert_eq!(item_marker("- a"), 2);
+        assert_eq!(item_marker("12. a"), 4);
+        assert_eq!(item_marker("3) a"), 3);
+        assert_eq!(item_marker("text"), 0);
+    }
+}

@@ -12,7 +12,7 @@ use patchwork_client::local::core::source_control::{Conflict, Take, resolve_conf
 use super::open_file::Canvas;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_ui, fs_xs, radius_sm};
-use patchwork_design_components::button;
+use gpui::component::Disableable as _;
 
 impl Canvas {
     /// The conflict line `i` is in, and its place among the file's conflicts.
@@ -51,7 +51,6 @@ impl Canvas {
         let (index, _) = self.conflict_at(i).filter(|(_, c)| c.opens == i)?;
         let n = index + 1;
         let busy = self.busy;
-        let (hover, fg) = (t.bg_hover, t.text);
         let choices = [
             ("current", "Accept current", Take::Current),
             ("incoming", "Accept incoming", Take::Incoming),
@@ -65,27 +64,26 @@ impl Canvas {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(4.))
-                .pr(px(12.))
+                .gap_1()
+                .pr_3()
                 .font_family(font_ui())
                 .text_size(px(fs_xs()))
                 .children(choices.into_iter().map(|(id, text, take)| {
-                    button(
-                        SharedString::from(format!("conflict-{n}-{id}")),
-                        format!("{text} for conflict {n}"),
-                    )
-                    .rounded(px(radius_sm()))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .text_color(t.text_muted)
-                    .when(busy, |b| b.opacity(0.5).cursor_default())
-                    .when(!busy, |b| {
-                        b.hover(move |s| s.bg(hover).text_color(fg))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.settle_conflict(index, take, cx);
-                            }))
-                    })
-                    .child(text)
+                    Button::new(SharedString::from(format!("conflict-{n}-{id}")))
+                        .ghost()
+                        .small()
+                        .accessibility_label(format!("{text} for conflict {n}"))
+                        .disabled(busy)
+                        .h_auto()
+                        .rounded(px(radius_sm()))
+                        .px_1p5()
+                        .py_0p5()
+                        .text_color(t.text_muted)
+                        .when(busy, |b| b.opacity(0.5))
+                        .child(div().text_size(px(fs_xs())).child(text))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settle_conflict(index, take, cx);
+                        }))
                 }))
                 .into_any_element(),
         )
@@ -140,7 +138,7 @@ impl Canvas {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(4.))
+                .gap_1()
                 .child(
                     div()
                         .id("conflicts-left")
@@ -151,20 +149,20 @@ impl Canvas {
                 )
                 .child(
                     Button::new("previous-conflict")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CaretUp)
                         .accessibility_label("Previous conflict")
+                        .tooltip("Previous conflict")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_conflict(-1, cx))),
                 )
                 .child(
                     Button::new("next-conflict")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::CaretDown)
                         .accessibility_label("Next conflict")
+                        .tooltip("Next conflict")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_conflict(1, cx))),
                 )
                 .into_any_element(),

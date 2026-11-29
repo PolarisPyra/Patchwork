@@ -1,8 +1,10 @@
 //! The goal on the composer's top edge: its state and usage, then the objective.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
+use gpui::component::collapsible::Collapsible;
 use crate::prelude::*;
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_platform::now_ms;
 use std::sync::Arc;
 use gpui::{FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
@@ -10,7 +12,7 @@ use patchwork_client::local::core::chats::{Goal, GoalStatus};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius_sm, Theme};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::full_elapsed;
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
@@ -60,20 +62,18 @@ fn goal_key(chat_id: &str, goal: &Goal) -> String {
 
 /// A small button on a strip above the composer.
 #[must_use]
-pub fn strip_action(id: &'static str, label: &'static str, t: &Theme) -> Stateful<gpui::Div> {
-    let hover = t.bg_hover;
-    button(id, label)
+pub fn strip_action(id: &'static str, label: &'static str, t: &Theme) -> Button {
+    // The default variant hovers in the strip's hover fill and keeps its border.
+    Button::new(id)
+        .accessibility_label(label)
         .flex_none()
-        .h(px(24.))
-        .px(px(10.))
+        .h_6()
+        .px_2p5()
         .rounded(px(radius_sm()))
-        .border_1()
         .border_color(t.border_strong)
         .bg(t.bg_editor)
-        .text_size(px(fs_xs()))
         .text_color(t.text)
-        .hover(move |s| s.bg(hover))
-        .child(label)
+        .child(div().text_size(px(fs_xs())).child(label))
 }
 
 /// The window's goal bar methods, for any [`ChatWindow`].
@@ -135,48 +135,59 @@ pub fn goal_banner<W: ChatWindow>(
     let (muted, fg) = (t.text_muted, t.text);
     let started = goal.started_at;
     let objective: SharedString = goal.objective.clone().into();
-    let toggle = button("goal-toggle", label.clone())
+    let toggle = Button::new("goal-toggle")
+        .custom(ButtonCustomVariant::new(cx).foreground(fg))
+        .accessibility_label(label.clone())
         .aria_expanded(open)
         .flex_1()
         .min_w_0()
-        .gap(px(8.))
+        .h_auto()
+        .px_0()
         .text_color(muted)
-        .hover(move |s| s.text_color(fg))
-        .child(
-            icon(IconName::Target, 13.)
-                .flex_none()
-                .text_color(if active { t.accent_text } else { t.text_subtle }),
-        )
         .child(
             div()
-                .id("goal-state")
-                .role(Role::Status)
-                .aria_label(label.clone())
-                .flex_none()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(label),
-        )
-        .children(usage.map(|usage| {
-            div()
+                .w_full()
                 .min_w_0()
-                .truncate()
-                .text_size(px(fs_xs()))
-                .text_color(t.text_subtle)
-                .child(usage)
-        }))
-        .child(
-            icon(
-                if open {
-                    IconName::CaretDown
-                } else {
-                    IconName::CaretRight
-                },
-                12.,
-            )
-            .ml_auto()
-            .flex_none(),
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_sm()))
+                .child(
+                    icon(IconName::Target, 13.)
+                        .flex_none()
+                        .text_color(if active { t.accent_text } else { t.text_subtle }),
+                )
+                .child(
+                    div()
+                        .id("goal-state")
+                        .role(Role::Status)
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(label),
+                )
+                .children(usage.map(|usage| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child(usage)
+                }))
+                .child(
+                    icon(
+                        if open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        },
+                        12.,
+                    )
+                    .ml_auto()
+                    .flex_none(),
+                ),
         )
         .on_click(cx.listener(move |w, _, _, cx| {
             w.goal_closed = if w.goal_closed == Some(started) {
@@ -190,7 +201,7 @@ pub fn goal_banner<W: ChatWindow>(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .when(working && active, |d| {
             d.child(
                 strip_action("goal-stop", "Stop", t)
@@ -224,7 +235,7 @@ pub fn goal_banner<W: ChatWindow>(
             .id("goal")
             .role(Role::Region)
             .aria_label("Goal")
-            .mb(px(6.))
+            .mb_1p5()
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
@@ -233,31 +244,35 @@ pub fn goal_banner<W: ChatWindow>(
             .text_size(px(fs_sm()))
             .shadow_sm()
             .child(
-                div()
-                    .flex()
-                    .h(px(36.))
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(8.))
-                    .bg(t.bg_app)
-                    .px(px(10.))
-                    .child(toggle)
-                    .child(actions),
-            )
-            .when(open, |d| {
-                d.child(
-                    div()
-                        .id("goal-objective")
-                        .max_h(px(OBJECTIVE_MAX_HEIGHT))
-                        .overflow_y_scroll()
-                        .min_w_0()
-                        .border_t_1()
-                        .border_color(t.border)
-                        .px(px(10.))
-                        .py(px(6.))
-                        .text_color(t.text)
-                        .child(objective),
-                )
-            }),
+                Collapsible::new()
+                    .open(open)
+                    .child(
+                        div()
+                            .flex()
+                            .h_9()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .bg(t.bg_app)
+                            .px_2p5()
+                            .child(toggle)
+                            .child(actions),
+                    )
+                    .when(open, |c| {
+                        c.content(
+                            div()
+                                .id("goal-objective")
+                                .max_h(px(OBJECTIVE_MAX_HEIGHT))
+                                .overflow_y_scrollbar()
+                                .min_w_0()
+                                .border_t_1()
+                                .border_color(t.border)
+                                .px_2p5()
+                                .py_1p5()
+                                .text_color(t.text)
+                                .child(objective),
+                        )
+                    }),
+            ),
     )
 }

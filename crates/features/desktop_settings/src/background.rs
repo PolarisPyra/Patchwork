@@ -6,14 +6,12 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::{
-    Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, prelude::*,
-    px,
-};
+use gpui::base::Dialog;
+use gpui::component::ThemeStyled as _;
+use gpui::{Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::background_picker::BackgroundPicker;
-use patchwork_design_components::dialog;
-use patchwork_design_theme::theme;
+use patchwork_design_theme::{fs_lg, radius_lg, theme};
 use patchwork_design_icons::IconName;
 
 /// The user closed the card.
@@ -60,50 +58,61 @@ impl Render for BackgroundDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let viewport = window.viewport_size();
-        dialog::backdrop("background-dialog-backdrop", false)
-            .items_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(Closed)),
-            )
-            .child(
-                dialog::card(
-                    "background-dialog",
-                    format!("Background of {}", self.title),
-                    &self.focus,
-                    &t,
-                )
-                .on_key_down(cx.listener(|_, e: &KeyDownEvent, _, cx| {
-                    if e.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        cx.emit(Closed);
-                    }
-                }))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                // Three cards across, with the card padding making the edges even.
-                .w(px(482.))
-                .max_w(viewport.width - px(48.))
-                .px(px(10.))
-                .pt(px(16.))
-                .pb(px(10.))
-                .child(
-                    dialog::title_row(
-                        self.title.clone(),
-                        Button::new("background-dialog-close")
-                            .cursor_pointer()
-                            .ghost()
-                            .small()
-                            .icon(IconName::X)
-                            .accessibility_label("Close")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
+        let this = cx.entity().downgrade();
+        Dialog::new(cx)
+            .focus_handle(self.focus.clone())
+            .accessibility_label(format!("Background of {}", self.title))
+            // Undimmed, so each pick shows on the chat behind.
+            .backdrop(div().size_full())
+            .on_cancel(move |_, _, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(Closed));
+                false
+            })
+            .popup(
+                div()
+                    .id("background-dialog")
+                    .occlude()
+                    .popover_style(cx)
+                    .rounded(px(radius_lg()))
+                    .bg(t.bg_elevated)
+                    .text_color(t.text)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    // Three cards across, with the card padding making the edges even.
+                    .w(px(482.))
+                    .max_w(viewport.width - px(48.))
+                    .px_2p5()
+                    .pt_4()
+                    .pb_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            // In line with the cards' pictures.
+                            .pl(px(7.))
+                            .pr(px(3.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(fs_lg()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.title.clone()),
+                            )
+                            .child(
+                                Button::new("background-dialog-close")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::X)
+                                    .accessibility_label("Close")
+                                    .tooltip("Close")
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
+                            ),
                     )
-                    // In line with the cards' pictures.
-                    .pl(px(7.))
-                    .pr(px(3.)),
-                )
-                .child(self.picker.clone()),
+                    .child(self.picker.clone()),
             )
     }
 }

@@ -4,7 +4,8 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::Button;
+use gpui::component::Disableable as _;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use crate::prelude::*;
@@ -18,8 +19,7 @@ use patchwork_client::local::core::projects::Project;
 
 use crate::above_composer::goal_bar::strip_action;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_sm, radius_sm};
-use patchwork_design_components::button;
+use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius_sm};
 use patchwork_design_icons::icon;
 
 /// The window's worktree switch methods, for any [`ChatWindow`].
@@ -119,11 +119,7 @@ impl<W: ChatWindow> WorktreeSwitchExt for W {}
 ///
 /// It always shows, and says why
 /// when the project can't have worktrees.
-pub fn worktree_pick_chip<W: ChatWindow>(
-    w: &W,
-    t: &Theme,
-    cx: &mut Context<W>,
-) -> Stateful<gpui::Div> {
+pub fn worktree_pick_chip<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Button {
     let picked = w.pick_project(cx);
     let on = picked.is_ok_and(|project| {
         !AppState::get(cx).settings.worktrees.disabled
@@ -137,21 +133,30 @@ pub fn worktree_pick_chip<W: ChatWindow>(
     } else {
         ("Project folder", IconName::Folder)
     };
-    let (muted, fg) = (t.text_muted, t.text);
-    let chip = button("worktree-pick", format!("New tasks work in: {label}"))
-        .aria_toggled(on.into())
-        .flex_none()
-        .gap(px(6.))
-        .text_color(muted)
-        .child(icon(glyph, 13.).flex_none())
-        .child(div().whitespace_nowrap().child(label));
+    // Muted at rest, the full text on hover, with no fill; it keeps the row's text size and line.
+    let chip = Button::new("worktree-pick")
+        .custom(ButtonCustomVariant::new(cx).foreground(t.text))
+        .toggled(on)
+        .h_auto()
+        .px_0()
+        .line_height(px(16.))
+        .text_color(t.text_muted)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs_xs()))
+                .child(icon(glyph, 13.).flex_none())
+                .child(div().whitespace_nowrap().child(label)),
+        );
     match picked {
         Err(why) => chip
-            .aria_label(format!("New tasks work in: {label}. {why}"))
-            .opacity(0.6)
-            .cursor_default(),
+            .accessibility_label(format!("New tasks work in: {label}. {why}"))
+            .disabled(true)
+            .opacity(0.6),
         Ok(_) => chip
-            .hover(move |s| s.text_color(fg))
+            .accessibility_label(format!("New tasks work in: {label}"))
             .on_click(cx.listener(|w, _, _, cx| w.flip_worktree_pick(cx))),
     }
 }
@@ -179,12 +184,12 @@ pub fn worktree_told_line<W: ChatWindow>(
             .id("worktree-told")
             .role(Role::Status)
             .aria_label(text.clone())
-            .mb(px(6.))
-            .px(px(10.))
-            .py(px(6.))
+            .mb_1p5()
+            .px_2p5()
+            .py_1p5()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .rounded(px(radius_sm()))
             .border_1()
             .border_color(t.border_strong)
@@ -222,11 +227,11 @@ pub fn worktree_told_line<W: ChatWindow>(
             )
             .child(
                 Button::new("worktree-told-close")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
                     .accessibility_label("Dismiss")
+                    .tooltip("Dismiss")
                     .flex_none()
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.dismiss_worktree_told(id_done.clone(), false, cx);

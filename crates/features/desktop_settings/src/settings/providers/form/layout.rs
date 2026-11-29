@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -13,7 +13,6 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert, form_footer, remove_button, vault_notice};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius_sm, Theme, theme};
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 use patchwork_views_logos::provider_logo;
 
@@ -140,50 +139,72 @@ pub fn render(
             .relative()
             .flex_none()
             .child(
-                button(
-                    "choose-logo",
-                    if logo.is_some() {
+                // The dashed border is drawn inside, as the kit's hover repaints a button's own.
+                Button::new("choose-logo")
+                    .custom(ButtonCustomVariant::new(cx).foreground(muted))
+                    .accessibility_label(if logo.is_some() {
                         "Change logo"
                     } else {
                         "Choose logo"
-                    },
-                )
-                .size(px(32.))
-                .justify_center()
-                .rounded(px(radius_sm()))
-                .border_1()
-                .border_dashed()
-                .border_color(if logo.is_some() {
-                    gpui::transparent_black()
-                } else {
-                    t.border_strong
-                })
-                .text_color(muted)
-                .hover(move |s| s.border_color(t.accent).text_color(fg))
-                .child(match &logo {
-                    Some(logo) => provider_logo("custom", Some(logo), 20.),
-                    None => icon(IconName::Image, 16.).into_any_element(),
-                })
-                .on_click(cx.listener(|d, _, _, cx| d.choose_logo(cx))),
+                    })
+                    .group("choose-logo")
+                    .size_8()
+                    .p_0()
+                    .rounded(px(radius_sm()))
+                    .child(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(radius_sm()))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(if logo.is_some() {
+                                gpui::transparent_black()
+                            } else {
+                                t.border_strong
+                            })
+                            .text_color(muted)
+                            .group_hover("choose-logo", move |s| {
+                                s.border_color(t.accent).text_color(fg)
+                            })
+                            .child(match &logo {
+                                Some(logo) => provider_logo("custom", Some(logo), 20.),
+                                None => icon(IconName::Image, 16.).into_any_element(),
+                            }),
+                    )
+                    .on_click(cx.listener(|d, _, _, cx| d.choose_logo(cx))),
             )
             .when(logo.is_some(), |m| {
                 m.child(
-                    button("remove-logo", "Remove logo")
+                    Button::new("remove-logo")
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(muted)
+                                .hover(t.bg_elevated)
+                                .active(t.bg_elevated),
+                        )
+                        .accessibility_label("Remove logo")
+                        .group("remove-logo")
                         .absolute()
                         .top(px(-6.))
                         .right(px(-6.))
-                        .size(px(16.))
-                        .justify_center()
+                        .size_4()
+                        .p_0()
                         .rounded_full()
                         .border_1()
                         .border_color(t.border_strong)
                         .bg(t.bg_elevated)
-                        .text_color(muted)
                         .opacity(0.)
                         .group_hover("logo", |s| s.opacity(1.))
                         .focus(|s| s.opacity(1.))
-                        .hover(move |s| s.text_color(fg))
-                        .child(icon(IconName::X, 9.))
+                        .child(
+                            div()
+                                .text_color(muted)
+                                .group_hover("remove-logo", move |s| s.text_color(fg))
+                                .child(icon(IconName::X, 9.)),
+                        )
                         .on_click(cx.listener(|d, _, _, cx| {
                             if let Some(f) = d.form_mut() {
                                 f.draft.logo = None;
@@ -207,10 +228,10 @@ pub fn render(
         })
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .py(px(10.))
+        .gap_3()
+        .py_2p5()
         .child(
-            div().flex().items_center().gap(px(8.)).child(mark).child(
+            div().flex().items_center().gap_2().child(mark).child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if draft.name.is_empty() {
@@ -224,12 +245,12 @@ pub fn render(
             div()
                 .grid()
                 .grid_cols(2)
-                .gap(px(12.))
+                .gap_3()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(label_text("Name", &t))
                         .child(name),
                 )
@@ -237,7 +258,7 @@ pub fn render(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(label_text("Base URL", &t))
                         .child(base),
                 ),
@@ -246,7 +267,7 @@ pub fn render(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap_1()
                 .child(
                     div()
                         .flex()
@@ -261,40 +282,42 @@ pub fn render(
                             &t,
                         ))
                         .child(
-                            button(
-                                "key-source",
-                                if use_env {
+                            Button::new("key-source")
+                                .text()
+                                .group("key-source")
+                                .child(
+                                    div()
+                                        .text_size(px(fs_sm()))
+                                        .text_color(t.accent)
+                                        .group_hover("key-source", gpui::Styled::underline)
+                                        .child(if use_env {
+                                            "Enter a key instead"
+                                        } else {
+                                            "Use an environment variable"
+                                        }),
+                                )
+                                .accessibility_label(if use_env {
                                     "Enter a key instead"
                                 } else {
                                     "Use an environment variable"
-                                },
-                            )
-                            .text_size(px(fs_sm()))
-                            .text_color(t.accent)
-                            .hover(gpui::Styled::underline)
-                            .child(if use_env {
-                                "Enter a key instead"
-                            } else {
-                                "Use an environment variable"
-                            })
-                            .on_click(cx.listener(|d, _, _, cx| {
-                                if let Some(f) = d.form_mut() {
-                                    f.use_env = !f.use_env;
-                                }
-                                cx.notify();
-                            })),
+                                })
+                                .on_click(cx.listener(|d, _, _, cx| {
+                                    if let Some(f) = d.form_mut() {
+                                        f.use_env = !f.use_env;
+                                    }
+                                    cx.notify();
+                                })),
                         ),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(key_field)
                         .when(!use_env, |r| {
                             r.child(
                                 Button::new("show-key")
-                                    .cursor_pointer()
                                     .ghost()
                                     .small()
                                     .icon(if show_key {
@@ -303,6 +326,7 @@ pub fn render(
                                         IconName::Eye
                                     })
                                     .accessibility_label("Show key")
+                                    .tooltip("Show key")
                                     .toggled(show_key)
                                     .on_click(cx.listener(|d, _, _, cx| d.toggle_show_key(cx))),
                             )
@@ -311,11 +335,11 @@ pub fn render(
                                 |r| {
                                     r.child(
                                         Button::new("clear-key")
-                                            .cursor_pointer()
                                             .ghost()
                                             .small()
                                             .icon(IconName::X)
                                             .accessibility_label("Remove saved key")
+                                            .tooltip("Remove saved key")
                                             .toggled(clear_key)
                                             .when(clear_key, |b| b.bg(hover).text_color(t.danger))
                                             .on_click(cx.listener(|d, _, _, cx| {
@@ -332,21 +356,28 @@ pub fn render(
         )
         .child(models)
         .child(
-            button("headers-toggle", "Headers")
+            Button::new("headers-toggle")
+                .text()
+                .accessibility_label("Headers")
                 .aria_expanded(advanced)
-                .gap(px(4.))
-                .text_size(px(fs_sm()))
+                .self_start()
                 .text_color(muted)
-                .hover(move |s| s.text_color(fg))
-                .child(icon(
-                    if advanced {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    12.,
-                ))
-                .child("Headers")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(fs_sm()))
+                        .child(icon(
+                            if advanced {
+                                IconName::CaretDown
+                            } else {
+                                IconName::CaretRight
+                            },
+                            12.,
+                        ))
+                        .child("Headers"),
+                )
                 .on_click(cx.listener(|d, _, _, cx| {
                     if let Some(f) = d.form_mut() {
                         f.advanced = !f.advanced;
@@ -355,8 +386,8 @@ pub fn render(
                 })),
         )
         .children(headers)
-        .children(vault_notice("form-vault", &t))
-        .children(error.map(|e| alert("form-error", e, t.danger)))
+        .children(vault_notice("form-vault"))
+        .children(error.map(|e| alert("form-error", e)))
         .child(
             form_footer(&t)
                 .child(
@@ -364,7 +395,6 @@ pub fn render(
                         .primary()
                         .small()
                         .disabled(!can_save)
-                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy { "Saving…" } else { "Save" })
                         .when(can_save, |b| {
@@ -375,7 +405,6 @@ pub fn render(
                     Button::new("form-cancel")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_form(false, cx)))
@@ -397,7 +426,6 @@ pub fn render(
                         sure,
                         confirm,
                         busy,
-                        &t,
                         click,
                         cx,
                     ))

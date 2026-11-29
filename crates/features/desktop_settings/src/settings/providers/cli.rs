@@ -3,8 +3,10 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
+use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use patchwork_client::local::core::provider::{AgentKind, ProviderKind};
 use patchwork_client::local::core::provider::cli_info::{
@@ -18,7 +20,8 @@ use patchwork_design_icons::icon;
 
 use crate::settings::SettingsDialog;
 use patchwork_views_logos::{agent_label, agent_logo};
-use crate::settings::controls::{tildify, FieldKind, alert, detail_header};
+use gpui::component::spinner::Spinner;
+use crate::settings::controls::{FieldKind, alert, detail_header, empty, tildify};
 
 /// The field the rows are searched with.
 const SEARCH_FIELD: &str = "cli-search";
@@ -178,7 +181,7 @@ pub fn render(
         )
         .w(px(208.))
         .flex_none()
-        .gap(px(6.))
+        .gap_1p5()
     });
     let Some(details) = &d.providers.details else {
         return div().into_any_element();
@@ -187,13 +190,12 @@ pub fn render(
     let back = |d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>| d.close_details(cx);
     let logo = agent_logo(kind, None, 24.);
     let header = detail_header("details", logo, agent_label(kind), back, cx)
-        .pt(px(12.))
-        .pb(px(16.));
+        .pt_3()
+        .pb_4();
     let read_again = |id: &'static str| {
         Button::new(id)
             .small()
             .disabled(busy)
-            .when(!busy, gpui::Styled::cursor_pointer)
             .label("Read again")
             .when(!busy, |b| {
                 b.on_click(cx.listener(|d, _, _, cx| d.read_details(cx)))
@@ -209,8 +211,16 @@ pub fn render(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .text_color(t.text_muted)
+                    .when(details.error.is_none(), |r| {
+                        r.child(
+                            Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
+                                .with_size(px(14.))
+                                .color(t.text_muted),
+                        )
+                    })
                     .child(details.error.clone().unwrap_or_else(|| "Reading…".into()))
                     .when(details.error.is_some(), |r| {
                         r.child(read_again("details-retry"))
@@ -238,8 +248,8 @@ pub fn render(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(6.))
-        .pb(px(12.))
+        .gap_1p5()
+        .pb_3()
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -262,7 +272,7 @@ pub fn render(
                 })
         }));
 
-    let (hover, muted, fg) = (t.bg_hover, t.text_muted, t.text);
+    let muted = t.text_muted;
     let commands: Vec<_> = spec
         .commands
         .iter()
@@ -271,7 +281,6 @@ pub fn render(
             Button::new(SharedString::from(format!("cmd-{label}")))
                 .small()
                 .disabled(busy)
-                .when(!busy, gpui::Styled::cursor_pointer)
                 .accessibility_label(label)
                 .when(command == InfoCommand::Doctor, |b| {
                     b.child(icon(IconName::Stethoscope, 13.))
@@ -288,16 +297,16 @@ pub fn render(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(6.))
-        .pb(px(12.))
+        .gap_1p5()
+        .pb_3()
         .children(spec.filter.map(|label| {
-            patchwork_design_components::button("details-filter", label)
-                .aria_toggled(filtered.into())
-                .h(px(28.))
-                .px(px(10.))
+            Button::new("details-filter")
+                .accessibility_label(label)
+                .toggled(filtered)
+                .selected(filtered)
+                .h_7()
+                .px_2p5()
                 .rounded(px(radius_sm()))
-                .border_1()
-                .text_size(px(fs_sm()))
                 .map(|b| {
                     if filtered {
                         b.border_color(t.accent)
@@ -305,11 +314,11 @@ pub fn render(
                             .text_color(t.accent_text)
                     } else {
                         b.border_color(t.border_strong)
+                            .bg(gpui::transparent_black())
                             .text_color(muted)
-                            .hover(move |s| s.bg(hover).text_color(fg))
                     }
                 })
-                .child(label)
+                .child(div().text_size(px(fs_sm())).child(label))
                 .on_click(cx.listener(|d, _, _, cx| {
                     if let Some(x) = &mut d.providers.details {
                         x.filtered = !x.filtered;
@@ -335,14 +344,14 @@ pub fn render(
             div()
                 .ml_auto()
                 .flex()
-                .gap(px(6.))
+                .gap_1p5()
                 .children(commands)
                 .child(read_again("details-read")),
         );
 
     let output = details.output.clone().map(|(title, text)| {
         div()
-            .mb(px(12.))
+            .mb_3()
             .overflow_hidden()
             .rounded(px(radius()))
             .border_1()
@@ -352,35 +361,31 @@ pub fn render(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
+                    .gap_2()
                     .border_b_1()
                     .border_color(t.border)
-                    .py(px(4.))
-                    .pr(px(4.))
-                    .pl(px(12.))
+                    .py_1()
+                    .pr_1()
+                    .pl_3()
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(title)
-                    .child(
-                        Button::new("output-close")
-                            .cursor_pointer()
-                            .small()
-                            .label("Close")
-                            .on_click(cx.listener(|d, _, _, cx| {
-                                if let Some(x) = &mut d.providers.details {
-                                    x.output = None;
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    .child(Button::new("output-close").small().label("Close").on_click(
+                        cx.listener(|d, _, _, cx| {
+                            if let Some(x) = &mut d.providers.details {
+                                x.output = None;
+                            }
+                            cx.notify();
+                        }),
+                    )),
             )
             .child(
                 div()
                     .id("command-output")
                     .max_h(px(220.))
-                    .overflow_y_scroll()
-                    .px(px(12.))
-                    .py(px(8.))
+                    .overflow_y_scrollbar()
+                    .px_3()
+                    .py_2()
                     .font_family(font_mono())
                     .text_size(px(patchwork_design_theme::fs(12.)))
                     .line_height(px(18.))
@@ -396,11 +401,11 @@ pub fn render(
                 .role(Role::Row)
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .border_b_1()
                 .border_color(t.border)
-                .px(px(8.))
-                .py(px(4.))
+                .px_2()
+                .py_1()
                 .child(
                     div()
                         .flex_1()
@@ -422,7 +427,7 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .w(px(32.))
+                        .w_8()
                         .flex()
                         .justify_end()
                         .text_size(px(fs_sm()))
@@ -445,26 +450,22 @@ pub fn render(
             .role(Role::Table)
             .aria_label(what)
             .max_h(px(300.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
             .text_size(px(fs_sm()))
             .children(rows)
             .when(features.is_empty(), |b| {
-                b.child(
-                    div()
-                        .px(px(12.))
-                        .py(px(16.))
-                        .flex()
-                        .justify_center()
-                        .text_color(t.text_muted)
-                        .child(if all.is_empty() {
-                            spec.empty
-                        } else {
-                            "Nothing matches."
-                        }),
-                )
+                b.child(empty(
+                    if all.is_empty() {
+                        // The providers' own notes end in a period; an empty state's title does not.
+                        spec.empty.trim_end_matches('.')
+                    } else {
+                        "Nothing matches"
+                    },
+                    &t,
+                ))
             })
     });
 
@@ -473,7 +474,7 @@ pub fn render(
             .id("cli-models")
             .role(Role::List)
             .aria_label("Models")
-            .mt(px(12.))
+            .mt_3()
             .overflow_hidden()
             .rounded(px(radius()))
             .border_1()
@@ -485,9 +486,9 @@ pub fn render(
                     .flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(6.))
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
                     .when(i > 0, |r| r.border_t_1().border_color(t.border))
                     .child(
                         div()
@@ -520,7 +521,7 @@ pub fn render(
                             .flex_none()
                             .rounded(px(radius_sm()))
                             .bg(t.bg_selected_muted)
-                            .px(px(6.))
+                            .px_1p5()
                             .text_size(px(fs_xs()))
                             .text_color(t.text_muted)
                             .child(tag)
@@ -537,11 +538,6 @@ pub fn render(
         .children(output)
         .children(table)
         .children(models)
-        .children(
-            details
-                .error
-                .clone()
-                .map(|e| alert("details-error", e, t.danger)),
-        )
+        .children(details.error.clone().map(|e| alert("details-error", e)))
         .into_any_element()
 }

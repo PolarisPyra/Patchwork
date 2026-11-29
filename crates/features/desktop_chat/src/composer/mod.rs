@@ -9,6 +9,7 @@
 pub mod access_picker;
 pub mod agent_picker;
 pub mod chips;
+pub mod choices;
 pub mod footer;
 pub mod menus;
 pub mod model_notice;

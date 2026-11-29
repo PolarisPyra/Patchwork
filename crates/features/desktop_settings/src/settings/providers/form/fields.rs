@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use base64::Engine;
-use gpui::{Focusable, PathPromptOptions, Window, prelude::*, px};
+use gpui::{PathPromptOptions, Window, prelude::*, px};
 use patchwork_client::local::core::provider::api::{
     self, ApiModel, ApiProvider, KeyChange, ModelsQuery,
 };
@@ -219,8 +219,7 @@ impl SettingsDialog {
                 (!f.has_key).then(|| f.field("key"))
             }
         });
-        if let Some(area) = first.and_then(|k| self.field_area(&k)) {
-            let focus = area.read(cx).focus_handle(cx);
+        if let Some(focus) = first.and_then(|k| self.field_focus(&k, cx)) {
             window.focus(&focus, cx);
         }
         cx.notify();
@@ -305,12 +304,7 @@ impl SettingsDialog {
         };
         form.show_key = !form.show_key;
         let (show, field) = (form.show_key, form.field("key"));
-        if let Some(area) = self.field_area(&field) {
-            area.update(cx, |a, cx| {
-                a.masked = !show;
-                cx.notify();
-            });
-        }
+        self.mask_field(&field, !show, cx);
         cx.notify();
     }
 

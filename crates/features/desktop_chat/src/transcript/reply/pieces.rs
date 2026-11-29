@@ -10,9 +10,10 @@ use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Chat};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_xs, radius_sm, Theme};
-use patchwork_design_components::button;
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_icons::icon;
-use patchwork_design_text::{markdown, markdown::FindIn};
+use patchwork_design_text::markdown;
 use patchwork_views_chat::{
     turn_contents::Step, turn_contents::fold_layout_of, turn_contents::is_goal_cleared_reply,
     turn_contents::shown, turn_contents::steps_of,
@@ -20,23 +21,24 @@ use patchwork_views_chat::{
 use crate::transcript::message_list::Piece;
 
 /// `ACTION_CLASS`: a reply's small text buttons.
-pub(super) fn action_button(
-    id: String,
-    label: &'static str,
-    name: IconName,
-    t: &Theme,
-) -> gpui::Stateful<Div> {
-    let (hover, fg) = (t.bg_hover, t.text);
-    button(SharedString::from(id), label)
-        .h(px(24.))
-        .gap(px(4.))
+pub(super) fn action_button(id: String, label: &'static str, name: IconName, t: &Theme) -> Button {
+    Button::new(SharedString::from(id))
+        .ghost()
+        .small()
+        .accessibility_label(label)
+        .h_6()
+        .px_1p5()
         .rounded(px(radius_sm()))
-        .px(px(6.))
-        .text_size(px(fs_xs()))
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
-        .child(icon(name, 13.))
-        .child(label)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(fs_xs()))
+                .child(icon(name, 13.))
+                .child(label),
+        )
 }
 
 /// Most calls of a group one piece holds, so a long run of calls is laid out a few at a time as
@@ -44,7 +46,7 @@ pub(super) fn action_button(
 pub(super) const CALLS_PER_PIECE: usize = 10;
 
 /// About how much of a long text a piece draws, in bytes.
-pub(super) const TEXT_PER_PIECE: usize = 600;
+pub(crate) const TEXT_PER_PIECE: usize = 600;
 
 /// The pieces a reply is drawn in, one item of the transcript's list each, in the order they show.
 ///
@@ -96,7 +98,7 @@ pub fn pieces_of(w: &crate::ChatUi, notes: bool, m: &Message) -> Vec<Piece> {
 }
 
 /// A reply that only says the goal was cleared, which shows as one line.
-pub(super) fn clears_goal(steps: &[Step]) -> bool {
+pub(crate) fn clears_goal(steps: &[Step]) -> bool {
     !steps.is_empty()
         && steps
             .iter()
@@ -110,31 +112,26 @@ pub fn is_open(w: &crate::ChatUi, m: &Message) -> bool {
 }
 
 /// One piece of a reply.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is a separate piece of what it draws"
-)]
 pub fn reply_piece<W: ChatWindow>(
     w: &W,
     chat: &Chat,
     m: &Message,
     previous: Option<&Message>,
     piece: Piece,
-    find: Option<&FindIn>,
     t: &Theme,
     cx: &mut Context<W>,
 ) -> Div {
     match piece {
         Piece::Whole => goal_cleared(w, chat, m, previous, t, cx),
         Piece::Head => head(w, m, t, cx),
-        Piece::Step { step, from, to } => reply_step(w, m, step, from..to, find, t, cx),
+        Piece::Step { step, from, to } => reply_step(w, m, step, from..to, t, cx),
         Piece::Foot => {
             let foot = foot(w, chat, m, previous, true, t, cx);
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .when(!foot.is_empty(), |d| d.pt(px(10.)))
+                .gap_2p5()
+                .when(!foot.is_empty(), gpui::Styled::pt_2p5)
                 .children(foot)
         }
     }
@@ -160,12 +157,12 @@ pub(super) fn goal_cleared<W: ChatWindow>(
     div()
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap_2p5()
         .child(
             div()
-                .min_h(px(24.))
+                .min_h_6()
                 .flex()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_size(px(fs_md()))
                 .text_color(t.text_muted)
                 .child(

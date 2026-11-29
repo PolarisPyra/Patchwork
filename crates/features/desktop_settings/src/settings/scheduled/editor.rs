@@ -8,10 +8,10 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
-use gpui::{ClickEvent, Div, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::scheduled::{Schedule, Trigger, Weekday};
 
-use crate::settings::controls::{FieldKind, chip, form_footer, select_box, switch};
+use crate::settings::controls::{FieldKind, chip, form_footer, switch};
 use crate::settings::SettingsDialog;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, theme};
@@ -19,7 +19,7 @@ use patchwork_design_theme::{fs_sm, fs_xs, theme};
 use patchwork_design_icons::icon;
 use patchwork_design_theme::font_mono;
 use crate::settings::controls::ACCESS_MODES as MODES;
-use super::tasks::{DAYS, Pick, REPEATS, Repeats, STARTS, Starts, labelled, repeats, starts, time_of};
+use super::tasks::{DAYS, REPEATS, Repeats, STARTS, Starts, labelled, repeats, starts, time_of};
 
 /// The form for one task (`TaskEditor`).
 pub(super) fn editor(
@@ -77,21 +77,18 @@ pub(super) fn editor(
     );
 
     let start = starts(&draft.trigger);
-    let starts_select = select_box(
+    let starts_select = d.select(
         "sched-starts",
         "Starts",
         STARTS
             .iter()
             .find(|(s, _)| *s == start)
             .map_or("", |(_, l)| l),
-        d.menu_open("sched-starts"),
-        &t,
-    )
-    .on_click(cx.listener(move |d, e: &ClickEvent, window, cx| {
-        let items = STARTS
-            .iter()
-            .map(|&(s, label)| {
-                let pick: Pick = Box::new(move |task| {
+        STARTS.iter().map(|&(s, label)| (s, label.into())).collect(),
+        &start,
+        |d, s, cx| {
+            d.patch_task(
+                |task| {
                     // A webhook keeps its address while it stays a webhook.
                     if starts(&task.trigger) == s {
                         return;
@@ -104,12 +101,13 @@ pub(super) fn editor(
                             token: String::new(),
                         },
                     };
-                });
-                (label.to_string(), s == start, pick)
-            })
-            .collect();
-        d.task_menu("sched-starts", "Starts", items, e, window, cx);
-    }));
+                },
+                cx,
+            );
+        },
+        window,
+        cx,
+    );
     let event_note = match &draft.trigger {
         Trigger::Schedule => None,
         Trigger::PullRequestOpened | Trigger::CheckFailed => Some(
@@ -135,12 +133,12 @@ pub(super) fn editor(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap_1()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap_1()
                                 .child(
                                     div()
                                         .id("sched-webhook-url")
@@ -148,8 +146,8 @@ pub(super) fn editor(
                                         .aria_label("Webhook address")
                                         .min_w_0()
                                         .truncate()
-                                        .px(px(8.))
-                                        .py(px(4.))
+                                        .px_2()
+                                        .py_1()
                                         .bg(t.bg_editor)
                                         .font_family(font_mono())
                                         .text_size(px(fs_sm()))
@@ -172,42 +170,43 @@ pub(super) fn editor(
 
     let kind = repeats(&draft.schedule);
     let at = time_of(&draft.schedule).to_string();
-    let repeats_select = select_box(
+    let repeats_select = d.select(
         "sched-repeats",
         "How often",
         REPEATS
             .iter()
             .find(|(r, _)| *r == kind)
             .map_or("", |(_, l)| l),
-        d.menu_open("sched-repeats"),
-        &t,
-    )
-    .on_click(cx.listener({
-        let at = at.clone();
-        move |d, e: &ClickEvent, window, cx| {
-            let items = REPEATS
-                .iter()
-                .map(|&(r, label)| {
-                    let at = at.clone();
-                    let pick: Pick = Box::new(move |task| {
+        REPEATS
+            .iter()
+            .map(|&(r, label)| (r, label.into()))
+            .collect(),
+        &kind,
+        {
+            let at = at.clone();
+            move |d, r, cx| {
+                d.drop_fields("sched-every");
+                d.drop_fields("sched-at");
+                let at = at.clone();
+                d.patch_task(
+                    |task| {
                         task.schedule = match r {
                             Repeats::Hourly => Schedule::Hourly { interval_hours: 6 },
-                            Repeats::Daily => Schedule::Daily { time: at.clone() },
-                            Repeats::Weekdays => Schedule::Weekdays { time: at.clone() },
+                            Repeats::Daily => Schedule::Daily { time: at },
+                            Repeats::Weekdays => Schedule::Weekdays { time: at },
                             Repeats::Weekly => Schedule::Weekly {
                                 days: vec![Weekday::Mon],
-                                time: at.clone(),
+                                time: at,
                             },
-                        }
-                    });
-                    (label.to_string(), r == kind, pick)
-                })
-                .collect();
-            d.drop_fields("sched-every");
-            d.drop_fields("sched-at");
-            d.task_menu("sched-repeats", "How often", items, e, window, cx);
-        }
-    }));
+                        };
+                    },
+                    cx,
+                );
+            }
+        },
+        window,
+        cx,
+    );
 
     let when = if let Schedule::Hourly { interval_hours } = draft.schedule {
         let hours = d.field(
@@ -238,7 +237,7 @@ pub(super) fn editor(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .child(hours.w(px(56.)))
@@ -274,7 +273,7 @@ pub(super) fn editor(
             window,
             cx,
         );
-        labelled("At", time.w(px(96.)), &t)
+        labelled("At", time.w_24(), &t)
     };
 
     let days = if let Schedule::Weekly { days, .. } = &draft.schedule {
@@ -304,121 +303,73 @@ pub(super) fn editor(
         });
         Some(labelled(
             "On",
-            div().flex().items_center().gap(px(2.)).children(chips),
+            div().flex().items_center().gap_0p5().children(chips),
             &t,
         ))
     } else {
         None
     };
 
-    let search = (projects.len() > 4).then(|| {
-        let query = d.scheduled.query.clone();
-        let field = d.field(
-            "sched-find",
-            "Find a project",
-            &query,
-            "Find a project",
-            FieldKind {
-                live: true,
-                ..Default::default()
-            },
-            |d, text, cx| {
-                d.scheduled.query = text;
-                cx.notify();
-            },
-            window,
-            cx,
-        );
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .child(field.w_full().pl(px(26.)))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(8.))
-                    .text_color(t.text_muted)
-                    .child(icon(IconName::MagnifyingGlass, 13.)),
-            )
-    });
     let place = draft
         .project_id
         .as_ref()
         .and_then(|id| projects.iter().find(|p| p.id == *id))
         .map_or_else(|| own.to_string(), |p| p.name.clone());
-    let where_select = select_box(
-        "sched-where",
-        "Project",
-        place,
-        d.menu_open("sched-where"),
-        &t,
-    )
-    .w_full()
-    .on_click(cx.listener({
-        let (projects, current) = (projects.clone(), draft.project_id.clone());
-        move |d, e: &ClickEvent, window, cx| {
-            let query = d.scheduled.query.trim().to_lowercase();
-            let scratch: Pick = Box::new(|task| task.project_id = None);
-            let items = std::iter::once((own.to_string(), current.is_none(), scratch))
-                .chain(
-                    projects
-                        .iter()
-                        .filter(|p| p.name.to_lowercase().contains(&query))
-                        .map(|p| {
-                            let id = p.id.clone();
-                            let checked = current.as_deref() == Some(id.as_str());
-                            let pick: Pick =
-                                Box::new(move |task| task.project_id = Some(id.clone()));
-                            (p.name.clone(), checked, pick)
-                        }),
-                )
-                .collect();
-            d.task_menu("sched-where", "Project", items, e, window, cx);
-        }
-    }));
+    let where_options = std::iter::once((None, SharedString::from(own)))
+        .chain(
+            projects
+                .iter()
+                .map(|p| (Some(p.id.clone()), SharedString::from(p.name.clone()))),
+        )
+        .collect();
+    let where_select = d
+        .select(
+            "sched-where",
+            "Project",
+            place,
+            where_options,
+            &draft.project_id,
+            |d, id, cx| d.patch_task(|task| task.project_id = id, cx),
+            window,
+            cx,
+        )
+        .w_full();
     let agent = draft.agent;
-    let agent_select = select_box(
+    let agent_select = d.select(
         "sched-agent",
         "Agent",
         agent_label(agent),
-        d.menu_open("sched-agent"),
-        &t,
-    )
-    .on_click(cx.listener(move |d, e: &ClickEvent, window, cx| {
-        let items = AGENT_KINDS
+        AGENT_KINDS
             .iter()
-            .map(|&kind| {
-                let pick: Pick = Box::new(move |task| {
+            .map(|&kind| (kind, agent_label(kind).into()))
+            .collect(),
+        &agent,
+        |d, kind, cx| {
+            d.patch_task(
+                |task| {
                     task.agent = kind;
                     task.model = None;
-                });
-                (agent_label(kind).to_string(), kind == agent, pick)
-            })
-            .collect();
-        d.task_menu("sched-agent", "Agent", items, e, window, cx);
-    }));
+                },
+                cx,
+            );
+        },
+        window,
+        cx,
+    );
     let mode = draft.access_mode;
-    let mode_select = select_box(
+    let mode_select = d.select(
         "sched-access",
         "Access mode",
         MODES
             .iter()
             .find(|(m, _)| *m == mode)
             .map_or("", |(_, l)| l),
-        d.menu_open("sched-access"),
-        &t,
-    )
-    .on_click(cx.listener(move |d, e: &ClickEvent, window, cx| {
-        let items = MODES
-            .iter()
-            .map(|&(m, label)| {
-                let pick: Pick = Box::new(move |task| task.access_mode = m);
-                (label.to_string(), m == mode, pick)
-            })
-            .collect();
-        d.task_menu("sched-access", "Access mode", items, e, window, cx);
-    }));
+        MODES.iter().map(|&(m, label)| (m, label.into())).collect(),
+        &mode,
+        |d, m, cx| d.patch_task(|task| task.access_mode = m, cx),
+        window,
+        cx,
+    );
     let path = draft
         .project_id
         .as_ref()
@@ -429,14 +380,14 @@ pub(super) fn editor(
     let enabled = draft.enabled;
     Some(
         div()
-            .mt(px(12.))
+            .mt_3()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap_3()
             .border_1()
             .border_color(t.border_strong)
             .bg(t.bg_panel)
-            .p(px(16.))
+            .p_4()
             .child(labelled("Name", name, &t))
             .child(labelled("Prompt", prompt, &t))
             .child(labelled("Starts", starts_select, &t))
@@ -447,7 +398,7 @@ pub(super) fn editor(
                         .flex()
                         .flex_wrap()
                         .items_end()
-                        .gap(px(12.))
+                        .gap_3()
                         .child(labelled("Repeats", repeats_select, &t))
                         .child(when)
                         .children(days),
@@ -458,16 +409,11 @@ pub(super) fn editor(
                     .flex()
                     .flex_wrap()
                     .items_end()
-                    .gap(px(12.))
+                    .gap_3()
                     .child(
                         labelled(
                             "Where",
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .children(search)
-                                .child(where_select),
+                            div().flex().flex_col().gap_1().child(where_select),
                             &t,
                         )
                         .min_w(px(200.))
@@ -477,7 +423,7 @@ pub(super) fn editor(
                         Some(agent) => row.child(labelled(
                             "Agent",
                             div()
-                                .h(px(28.))
+                                .h_7()
                                 .flex()
                                 .items_center()
                                 .text_size(px(fs_sm()))
@@ -494,7 +440,7 @@ pub(super) fn editor(
                     .mt(px(-4.))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(icon(IconName::FolderSimple, 12.))
@@ -506,7 +452,7 @@ pub(super) fn editor(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap_2()
                             .text_size(px(fs_sm()))
                             .text_color(t.text_muted)
                             .child("Enabled")
@@ -523,10 +469,9 @@ pub(super) fn editor(
                             .ml_auto()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap_1p5()
                             .child(
                                 Button::new("sched-cancel")
-                                    .cursor_pointer()
                                     .small()
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
@@ -536,7 +481,6 @@ pub(super) fn editor(
                                     .primary()
                                     .small()
                                     .disabled(!ready)
-                                    .when(ready, gpui::Styled::cursor_pointer)
                                     .label("Save task")
                                     .map(|b| {
                                         if ready {

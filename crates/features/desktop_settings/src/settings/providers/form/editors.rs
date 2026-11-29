@@ -2,10 +2,12 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::checkbox::Checkbox;
 use gpui::component::spinner::Spinner;
 use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_model::provider::api::Header;
@@ -14,7 +16,6 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, radius_sm, theme};
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 use super::layout::{label_text};
 use super::fields::{Form};
@@ -96,19 +97,18 @@ impl SettingsDialog {
             window,
             cx,
         );
-        if let Some(area) = self.field_area(&add_key)
-            && area.read(cx).content.ends_with(',')
+        if self
+            .field_text(&add_key, cx)
+            .is_some_and(|text| text.ends_with(','))
         {
-            area.update(cx, |a, cx| a.set_text("", cx));
+            self.clear_field(&add_key, cx);
         }
         let clear_key = add_key.clone();
         self.on_submit(&add_key, move |d, text, cx| {
             if let Some(f) = d.form_mut() {
                 f.add_model(&text);
             }
-            if let Some(area) = d.field_area(&clear_key) {
-                area.update(cx, |a, cx| a.set_text("", cx));
-            }
+            d.clear_field(&clear_key, cx);
             cx.notify();
         });
         // Backspace in the empty field takes back the last model added.
@@ -131,7 +131,7 @@ impl SettingsDialog {
                 cx,
             )
         });
-        let (hover, muted, fg) = (t.bg_hover, t.text_muted, t.text);
+        let muted = t.text_muted;
         let chips: Vec<_> = chosen
             .iter()
             .map(|id| {
@@ -139,35 +139,34 @@ impl SettingsDialog {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .h(px(24.))
+                    .gap_1()
+                    .h_6()
                     .rounded(px(radius_sm()))
                     .bg(t.bg_selected)
-                    .pl(px(8.))
-                    .pr(px(2.))
+                    .pl_2()
+                    .pr_0p5()
                     .font_family(font_mono())
                     .text_size(px(fs_sm()))
                     .child(id.clone())
                     .child(
-                        button(
-                            SharedString::from(format!("remove-model-{id}")),
-                            format!("Remove {id}"),
-                        )
-                        .size(px(20.))
-                        .justify_center()
-                        .rounded(px(radius_sm()))
-                        .text_color(muted)
-                        .hover(move |s| s.bg(hover).text_color(fg))
-                        .child(icon(IconName::X, 11.))
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            if let Some(f) = d.form_mut() {
-                                f.draft.models.retain(|m| m.id != model_id);
-                            }
-                            cx.notify();
-                        })),
+                        Button::new(SharedString::from(format!("remove-model-{id}")))
+                            .ghost()
+                            .accessibility_label(format!("Remove {id}"))
+                            .size_5()
+                            .p_0()
+                            .rounded(px(radius_sm()))
+                            .text_color(muted)
+                            .child(icon(IconName::X, 11.))
+                            .on_click(cx.listener(move |d, _, _, cx| {
+                                if let Some(f) = d.form_mut() {
+                                    f.draft.models.retain(|m| m.id != model_id);
+                                }
+                                cx.notify();
+                            })),
                     )
             })
             .collect();
+        let dialog = cx.entity().downgrade();
         let list = remote.map(|remote| {
             let rows: Vec<_> = remote
                 .into_iter()
@@ -175,54 +174,27 @@ impl SettingsDialog {
                 .map(|m| {
                     let on = chosen.contains(&m.id);
                     let id = m.id.clone();
-                    div()
-                        .id(SharedString::from(format!("model-{id}")))
-                        .role(Role::CheckBox)
-                        .aria_label(id.clone())
-                        .aria_toggled(on.into())
-                        .tab_index(0)
-                        .focus_visible(patchwork_design_components::focus_ring)
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
+                    let dialog = dialog.clone();
+                    Checkbox::new(SharedString::from(format!("model-{id}")))
+                        .checked(on)
+                        .label(m.id)
                         .w_full()
-                        .px(px(8.))
-                        .py(px(4.))
+                        .px_2()
+                        .py_1()
                         .font_family(font_mono())
                         .text_size(px(fs_sm()))
-                        .hover(move |s| s.bg(hover))
-                        .child(
-                            div()
-                                .flex_none()
-                                .size(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(radius_sm()))
-                                .border_1()
-                                .text_color(t.text_on_accent)
-                                .map(|b| {
-                                    if on {
-                                        b.border_color(t.accent)
-                                            .bg(t.accent)
-                                            .child(icon(IconName::Check, 11.))
+                        .on_click(move |_, _, cx| {
+                            let _ = dialog.update(cx, |d, cx| {
+                                if let Some(f) = d.form_mut() {
+                                    if f.draft.models.iter().any(|m| m.id == id) {
+                                        f.draft.models.retain(|m| m.id != id);
                                     } else {
-                                        b.border_color(t.border_strong)
+                                        f.add_model(&id);
                                     }
-                                }),
-                        )
-                        .child(div().min_w_0().truncate().child(m.id))
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            if let Some(f) = d.form_mut() {
-                                if f.draft.models.iter().any(|m| m.id == id) {
-                                    f.draft.models.retain(|m| m.id != id);
-                                } else {
-                                    f.add_model(&id);
                                 }
-                            }
-                            cx.notify();
-                        }))
+                                cx.notify();
+                            });
+                        })
                 })
                 .collect();
             let empty = rows.is_empty();
@@ -237,11 +209,11 @@ impl SettingsDialog {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap_1p5()
                         .border_b_1()
                         .border_color(t.border)
-                        .px(px(8.))
-                        .py(px(4.))
+                        .px_2()
+                        .py_1()
                         .text_color(t.text_subtle)
                         .child(icon(IconName::MagnifyingGlass, 14.))
                         .child(s)
@@ -252,12 +224,12 @@ impl SettingsDialog {
                         .role(Role::List)
                         .aria_label("Models the endpoint serves")
                         .max_h(px(180.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .when(empty, |l| {
                             l.child(
                                 div()
-                                    .px(px(8.))
-                                    .py(px(6.))
+                                    .px_2()
+                                    .py_1p5()
                                     .text_size(px(fs_sm()))
                                     .text_color(muted)
                                     .child("No models"),
@@ -269,7 +241,7 @@ impl SettingsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap_1p5()
             .child(
                 div()
                     .flex()
@@ -280,10 +252,10 @@ impl SettingsDialog {
                         Button::new("fetch-models")
                             .small()
                             .disabled(loading || base_empty)
-                            .when(!(loading || base_empty), gpui::Styled::cursor_pointer)
                             .accessibility_label("Fetch models")
                             .child(if loading {
                                 Spinner::new()
+                                    .icon(gpui::component::IconName::LoaderCircle)
                                     .with_size(gpui::px(13.))
                                     .color(t.text_muted)
                                     .into_any_element()
@@ -305,23 +277,21 @@ impl SettingsDialog {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .rounded(px(radius_sm()))
                     .border_1()
                     .border_color(t.border_strong)
                     .bg(t.bg_editor)
-                    .p(px(6.))
+                    .p_1p5()
                     .children(chips)
                     .child(
-                        div().flex_1().min_w(px(140.)).child(
-                            add.border_0()
-                                .bg(gpui::transparent_black())
-                                .px(px(4.))
-                                .h(px(24.)),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w(px(140.))
+                            .child(add.border_0().bg(gpui::transparent_black()).px_1().h_6()),
                     ),
             )
-            .children(models_error.map(|e| alert("models-error", e, t.danger)))
+            .children(models_error.map(|e| alert("models-error", e)))
             .children(list)
     }
 
@@ -377,16 +347,16 @@ impl SettingsDialog {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .child(name)
                     .child(value)
                     .child(
                         Button::new(SharedString::from(format!("remove-header-{i}")))
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::X)
                             .accessibility_label(format!("Remove header {label}"))
+                            .tooltip(format!("Remove header {label}"))
                             .on_click(cx.listener(move |d, _, _, cx| {
                                 if let Some(f) = d.form_mut()
                                     && i < f.draft.headers.len()
@@ -398,10 +368,9 @@ impl SettingsDialog {
                     ),
             );
         }
-        div().flex().flex_col().gap(px(6.)).children(rows).child(
+        div().flex().flex_col().gap_1p5().children(rows).child(
             div().flex().child(
                 Button::new("add-header")
-                    .cursor_pointer()
                     .small()
                     .accessibility_label("Add header")
                     .child(icon(IconName::Plus, 13.))

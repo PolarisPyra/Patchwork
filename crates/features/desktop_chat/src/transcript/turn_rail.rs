@@ -24,7 +24,7 @@ use patchwork_views_chat::{
 };
 
 use patchwork_design_theme::{fs_lg, fs_md, radius_lg, Theme};
-use patchwork_design_components::{button, popup_shadow};
+use gpui::component::ThemeStyled as _;
 
 /// Pixels between two strips, until the rail would pass its maximum height.
 const SPACING: f32 = 12.;
@@ -263,13 +263,13 @@ pub fn turn_rail<W: ChatWindow>(
                 div()
                     .flex_none()
                     .w(px(384.))
+                    .popover_style(cx)
                     .rounded(px(radius_lg()))
                     .border_1()
                     .border_color(t.border)
                     .bg(t.bg_elevated)
                     .px(px(16.))
                     .py(px(12.))
-                    .shadow(popup_shadow(t))
                     .child(
                         div()
                             .line_clamp(2)
@@ -308,7 +308,11 @@ pub fn turn_rail<W: ChatWindow>(
             .w(px(32.))
             .h(px(height))
             .child(
-                button("turn-rail", label)
+                // A slider, not a button: the kit's Button can't carry a slider's value.
+                div()
+                    .id("turn-rail")
+                    .aria_label(label)
+                    .tab_index(0)
                     .absolute()
                     .inset_0()
                     // The arrow keys move through the turns, as a slider's do through its values.

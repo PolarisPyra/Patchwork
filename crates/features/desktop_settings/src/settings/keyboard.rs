@@ -16,7 +16,7 @@ impl SettingsDialog {
                 cx.stop_propagation();
                 // The search empties first.
                 if !self.query(cx).is_empty() {
-                    return self.clear_search(cx);
+                    return self.clear_search(window, cx);
                 }
                 // A form open in the section closes first, and the dialog on the next press.
                 let closed = self.cancel_draft(cx)

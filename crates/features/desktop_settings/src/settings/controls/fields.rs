@@ -3,12 +3,16 @@
 // Rust guideline compliant 2026-10-09
 
 use std::rc::Rc;
-use gpui::{AnyElement, Div, Entity, Focusable, SharedString, Window, div, prelude::*, px};
-use patchwork_design_editor::{BackspaceEmpty, Changed, Submitted, TextArea};
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
+use gpui::component::input::{
+    Backspace, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
+};
+use gpui::{
+    AnyElement, App, Div, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
 use crate::settings::SettingsDialog;
-use patchwork_design_theme::{font_mono, theme};
-use patchwork_design_components::input_box;
+use gpui::component::Sizable as _;
+use patchwork_design_theme::font_mono;
 
 /// What a text field does with its text when it is left or Enter is pressed.
 pub type Save = Rc<dyn Fn(&mut SettingsDialog, String, &mut Context<SettingsDialog>)>;
@@ -16,15 +20,69 @@ pub type Save = Rc<dyn Fn(&mut SettingsDialog, String, &mut Context<SettingsDial
 /// What Backspace does in a field that is already empty.
 pub(super) type Back = Rc<dyn Fn(&mut SettingsDialog, &mut Context<SettingsDialog>)>;
 
+/// What Up (-1) and Down (1) do in a field.
+pub(super) type Step = Rc<dyn Fn(&mut SettingsDialog, isize, &mut Context<SettingsDialog>)>;
+
+/// The kit editor behind a field: one line, or several.
+#[derive(Clone)]
+enum Area {
+    Line(Entity<InputState>),
+    Lines(Entity<TextareaState>),
+}
+
+impl Area {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Line(e) => e.read(cx).focus_handle(cx),
+            Self::Lines(e) => e.read(cx).focus_handle(cx),
+        }
+    }
+
+    fn text(&self, cx: &App) -> String {
+        match self {
+            Self::Line(e) => e.read(cx).value().to_string(),
+            Self::Lines(e) => e.read(cx).value().to_string(),
+        }
+    }
+
+    fn set_text(&self, text: &str, window: &mut Window, cx: &mut App) {
+        let text = text.to_owned();
+        match self {
+            Self::Line(e) => e.update(cx, |f, cx| f.set_value(text, window, cx)),
+            Self::Lines(e) => e.update(cx, |f, cx| f.set_value(text, window, cx)),
+        }
+    }
+
+    fn set_placeholder(&self, text: SharedString, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(e) => e.update(cx, |f, cx| f.set_placeholder(text, window, cx)),
+            Self::Lines(e) => e.update(cx, |f, cx| f.set_placeholder(text, window, cx)),
+        }
+    }
+}
+
+/// A change asked for while no window was at hand, made on the field's next draw.
+#[derive(Default)]
+struct Pending {
+    text: Option<String>,
+    masked: Option<bool>,
+}
+
 /// A text field of a pane: its editor, and the value it last showed from the settings.
 pub struct Field {
-    area: Entity<TextArea>,
+    area: Area,
     shown: String,
+    placeholder: SharedString,
     save: Save,
     /// What Enter does in a live field; without it, Enter leaves the field.
     submit: Option<Save>,
     /// What Backspace does in a live field that is empty.
     back: Option<Back>,
+    /// What Up and Down do; without it, they move the caret.
+    step: Option<Step>,
+    pending: Pending,
+    /// The dialog's subscriptions to the editor, kept as long as the field.
+    _watch: Vec<Subscription>,
 }
 
 /// How a field draws and when it saves: on leaving it, or `live` at each change, as a form's
@@ -40,6 +98,52 @@ pub struct FieldKind {
     /// More than one line, as a system prompt.
     pub lines: bool,
     pub mono: bool,
+}
+
+/// Subscribes the dialog to a field's editor: a live field saves at each change and runs its
+/// submit on Enter; any other field saves when it is left, and Enter leaves it.
+///
+/// Evaluates to the subscriptions, which the field keeps.
+macro_rules! subscribe_field {
+    ($cx:expr, $window:expr, $entity:expr, $key:expr, $live:expr, $lines:expr) => {{
+        let k: SharedString = $key;
+        // Enter in a field of several lines makes a new line; Ctrl+Enter submits it.
+        let lines: bool = $lines;
+        if $live {
+            let changes = $cx.subscribe_in(
+                $entity,
+                $window,
+                move |d, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => d.commit_field(&k, cx),
+                    InputEvent::PressEnter { secondary, .. } if !lines || *secondary => match d
+                        .fields
+                        .get(&k)
+                        .map(|f| (f.submit.clone(), f.area.text(cx)))
+                    {
+                        Some((Some(submit), text)) => submit(d, text, cx),
+                        _ => window.blur(cx),
+                    },
+                    _ => {}
+                },
+            );
+            vec![changes]
+        } else {
+            let enter = $cx.subscribe_in(
+                $entity,
+                $window,
+                move |_, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { secondary, .. } = event
+                        && (!lines || *secondary)
+                    {
+                        window.blur(cx);
+                    }
+                },
+            );
+            let focus = $entity.read($cx).focus_handle($cx);
+            let left = $cx.on_focus_out(&focus, $window, move |d, _, _, cx| d.commit_field(&k, cx));
+            vec![enter, left]
+        }
+    }};
 }
 
 impl SettingsDialog {
@@ -95,94 +199,145 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) -> Div {
         let key = key.into();
-        let t = *theme(cx);
+        let label = label.into();
         let save: Save = Rc::new(save);
+        let placeholder = SharedString::from(placeholder.to_string());
         if !self.fields.contains_key(&key) {
-            let label = label.into();
-            let placeholder = SharedString::from(placeholder.to_string());
-            let area = cx.new(|cx| {
-                let mut area = TextArea::new(placeholder, label, cx);
-                area.single_line = !kind.lines;
-                area.masked = kind.masked;
-                area.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-                area.set_text(value, cx);
-                area
-            });
-            let focus = area.read(cx).focus_handle(cx);
-            let k = key.clone();
-            if kind.live {
-                let changed = k.clone();
-                cx.subscribe(&area, move |d, _, _: &Changed, cx| {
-                    d.commit_field(&changed, cx);
-                })
-                .detach();
-                cx.subscribe_in(
-                    &area,
-                    window,
-                    move |d, area, _: &Submitted, window, cx| match d
-                        .fields
-                        .get(&k)
-                        .and_then(|f| f.submit.clone())
-                    {
-                        Some(submit) => submit(d, area.read(cx).content.clone(), cx),
-                        None => window.blur(cx),
-                    },
-                )
-                .detach();
-                let back = key.clone();
-                cx.subscribe(&area, move |d, _, _: &BackspaceEmpty, cx| {
-                    if let Some(back) = d.fields.get(&back).and_then(|f| f.back.clone()) {
-                        back(d, cx);
-                    }
-                })
-                .detach();
+            let watch;
+            let area = if kind.lines {
+                let e = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(3, 40)
+                        .placeholder(placeholder.clone())
+                });
+                watch = subscribe_field!(cx, window, &e, key.clone(), kind.live, true);
+                Area::Lines(e)
             } else {
-                cx.subscribe_in(&area, window, move |_, _, _: &Submitted, window, cx| {
-                    window.blur(cx);
-                })
-                .detach();
-                cx.on_focus_out(&focus, window, move |d, _, _, cx| d.commit_field(&k, cx))
-                    .detach();
-            }
+                let e = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(kind.masked)
+                        .placeholder(placeholder.clone())
+                });
+                watch = subscribe_field!(cx, window, &e, key.clone(), kind.live, false);
+                Area::Line(e)
+            };
+            area.set_text(value, window, cx);
             self.fields.insert(
                 key.clone(),
                 Field {
                     area,
                     shown: value.to_string(),
+                    placeholder: placeholder.clone(),
                     save: Rc::clone(&save),
                     submit: None,
                     back: None,
+                    step: None,
+                    pending: Pending::default(),
+                    _watch: watch,
                 },
             );
         }
         let Some(field) = self.fields.get_mut(&key) else {
-            return input_box(false, &t);
+            return div();
         };
         field.save = save;
-        let focused = field.area.read(cx).focus_handle(cx).is_focused(window);
+        let area = field.area.clone();
+        let focused = area.focus_handle(cx).is_focused(window);
+        if let Some(text) = field.pending.text.take() {
+            area.set_text(&text, window, cx);
+        }
+        if let (Some(masked), Area::Line(e)) = (field.pending.masked.take(), &area) {
+            e.update(cx, |f, cx| f.set_masked(masked, window, cx));
+        }
         if !focused && field.shown != value {
             field.shown = value.to_string();
-            field.area.update(cx, |a, cx| a.set_text(value, cx));
+            area.set_text(value, window, cx);
         }
-        if field.area.read(cx).placeholder.as_ref() != placeholder {
-            let placeholder = SharedString::from(placeholder.to_string());
-            field.area.update(cx, |a, cx| {
-                a.placeholder = placeholder;
-                cx.notify();
-            });
+        if field.placeholder != placeholder {
+            field.placeholder = placeholder.clone();
+            area.set_placeholder(placeholder, window, cx);
         }
-        input_box(focused, &t)
-            .when(kind.lines, |d| {
-                d.h_auto().min_h(px(70.)).items_start().py(px(6.))
-            })
+        let (back, step) = (field.back.is_some(), field.step.is_some());
+        let editor = match &area {
+            Area::Line(e) => Input::new(e).small().aria_label(label).into_any_element(),
+            Area::Lines(e) => Textarea::new(e).into_any_element(),
+        };
+        let k = key.clone();
+        let (up, down) = (key.clone(), key);
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
             .when(kind.mono, |d| d.font_family(font_mono()))
-            .child(div().flex_1().min_w_0().child(field.area.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    // The kit field passes Backspace on when it has nothing before the caret.
+                    .when(back, |d| {
+                        d.on_action(cx.listener(move |d, _: &Backspace, _, cx| {
+                            let field = d.fields.get(&k);
+                            let empty = field.is_some_and(|f| f.area.text(cx).is_empty());
+                            if let Some(back) = field.and_then(|f| f.back.clone())
+                                && empty
+                            {
+                                back(d, cx);
+                            }
+                        }))
+                    })
+                    .when(step, |d| {
+                        d.capture_action(cx.listener(move |d, _: &MoveUp, _, cx| {
+                            if let Some(step) = d.fields.get(&up).and_then(|f| f.step.clone()) {
+                                step(d, -1, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .capture_action(cx.listener(
+                            move |d, _: &MoveDown, _, cx| {
+                                if let Some(step) = d.fields.get(&down).and_then(|f| f.step.clone())
+                                {
+                                    step(d, 1, cx);
+                                    cx.stop_propagation();
+                                }
+                            },
+                        ))
+                    })
+                    .child(editor),
+            )
     }
 
-    /// The editor of the field named `key`, once it has been drawn.
+    /// Whether the field named `key` has been drawn.
     #[must_use]
-    pub fn field_area(&self, key: &str) -> Option<Entity<TextArea>> {
-        self.fields.get(key).map(|f| f.area.clone())
+    pub fn has_field(&self, key: &str) -> bool {
+        self.fields.contains_key(key)
+    }
+
+    /// The focus of the field named `key`, once it has been drawn.
+    #[must_use]
+    pub fn field_focus(&self, key: &str, cx: &App) -> Option<FocusHandle> {
+        self.fields.get(key).map(|f| f.area.focus_handle(cx))
+    }
+
+    /// What the field named `key` holds, once it has been drawn.
+    #[must_use]
+    pub fn field_text(&self, key: &str, cx: &App) -> Option<String> {
+        self.fields.get(key).map(|f| f.area.text(cx))
+    }
+
+    /// Empties the field named `key` on its next draw.
+    pub fn clear_field(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(field) = self.fields.get_mut(key) {
+            field.pending.text = Some(String::new());
+            cx.notify();
+        }
+    }
+
+    /// Hides or shows what is typed in the field named `key`, from its next draw.
+    pub fn mask_field(&mut self, key: &str, masked: bool, cx: &mut Context<Self>) {
+        if let Some(field) = self.fields.get_mut(key) {
+            field.pending.masked = Some(masked);
+            cx.notify();
+        }
     }
 
     /// Gives the live field named `key` what Enter does.
@@ -203,6 +358,17 @@ impl SettingsDialog {
         }
     }
 
+    /// Gives the field named `key` what Up and Down do.
+    pub fn on_step(
+        &mut self,
+        key: &str,
+        step: impl Fn(&mut Self, isize, &mut Context<Self>) + 'static,
+    ) {
+        if let Some(field) = self.fields.get_mut(key) {
+            field.step = Some(Rc::new(step));
+        }
+    }
+
     /// Forgets the fields whose names start with `prefix`, so a form opened again starts from its
     /// values.
     pub fn drop_fields(&mut self, prefix: &str) {
@@ -214,7 +380,7 @@ impl SettingsDialog {
         let Some(field) = self.fields.get(key) else {
             return;
         };
-        let text = field.area.read(cx).content.clone();
+        let text = field.area.text(cx);
         if text == field.shown {
             return;
         }
@@ -267,36 +433,5 @@ impl SettingsDialog {
             window,
             cx,
         )
-    }
-
-    /// Opens the menu of a dropdown named `key` under the pointer, or closes it when it is open.
-    pub fn toggle_menu(
-        &mut self,
-        key: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        items: Vec<MenuItem>,
-        at: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = key.into();
-        if self.menu.as_ref().is_some_and(|(k, _, _)| *k == key) {
-            self.menu = None;
-            cx.notify();
-            return;
-        }
-        let menu = Menu::open_for(label, items, window, cx, |d: &mut Self, window, cx| {
-            d.menu = None;
-            window.focus(&d.focus, cx);
-            cx.notify();
-        });
-        self.menu = Some((key, menu, at));
-        cx.notify();
-    }
-
-    /// Whether the dropdown named `key` has its menu open.
-    #[must_use]
-    pub fn menu_open(&self, key: &str) -> bool {
-        self.menu.as_ref().is_some_and(|(k, _, _)| k == key)
     }
 }

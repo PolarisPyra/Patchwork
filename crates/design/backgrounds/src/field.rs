@@ -342,7 +342,11 @@ pub(super) fn cell_width(font_size: f32, window: &Window) -> f32 {
 
 /// Seconds since the page's clock started.
 pub(super) fn now() -> f32 {
-    patchwork_design_components::motion_clock()
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
 }
 
 /// Draws the view being painted again when the picture next changes, instead of on every frame

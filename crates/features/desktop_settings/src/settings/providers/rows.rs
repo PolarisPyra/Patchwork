@@ -10,7 +10,7 @@ use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_model::provider::api::{ApiProvider, ProviderView};
 use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
 use crate::settings::SettingsDialog;
@@ -22,7 +22,7 @@ use super::AntigravityAuth;
 use super::catalog::{PromptOf, UpdateStep, cli_kinds};
 use super::cli;
 
-/// How wide each button in a provider row is at medium text: wide enough for "System Prompt",
+/// How wide each button in a provider row is at medium text: wide enough for "System prompt",
 /// so the buttons line up from row to row.
 const ACTION_W: f32 = 128.;
 /// The narrowest a CLI's name and version may get, so "OpenCode CLI" never wraps.
@@ -34,7 +34,7 @@ fn default_badge(t: &Theme) -> Div {
         .flex_none()
         .rounded(px(3.))
         .bg(t.bg_accent_soft)
-        .px(px(6.))
+        .px_1p5()
         .text_size(px(fs_xs()))
         .text_color(t.accent_text)
         .child("Default")
@@ -44,7 +44,7 @@ fn default_badge(t: &Theme) -> Div {
 pub(super) fn status_badge(text: impl Into<SharedString>, ok: bool, bad: bool, t: &Theme) -> Tag {
     let b = Tag::secondary().small().child(text.into());
     if ok {
-        b.bg(t.success.opacity(0.15)).text_color(t.success)
+        b.bg(t.success_soft()).text_color(t.success)
     } else if bad {
         b.bg(t.danger_soft).text_color(t.danger)
     } else {
@@ -98,9 +98,9 @@ impl SettingsDialog {
             let row = div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(16.))
-                .py(px(10.))
+                .gap_3()
+                .px_4()
+                .py_2p5()
                 .child(agent_logo(kind, None, 20.))
                 .child(
                     div()
@@ -110,7 +110,7 @@ impl SettingsDialog {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap_2()
                                 .child(
                                     div()
                                         .truncate()
@@ -156,7 +156,6 @@ impl SettingsDialog {
                             Button::new(SharedString::from(format!("update-{key}")))
                                 .small()
                                 .disabled(running)
-                                .when(!running, gpui::Styled::cursor_pointer)
                                 .accessibility_label(format!(
                                     "Update {label} from {} to {}",
                                     release.installed, release.latest
@@ -165,6 +164,7 @@ impl SettingsDialog {
                                     b.role(Role::Status)
                                         .child(
                                             Spinner::new()
+                                                .icon(gpui::component::IconName::LoaderCircle)
                                                 .with_size(gpui::px(12.))
                                                 .color(t.text_muted),
                                         )
@@ -184,7 +184,7 @@ impl SettingsDialog {
                                 .child(
                                     Clipboard::new(SharedString::from(format!("update-{key}")))
                                         .small()
-                                        .label("Copy Update")
+                                        .label("Copy update")
                                         .accessibility_label(format!(
                                             "Copy the command that updates {label}: {command}"
                                         ))
@@ -200,7 +200,6 @@ impl SettingsDialog {
                         Button::new(SharedString::from(format!("install-{key}")))
                             .small()
                             .disabled(installing)
-                            .when(!installing, gpui::Styled::cursor_pointer)
                             .accessibility_label(if installing {
                                 format!("Installing {label}")
                             } else {
@@ -210,7 +209,10 @@ impl SettingsDialog {
                             .when(installing, |b| {
                                 b.role(Role::Status)
                                     .child(
-                                        Spinner::new().with_size(gpui::px(12.)).color(t.text_muted),
+                                        Spinner::new()
+                                            .icon(gpui::component::IconName::LoaderCircle)
+                                            .with_size(gpui::px(12.))
+                                            .color(t.text_muted),
                                     )
                                     .child("Installing…")
                             })
@@ -231,7 +233,6 @@ impl SettingsDialog {
                 .map(|r| match &path {
                     Some(_) => r.child(
                         Button::new(SharedString::from(format!("auto-{key}")))
-                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Auto-detect {label} path"))
                             .min_w(px(fs(ACTION_W)))
@@ -242,7 +243,6 @@ impl SettingsDialog {
                     ),
                     None if !checking && !installed => r.child(
                         Button::new(SharedString::from(format!("locate-{key}")))
-                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("Locate {label}"))
                             .min_w(px(fs(ACTION_W)))
@@ -254,7 +254,6 @@ impl SettingsDialog {
                 .when(installed && cli::has_details(kind), |r| {
                     r.child(
                         Button::new(SharedString::from(format!("details-{key}")))
-                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("{label} details"))
                             .min_w(px(fs(ACTION_W)))
@@ -270,7 +269,6 @@ impl SettingsDialog {
                                 Button::new("agy-sign-out")
                                     .small()
                                     .disabled(agy_auth_busy)
-                                    .when(!agy_auth_busy, gpui::Styled::cursor_pointer)
                                     .accessibility_label("Sign out of Antigravity")
                                     .min_w(px(fs(ACTION_W)))
                                     .child("Sign out")
@@ -286,7 +284,6 @@ impl SettingsDialog {
                                     .primary()
                                     .small()
                                     .disabled(agy_auth_busy)
-                                    .when(!agy_auth_busy, gpui::Styled::cursor_pointer)
                                     .accessibility_label("Sign in to Antigravity")
                                     .min_w(px(fs(ACTION_W)))
                                     .child(if agy_auth_busy {
@@ -308,13 +305,12 @@ impl SettingsDialog {
                 .when(kind.takes_persona() && (installed || prompting), |row| {
                     row.child(
                         Button::new(SharedString::from(format!("prompt-{key}")))
-                            .cursor_pointer()
                             .small()
                             .accessibility_label(format!("{label} system prompt"))
                             .aria_expanded(prompting)
                             .when(prompted, |b| b.text_color(t.accent))
                             .min_w(px(fs(ACTION_W)))
-                            .child("System Prompt")
+                            .child("System prompt")
                             .on_click(cx.listener(move |d, _, window, cx| {
                                 let saved = d
                                     .settings
@@ -376,9 +372,9 @@ impl SettingsDialog {
         let row = div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(10.))
+            .gap_3()
+            .px_4()
+            .py_2p5()
             .child(provider_logo(&p.preset, p.logo.as_deref(), 20.))
             .child(provider_title(view, "", cx))
             .children(provider_actions(view, "", prompting, &t, cx));
@@ -396,25 +392,33 @@ pub(super) fn provider_title(
     view: &ProviderView,
     ids: &str,
     cx: &mut Context<SettingsDialog>,
-) -> Stateful<Div> {
+) -> Button {
     let p = &view.provider;
     let edit = view.clone();
-    patchwork_design_components::button(
-        SharedString::from(format!("open-{ids}{}", p.id)),
-        p.name.clone(),
-    )
-    .min_w_0()
-    .flex_1()
-    .flex_col()
-    .items_start()
-    .child(
-        div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(p.name.clone()),
-    )
-    .on_click(cx.listener(move |d, _, window, cx| {
-        d.open_form(edit.provider.clone(), edit.has_key, window, cx);
-    }))
+    Button::new(SharedString::from(format!("open-{ids}{}", p.id)))
+        .ghost()
+        .accessibility_label(p.name.clone())
+        .min_w_0()
+        .flex_1()
+        .h_auto()
+        .p_0()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .whitespace_normal()
+                .text_base()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(p.name.clone()),
+                ),
+        )
+        .on_click(cx.listener(move |d, _, window, cx| {
+            d.open_form(edit.provider.clone(), edit.has_key, window, cx);
+        }))
 }
 
 /// A saved provider's Edit, System Prompt, and the switch to use it.
@@ -431,7 +435,6 @@ pub(super) fn provider_actions(
     let saved_prompt = p.system_prompt.clone();
     [
         Button::new(SharedString::from(format!("edit-{ids}{id}")))
-            .cursor_pointer()
             .small()
             .accessibility_label(format!("Edit {}", p.name))
             .min_w(px(fs(ACTION_W)))
@@ -441,13 +444,12 @@ pub(super) fn provider_actions(
             }))
             .into_any_element(),
         Button::new(SharedString::from(format!("prompt-{ids}{id}")))
-            .cursor_pointer()
             .small()
             .accessibility_label(format!("{} system prompt", p.name))
             .aria_expanded(prompting)
             .when(!p.system_prompt.is_empty(), |b| b.text_color(t.accent))
             .min_w(px(fs(ACTION_W)))
-            .child("System Prompt")
+            .child("System prompt")
             .on_click(cx.listener(move |d, _, window, cx| {
                 d.toggle_prompt(
                     PromptOf::Api(prompt_id.clone()),

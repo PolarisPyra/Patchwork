@@ -16,7 +16,6 @@ use patchwork_client::local::core::chats::{BackgroundTask, TaskStatus};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius, Theme};
-use patchwork_design_components::button;
 
 /// What each kind of task the agents report is called here. Any other kind is shown as it comes.
 fn kind_label(kind: &str) -> &str {
@@ -81,14 +80,13 @@ fn cut_off_row<W: ChatWindow>(
     t: &Theme,
     cx: &mut Context<W>,
 ) -> Div {
-    let hover = t.bg_hover;
     let tool_id = task.tool_id.clone();
     let description = task.description.clone();
     div()
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(
             div()
                 .flex_none()
@@ -111,29 +109,24 @@ fn cut_off_row<W: ChatWindow>(
                 .child("Stopped when Patchwork closed"),
         )
         .child(
-            button(
-                SharedString::from(format!("run-again-{i}")),
-                format!("Run {description} again"),
-            )
-            .flex_none()
-            .h(px(24.))
-            .px(px(10.))
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.border_strong)
-            .bg(t.bg_editor)
-            .text_color(t.text)
-            .hover(move |s| s.bg(hover))
-            .child("Run again")
-            .on_click(cx.listener(move |w, _, _, cx| w.run_cut_off_again(&task, cx))),
+            // The kit's default button: a `border_strong` edge on `bg_editor`, `bg_hover` on hover.
+            Button::new(SharedString::from(format!("run-again-{i}")))
+                .small()
+                .accessibility_label(format!("Run {description} again"))
+                .flex_none()
+                .h_6()
+                .px_2p5()
+                .rounded(px(radius()))
+                .child(div().text_size(px(fs_sm())).child("Run again"))
+                .on_click(cx.listener(move |w, _, _, cx| w.run_cut_off_again(&task, cx))),
         )
         .child(
             Button::new(SharedString::from(format!("dismiss-cut-off-{i}")))
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::X)
                 .accessibility_label(format!("Dismiss {description}"))
+                .tooltip("Dismiss")
                 .flex_none()
                 .on_click(cx.listener(move |w, _, _, cx| w.dismiss_cut_off(tool_id.clone(), cx))),
         )
@@ -169,7 +162,12 @@ pub fn background_tasks<W: ChatWindow>(
         let lead = if task.status == TaskStatus::Running {
             div()
                 .flex_none()
-                .child(Spinner::new().with_size(gpui::px(12.)).color(t.accent))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(12.))
+                        .color(t.accent),
+                )
                 .into_any_element()
         } else {
             div()
@@ -182,7 +180,7 @@ pub fn background_tasks<W: ChatWindow>(
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .child(lead)
             .child(
                 div()
@@ -220,11 +218,11 @@ pub fn background_tasks<W: ChatWindow>(
             .id("background-tasks")
             .role(Role::Region)
             .aria_label("Background tasks")
-            .mb(px(6.))
+            .mb_1p5()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .px(px(8.))
+            .gap_0p5()
+            .px_2()
             .text_size(px(fs_sm()))
             .children(rows)
             .children(cut_off),

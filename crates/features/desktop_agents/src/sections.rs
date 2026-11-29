@@ -6,14 +6,16 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::description_list::{DescriptionItem, DescriptionList};
+use gpui::component::kbd::Kbd;
 use gpui::component::spinner::Spinner;
 use patchwork_client::AppState;
 use std::sync::Arc;
-use gpui::{AnyElement, Div, PromptLevel, Role, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Keystroke, PromptLevel, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_model::chats::TokenUsage;
+use patchwork_client::local::core::agents::AgentUsage;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, fs_xs, radius_sm};
-use patchwork_design_components::button;
+use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm};
 use patchwork_design_text::{display_title, format_relative, format_tokens};
 use patchwork_design_icons::icon;
 use super::details::heading;
@@ -28,39 +30,65 @@ pub enum Drill {
 }
 
 /// A row of the details that acts when pressed: an icon, its name, and what is on its right.
-fn row(id: impl Into<SharedString>, label: &str, glyph: IconName, t: &Theme) -> Stateful<Div> {
-    let hover = t.bg_hover;
-    button(id.into(), label.to_string())
-        .gap(px(8.))
+fn row(
+    id: impl Into<SharedString>,
+    label: &str,
+    glyph: IconName,
+    trailing: Option<AnyElement>,
+    t: &Theme,
+) -> Button {
+    Button::new(id.into())
+        .ghost()
+        .accessibility_label(label.to_string())
         .h(px(30.))
-        .px(px(8.))
+        .px_2()
         // Its icon lines up with the first letter of the section's heading.
-        .mx(px(-8.))
+        .mx_neg_2()
         .rounded(px(radius_sm()))
-        .hover(move |s| s.bg(hover))
-        .text_size(px(fs_md()))
-        .child(div().text_color(t.text_muted).child(icon(glyph, 15.)))
-        .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_md()))
+                .child(div().text_color(t.text_muted).child(icon(glyph, 15.)))
+                .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
+                .children(trailing),
+        )
 }
 
 /// A row that opens a page or another place, with a caret on its right.
-fn link(id: &'static str, label: &str, glyph: IconName, t: &Theme) -> Stateful<Div> {
-    row(id, label, glyph, t).child(
-        div()
-            .text_color(t.text_muted)
-            .child(icon(IconName::CaretRight, 12.)),
-    )
+fn link(id: &'static str, label: &str, glyph: IconName, t: &Theme) -> Button {
+    let caret = div()
+        .text_color(t.text_muted)
+        .child(icon(IconName::CaretRight, 12.))
+        .into_any_element();
+    row(id, label, glyph, Some(caret), t)
 }
 
-/// A name and its value on one line.
-fn fact(label: &'static str, value: String, t: &Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .h(px(28.))
-        .text_size(px(fs_md()))
-        .child(div().flex_1().text_color(t.text_muted).child(label))
-        .child(value)
+/// What the agent's runs used, as name and value: the newest conversation's figures, then all of
+/// them. A chat app's agent keeps one conversation, so it is neither named nor counted.
+fn activity_facts(usage: &AgentUsage, gateway: bool) -> Vec<(&'static str, String)> {
+    let sum = |u: &TokenUsage| u.input + u.cache_read + u.cache_write + u.output;
+    let mut facts = Vec::new();
+    if let Some(run) = usage.runs.first() {
+        if !gateway {
+            facts.push(("Conversation", display_title(&run.title)));
+        }
+        facts.extend([
+            ("Started", format_relative(run.started_at)),
+            ("Input", format_tokens(run.usage.input)),
+            ("Output", format_tokens(run.usage.output)),
+            ("Cache read", format_tokens(run.usage.cache_read)),
+            ("Cache write", format_tokens(run.usage.cache_write)),
+        ]);
+    }
+    if !gateway {
+        facts.push(("Conversations", usage.runs.len().to_string()));
+    }
+    facts.push(("All tokens", format_tokens(sum(&usage.total))));
+    facts
 }
 
 impl AgentPage {
@@ -84,14 +112,11 @@ impl AgentPage {
                         "agent-find",
                         "Find in conversation",
                         IconName::MagnifyingGlass,
+                        Some(
+                            Kbd::new(Keystroke::parse("ctrl-f").unwrap_or_default())
+                                .into_any_element(),
+                        ),
                         t,
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(fs_xs()))
-                            .text_color(t.text_muted)
-                            .child("Ctrl F"),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.find_in_newest(cx);
@@ -100,8 +125,9 @@ impl AgentPage {
                 .child(
                     row(
                         "agent-start-fresh",
-                        "Start fresh",
+                        "Start fresh…",
                         IconName::ArrowCounterClockwise,
+                        None,
                         t,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -149,9 +175,16 @@ impl AgentPage {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentEvent::OpenRoutines))),
             )
             .child(
-                row("agent-add-routine", "Add a routine", IconName::Plus, t).on_click(cx.listener(
-                    |this, _, _, cx| cx.emit(AgentEvent::AddRoutine(Box::new(this.agent.clone()))),
-                )),
+                row(
+                    "agent-add-routine",
+                    "Add a routine…",
+                    IconName::Plus,
+                    None,
+                    t,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.emit(AgentEvent::AddRoutine(Box::new(this.agent.clone())));
+                })),
             )
             .into_any_element()
     }
@@ -215,7 +248,7 @@ impl AgentPage {
             Drill::Inspector => "Inspector",
         };
         let body = match to {
-            Drill::Activity => self.activity(t),
+            Drill::Activity => self.activity(),
             Drill::Inspector => self.inspector(t),
         };
         div()
@@ -225,59 +258,49 @@ impl AgentPage {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .pt(px(8.))
-                    .ml(px(-6.))
+                    .gap_1()
+                    .pt_2()
+                    .ml_neg_1p5()
                     .child(
                         Button::new("agent-drill-back")
-                            .cursor_pointer()
                             .ghost()
                             .small()
                             .icon(IconName::CaretLeft)
                             .accessibility_label("Back")
+                            .tooltip("Back")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.drill = None;
                                 cx.notify();
                             })),
                     )
-                    .child(heading(title, t).pt(px(0.)).pb(px(0.))),
+                    .child(heading(title, t).pt_0().pb_0()),
             )
             .child(body)
             .into_any_element()
     }
 
     /// What the newest conversation and all of the agent's conversations used.
-    fn activity(&self, t: &Theme) -> AnyElement {
+    fn activity(&self) -> AnyElement {
         let Some(usage) = &self.usage else {
             return div().into_any_element();
         };
-        let sum = |u: &TokenUsage| u.input + u.cache_read + u.cache_write + u.output;
-        let mut list = div()
+        let facts = activity_facts(usage, self.agent.chat_app.is_some());
+        div()
             .id("agent-activity-facts")
-            .role(Role::List)
             .aria_label("Activity")
-            .flex()
-            .flex_col()
-            .pt(px(8.));
-        let gateway = self.agent.chat_app.is_some();
-        if let Some(run) = usage.runs.first() {
-            list = list
-                // A chat app's agent has only the one conversation, so it is not named.
-                .when(!gateway, |d| {
-                    d.child(fact("Conversation", display_title(&run.title), t))
-                })
-                .child(fact("Started", format_relative(run.started_at), t))
-                .child(fact("Input", format_tokens(run.usage.input), t))
-                .child(fact("Output", format_tokens(run.usage.output), t))
-                .child(fact("Cache read", format_tokens(run.usage.cache_read), t))
-                .child(fact("Cache write", format_tokens(run.usage.cache_write), t));
-        }
-        // A chat app's agent keeps one conversation, so it has no count to show.
-        list.when(!gateway, |d| {
-            d.child(fact("Conversations", usage.runs.len().to_string(), t))
-        })
-        .child(fact("All tokens", format_tokens(sum(&usage.total)), t))
-        .into_any_element()
+            .pt_2()
+            .child(
+                DescriptionList::new()
+                    .columns(1)
+                    .bordered(false)
+                    .label_width(px(112.))
+                    .children(
+                        facts
+                            .into_iter()
+                            .map(|(label, value)| DescriptionItem::new(label).value(value)),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// What the agent is told at the start of each conversation.
@@ -287,13 +310,18 @@ impl AgentPage {
                 .id("agent-brief-loading")
                 .role(Role::Status)
                 .aria_label("Loading")
-                .p(px(8.))
-                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
+                .p_2()
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(16.))
+                        .color(t.text_muted),
+                )
                 .into_any_element(),
             Some(Err(e)) => div()
                 .id("agent-brief-error")
                 .role(Role::Alert)
-                .pt(px(8.))
+                .pt_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.danger)
                 .child(e.clone())
@@ -301,8 +329,8 @@ impl AgentPage {
             Some(Ok(brief)) => div()
                 .id("agent-brief")
                 .aria_label("What the agent is told")
-                .mt(px(8.))
-                .p(px(8.))
+                .mt_2()
+                .p_2()
                 .rounded(px(radius_sm()))
                 .bg(t.bg_input)
                 .border_1()
@@ -313,5 +341,62 @@ impl AgentPage {
                 .child(brief.trim().to_string())
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentUsage, activity_facts};
+    use patchwork_client::local::core::agents::AgentRun;
+    use patchwork_model::chats::TokenUsage;
+
+    fn usage() -> AgentUsage {
+        AgentUsage {
+            runs: vec![AgentRun {
+                chat_id: "c1".into(),
+                title: "Fix the build".into(),
+                started_at: 0,
+                usage: TokenUsage::default(),
+            }],
+            total: TokenUsage::default(),
+        }
+    }
+
+    #[test]
+    fn activity_names_and_counts_conversations() {
+        let labels: Vec<_> = activity_facts(&usage(), false)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Conversation",
+                "Started",
+                "Input",
+                "Output",
+                "Cache read",
+                "Cache write",
+                "Conversations",
+                "All tokens"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chat_apps_agent_neither_names_nor_counts_its_conversation() {
+        let labels: Vec<_> = activity_facts(&usage(), true)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        assert!(!labels.contains(&"Conversation"));
+        assert!(!labels.contains(&"Conversations"));
+        assert_eq!(labels.last(), Some(&"All tokens"));
+    }
+
+    #[test]
+    fn an_agent_without_runs_shows_only_totals() {
+        let facts = activity_facts(&AgentUsage::default(), false);
+        assert_eq!(facts.len(), 2);
     }
 }

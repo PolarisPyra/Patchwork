@@ -5,67 +5,53 @@
 
 use std::sync::Arc;
 
-use gpui::{Pixels, Point, PromptLevel, Window, prelude::*};
+use gpui::{PromptLevel, WeakEntity, Window, div, prelude::*};
 
 use super::catalog::QuiltsPage;
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use patchwork_design_icons::IconName;
 use patchwork_design_tasks::off_thread;
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 impl QuiltsPage {
-    /// Opens the menu of the quilt `id` at `at`: pin or unpin, rename, and delete.
-    pub(super) fn open_menu(
-        &mut self,
+    /// The menu of the quilt `id`, `pinned` or not: pin or unpin, rename, and delete.
+    pub(super) fn quilt_menu(
+        this: &WeakEntity<Self>,
         id: &str,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(quilt) = self.list.iter().find(|a| a.id == id) else {
-            return;
-        };
-        let pinned = quilt.pinned;
-        let this = cx.entity().downgrade();
+        pinned: bool,
+        menu: PopupMenu,
+    ) -> PopupMenu {
         let item = |label: &str,
                     icon: IconName,
                     act: fn(&mut Self, &str, &mut Window, &mut Context<Self>)| {
             let (this, id) = (this.clone(), id.to_owned());
-            MenuItem::new(label.to_owned(), move |window, cx| {
-                let _ = this.update(cx, |this, cx| act(this, &id, window, cx));
-            })
-            .icon(icon)
+            PopupMenuItem::new(label.to_owned())
+                .icon(icon)
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| act(this, &id, window, cx));
+                })
         };
-        let items = vec![
-            if pinned {
-                item("Unpin", IconName::PushPinSlash, |this, id, _, cx| {
-                    this.pin(id.to_owned(), false, cx);
+        let delete = {
+            let (this, id) = (this.clone(), id.to_owned());
+            PopupMenuItem::element(|_, cx| div().text_color(cx.theme().danger).child("Delete…"))
+                .icon(IconName::Trash)
+                .on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.delete(id.clone(), window, cx));
                 })
-            } else {
-                item("Pin", IconName::PushPin, |this, id, _, cx| {
-                    this.pin(id.to_owned(), true, cx);
-                })
-            },
-            item("Rename", IconName::PencilSimple, Self::start_rename),
-            item("Delete", IconName::Trash, |this, id, window, cx| {
-                this.delete(id.to_owned(), window, cx);
+        };
+        menu.item(if pinned {
+            item("Unpin", IconName::PushPinSlash, |this, id, _, cx| {
+                this.pin(id.to_owned(), false, cx);
             })
-            .separated()
-            .danger(),
-        ];
-        let menu = Menu::open_for(
-            quilt.title.clone(),
-            items,
-            window,
-            cx,
-            |this, window, cx| {
-                this.menu = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            },
-        );
-        self.menu = Some((menu, at));
-        cx.notify();
+        } else {
+            item("Pin", IconName::PushPin, |this, id, _, cx| {
+                this.pin(id.to_owned(), true, cx);
+            })
+        })
+        .item(item("Rename…", IconName::PencilSimple, Self::start_rename))
+        .separator()
+        .item(delete)
     }
 
     /// Pins the quilt `id` to the gallery's top, or unpins it.
@@ -93,13 +79,15 @@ impl QuiltsPage {
             return;
         };
         let field = cx.new(|cx| {
-            let mut field = TextArea::new("Title", "Title", cx);
-            field.single_line = true;
-            field.set_text(&title, cx);
+            let mut field = InputState::new(window, cx).placeholder("Title");
+            field.set_value(title, window, cx);
             field
         });
-        cx.subscribe(&field, |this, _, _: &Submitted, cx| this.finish_rename(cx))
-            .detach();
+        self.rename_events = Some(cx.subscribe(&field, |this, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::PressEnter { .. }) {
+                this.finish_rename(cx);
+            }
+        }));
         let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
         window.focus(&focus, cx);
         self.renaming = Some(field);
@@ -111,7 +99,7 @@ impl QuiltsPage {
         let (Some(field), Some(id)) = (self.renaming.take(), self.selected.clone()) else {
             return;
         };
-        let title = field.read(cx).content.trim().to_owned();
+        let title = field.read(cx).value().trim().to_owned();
         cx.notify();
         if title.is_empty() || self.current().is_some_and(|a| a.title == title) {
             return;

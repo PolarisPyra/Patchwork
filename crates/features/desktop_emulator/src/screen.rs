@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
@@ -19,7 +19,6 @@ use patchwork_client::local::core::android::{ScreenFrame, ScreenInput, ScreenSen
 use patchwork_client::local::core::{Error, Core};
 
 use patchwork_design_theme::{fs_sm, theme};
-use patchwork_design_components::button;
 
 /// The frame around the screen, as wide on every side.
 const BEZEL: f32 = 10.;
@@ -207,15 +206,18 @@ impl DeviceScreen {
         length: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        button(id, label)
+        let pressed: gpui::Hsla = rgb(KEY_HOVER).into();
+        Button::new(id)
+            .custom(ButtonCustomVariant::new(cx).hover(pressed).active(pressed))
+            .accessibility_label(label)
             .absolute()
             .right(px(-KEY_OUT))
             .top(px(top))
             .w(px(KEY_OUT + 2.))
             .h(px(length))
+            .p_0()
             .rounded(px(2.))
             .bg(rgb(KEY))
-            .hover(|s| s.bg(rgb(KEY_HOVER)))
             .on_click(cx.listener(move |this, _, _, _| this.key(key)))
             .into_any_element()
     }
@@ -226,7 +228,7 @@ impl DeviceScreen {
             Some(e) => div()
                 .id("screen-error")
                 .role(Role::Alert)
-                .p(px(16.))
+                .p_4()
                 .text_size(px(fs_sm()))
                 .text_color(rgb(0xd0_d0_d6))
                 .child(e.to_string())
@@ -235,7 +237,12 @@ impl DeviceScreen {
                 .id("screen-waiting")
                 .role(Role::Status)
                 .aria_label("Connecting to the screen")
-                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(16.))
+                        .color(t.text_muted),
+                )
                 .into_any_element(),
         }
     }
@@ -426,7 +433,7 @@ impl Render for DeviceScreen {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(24.))
+            .gap_6()
             .h(px(NAV))
             .children(
                 [
@@ -451,10 +458,10 @@ impl Render for DeviceScreen {
                 ]
                 .map(|(id, label, glyph, key)| {
                     Button::new(id)
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(glyph)
+                        .tooltip(label)
                         .accessibility_label(label)
                         .on_click(cx.listener(move |this, _, _, _| this.key(key)))
                 }),

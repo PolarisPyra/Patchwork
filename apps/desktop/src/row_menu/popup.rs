@@ -1,21 +1,12 @@
-//! The open menu, drawn at the pointer, and the folder pickers it opens.
+//! The folder pickers and worktrees the menu's items open.
 
 // Rust guideline compliant 2026-10-09
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
-use gpui::{AnyElement, Window, prelude::*};
-use patchwork_design_components::menu::Menu;
+use gpui::{Window, prelude::*};
 use crate::window::Workspace;
-
-impl Workspace {
-    /// The open menu, drawn over everything at the pointer.
-    pub fn context_menu_view(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        let open = self.context_menu.as_ref()?;
-        Some(Menu::view(&open.menu, open.at))
-    }
-}
 
 impl Workspace {
     /// Makes a worktree of the project, as a project of its own, and starts a task in it.

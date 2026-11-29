@@ -4,7 +4,7 @@
 //! desktop's window keeps one and derefs to it, and implements [`ChatWindow`] for what only it
 //! can do: navigation, the other screens, dialogs and the panels around the chat.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use std::collections::{HashMap, HashSet};
 use std::ops::DerefMut;
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Task, Window};
+use gpui::{App, Context, Entity, FocusHandle, ScrollHandle, Task, Window};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::agents::Agent;
@@ -28,7 +28,7 @@ use patchwork_design_icons::IconName;
 
 use crate::ChatView;
 use crate::Composer;
-use crate::above_composer::agent_questions::Answering;
+use crate::above_composer::agent_questions::{Answering, ChoiceForm};
 use crate::above_composer::goal_bar::GoalClear;
 use crate::above_composer::plan_steps::ShownPlan;
 use crate::above_composer::proposed_plan::ProposedPlans;
@@ -101,16 +101,12 @@ pub struct ChatUi {
     pub new_tab: bool,
     /// The chats carried on in their agent's CLI in a terminal, not yet brought back.
     pub in_cli: HashSet<String>,
-    /// The approval whose "More ways to allow" menu is open, and how each kind of request was last
-    /// allowed, which its Allow button offers first.
-    pub allow_menu: Option<String>,
-    /// The resolved approval whose rule menu is open.
-    pub rule_menu: Option<String>,
+    /// How each kind of request was last allowed, which its Allow button offers first.
     pub allow_choices: HashMap<PermissionKind, AllowChoice>,
     /// The answers given to the agent's questions so far, the panel's highlighted row, the replies
     /// whose options were answered or put away, and the one whose options show now.
     pub answering: Option<Answering>,
-    pub choice_active: Option<(String, usize)>,
+    pub choice_form: Option<ChoiceForm>,
     pub dismissed_choices: HashSet<String>,
     pub shown_choice: Option<String>,
     pub plan_open: bool,
@@ -188,11 +184,9 @@ impl ChatUi {
             left_tab: None,
             new_tab: false,
             in_cli: HashSet::new(),
-            allow_menu: None,
-            rule_menu: None,
             allow_choices: HashMap::new(),
             answering: None,
-            choice_active: None,
+            choice_form: None,
             dismissed_choices: HashSet::new(),
             shown_choice: None,
             plan_open: false,
@@ -281,14 +275,16 @@ pub trait ChatWindow: Sized + 'static + DerefMut<Target = ChatUi> {
     /// Asks how much the new chat `chat_id` may do on its own.
     fn ask_granular(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>);
 
-    /// Opens the context menu for `target` at `at`.
-    fn open_context_menu(
-        &mut self,
+    /// Fills `menu`, the menu the kit opens for `target`, with what `target` offers.
+    ///
+    /// The kit calls it as the menu opens, after the press, so `this` is not being updated.
+    fn context_menu(
+        this: &Entity<Self>,
         target: MenuTarget,
-        at: Point<Pixels>,
+        menu: gpui::component::menu::PopupMenu,
         window: &mut Window,
-        cx: &mut Context<Self>,
-    );
+        cx: &mut Context<gpui::component::menu::PopupMenu>,
+    ) -> gpui::component::menu::PopupMenu;
 
     /// Opens `path` in the file panel, as its diff or its code.
     fn open_file(

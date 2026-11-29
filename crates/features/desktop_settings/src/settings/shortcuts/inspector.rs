@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -16,6 +16,7 @@ use super::bindings::{Command, FIXED_KEYS, command, default_keys, keys_for};
 use super::chord::Chord;
 use super::list::{Index, Item, Spot, kbd};
 use crate::settings::SettingsDialog;
+use crate::settings::controls::{empty, empty_described};
 
 pub(super) fn render(
     d: &SettingsDialog,
@@ -41,8 +42,8 @@ fn title(text: impl Into<SharedString>, t: &Theme) -> gpui::Div {
 
 fn label(text: &'static str, t: &Theme) -> gpui::Div {
     div()
-        .mt(px(12.))
-        .mb(px(4.))
+        .mt_3()
+        .mb_1()
         .text_size(px(fs_xs()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_subtle)
@@ -69,15 +70,16 @@ fn command_card(
     let recording = d.shortcuts.recording == Some(id);
     let changed = index.overrides.contains_key(id);
     let clash = index.conflicts(id);
-    let (hover, muted, fg) = (t.bg_hover, t.text_muted, t.text);
+    let muted = t.text_muted;
     let small = |name: &str, at: usize, label: String, glyph: IconName| {
-        patchwork_design_components::button(SharedString::from(format!("{name}-{at}")), label)
+        Button::new(SharedString::from(format!("{name}-{at}")))
+            .ghost()
+            .accessibility_label(label)
             .size(px(22.))
+            .p_0()
             .flex_none()
-            .justify_center()
             .rounded(px(radius_sm()))
             .text_color(muted)
-            .hover(move |s| s.bg(hover).text_color(fg))
             .child(icon(glyph, 12.))
     };
     let keys =
@@ -87,8 +89,8 @@ fn command_card(
                 .id(("binding", at))
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .p(px(4.))
+                .gap_1()
+                .p_1()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(if replacing {
@@ -101,7 +103,6 @@ fn command_card(
                     div()
                         .id(("binding-keys", at))
                         .flex_1()
-                        .cursor_pointer()
                         .on_click(cx.listener(move |d, _, _, cx| {
                             if let Some(Some(chord)) = d.shortcuts.overrides.as_ref().map(|o| {
                                 keys_for(o, id).get(at).and_then(|k| Chord::from_stored(k))
@@ -113,7 +114,7 @@ fn command_card(
                             if replacing {
                                 r.child(note("Press the new keys…", t.accent_text))
                             } else {
-                                r.child(kbd(p, t))
+                                r.child(kbd(p))
                             }
                         }),
                 )
@@ -161,8 +162,8 @@ fn command_card(
         div()
             .flex()
             .items_start()
-            .gap(px(6.))
-            .py(px(4.))
+            .gap_1p5()
+            .py_1()
             .child(
                 div()
                     .flex_none()
@@ -187,7 +188,6 @@ fn command_card(
             .when(!other.fixed, |r| {
                 r.child(
                     Button::new(("unbind-there", at))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label("Unbind there")
                         .flex_none()
@@ -212,7 +212,7 @@ fn command_card(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_size(px(fs_xs()))
                 .text_color(t.text_subtle)
                 .child(c.page)
@@ -226,12 +226,12 @@ fn command_card(
         .child(label("KEYS", t))
         .children(keys)
         .when(parts.is_empty() && !adding, |r| {
-            r.child(note("No key runs this yet.", t.text_subtle))
+            r.child(empty("No key runs this yet", t))
         })
         .when(adding, |r| {
             r.child(
                 div()
-                    .p(px(6.))
+                    .p_1p5()
                     .rounded(px(radius_sm()))
                     .border_1()
                     .border_color(t.accent)
@@ -244,12 +244,12 @@ fn command_card(
                 div()
                     .id("shortcut-refused")
                     .role(Role::Alert)
-                    .mt(px(4.))
+                    .mt_1()
                     .child(note(e, t.danger))
             }))
         })
         .when(c.fixed, |r| {
-            r.child(div().mt(px(8.)).child(note(
+            r.child(div().mt_2().child(note(
                 "This key is built in and can't be changed.",
                 t.text_subtle,
             )))
@@ -257,15 +257,14 @@ fn command_card(
         .when(!c.fixed, |r| {
             r.child(
                 div()
-                    .mt(px(8.))
+                    .mt_2()
                     .flex()
                     .flex_wrap()
-                    .gap(px(6.))
+                    .gap_1p5()
                     .child(
                         Button::new("add-key")
                             .small()
                             .disabled(recording)
-                            .when(!recording, gpui::Styled::cursor_pointer)
                             .accessibility_label("Add a key")
                             .child(icon(IconName::Plus, 12.))
                             .child("Add a key")
@@ -276,20 +275,15 @@ fn command_card(
                             }),
                     )
                     .when(recording, |r| {
-                        r.child(
-                            Button::new("cancel-key")
-                                .cursor_pointer()
-                                .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(move |d, _, _, cx| {
-                                    d.show_spot(Spot::Command(id), cx);
-                                })),
-                        )
+                        r.child(Button::new("cancel-key").small().label("Cancel").on_click(
+                            cx.listener(move |d, _, _, cx| {
+                                d.show_spot(Spot::Command(id), cx);
+                            }),
+                        ))
                     })
                     .when(changed && !recording, |r| {
                         r.child(
                             Button::new("reset-key")
-                                .cursor_pointer()
                                 .small()
                                 .accessibility_label("Reset to default")
                                 .child(icon(IconName::ArrowCounterClockwise, 12.))
@@ -320,7 +314,7 @@ fn fixed_key(at: usize, t: &Theme) -> AnyElement {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .text_size(px(fs_xs()))
                 .text_color(t.text_subtle)
                 .child(page)
@@ -329,8 +323,8 @@ fn fixed_key(at: usize, t: &Theme) -> AnyElement {
                 .child("Built in"),
         )
         .child(label("KEYS", t))
-        .child(kbd(&parts, t))
-        .child(div().mt(px(10.)).child(note(
+        .child(kbd(&parts))
+        .child(div().mt_2p5().child(note(
             "The editor or the mouse owns this key, so it can't be changed.",
             t.text_subtle,
         )))
@@ -352,11 +346,10 @@ fn on_chord(
             .id(("on-chord", at))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(6.))
-            .py(px(4.))
+            .gap_2()
+            .px_1p5()
+            .py_1()
             .rounded(px(radius_sm()))
-            .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |d, _, _, cx| d.show_spot(spot, cx)))
             .child(
@@ -391,13 +384,14 @@ fn on_chord(
     div()
         .flex()
         .flex_col()
-        .child(kbd(&chord.parts(), t))
+        .child(kbd(&chord.parts()))
         .child(label("RUNS", t))
         .children(rows)
         .when(empty, |r| {
-            r.child(note(
-                format!("Nothing uses {name}. Pick a command and Add a key to give it this one."),
-                t.text_subtle,
+            r.child(empty_described(
+                format!("Nothing uses {name}"),
+                "Pick a command and Add a key to give it this one",
+                t,
             ))
         })
         .into_any_element()

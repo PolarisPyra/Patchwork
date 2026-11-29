@@ -3,6 +3,8 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::agent_label;
+use gpui::component::Sizable as _;
+use gpui::component::description_list::{DescriptionItem, DescriptionList};
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 
 use super::{ImportResult, Onboarding};
@@ -56,36 +58,19 @@ pub fn ready_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
         ("Conversations", describe_import(this.imported)),
         ("Project", project),
     ];
-    let count = rows.len();
-    let list = rows.into_iter().enumerate().map(|(i, (term, value))| {
-        div()
-            .id(SharedString::from(format!("setup-summary-{term}")))
-            .role(Role::Group)
-            .aria_label(term)
-            .flex()
-            .gap(px(16.))
-            .py(px(12.))
-            .when(i + 1 < count, |d| d.border_b_1().border_color(t.border))
-            .child(
-                div()
-                    .w(px(160.))
-                    .flex_none()
-                    .text_color(t.text_muted)
-                    .child(term),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(value),
-            )
-    });
+    let list = DescriptionList::new()
+        .columns(1)
+        .large()
+        .label_width(px(160.))
+        .children(
+            rows.into_iter()
+                .map(|(term, value)| DescriptionItem::new(term).value(value)),
+        );
     div()
         .flex()
         .flex_col()
-        .gap(px(16.))
-        .child(div().flex().flex_col().children(list))
+        .gap_4()
+        .child(list)
         .child(runs_on(this, t, cx))
         .when(this.restarts(), |d| {
             d.child(
@@ -118,15 +103,15 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
             .flex()
             .w_full()
             .items_center()
-            .gap(px(16.))
+            .gap_4()
             .rounded(px(radius()))
             .border_1()
-            .p(px(16.))
+            .p_4()
             .text_color(t.text)
     };
     let tile = |name: patchwork_design_icons::IconName| {
         div()
-            .size(px(40.))
+            .size_10()
             .flex_none()
             .flex()
             .items_center()
@@ -156,7 +141,6 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
             let name = machine.as_deref().unwrap_or("This computer");
             let pick = machine.clone();
             let row = option(i, name, checked)
-                .cursor_pointer()
                 .child(tile(if machine.is_some() {
                     patchwork_design_icons::IconName::HardDrives
                 } else {
@@ -183,10 +167,10 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
             .child(label("No remote devices available").text_color(t.text_muted))
     });
     div()
-        .mt(px(8.))
+        .mt_2()
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap_4()
         .child(heading("Where tasks run"))
         .child(
             div()
@@ -195,7 +179,7 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
                 .aria_label("Where tasks run")
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap_2()
                 // Arrow keys pick the next or previous place, as in any radio group. With no
                 // hosts they only move between the two rows.
                 .on_key_down(
@@ -229,4 +213,28 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
                 .children(rows)
                 .children(none),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ImportResult, describe_import};
+
+    #[test]
+    fn imports_are_described_in_words() {
+        assert_eq!(describe_import(None), "None imported");
+        assert_eq!(
+            describe_import(Some(ImportResult {
+                chats: 1,
+                projects: 0
+            })),
+            "1 conversation imported"
+        );
+        assert_eq!(
+            describe_import(Some(ImportResult {
+                chats: 3,
+                projects: 2
+            })),
+            "3 conversations imported into 2 new projects"
+        );
+    }
 }

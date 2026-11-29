@@ -3,12 +3,12 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::{
-    BoxShadow, Div, ElementId, FontWeight, Hsla, MouseButton, SharedString, Stateful, div, point,
+    App, BoxShadow, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, div, point,
     prelude::*, px,
 };
 
-use patchwork_design_components::button;
 use patchwork_design_theme::fs_sm;
 
 /// The send button's size.
@@ -48,39 +48,54 @@ pub fn send_button(
     ready: bool,
     ink: Hsla,
     paper: Hsla,
-) -> Stateful<Div> {
-    let base = button(id, label)
-        .size(px(SEND))
-        .flex_none()
-        .justify_center();
-    if ready {
-        let hover = ink.opacity(0.8);
-        base.bg(ink.opacity(0.92))
-            .text_color(paper)
-            .hover(move |s| s.bg(hover))
+    cx: &App,
+) -> Button {
+    let (fill, hover) = if ready {
+        (ink.opacity(0.92), ink.opacity(0.8))
     } else {
-        base.bg(ink.opacity(0.14))
-            .text_color(ink.opacity(0.5))
-            .cursor_default()
-    }
+        (ink.opacity(0.14), ink.opacity(0.14))
+    };
+    let fg = if ready { paper } else { ink.opacity(0.5) };
+    let label: SharedString = label.into();
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(fg)
+                .hover(hover)
+                .active(hover),
+        )
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .size(px(SEND))
+        .rounded(px(0.))
+        .px_0()
+        .flex_none()
+        .bg(fill)
+        .text_color(fg)
 }
 
-/// A chip under the pill that opens a menu, its text faint until hovered. A press on it leaves
-/// the keys in the field, where they go back once a pick is made.
+/// A chip under the pill that opens a menu, holding `row`, its text faint until hovered. A press
+/// on it leaves the keys in the field, where they go back once a pick is made.
 pub fn pill_chip(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
+    row: Div,
     ink: Hsla,
-) -> Stateful<Div> {
+    cx: &App,
+) -> Button {
     let shade = ink.opacity(0.08);
-    button(id, label)
-        .h(px(28.))
-        .gap(px(6.))
-        .px(px(10.))
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(ink)
+                .hover(shade)
+                .active(shade),
+        )
+        .accessibility_label(label)
+        .h_7()
+        .px_2p5()
         .rounded_full()
-        .text_size(px(fs_sm()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink.opacity(0.7))
-        .hover(move |s| s.bg(shade).text_color(ink))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .child(row.flex().items_center().gap_1p5().text_size(px(fs_sm())))
 }

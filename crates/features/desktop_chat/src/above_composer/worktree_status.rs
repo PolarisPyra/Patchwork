@@ -3,9 +3,9 @@
 //!
 //! Its files open on their diffs, and its menu copies or opens its folder.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use crate::prelude::*;
@@ -14,18 +14,19 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{
-    ClickEvent, ClipboardItem, Entity, FontWeight, Pixels, Point, PromptButton, PromptLevel, Role,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    Anchor, ClipboardItem, FontWeight, PromptButton, PromptLevel, Role, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use patchwork_platform::ssh::is_remote;
 use patchwork_client::local::core::worktree::WorktreeState;
 use patchwork_client::local::core::{Core, Error};
 
 use super::goal_bar::strip_action;
-use patchwork_design_components::{menu::Dismissed, menu::Menu, menu::MenuItem};
+use crate::composer::choices::{self, Choice};
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius_sm};
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
 
@@ -87,10 +88,6 @@ pub struct WorktreeStrip {
     retry: Option<Step>,
     note: Option<String>,
     open: bool,
-    /// The worktree's menu and where it opened.
-    menu: Option<(Entity<Menu>, Point<Pixels>)>,
-    /// Where the press that closed the menu landed, so it doesn't open the menu again.
-    menu_dismissed: Option<Point<Pixels>>,
 }
 
 /// The key a task's worktree is read again on: its id, how many messages it has, and whether
@@ -150,8 +147,6 @@ pub trait WorktreeStatusExt: ChatWindow {
                     retry: None,
                     note: None,
                     open: false,
-                    menu: None,
-                    menu_dismissed: None,
                 },
             };
             self.worktree = Some(strip);
@@ -192,11 +187,9 @@ pub trait WorktreeStatusExt: ChatWindow {
     /// Sets the open task's strip aside as another task opens, keeping it while a step runs or
     /// left something to say.
     fn park_worktree(&mut self) {
-        let Some(mut strip) = self.worktree.take() else {
+        let Some(strip) = self.worktree.take() else {
             return;
         };
-        strip.menu = None;
-        strip.menu_dismissed = None;
         if strip.busy.is_some() || strip.error.is_some() || strip.note.is_some() || strip.conflicted
         {
             self.parked_worktrees.insert(strip.key.0.clone(), strip);
@@ -329,63 +322,6 @@ pub trait WorktreeStatusExt: ChatWindow {
         }
     }
 
-    /// Opens or closes the worktree's menu: copy its path, open a terminal or the file manager
-    /// there.
-    fn toggle_worktree_menu(
-        &mut self,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(strip) = self.worktree.as_mut() else {
-            return;
-        };
-        let closing_press = matches!(e, ClickEvent::Mouse(click)
-            if strip.menu_dismissed.take() == Some(click.down.position));
-        if closing_press || strip.menu.take().is_some() {
-            cx.notify();
-            return;
-        }
-        let Some(root) = strip.state.as_ref().map(|s| s.worktree.root.clone()) else {
-            return;
-        };
-        let this = cx.entity().downgrade();
-        let mut items = vec![{
-            let root = root.clone();
-            MenuItem::new("Copy path", move |_, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
-            })
-            .icon(IconName::Copy)
-        }];
-        if !is_remote(&root) {
-            let folder = root.clone();
-            items.push(
-                MenuItem::new("Open terminal here", move |window, cx| {
-                    let _ = this.update(cx, |w, cx| w.new_terminal_in(root.clone(), window, cx));
-                })
-                .icon(IconName::Terminal),
-            );
-            items.push(
-                MenuItem::new("Open in file manager", move |_, cx| {
-                    cx.open_with_system(std::path::Path::new(&folder));
-                })
-                .icon(IconName::FolderOpen),
-            );
-        }
-        let menu = Menu::open("Worktree", items, window, cx);
-        cx.subscribe_in(&menu, window, |this, _, e: &Dismissed, window, cx| {
-            if let Some(strip) = this.worktree.as_mut() {
-                strip.menu_dismissed = e.0;
-                strip.menu = None;
-            }
-            window.focus(&this.focus, cx);
-            cx.notify();
-        })
-        .detach();
-        strip.menu = Some((menu, e.position()));
-        cx.notify();
-    }
-
     /// Asks the task to bring in the project's branch and resolve what conflicts.
     fn resolve_worktree(&mut self, cx: &mut Context<Self>) {
         let into = GitModel::read(cx)
@@ -468,7 +404,7 @@ fn no_worktree(error: &str, t: &Theme) -> Stateful<gpui::Div> {
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .text_color(t.danger)
         .child(icon(IconName::Warning, 13.).flex_none())
         .child(div().min_w_0().truncate().child(text))
@@ -500,7 +436,6 @@ pub fn worktree_strip<W: ChatWindow>(
     let landed_on = state.landed_on.clone();
     let idle = strip.busy.is_none() && !working;
     let (open, conflicted, retry) = (strip.open, strip.conflicted, strip.retry.is_some());
-    let menu = strip.menu.clone();
     let message = strip
         .error
         .clone()
@@ -534,63 +469,75 @@ pub fn worktree_strip<W: ChatWindow>(
         .or_else(|| (pending || state.behind > 0).then(|| summary(&state)))
         .unwrap_or_else(|| "Worktree".to_owned())
         .into();
-    let toggle = button("worktree-toggle", label.clone())
+    let toggle = Button::new("worktree-toggle")
+        .custom(ButtonCustomVariant::new(cx).foreground(fg))
+        .accessibility_label(label.clone())
         .when(can_open, |b| b.aria_expanded(open))
         .flex_none()
-        .gap(px(6.))
+        .h_auto()
+        .px_0()
+        .line_height(px(16.))
         .text_color(muted)
-        .hover(move |s| s.text_color(fg))
-        .child(
-            icon(IconName::Folders, 13.)
-                .flex_none()
-                .text_color(t.accent_text),
-        )
         .child(
             div()
-                .id("worktree-state")
-                .role(Role::Status)
-                .aria_label(label.clone())
-                .flex_none()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .child(label),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(t.text_subtle)
-                .child(branch.clone()),
-        )
-        .when(can_open, |b| {
-            b.child(
-                icon(
-                    if open {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    12.,
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs_xs()))
+                .child(
+                    icon(IconName::Folders, 13.)
+                        .flex_none()
+                        .text_color(t.accent_text),
                 )
-                .flex_none(),
-            )
-        })
+                .child(
+                    div()
+                        .id("worktree-state")
+                        .role(Role::Status)
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text_subtle)
+                        .child(branch.clone()),
+                )
+                .when(can_open, |b| {
+                    b.child(
+                        icon(
+                            if open {
+                                IconName::CaretDown
+                            } else {
+                                IconName::CaretRight
+                            },
+                            12.,
+                        )
+                        .flex_none(),
+                    )
+                }),
+        )
         .on_click(cx.listener(|w, _, _, cx| {
             if let Some(strip) = w.worktree.as_mut() {
                 strip.open = !strip.open;
             }
             cx.notify();
         }));
+    let items = worktree_menu(&state.worktree.root, cx);
     let more = Button::new("worktree-menu")
-        .cursor_pointer()
         .ghost()
         .small()
         .icon(IconName::DotsThree)
         .accessibility_label("Worktree actions")
+        .tooltip("Worktree actions")
         .flex_none()
-        .aria_expanded(menu.is_some())
-        .on_click(cx.listener(W::toggle_worktree_menu));
+        .dropdown_menu_with_anchor(Anchor::TopLeft, move |m, window, cx| {
+            choices::fill(m.min_w(px(200.)), &items, window, cx)
+        });
     let message = message.map(|(text, failed)| {
         let shown: SharedString = text.into();
         div()
@@ -609,7 +556,7 @@ pub fn worktree_strip<W: ChatWindow>(
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(toggle)
         .child(more)
         .when(idle && conflicted, |d| {
@@ -642,42 +589,56 @@ pub fn worktree_strip<W: ChatWindow>(
                 strip_action("worktree-retry", "Retry", t)
                     .on_click(cx.listener(|w, _, window, cx| w.retry_worktree(window, cx))),
             )
-        })
-        .children(menu.map(|(menu, at)| Menu::view(&menu, at)));
+        });
     let root = state.worktree.root.clone();
     let hover = t.bg_hover;
+    let file_look = ButtonCustomVariant::new(cx)
+        .foreground(t.text)
+        .hover(hover)
+        .active(hover);
     let list = (!state.changes.is_empty()).then(|| {
         div()
             .id("worktree-files")
             .role(Role::List)
             .aria_label("Changed files")
             .max_h(px(FILES_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .py(px(4.))
-            .children(state.changes.iter().enumerate().map(|(i, change)| {
+            .overflow_y_scrollbar()
+            .py_1()
+            .children(state.changes.iter().map(|change| {
                 let path = change.path.clone();
                 let root = root.clone();
                 let counts = format!("+{} −{}", change.additions, change.deletions);
                 let name: SharedString = change.path.clone().into();
-                button(("worktree-file", i), format!("{} {counts}", change.path))
+                Button::new(SharedString::from(format!("worktree-file-{}", change.path)))
+                    .custom(file_look)
+                    .accessibility_label(format!("{} {counts}", change.path))
                     .role(Role::ListItem)
                     .w_full()
-                    .px(px(10.))
+                    .h_auto()
+                    .px_2p5()
                     .py(px(3.))
-                    .gap(px(8.))
-                    .hover(move |s| s.bg(hover))
-                    .child(
-                        icon(IconName::GitDiff, 12.)
-                            .flex_none()
-                            .text_color(t.text_subtle),
-                    )
-                    .child(div().min_w_0().flex_1().truncate().child(name))
+                    .rounded(px(0.))
                     .child(
                         div()
-                            .flex_none()
-                            .text_size(px(fs_xs()))
-                            .text_color(t.text_subtle)
-                            .child(counts),
+                            .size_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(fs_sm()))
+                            .child(
+                                icon(IconName::GitDiff, 12.)
+                                    .flex_none()
+                                    .text_color(t.text_subtle),
+                            )
+                            .child(div().min_w_0().flex_1().truncate().child(name))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(fs_xs()))
+                                    .text_color(t.text_subtle)
+                                    .child(counts),
+                            ),
                     )
                     .on_click(cx.listener(move |w, _, window, cx| {
                         w.open_file_at(&path, root.clone(), None, true, window, cx);
@@ -688,12 +649,13 @@ pub fn worktree_strip<W: ChatWindow>(
         div()
             .flex()
             .justify_end()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(6.))
+            .gap_2()
+            .px_2p5()
+            .py_1p5()
             .when(list.is_some(), |d| d.border_t_1().border_color(t.border))
             .child(
-                strip_action("worktree-discard", "Discard", t)
+                strip_action("worktree-discard", "Discard…", t)
+                    .text_color(t.danger)
                     .on_click(cx.listener(|w, _, window, cx| w.discard_worktree(window, cx))),
             )
             .child(
@@ -706,7 +668,7 @@ pub fn worktree_strip<W: ChatWindow>(
             .id("worktree-panel")
             .role(Role::Region)
             .aria_label("Worktree changes")
-            .mb(px(6.))
+            .mb_1p5()
             .rounded(px(radius_sm()))
             .border_1()
             .border_color(t.border_strong)
@@ -717,4 +679,33 @@ pub fn worktree_strip<W: ChatWindow>(
             .children(actions)
     });
     (Some(status), panel)
+}
+
+/// The worktree's menu: copy its path, and on this machine open a terminal or the file manager
+/// there.
+fn worktree_menu<W: ChatWindow>(root: &str, cx: &Context<W>) -> Vec<Choice> {
+    let mut items = vec![{
+        let root = root.to_owned();
+        Choice::new("Copy path", move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
+        })
+        .icon(IconName::Copy)
+    }];
+    if !is_remote(root) {
+        let this = cx.entity().downgrade();
+        let (terminal, folder) = (root.to_owned(), root.to_owned());
+        items.push(
+            Choice::new("Open terminal here", move |window, cx| {
+                let _ = this.update(cx, |w, cx| w.new_terminal_in(terminal.clone(), window, cx));
+            })
+            .icon(IconName::Terminal),
+        );
+        items.push(
+            Choice::new("Open in file manager", move |_, cx| {
+                cx.open_with_system(std::path::Path::new(&folder));
+            })
+            .icon(IconName::FolderOpen),
+        );
+    }
+    items
 }

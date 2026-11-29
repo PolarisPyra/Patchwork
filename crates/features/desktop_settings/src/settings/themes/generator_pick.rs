@@ -5,18 +5,18 @@
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
-use gpui::{AnyElement, ClickEvent, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*};
 use patchwork_client::local::core::chats::AgentPick;
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{choice, token_row};
-use patchwork_design_components::menu::MenuItem;
+use crate::settings::controls::{choice, menu_of, submenu, token_row};
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::menu::PopupMenuItem;
 use patchwork_design_icons::IconName;
-use patchwork_model::provider::ModelOption;
+use patchwork_model::provider::{AgentKind, ModelOption};
 use patchwork_design_theme::Theme;
 use patchwork_design_text::effort_label;
 
@@ -73,7 +73,12 @@ impl SettingsDialog {
     }
 
     /// The rows of a chip's dropdown.
-    fn generator_items(&self, part: Part, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    fn generator_items(
+        &self,
+        part: Part,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PopupMenuItem> {
         let this = cx.entity().downgrade();
         let pick = self.generator_pick();
         let agent = pick.agent;
@@ -132,18 +137,31 @@ impl SettingsDialog {
                     .unwrap_or_default()
                     .iter()
                     .partition(|m| !m.is_legacy);
-                let mut items: Vec<MenuItem> = std::iter::once(default)
-                    .chain(current.into_iter().filter_map(row))
-                    .collect();
-                let older: Vec<MenuItem> = older.into_iter().filter_map(row).collect();
-                if !older.is_empty() {
-                    let checked = older.iter().any(|item| item.checked == Some(true));
-                    items.push(
-                        MenuItem::submenu("Older models", older)
-                            .icon(IconName::Clock)
-                            .radio(checked)
-                            .separated(),
-                    );
+                // Antigravity's orchestrators and other vendors' models each sit in a submenu,
+                // as in the composer's model menu.
+                let mut orchestrators = Vec::new();
+                let mut others = Vec::new();
+                let mut items = vec![default];
+                for m in current {
+                    let list = if agent != AgentKind::Antigravity || m.label.starts_with("Gemini") {
+                        &mut items
+                    } else if m.label.starts_with("Orchestrator") {
+                        &mut orchestrators
+                    } else {
+                        &mut others
+                    };
+                    list.extend(row(m));
+                }
+                let older: Vec<PopupMenuItem> = older.into_iter().filter_map(row).collect();
+                for (label, icon, group) in [
+                    ("Orchestrator", IconName::Robot, orchestrators),
+                    ("Other models", IconName::Brain, others),
+                    ("Older models", IconName::Clock, older),
+                ] {
+                    if !group.is_empty() {
+                        items.push(PopupMenuItem::separator());
+                        items.push(submenu(label, Some(icon), group, window, cx));
+                    }
                 }
                 items
             }
@@ -202,9 +220,14 @@ pub(super) fn generator_row(
             .aria_label("Loading models")
             .flex()
             .items_center()
-            .h(px(28.))
-            .px(px(6.))
-            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted));
+            .h_7()
+            .px_1p5()
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(14.))
+                    .color(t.text_muted),
+            );
         let chips = agent.then(|| chip(d, Part::Agent, agent_label(pick.agent).to_string(), cx));
         return row.children(chips).child(loading).into_any_element();
     };
@@ -244,7 +267,7 @@ pub(super) fn generator_row(
 
 /// One chip of the row, showing `current` and opening the dropdown of `part`.
 fn chip(
-    d: &SettingsDialog,
+    _d: &SettingsDialog,
     part: Part,
     current: String,
     cx: &mut Context<SettingsDialog>,
@@ -256,21 +279,16 @@ fn chip(
     };
     let key = SharedString::from(format!("generator-{}", name.to_lowercase()));
     let title = format!("{name} that generates themes and backgrounds");
-    let open = d.menu_open(&key);
-    Button::new(key.clone())
-        .cursor_pointer()
+    Button::new(key)
         .ghost()
         .small()
         .accessibility_label(format!("{title}: {current}"))
         .label(current)
         .dropdown_caret(true)
-        .selected(open)
-        .h(px(28.))
-        .px(px(10.))
-        .cursor_pointer()
-        .on_click(cx.listener(move |d, e: &ClickEvent, window, cx| {
-            let items = d.generator_items(part, cx);
-            d.toggle_menu(key.clone(), title.clone(), items, e.position(), window, cx);
+        .h_7()
+        .px_2p5()
+        .dropdown_menu(menu_of(cx, move |d, window, cx| {
+            d.generator_items(part, window, cx)
         }))
         .into_any_element()
 }

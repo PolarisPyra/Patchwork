@@ -19,7 +19,6 @@ mod rows;
 mod steps;
 
 use steps::{
-    AGENT_KINDS, IMPORTS_STEP, ImportProgress, ImportResult, LAST_STEP, LOGO_BLUE, LOGO_PINK,
-    LOGO_VIOLET, PROJECTS_STEP, Probe, STEPS,
+    AGENT_KINDS, IMPORTS_STEP, ImportProgress, ImportResult, LAST_STEP, PROJECTS_STEP, Probe, STEPS,
 };
 pub use steps::{Onboarding, OnboardingEvent};

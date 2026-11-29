@@ -33,7 +33,7 @@ pub fn render(
         .mcp
         .error
         .clone()
-        .map(|e| alert("mcp-error", e, t.danger).pt_0().pb(px(12.)));
+        .map(|e| alert("mcp-error", e).pt_0().pb_3());
     // Nothing to show until the servers are listed.
     let Some(servers) = &d.mcp.servers else {
         return div().children(error).into_any_element();
@@ -122,26 +122,26 @@ pub fn render(
         "mcp-filter",
         "Show servers for",
         options,
-        filter,
+        &filter,
         |d, chosen, cx| {
             d.mcp.filter = chosen;
             cx.notify();
         },
+        window,
         cx,
     );
     let tools = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(picker)
         .child(search_box(search, &t).min_w_0().w(px(208.)))
         .child(
             Button::new("mcp-add")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("Add server")
-                .px(px(10.))
-                .gap(px(6.))
+                .px_2p5()
+                .gap_1p5()
                 .child(icon(IconName::Plus, 13.))
                 .child("Add server")
                 .on_click(
@@ -151,13 +151,13 @@ pub fn render(
 
     let warning = over.then(|| {
         div()
-            .mb(px(12.))
+            .mb_3()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.warning.opacity(0.4))
-            .bg(t.warning.opacity(0.1))
-            .px(px(12.))
-            .py(px(8.))
+            .bg(t.warning_soft)
+            .px_3()
+            .py_2()
             .text_size(px(fs_sm()))
             .child(format!(
                 "{on_count} tools are on, and an API request takes {budget}. The last {} are left out; turn some off on a server's page.",

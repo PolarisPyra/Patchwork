@@ -4,18 +4,23 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::input::Input;
+use gpui::component::menu::{ContextMenu, ContextMenuExt as _};
+use gpui::component::skeleton::Skeleton;
+use gpui::component::tab::{Tab, TabBar};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, Pixels, canvas, point, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, ObjectFit, Role, SharedString, Stateful, Window, div, img, prelude::*, px,
+    AnyElement, App, Bounds, Div, Pixels, canvas, point, FontWeight, ObjectFit, Role, SharedString,
+    div, img, prelude::*, px,
 };
 use patchwork_client::local::core::quilts::{Quilt, QuiltKind};
 
@@ -24,7 +29,6 @@ use super::layout::kind_icon;
 use super::catalog::{QuiltsPage, Place};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, fs_xxl, radius, radius_sm};
-use patchwork_design_components::{button, focus_ring, input_box, scrollbar};
 use patchwork_design_text::format_relative;
 use patchwork_design_icons::icon;
 
@@ -42,15 +46,18 @@ const SCROLL_MARGIN: f32 = 24.;
 
 impl QuiltsPage {
     /// The title, the search, and the switch between cards and rows.
-    fn top(&self, sad: bool, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
-        let focused = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
+    fn top(&self, sad: bool, cx: &mut Context<Self>) -> Div {
         let grid = self.grid;
         div()
             .flex()
             .items_center()
-            .gap(px(16.))
+            .gap_4()
             .child(
-                button("quilts-patch", "Patch, wave hello")
+                Button::new("quilts-patch")
+                    .text()
+                    .accessibility_label("Patch, wave hello")
+                    .h_auto()
+                    .p_0()
                     .flex_none()
                     .rounded(px(radius()))
                     .child(patch(self.patch, sad, 104.))
@@ -64,15 +71,13 @@ impl QuiltsPage {
                     .child("Quilts"),
             )
             .child(
-                input_box(focused, t)
-                    .w(px(320.))
-                    .gap(px(8.))
-                    .child(icon(IconName::MagnifyingGlass, 16.))
-                    .child(div().flex_1().min_w_0().child(self.search.clone())),
+                Input::new(&self.search)
+                    .w_80()
+                    .prefix(icon(IconName::MagnifyingGlass, 16.))
+                    .aria_label("Search quilts"),
             )
             .child(
                 Button::new("quilts-layout")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(if grid {
@@ -81,6 +86,11 @@ impl QuiltsPage {
                         IconName::Square
                     })
                     .accessibility_label(if grid {
+                        "Show as list"
+                    } else {
+                        "Show as cards"
+                    })
+                    .tooltip(if grid {
                         "Show as list"
                     } else {
                         "Show as cards"
@@ -96,55 +106,22 @@ impl QuiltsPage {
         options: Vec<(String, T)>,
         at: usize,
         pick: fn(&mut Self, T, &mut Context<Self>),
-        t: &Theme,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let (fg, muted, selected) = (t.text, t.text_muted, t.bg_selected_muted);
-        let values: Vec<T> = options.iter().map(|(_, v)| v.clone()).collect();
-        let count = options.len();
-        let tabs = options.into_iter().enumerate().map(|(i, (label, value))| {
-            let on = i == at;
-            let all = values.clone();
-            div()
-                .id(SharedString::from(format!("quilts-{name}-{i}")))
-                .role(Role::Tab)
-                .aria_label(label.clone())
-                .aria_selected(on)
-                .tab_index(0)
-                .focus_visible(focus_ring)
-                .cursor_pointer()
-                .h(px(32.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .text_size(px(fs_md()))
-                .text_color(if on { fg } else { muted })
-                .when(on, |d| d.bg(selected))
-                .hover(move |s| s.text_color(fg))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| pick(this, value.clone(), cx)))
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                    let to = match e.keystroke.key.as_str() {
-                        "left" => (i + count - 1) % count,
-                        "right" => (i + 1) % count,
-                        _ => return,
-                    };
-                    pick(this, all[to].clone(), cx);
-                }))
-        });
-        div()
-            .id(SharedString::from(format!("quilts-{name}")))
-            .role(Role::TabList)
-            .aria_label(name)
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .children(tabs)
+    ) -> TabBar {
+        let (labels, values): (Vec<String>, Vec<T>) = options.into_iter().unzip();
+        TabBar::new(SharedString::from(format!("quilts-{name}")))
+            .pill()
+            .selected_index(at)
+            .children(labels.into_iter().map(|label| Tab::new().label(label)))
+            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+                if let Some(value) = values.get(*ix) {
+                    pick(this, value.clone(), cx);
+                }
+            }))
     }
 
     /// All, then each kind there is a quilt of.
-    fn filters(&self, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn filters(&self, cx: &mut Context<Self>) -> TabBar {
         let kinds: Vec<(String, Option<QuiltKind>)> = std::iter::once(("All".to_owned(), None))
             .chain(
                 QuiltKind::ALL
@@ -157,12 +134,12 @@ impl QuiltsPage {
             .iter()
             .position(|(_, k)| *k == self.filter)
             .unwrap_or(0);
-        self.tab_row("Kinds", kinds, at, Self::set_filter, t, cx)
+        self.tab_row("Kinds", kinds, at, Self::set_filter, cx)
     }
 
     /// Everywhere, the chat open when the page opened, then each project there is a quilt
     /// from; None when there is only everywhere.
-    fn places(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn places(&self, cx: &mut Context<Self>) -> Option<TabBar> {
         let mut places = vec![("Everywhere".to_owned(), Place::All)];
         if self
             .came_from
@@ -190,13 +167,13 @@ impl QuiltsPage {
             .iter()
             .position(|(_, p)| *p == self.place)
             .unwrap_or(0);
-        Some(self.tab_row("Places", places, at, Self::set_place, t, cx))
+        Some(self.tab_row("Places", places, at, Self::set_place, cx))
     }
 
     /// The tiles for docs, decks, sheets, designs, dashboards and boards, each going to its
     /// quilts (`QuiltKind::tile`); one with none is dimmed and goes nowhere.
     fn kind_tiles(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
-        let (hover, border) = (t.bg_hover, t.border);
+        let border = t.border;
         let tiles = QuiltKind::MADE_NEW.into_iter().map(|kind| {
             let count = self
                 .list
@@ -208,44 +185,46 @@ impl QuiltsPage {
                 1 => format!("{}, 1 quilt", kind.label()),
                 n => format!("{}, {n} quilts", kind.label()),
             };
-            button(
-                SharedString::from(format!("quilts-kind-{}", kind.name())),
-                label,
-            )
-            .flex_col()
-            .justify_center()
-            .gap(px(12.))
-            .flex_1()
-            .min_w(px(150.))
-            .h(px(120.))
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(border)
-            .bg(t.bg_panel)
-            .map(|b| {
-                if count == 0 {
-                    b.cursor_default().opacity(0.5)
-                } else {
-                    b.hover(move |s| s.bg(hover))
-                }
-            })
-            .child(
-                div()
-                    .text_color(t.text_muted)
-                    .child(icon(kind_icon(kind), 32.)),
-            )
-            .child(div().text_size(px(fs_lg())).child(kind.label()))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if *hovered {
-                    this.play(Act::Sew, cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| this.go_to_kind(kind, cx)))
+            Button::new(SharedString::from(format!("quilts-kind-{}", kind.name())))
+                .ghost()
+                .accessibility_label(label)
+                .flex_1()
+                .flex_shrink(1.)
+                .min_w(px(150.))
+                .h(px(120.))
+                .p_0()
+                .text_color(t.text)
+                .rounded(px(radius()))
+                .border_1()
+                .border_color(border)
+                .bg(t.bg_panel)
+                .when(count == 0, |b| b.opacity(0.5))
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_color(t.text_muted)
+                                .child(icon(kind_icon(kind), 32.)),
+                        )
+                        .child(div().text_size(px(fs_lg())).child(kind.label())),
+                )
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.play(Act::Sew, cx);
+                    }
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.go_to_kind(kind, cx)))
         });
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap_2p5()
             .child(
                 div()
                     .text_size(px(fs_lg()))
@@ -259,12 +238,12 @@ impl QuiltsPage {
                     .aria_label("Jump to a kind")
                     .flex()
                     .flex_wrap()
-                    .gap(px(12.))
+                    .gap_3()
                     .children(tiles),
             )
     }
 
-    /// A quilt's picture for the theme's darkness, a spinner while it is taken, or its kind's
+    /// A quilt's picture for the theme's darkness, a skeleton while it is taken, or its kind's
     /// icon. A picture not taken yet for the theme is asked for, as when the theme changed.
     fn picture(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let frame = div()
@@ -290,8 +269,10 @@ impl QuiltsPage {
                 .rounded(px(radius()))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None if quilt.kind.drawn() => frame
-                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_subtle))
+            // The picture is being taken: a placeholder of its shape stands in.
+            None if quilt.kind.drawn() => Skeleton::new()
+                .size_full()
+                .rounded(px(radius()))
                 .into_any_element(),
             _ => frame
                 .child(icon(kind_icon(quilt.kind), 28.))
@@ -300,104 +281,106 @@ impl QuiltsPage {
     }
 
     /// A quilt as a card: its picture, title, kind and when it changed.
-    fn card(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn card(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> ContextMenu<Button> {
         let (hover, border) = (t.border_strong, t.border);
         let (lit, accent) = (self.lit(quilt), t.accent);
         let id = quilt.id.clone();
-        button(
-            SharedString::from(format!("quilt-{}", quilt.id)),
-            quilt.title.clone(),
-        )
-        .role(Role::ListItem)
-        .relative()
-        .child(spot(&self.spots, &quilt.id))
-        .flex_col()
-        .items_start()
-        .gap(px(8.))
-        .w(px(CARD_WIDTH))
-        .child(
-            div()
-                .group(PICTURE)
-                .relative()
-                .w(px(CARD_WIDTH))
-                .h(px(CARD_WIDTH * 10. / 16.))
-                .overflow_hidden()
-                .rounded(px(radius()))
-                .bg(t.bg_editor)
-                .child(self.picture(quilt, t, cx))
-                // The border is drawn over the picture, so the picture's edge never shows past
-                // its curve at the corners.
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(radius()))
-                        .map(|d| {
-                            if lit {
-                                d.border_2().border_color(accent)
-                            } else {
-                                d.border_1()
-                                    .border_color(border)
-                                    .group_hover(PICTURE, move |s| s.border_color(hover))
-                            }
-                        }),
-                )
-                .when(quilt.pinned, |d| {
-                    d.child(pin_marker(t).absolute().top(px(6.)).right(px(6.)))
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(fs_lg()))
-                        .child(quilt.title.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(fs_md()))
-                        .text_color(t.text_muted)
-                        .child(format!(
-                            "{} · {}",
-                            quilt.kind.label(),
-                            format_relative(quilt.updated_at)
-                        )),
-                ),
-        )
-        .map(|b| self.with_menu(b, quilt, cx))
-        .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+        Button::new(SharedString::from(format!("quilt-{}", quilt.id)))
+            .text()
+            .accessibility_label(quilt.title.clone())
+            .role(Role::ListItem)
+            .relative()
+            .child(spot(&self.spots, &quilt.id))
+            .w(px(CARD_WIDTH))
+            .h_auto()
+            .p_0()
+            .text_color(t.text)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .group(PICTURE)
+                            .relative()
+                            .w(px(CARD_WIDTH))
+                            .h(px(CARD_WIDTH * 10. / 16.))
+                            .overflow_hidden()
+                            .rounded(px(radius()))
+                            .bg(t.bg_editor)
+                            .child(self.picture(quilt, t, cx))
+                            // The border is drawn over the picture, so the picture's edge never shows past
+                            // its curve at the corners.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .rounded(px(radius()))
+                                    .map(|d| {
+                                        if lit {
+                                            d.border_2().border_color(accent)
+                                        } else {
+                                            d.border_1()
+                                                .border_color(border)
+                                                .group_hover(PICTURE, move |s| {
+                                                    s.border_color(hover)
+                                                })
+                                        }
+                                    }),
+                            )
+                            .when(quilt.pinned, |d| {
+                                d.child(pin_marker(t).absolute().top(px(6.)).right(px(6.)))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(fs_lg()))
+                                    .child(quilt.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(fs_md()))
+                                    .text_color(t.text_muted)
+                                    .child(format!(
+                                        "{} · {}",
+                                        quilt.kind.label(),
+                                        format_relative(quilt.updated_at)
+                                    )),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+            .map(|b| self.with_menu(b, quilt, cx))
     }
 
     /// `item` with the quilt's menu on a right click, and its state said.
     fn with_menu(
         &self,
-        item: Stateful<Div>,
+        item: Button,
         quilt: &Quilt,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let id = quilt.id.clone();
-        item.when(quilt.pinned, |b| {
-            b.aria_label(format!("{}, pinned", quilt.title))
+    ) -> ContextMenu<Button> {
+        let (this, id, pinned) = (cx.entity().downgrade(), quilt.id.clone(), quilt.pinned);
+        item.when(pinned, |b| {
+            b.accessibility_label(format!("{}, pinned", quilt.title))
         })
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                this.open_menu(&id, e.position, window, cx);
-                cx.stop_propagation();
-            }),
-        )
+        .context_menu(move |menu, _, _| Self::quilt_menu(&this, &id, pinned, menu))
     }
 
     /// A quilt as a row: its icon, title, kind, chat and when it changed.
-    fn row(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let hover = t.bg_hover;
+    fn row(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> ContextMenu<Button> {
         let lit = self.lit(quilt);
         let id = quilt.id.clone();
         let chat = self.chats.get(&quilt.chat_id).cloned().unwrap_or_default();
@@ -410,41 +393,46 @@ impl QuiltsPage {
                 .text_color(t.text_muted)
                 .child(text)
         };
-        button(
-            SharedString::from(format!("quilt-{}", quilt.id)),
-            quilt.title.clone(),
-        )
-        .role(Role::ListItem)
-        .relative()
-        .child(spot(&self.spots, &quilt.id))
-        .gap(px(12.))
-        .px(px(10.))
-        .h(px(40.))
-        .rounded(px(radius_sm()))
-        .border_b_1()
-        .border_color(t.border)
-        .hover(move |s| s.bg(hover))
-        .when(lit, |d| d.bg(t.bg_selected_muted))
-        .child(
-            div()
-                .flex_none()
-                .text_color(t.text_muted)
-                .child(icon(kind_icon(quilt.kind), 16.)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(fs_md()))
-                .child(quilt.title.clone()),
-        )
-        .when(quilt.pinned, |d| d.child(pin_marker(t)))
-        .child(cell(quilt.kind.label().to_owned(), 90.))
-        .child(cell(chat, 200.))
-        .child(cell(format_relative(quilt.updated_at), 80.))
-        .map(|b| self.with_menu(b, quilt, cx))
-        .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+        Button::new(SharedString::from(format!("quilt-{}", quilt.id)))
+            .ghost()
+            .accessibility_label(quilt.title.clone())
+            .role(Role::ListItem)
+            .relative()
+            .child(spot(&self.spots, &quilt.id))
+            .px_2p5()
+            .h_10()
+            .rounded(px(radius_sm()))
+            .border_b_1()
+            .border_color(t.border)
+            .text_color(t.text)
+            .when(lit, |d| d.bg(t.bg_selected_muted))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(t.text_muted)
+                            .child(icon(kind_icon(quilt.kind), 16.)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(fs_md()))
+                            .child(quilt.title.clone()),
+                    )
+                    .when(quilt.pinned, |d| d.child(pin_marker(t)))
+                    .child(cell(quilt.kind.label().to_owned(), 90.))
+                    .child(cell(chat, 200.))
+                    .child(cell(format_relative(quilt.updated_at), 80.)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
+            .map(|b| self.with_menu(b, quilt, cx))
     }
 
     /// Whether `quilt` is counted under the tile just picked.
@@ -515,29 +503,24 @@ impl QuiltsPage {
     }
 
     /// The gallery: its top, the tiles, the filters, and the quilts.
-    pub(super) fn gallery(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn gallery(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let sections = self.sections(cx);
         let headed = sections.len() > 1;
         let sad = sections.is_empty() && !self.list.is_empty();
         let body = if sections.is_empty() {
-            div()
-                .py(px(48.))
-                .flex()
-                .justify_center()
-                .text_size(px(fs_lg()))
-                .text_color(t.text_muted)
-                .child(if self.list.is_empty() {
-                    "No quilts yet"
-                } else {
-                    "No quilts match"
-                })
+            Empty::new()
+                .py_12()
+                .header(
+                    EmptyHeader::new()
+                        .title(EmptyTitle::new().child(empty_title(self.list.is_empty()))),
+                )
                 .into_any_element()
         } else {
             let groups: Vec<Div> = sections
                 .into_iter()
                 .enumerate()
                 .map(|(i, (heading, shown))| {
-                    let items: Vec<Stateful<Div>> = shown
+                    let items: Vec<ContextMenu<Button>> = shown
                         .iter()
                         .map(|a| {
                             if self.grid {
@@ -550,7 +533,7 @@ impl QuiltsPage {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap_3()
                         .when(headed, |d| {
                             d.child(
                                 div()
@@ -567,7 +550,7 @@ impl QuiltsPage {
                                 .role(Role::List)
                                 .aria_label(if headed { heading } else { "Quilts".to_owned() })
                                 .flex()
-                                .when(self.grid, |d| d.flex_wrap().gap(px(20.)))
+                                .when(self.grid, |d| d.flex_wrap().gap_5())
                                 .when(!self.grid, gpui::Styled::flex_col)
                                 .children(items),
                         )
@@ -576,7 +559,7 @@ impl QuiltsPage {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(28.))
+                .gap_7()
                 .children(groups)
                 .into_any_element()
         };
@@ -591,21 +574,30 @@ impl QuiltsPage {
                     .track_scroll(&self.gallery_scroll)
                     .child(
                         div()
-                            .px(px(32.))
-                            .py(px(28.))
+                            .px_8()
+                            .py_7()
                             .flex()
                             .flex_col()
-                            .gap(px(24.))
-                            .child(self.top(sad, t, window, cx))
+                            .gap_6()
+                            .child(self.top(sad, cx))
                             .child(self.kind_tiles(t, cx))
                             .when(!self.list.is_empty(), |d| {
-                                d.child(self.filters(t, cx)).children(self.places(t, cx))
+                                d.child(self.filters(cx)).children(self.places(cx))
                             })
                             .child(body),
                     ),
             )
-            .children(scrollbar(&self.gallery_scroll, 10., 2., t.border_strong))
+            .vertical_scrollbar(&self.gallery_scroll)
             .into_any_element()
+    }
+}
+
+/// The gallery's placeholder when it shows no quilts: none made, or none match the filters.
+fn empty_title(none_made: bool) -> &'static str {
+    if none_made {
+        "No quilts yet"
+    } else {
+        "No quilts match"
     }
 }
 
@@ -631,4 +623,15 @@ fn pin_marker(t: &Theme) -> Div {
         .bg(t.bg_panel)
         .text_color(t.text_muted)
         .child(icon(IconName::PushPin, 12.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::empty_title;
+
+    #[test]
+    fn the_empty_gallery_says_why() {
+        assert_eq!(empty_title(true), "No quilts yet");
+        assert_eq!(empty_title(false), "No quilts match");
+    }
 }

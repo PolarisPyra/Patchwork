@@ -17,7 +17,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{empty, list_box, section_heading, segmented};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius_lg, radius_sm, theme};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::format_tokens;
 use patchwork_design_icons::icon;
 
@@ -31,10 +31,15 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .aria_label("Adding up costs")
             .flex()
             .items_center()
-            .gap(px(8.))
-            .py(px(10.))
+            .gap_2()
+            .py_2p5()
             .text_color(t.text_muted)
-            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(14.))
+                    .color(t.text_muted),
+            )
             .child("Adding up costs")
             .into_any_element();
     };
@@ -57,22 +62,24 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         SettingsDialog::set_cost_metric,
         cx,
     );
-    let hover = t.bg_hover;
-    let fg = t.text;
-    let export = button("costs-export", "Export CSV")
+    let export = Button::new("costs-export")
+        .accessibility_label("Export CSV")
         .flex_none()
         .h(px(26.))
-        .gap(px(6.))
-        .px(px(10.))
+        .px_2p5()
         .rounded(px(radius_sm()))
-        .border_1()
-        .border_color(t.border_strong)
-        .text_size(px(fs_sm()))
+        .bg(gpui::transparent_black())
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
         .on_click(cx.listener(|d, _, _, cx| d.export_costs(cx)))
-        .child(icon(IconName::Export, 14.))
-        .child("Export CSV");
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs_sm()))
+                .child(icon(IconName::Export, 14.))
+                .child("Export CSV"),
+        );
     let clear = d.costs.filter.as_ref().map(|f| {
         let name = match f {
             CostFilter::Provider(agent) => agent_label(*agent).to_string(),
@@ -83,27 +90,39 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             ),
             CostFilter::Project(name) => name.clone().unwrap_or_else(|| "No project".into()),
         };
-        button("costs-filter", format!("Clear filter: {name}"))
+        Button::new("costs-filter")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(t.text)
+                    .hover(t.bg_hover)
+                    .active(t.bg_hover),
+            )
+            .accessibility_label(format!("Clear filter: {name}"))
             .flex_none()
             .min_w_0()
             .h(px(26.))
-            .gap(px(6.))
-            .px(px(10.))
+            .px_2p5()
             .rounded(px(radius_sm()))
             .bg(t.bg_selected)
-            .text_size(px(fs_sm()))
-            .hover(move |s| s.bg(hover))
             .on_click(cx.listener(|d, _, _, cx| d.toggle_cost_filter(None, cx)))
-            .child(div().min_w_0().truncate().child(name))
-            .child(icon(IconName::X, 11.))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1p5()
+                    .text_size(px(fs_sm()))
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(icon(IconName::X, 11.)),
+            )
     });
     let header = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         // The pane starts here, without a row's own space above it.
-        .pt(px(12.))
-        .pb(px(4.))
+        .pt_3()
+        .pb_1()
         .child(metric)
         .child(picker)
         .children(clear)
@@ -119,8 +138,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .role(Role::Group)
         .aria_label("Overview")
         .flex()
-        .gap(px(24.))
-        .p(px(16.))
+        .gap_6()
+        .p_4()
         .rounded(px(radius_lg()))
         .border_1()
         .border_color(t.border)
@@ -225,11 +244,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .aria_label(SharedString::from(label))
     };
     // 16 above a heading and 8 below it, as in the other panes, with the column's 8 gap.
-    let heading = |text: &'static str| section_heading(text, false, &t).mt(px(8.)).mb(px(0.));
+    let heading = |text: &'static str| section_heading(text, false, &t).mt_2().mb(px(0.));
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap_2()
         .child(header)
         .child(overview)
         .child(summary)

@@ -40,7 +40,7 @@ fn use_row(
 ) -> AnyElement {
     let client = u.client.label();
     let file = u.file.clone();
-    let (fg, muted) = (t.text, t.text_muted);
+    let muted = t.text_muted;
     let status = u.status;
     let line = match &u.error {
         Some(e) => div()
@@ -58,21 +58,28 @@ fn use_row(
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .text_size(px(fs_xs()))
             .text_color(muted)
             .child(
-                patchwork_design_components::button(
-                    SharedString::from(format!("mcp-file-{client}-{}", u.name)),
-                    "Open in editor",
-                )
-                .min_w_0()
-                .truncate()
-                .font_family(font_mono())
-                .text_color(muted)
-                .hover(move |s| s.text_color(fg).underline())
-                .child(tildify(&u.file))
-                .on_click(cx.listener(move |d, _, _, cx| d.open_mcp_config(file.clone(), cx))),
+                // The kit's text button brightens to the text colour on hover.
+                Button::new(SharedString::from(format!("mcp-file-{client}-{}", u.name)))
+                    .text()
+                    .accessibility_label("Open in editor")
+                    .group("mcp-file")
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .text_color(muted)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(font_mono())
+                            .text_size(px(fs_xs()))
+                            .group_hover("mcp-file", gpui::Styled::underline)
+                            .child(tildify(&u.file)),
+                    )
+                    .on_click(cx.listener(move |d, _, _, cx| d.open_mcp_config(file.clone(), cx))),
             )
             .when(u.cli.as_ref().is_some_and(|(_, relayed)| *relayed), |d| {
                 d.child(div().flex_none().child("· runs Patchwork's copy"))
@@ -91,12 +98,12 @@ fn use_row(
     let mut row = div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
-        .px(px(12.))
-        .py(px(10.))
+        .px_3()
+        .py_2p5()
         .child(
             div()
                 .relative()
@@ -107,7 +114,7 @@ fn use_row(
                         .absolute()
                         .right(px(-2.))
                         .bottom(px(-2.))
-                        .size(px(10.))
+                        .size_2p5()
                         .rounded_full()
                         .border_2()
                         .border_color(t.bg_elevated)
@@ -126,7 +133,7 @@ fn use_row(
                 .flex_none()
                 .rounded(px(radius_sm()))
                 .bg(t.bg_hover)
-                .px(px(6.))
+                .px_1p5()
                 .text_size(px(fs_xs()))
                 .text_color(muted)
                 .child(scope)
@@ -137,11 +144,11 @@ fn use_row(
             let restart = name.clone();
             row = row.child(
                 Button::new(SharedString::from(format!("mcp-restart-{name}")))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
                     .accessibility_label(format!("Restart {name} for {client}"))
+                    .tooltip(format!("Restart {name} for {client}"))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         let name = restart.clone();
                         d.mcp_run(
@@ -158,7 +165,6 @@ fn use_row(
         row = row
             .child(
                 Button::new(SharedString::from(format!("mcp-edit-{name}")))
-                    .cursor_pointer()
                     .small()
                     .accessibility_label(format!("Edit {name}"))
                     .child("Edit")
@@ -187,11 +193,11 @@ fn use_row(
         row = if status != "off" && status != "listing" && status != "unapproved" {
             row.child(
                 Button::new(SharedString::from(format!("mcp-refresh-{key}")))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
                     .accessibility_label("List tools again")
+                    .tooltip("List tools again")
                     .on_click(cx.listener(move |d, _, _, cx| {
                         let (key, projects) = (key.clone(), d.settings.projects.clone());
                         d.mcp_run(
@@ -205,7 +211,7 @@ fn use_row(
             )
         } else {
             // Keeps the scope in line with the rows that have the button.
-            row.child(div().flex_none().size(px(28.)))
+            row.child(div().flex_none().size_7())
         };
     }
     row.into_any_element()
@@ -250,21 +256,21 @@ pub fn render(
     let header = div()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .pt(px(12.))
+        .gap_3()
+        .pt_3()
         .child(
             Button::new("mcp-back")
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
                 .accessibility_label("Back")
+                .tooltip("Back")
                 .on_click(cx.listener(|d, _, _, cx| {
                     d.mcp.open_id = None;
                     cx.notify();
                 })),
         )
-        .child(letter_badge(&card.name, 40.))
+        .child(letter_badge(&card.name, 40., &t))
         .child(
             div()
                 .min_w_0()
@@ -287,7 +293,6 @@ pub fn render(
         )
         .children(enable.map(|key| {
             Button::new("mcp-enable")
-                .cursor_pointer()
                 .primary()
                 .small()
                 .label("Enable in Patchwork")
@@ -320,12 +325,12 @@ pub fn render(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.))
+                .gap_3()
                 .rounded(px(radius()))
                 .border_1()
                 .border_color(t.border)
-                .px(px(12.))
-                .py(px(10.))
+                .px_3()
+                .py_2p5()
                 .child(label.clone())
                 .child(switch("mcp-share", label, on, &t).on_click(
                     cx.listener(move |d, _, _, cx| d.save_own(&o, |s| s.share = !s.share, cx)),
@@ -337,12 +342,12 @@ pub fn render(
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .children(card.env.iter().map(|e| {
                 div()
                     .rounded(px(radius_sm()))
                     .bg(t.bg_hover)
-                    .px(px(6.))
+                    .px_1p5()
                     .font_family(font_mono())
                     .text_size(px(fs_xs()))
                     .text_color(t.text_muted)
@@ -396,8 +401,8 @@ pub fn render(
                     .overflow_hidden()
                     .rounded(px(radius_sm()))
                     .border_1()
-                    .px(px(10.))
-                    .py(px(6.))
+                    .px_2p5()
+                    .py_1p5()
                     .child(
                         div()
                             .truncate()
@@ -418,8 +423,6 @@ pub fn render(
                         .aria_label(SharedString::from(tool.name.clone()))
                         .aria_toggled(is_on.into())
                         .tab_index(0)
-                        .focus_visible(patchwork_design_components::focus_ring)
-                        .cursor_pointer()
                         .map(|b| {
                             if is_on {
                                 b.border_color(faded).hover(move |s| s.border_color(accent))
@@ -446,12 +449,12 @@ pub fn render(
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap_2()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .child(
                         div()
                             .flex_none()
@@ -461,22 +464,12 @@ pub fn render(
                     .children(own.clone().map(|o| {
                         div()
                             .flex()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("mcp-all-on")
-                                    .cursor_pointer()
-                                    .small()
-                                    .label("All on")
-                                    .on_click(cx.listener(turn(
-                                        true,
-                                        o.clone(),
-                                        off.clone(),
-                                        names.clone(),
-                                    ))),
-                            )
+                            .gap_2()
+                            .child(Button::new("mcp-all-on").small().label("All on").on_click(
+                                cx.listener(turn(true, o.clone(), off.clone(), names.clone())),
+                            ))
                             .child(
                                 Button::new("mcp-all-off")
-                                    .cursor_pointer()
                                     .small()
                                     .label("All off")
                                     .on_click(cx.listener(turn(
@@ -489,15 +482,15 @@ pub fn render(
                     }))
                     .children(filter),
             )
-            .child(div().grid().grid_cols(2).gap(px(6.)).children(tiles))
+            .child(div().grid().grid_cols(2).gap_1p5().children(tiles))
     });
 
     div()
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap_4()
         .child(header)
-        .child(div().flex().flex_col().gap(px(6.)).children(uses))
+        .child(div().flex().flex_col().gap_1p5().children(uses))
         .children(share)
         .children(env)
         .children(tools_section)

@@ -4,8 +4,10 @@
 // Rust guideline compliant 2026-11-27
 
 use crate::prelude::*;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::{
-    AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*,
+    px, relative,
 };
 use patchwork_design_theme::{InScheme, Theme, fs_sm, theme};
 
@@ -286,7 +288,7 @@ fn other_pane<W: ChatWindow>(
         sync_transcript(w, cx);
         let body = match &w.chat {
             Some(chat) if !chat.messages.is_empty() => {
-                transcript(w, None, Some(id), chat, &t, window, cx).into_any_element()
+                transcript(w, Some(id), chat, &t, window, cx).into_any_element()
             }
             _ => quiet("No messages yet", &t).into_any_element(),
         };
@@ -320,16 +322,17 @@ fn other_pane<W: ChatWindow>(
         .into_any_element()
 }
 
-/// A short muted line in the middle of an empty pane.
-fn quiet(text: &'static str, t: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .text_size(px(fs_sm()))
-        .text_color(t.text_muted)
-        .child(text)
+/// gpui-kit's [`Empty`] with `text` as a short muted line in the middle of an empty pane.
+fn quiet(text: &'static str, t: &Theme) -> Empty {
+    Empty::new().header(
+        EmptyHeader::new().title(
+            EmptyTitle::new()
+                .text_size(px(fs_sm()))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_muted)
+                .child(text),
+        ),
+    )
 }
 
 /// Where a tab dragged over pane `id` can drop, under its tabs: each edge splits the pane there,

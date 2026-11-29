@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-11-27
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use crate::prelude::*;
 use std::path::PathBuf;
@@ -19,7 +19,6 @@ use patchwork_client::local::core::{
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::button;
 use patchwork_design_text::{base_name, dir_name};
 use patchwork_design_icons::icon;
 use patchwork_client::{GitModel, ReplyFiles};
@@ -164,7 +163,7 @@ pub fn reply_files<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &Context<W>
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap_2p5()
             .children(file_cards(w, m, files, t, cx))
             .child(change_summary(m, files, t, cx)),
     )
@@ -223,8 +222,8 @@ fn file_cards<W: ChatWindow>(
             .border_1()
             .border_color(t.border)
             .bg(t.bg_panel)
-            .px(px(12.))
-            .py(px(8.))
+            .px_3()
+            .py_2()
             .text_size(px(fs_sm()))
             .children(rows)
             .when(more > 0, |d| {
@@ -251,14 +250,14 @@ fn produced_file<W: ChatWindow>(
     let thumb = if matches!(file.kind, PreviewKind::Image) && !deleted {
         // A neutral backing keeps a transparent image visible on both themes.
         img(PathBuf::from(&file.absolute))
-            .size(px(24.))
+            .size_6()
             .rounded(px(radius_sm()))
             .bg(t.bg_hover)
             .object_fit(ObjectFit::Cover)
             .into_any_element()
     } else {
         div()
-            .size(px(24.))
+            .size_6()
             .flex()
             .items_center()
             .justify_center()
@@ -268,67 +267,76 @@ fn produced_file<W: ChatWindow>(
     let hover = t.bg_hover;
     let path = file.path.clone();
     let message = m.clone();
-    let mut open = button(
-        SharedString::from(format!("card-{}-{}", m.id, file.path)),
-        name.clone(),
-    )
-    .flex_1()
-    .min_w_0()
-    .min_h(px(28.))
-    .gap(px(8.))
-    .px(px(4.))
-    .rounded(px(radius_sm()))
-    .child(thumb)
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(if deleted { t.text_muted } else { t.text })
-            .when(deleted, gpui::Styled::line_through)
-            .child(name.clone()),
-    )
-    .when(!kind.is_empty(), |d| {
-        d.child(
-            div()
-                .flex_none()
-                .max_w(px(80.))
-                .truncate()
-                .rounded(px(radius_sm()))
-                .bg(t.bg_hover)
-                .px(px(4.))
-                .text_size(px(fs_xs()))
-                .text_color(t.text_muted)
-                .child(kind),
-        )
-    })
-    .child(
-        div()
-            .flex_none()
-            .min_w(px(52.))
-            .flex()
-            .justify_end()
-            .whitespace_nowrap()
-            .text_size(px(fs_xs()))
-            .text_color(t.text_subtle)
-            .child(if deleted {
-                "Deleted".to_string()
-            } else {
-                format_bytes(file.size)
-            }),
-    );
-    if deleted {
-        open = open.cursor_default();
+    // A deleted file can't open, so it has no hover fill.
+    let look = ButtonCustomVariant::new(cx).foreground(t.text);
+    let look = if deleted {
+        look
     } else {
-        open = open.hover(move |s| s.bg(hover)).on_click(
+        look.hover(hover).active(hover)
+    };
+    let mut open = Button::new(SharedString::from(format!("card-{}-{}", m.id, file.path)))
+        .custom(look)
+        .accessibility_label(name.clone())
+        .flex_1()
+        .min_w_0()
+        .min_h_7()
+        .h_auto()
+        .px_1()
+        .rounded(px(radius_sm()))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_sm()))
+                .child(thumb)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if deleted { t.text_muted } else { t.text })
+                        .when(deleted, gpui::Styled::line_through)
+                        .child(name.clone()),
+                )
+                .when(!kind.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .max_w_20()
+                            .truncate()
+                            .rounded(px(radius_sm()))
+                            .bg(t.bg_hover)
+                            .px_1()
+                            .text_size(px(fs_xs()))
+                            .text_color(t.text_muted)
+                            .child(kind),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(px(52.))
+                        .flex()
+                        .justify_end()
+                        .whitespace_nowrap()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child(if deleted {
+                            "Deleted".to_string()
+                        } else {
+                            format_bytes(file.size)
+                        }),
+                ),
+        );
+    if !deleted {
+        open = open.on_click(
             cx.listener(move |w, _, window, cx| w.open_reply_file(&path, &message, window, cx)),
         );
     }
-    let (fg, root, rel) = (
-        t.text,
-        w.project(cx).map(|p| p.path.clone()),
-        file.path.clone(),
-    );
+    let (root, rel) = (w.project(cx).map(|p| p.path.clone()), file.path.clone());
     div()
         .id(SharedString::from(format!(
             "card-row-{}-{}",
@@ -337,27 +345,28 @@ fn produced_file<W: ChatWindow>(
         .role(Role::ListItem)
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(open)
         // The last column keeps its width on a deleted file, which has no button.
         .child(
             div()
                 .flex_none()
-                .size(px(24.))
+                .size_6()
                 // A file of a project on an SSH host has no copy here for an app to open.
                 .children(
                     root.filter(|r| !deleted && !patchwork_platform::ssh::is_remote(r))
                         .map(|root| {
-                            button(
-                        SharedString::from(format!("card-app-{}-{}", m.id, file.path)),
-                        format!("Open {name} in its app"),
-                    )
-                    .size(px(24.))
-                    .justify_center()
+                            Button::new(SharedString::from(format!(
+                                "card-app-{}-{}",
+                                m.id, file.path
+                            )))
+                    .ghost()
+                    .small()
+                    .icon(IconName::ArrowSquareOut)
+                    .accessibility_label(format!("Open {name} in its app"))
+                    .tooltip("Open in its app")
                     .rounded(px(radius_sm()))
                     .text_color(t.text_muted)
-                    .hover(move |s| s.bg(hover).text_color(fg))
-                    .child(icon(IconName::ArrowSquareOut, 14.))
                     .on_click(move |_, _, cx| {
                         match patchwork_client::local::core::projects::resolve_inside(&root, &rel) {
                             Ok(file) => cx.open_with_system(&file),
@@ -431,20 +440,20 @@ fn change_summary<W: ChatWindow>(
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap_1()
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
-        .px(px(12.))
-        .py(px(8.))
+        .px_3()
+        .py_2()
         .text_size(px(fs_sm()))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     icon(IconName::GitDiff, 14.)
                         .flex_none()
@@ -462,7 +471,6 @@ fn change_summary<W: ChatWindow>(
                 .child(div().flex_1())
                 .child(
                     Button::new(SharedString::from(format!("show-changes-{}", m.id)))
-                        .cursor_pointer()
                         .small()
                         .label("Show changes")
                         .on_click(cx.listener(move |w, _, _, cx| w.show_changes(&id, cx))),
@@ -510,64 +518,78 @@ fn changed_file<W: ChatWindow>(
     let counted = lines.filter(|(a, d)| a + d > 0);
     let hover = t.bg_hover;
     let (rel, message) = (path.to_string(), m.clone());
-    button(
-        SharedString::from(format!("changed-{}-{path}", m.id)),
-        path.to_string(),
-    )
-    .min_h(px(24.))
-    .min_w_0()
-    .gap(px(8.))
-    .px(px(4.))
-    .rounded(px(radius_sm()))
-    .hover(move |s| s.bg(hover))
-    .child(
-        div()
-            .flex_none()
-            .max_w(gpui::relative(0.6))
-            .truncate()
-            .text_color(if deleted { t.text_muted } else { t.text })
-            .when(deleted, gpui::Styled::line_through)
-            .child(base_name(path).to_string()),
-    )
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(t.text_subtle)
-            .child(dir_name(path).to_string()),
-    )
-    .children(note.map(|note| {
-        div()
-            .flex_none()
-            .text_size(px(fs_xs()))
-            .text_color(t.text_subtle)
-            .child(note)
-    }))
-    .children(counted.map(|(a, d)| {
-        div()
-            .flex_none()
-            .flex()
-            .gap(px(8.))
-            .text_size(px(fs_xs()))
-            .child(
-                div()
-                    .min_w(px(28.))
-                    .flex()
-                    .justify_end()
-                    .text_color(t.success)
-                    .child(format!("+{a}")),
-            )
-            .child(
-                div()
-                    .min_w(px(28.))
-                    .flex()
-                    .justify_end()
-                    .text_color(t.danger)
-                    .child(format!("−{d}")),
-            )
-    }))
-    .on_click(cx.listener(move |w, _, window, cx| w.open_reply_file(&rel, &message, window, cx)))
+    Button::new(SharedString::from(format!("changed-{}-{path}", m.id)))
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(t.text)
+                .hover(hover)
+                .active(hover),
+        )
+        .accessibility_label(path.to_string())
+        .min_h_6()
+        .min_w_0()
+        .h_auto()
+        .px_1()
+        .rounded(px(radius_sm()))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(fs_sm()))
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(gpui::relative(0.6))
+                        .truncate()
+                        .text_color(if deleted { t.text_muted } else { t.text })
+                        .when(deleted, gpui::Styled::line_through)
+                        .child(base_name(path).to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text_subtle)
+                        .child(dir_name(path).to_string()),
+                )
+                .children(note.map(|note| {
+                    div()
+                        .flex_none()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child(note)
+                }))
+                .children(counted.map(|(a, d)| {
+                    div()
+                        .flex_none()
+                        .flex()
+                        .gap_2()
+                        .text_size(px(fs_xs()))
+                        .child(
+                            div()
+                                .min_w_7()
+                                .flex()
+                                .justify_end()
+                                .text_color(t.success)
+                                .child(format!("+{a}")),
+                        )
+                        .child(
+                            div()
+                                .min_w_7()
+                                .flex()
+                                .justify_end()
+                                .text_color(t.danger)
+                                .child(format!("−{d}")),
+                        )
+                })),
+        )
+        .on_click(
+            cx.listener(move |w, _, window, cx| w.open_reply_file(&rel, &message, window, cx)),
+        )
 }
 
 /// "N more", which opens the Changes view, where the rest are.
@@ -578,17 +600,19 @@ fn more_button<W: ChatWindow>(
     t: &Theme,
     cx: &Context<W>,
 ) -> impl IntoElement + use<W> {
-    let (hover, fg) = (t.bg_hover, t.text);
     let label = format!("{more} more");
     let message_id = m.id.clone();
-    button(SharedString::from(id), label.clone())
+    Button::new(SharedString::from(id))
+        .ghost()
+        .small()
+        .accessibility_label(label.clone())
         .w_full()
-        .min_h(px(24.))
-        .px(px(4.))
+        .h_auto()
+        .min_h_6()
+        .px_1()
         .rounded(px(radius_sm()))
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
-        .child(label)
+        .child(div().flex_1().text_size(px(fs_sm())).child(label))
         .on_click(cx.listener(move |w, _, _, cx| w.show_changes(&message_id, cx)))
 }
 

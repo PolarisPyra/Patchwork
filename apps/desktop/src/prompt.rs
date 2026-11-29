@@ -1,4 +1,4 @@
-//! `DeleteDialog`, the app's own confirm dialog.
+//! The confirm dialog, drawn from gpui-kit's dialog parts: header, title, description, footer.
 //!
 //! It is drawn for every `window.prompt` in place of GPUI's plain fallback.
 //! The cancel button is the default, so Enter keeps; Escape and a press outside the dialog cancel
@@ -7,13 +7,15 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::{
-    App, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, PromptButton,
+    App, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, PromptButton,
     PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, Role, SharedString, Window,
     div, prelude::*, px,
 };
 
-use patchwork_design_theme::{fs_lg, fs_md, radius, radius_sm, theme};
-use crate::dialog_shadow;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use gpui::component::ThemeStyled as _;
+use patchwork_design_theme::theme;
 
 pub fn build(
     level: PromptLevel,
@@ -71,55 +73,27 @@ impl Focusable for Confirm {
 impl Render for Confirm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
-        let mut buttons = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_end()
-            .gap(px(8.))
-            .border_t_1()
-            .border_color(t.border)
-            .px(px(20.))
-            .py(px(8.));
+        let mut buttons = DialogFooter::new();
         for &ix in &self.order {
             let action = &self.actions[ix];
             let confirm = !action.is_cancel();
-            let (bg, border, fg, hover) = if confirm && self.danger {
-                let mut hover = t.danger;
-                hover.l *= 0.92;
-                (t.danger, t.danger, t.text_on_accent, hover)
-            } else if confirm {
-                (t.accent, t.accent, t.text_on_accent, t.accent_hover)
-            } else {
-                (t.bg_editor, t.border_strong, t.text, t.bg_hover)
-            };
-            buttons = buttons.child(
-                div()
-                    .id(ix)
-                    .role(Role::Button)
-                    .aria_label(action.label().clone())
-                    .h(px(28.))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius_sm()))
-                    .border_1()
-                    .border_color(border)
-                    .bg(bg)
-                    .text_color(fg)
-                    .text_size(px(fs_md()))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .when(self.keyboard && self.active == ix, |s| {
-                        s.border_2().border_color(t.accent)
-                    })
-                    .child(action.label().clone())
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(PromptResponse(ix));
-                    })),
-            );
+            let button = Button::new(ix)
+                .label(action.label().clone())
+                .accessibility_label(action.label().clone())
+                .h_7()
+                .px_3p5()
+                .when(self.keyboard && self.active == ix, |b| {
+                    b.border_2().border_color(t.accent)
+                })
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(PromptResponse(ix));
+                }));
+            buttons = buttons.child(match (confirm, self.danger) {
+                (true, true) => button.danger(),
+                (true, false) => button.primary(),
+                (false, _) => button,
+            });
         }
         let cancel = self.cancel;
         div()
@@ -164,33 +138,18 @@ impl Render for Confirm {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(radius()))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .bg(t.bg_elevated)
-                    .shadow(dialog_shadow(&t))
+                    .popover_style(cx)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .p_4()
+                    .gap_4()
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .px(px(20.))
-                            .py(px(16.))
-                            .line_height(gpui::relative(1.25))
-                            .child(
-                                div()
-                                    .text_size(px(fs_lg()))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text)
-                                    .child(self.title.clone()),
-                            )
-                            .children(self.detail.clone().map(|detail| {
-                                div()
-                                    .mt(px(4.))
-                                    .text_size(px(fs_md()))
-                                    .text_color(t.text_muted)
-                                    .child(detail)
-                            })),
+                        DialogHeader::new()
+                            .child(DialogTitle::new().child(self.title.clone()))
+                            .children(
+                                self.detail
+                                    .clone()
+                                    .map(|detail| DialogDescription::new().child(detail)),
+                            ),
                     )
                     .child(buttons),
             )

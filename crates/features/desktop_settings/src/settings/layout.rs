@@ -2,14 +2,15 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::{AnyElement, FontWeight, MouseButton, Role, Window, div, prelude::*, px};
-use patchwork_design_components::menu::Menu;
+use gpui::base::Dialog;
+use gpui::component::{ActiveTheme as _, ThemeStyled as _};
+use gpui::{AnyElement, FontWeight, Role, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_lg, fs_xs, theme};
-use patchwork_design_components::{overflows, scrollbar};
+use patchwork_design_theme::{fs_lg, fs_xs, radius_lg, theme};
 use super::dialog::{SettingsDialog, SettingsEvent};
 use super::pages::{PAGES, page};
 use super::chat;
@@ -55,7 +56,7 @@ impl SettingsDialog {
     pub(super) fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             "general" => {
-                let mut parts = chat::sections(self, cx);
+                let mut parts = chat::sections(self, window, cx);
                 parts.extend(terminal::sections(self, window, cx));
                 stack(parts)
             }
@@ -69,22 +70,22 @@ impl SettingsDialog {
             "hooks" => extensions::render(self, extensions::Tab::Hooks, window, cx),
             "mcp" => mcp::render(self, window, cx),
             "projects" => stack(vec![
-                projects::render(self, cx),
-                worktrees::render(self, cx),
+                projects::render(self, window, cx),
+                worktrees::render(self, window, cx),
             ]),
             "scheduled" => scheduled::render(self, window, cx),
             "devices" => devices::render(self, cx),
             "ssh" => ssh::render(self, window, cx),
             "chat-apps" => gateway::render(self, window, cx),
             "usage" => stack(vec![
-                tokens::render(self, cx),
+                tokens::render(self, window, cx),
                 controls::Section::new("Costs")
                     .bare()
                     .child(costs::render(self, cx))
                     .into_any_element(),
             ]),
             "vault" => security::render(self, window, cx),
-            "logs" => logs::render(self, cx),
+            "logs" => logs::render(self, window, cx),
             "about" => updates::render(self, cx),
             _ => div().into_any_element(),
         }
@@ -110,7 +111,6 @@ impl Render for SettingsDialog {
         if controls::flashing() {
             window.request_animation_frame();
         }
-        let overflows = overflows(&self.scroll, window, cx);
         let field = self.nav_field(window, cx);
         let list = self.nav_list(cx);
         // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
@@ -119,31 +119,27 @@ impl Render for SettingsDialog {
             .relative()
             .when(fills, |d| d.flex().flex_col().flex_1().min_h_0())
             .child(self.pane(window, cx));
-        let menu = self
-            .menu
-            .as_ref()
-            .map(|(_, menu, at)| Menu::view(menu, *at));
         let (width, height) = dialog_size(window);
-        patchwork_design_components::dialog::backdrop("settings-backdrop", true)
-            .items_center()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Closed)),
-            )
-            .child(
-                patchwork_design_components::dialog::card("settings", "Settings", &self.focus, &t)
-                    .key_context("Settings")
-                    .on_key_down(cx.listener(Self::on_key))
-                    .on_action(cx.listener(
-                        |d, _: &patchwork_views_actions::FocusNext, window, cx| {
-                            d.cycle_focus(true, window, cx);
-                        },
-                    ))
-                    .on_action(cx.listener(
-                        |d, _: &patchwork_views_actions::FocusPrev, window, cx| {
-                            d.cycle_focus(false, window, cx);
-                        },
-                    ))
+        let this = cx.entity().downgrade();
+        // gpui-kit's dialog holds the focus and keeps Tab inside; Escape stays with `on_key`, which
+        // closes a form or the search before the dialog.
+        let dialog = Dialog::new(cx)
+            .focus_handle(self.focus.clone())
+            .accessibility_label("Settings")
+            .close_on_escape(false)
+            .backdrop(div().size_full().bg(cx.theme().overlay))
+            .on_cancel(move |_, _, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
+                false
+            })
+            .popup(
+                div()
+                    .id("settings")
+                    .occlude()
+                    .popover_style(cx)
+                    .rounded(px(radius_lg()))
+                    .bg(t.bg_elevated)
+                    .text_color(t.text)
                     .flex()
                     .h(px(height))
                     .w(px(width))
@@ -161,7 +157,7 @@ impl Render for SettingsDialog {
                             .border_r_1()
                             .border_color(t.border)
                             .bg(t.bg_app)
-                            .child(div().flex_none().p(px(10.)).pb(px(4.)).child(field))
+                            .child(div().flex_none().p_2p5().pb_1().child(field))
                             .child(
                                 div()
                                     .id("settings-page-list")
@@ -169,10 +165,10 @@ impl Render for SettingsDialog {
                                     .flex_col()
                                     .flex_1()
                                     .min_h_0()
-                                    .overflow_y_scroll()
-                                    .px(px(10.))
-                                    .pt(px(4.))
-                                    .pb(px(12.))
+                                    .overflow_y_scrollbar()
+                                    .px_2p5()
+                                    .pt_1()
+                                    .pb_3()
                                     .children(list),
                             ),
                     )
@@ -187,10 +183,10 @@ impl Render for SettingsDialog {
                                     .flex()
                                     .flex_none()
                                     .items_start()
-                                    .gap(px(12.))
+                                    .gap_3()
                                     .px(px(PAGE_PAD))
-                                    .pt(px(24.))
-                                    .pb(px(16.))
+                                    .pt_6()
+                                    .pb_4()
                                     .child(
                                         div()
                                             .flex()
@@ -207,7 +203,7 @@ impl Render for SettingsDialog {
                                                 div()
                                                     .id("settings-title")
                                                     .role(Role::Heading)
-                                                    .mt(px(2.))
+                                                    .mt_0p5()
                                                     .text_size(px(fs_lg() * 1.2))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(t.text)
@@ -218,11 +214,11 @@ impl Render for SettingsDialog {
                                         // Pulled up and out so the X sits in the corner, as on the web.
                                         div().mt(px(-4.)).mr(px(-12.)).child(
                                             Button::new("settings-close")
-                                                .cursor_pointer()
                                                 .ghost()
                                                 .small()
                                                 .icon(IconName::X)
                                                 .accessibility_label("Close")
+                                                .tooltip("Close")
                                                 .on_click(cx.listener(|_, _, _, cx| {
                                                     cx.emit(SettingsEvent::Closed);
                                                 })),
@@ -253,24 +249,34 @@ impl Render for SettingsDialog {
                                                 }
                                             })
                                             .track_scroll(&self.scroll)
-                                            // The side padding, and room for the scrollbar when there is one.
-                                            .pl(px(PAGE_PAD))
-                                            .pr(px(if overflows {
-                                                PAGE_PAD + 4.
-                                            } else {
-                                                PAGE_PAD
-                                            }))
+                                            // The same padding whether the page scrolls or not: the
+                                            // kit's scrollbar floats over the content and takes no room,
+                                            // and a page only knows it overflows after its first draw.
+                                            .px(px(PAGE_PAD))
                                             .pb(px(PAGE_PAD))
                                             .children(self.error.clone().map(|e| {
-                                                controls::alert("settings-error", e, t.danger)
-                                                    .mb(px(16.))
+                                                controls::alert("settings-error", e).mb_4()
                                             }))
                                             .child(body),
                                     )
-                                    .children(scrollbar(&self.scroll, 10., 2., t.border_strong)),
+                                    .vertical_scrollbar(&self.scroll),
                             ),
                     ),
+            );
+        div()
+            .size_full()
+            .key_context("Settings")
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(
+                cx.listener(|d, _: &patchwork_views_actions::FocusNext, window, cx| {
+                    d.cycle_focus(true, window, cx);
+                }),
             )
-            .children(menu)
+            .on_action(
+                cx.listener(|d, _: &patchwork_views_actions::FocusPrev, window, cx| {
+                    d.cycle_focus(false, window, cx);
+                }),
+            )
+            .child(dialog)
     }
 }

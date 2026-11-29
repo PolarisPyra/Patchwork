@@ -7,12 +7,12 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, Entity, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*, px};
-use patchwork_design_editor::{Arrow, Changed, Submitted, TextArea};
+use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_md, fs_xs, input_placeholder, radius, radius_sm, theme};
-use patchwork_design_components::{button, mix};
+use patchwork_design_theme::{Theme, fs_md, fs_xs, radius, radius_sm, theme};
+use gpui::component::Selectable as _;
 use patchwork_design_icons::icon;
-use super::controls::{center_when_drawn, seek};
+use super::controls::{center_when_drawn, empty, seek};
 use super::dialog::SettingsDialog;
 use super::pages::{PAGES, Page};
 use super::shortcuts;
@@ -79,7 +79,7 @@ impl SettingsDialog {
     pub(super) fn query(&self, cx: &Context<Self>) -> String {
         self.search
             .as_ref()
-            .map(|s| s.read(cx).content.trim().to_lowercase())
+            .map(|s| s.read(cx).value().trim().to_lowercase())
             .unwrap_or_default()
     }
 
@@ -98,7 +98,7 @@ impl SettingsDialog {
         let Some(hit) = hits(&self.query(cx)).get(at).copied() else {
             return;
         };
-        self.clear_search(cx);
+        self.clear_search(window, cx);
         self.open_section(hit.page.id, cx);
         self.focus_row(hit.page.id, window, cx);
         if let Some(id) = hit.command {
@@ -111,9 +111,9 @@ impl SettingsDialog {
         }
     }
 
-    pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(search) = &self.search {
-            search.update(cx, |area, cx| area.set_text("", cx));
+            search.update(cx, |field, cx| field.set_value("", window, cx));
         }
         self.search_at = 0;
         cx.notify();
@@ -136,27 +136,25 @@ impl SettingsDialog {
 
     /// The search field, made and focused the first time the list is drawn, so typing at once
     /// searches.
-    fn nav_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextArea> {
+    fn nav_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some(search) = &self.search {
             return search.clone();
         }
-        let search = cx.new(|cx| {
-            let mut area = TextArea::new("Search", "Search settings", cx);
-            area.single_line = true;
-            area.placeholder_color = Some(input_placeholder());
-            area
-        });
-        cx.subscribe(&search, |d, _, _: &Changed, cx| {
-            d.search_at = 0;
-            cx.notify();
-        })
-        .detach();
-        cx.subscribe(&search, |d, _, step: &Arrow, cx| d.step_hit(step.0, cx))
-            .detach();
-        cx.subscribe_in(&search, window, |d, _, _: &Submitted, window, cx| {
-            d.open_hit(d.search_at, window, cx);
-        })
-        .detach();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let watch =
+            cx.subscribe_in(
+                &search,
+                window,
+                |d, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        d.search_at = 0;
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => d.open_hit(d.search_at, window, cx),
+                    _ => {}
+                },
+            );
+        self.search_watch = Some(watch);
         let focus = search.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         self.search = Some(search.clone());
@@ -172,31 +170,48 @@ impl SettingsDialog {
         div()
             .flex()
             .flex_none()
-            .h(px(32.))
+            .h_8()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .rounded(px(radius()))
             .border_1()
             .border_color(if focused { t.border_strong } else { t.border })
             .bg(t.bg_input)
-            .px(px(10.))
+            .px_2p5()
             .text_size(px(fs_md()))
             .child(
                 div()
                     .text_color(t.text_subtle)
                     .child(icon(IconName::MagnifyingGlass, 14.)),
             )
-            .child(div().flex_1().min_w_0().child(search))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
+                        d.step_hit(-1, cx);
+                        cx.stop_propagation();
+                    }))
+                    .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
+                        d.step_hit(1, cx);
+                        cx.stop_propagation();
+                    }))
+                    .child(
+                        Input::new(&search)
+                            .appearance(false)
+                            .aria_label("Search settings"),
+                    ),
+            )
             .when(typed, |d| {
                 d.child(
                     Button::new("settings-search-clear")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Clear the search")
+                        .tooltip("Clear the search")
                         .on_click(cx.listener(|d, _, window, cx| {
-                            d.clear_search(cx);
+                            d.clear_search(window, cx);
                             if let Some(search) = &d.search {
                                 let focus = search.read(cx).focus_handle(cx);
                                 window.focus(&focus, cx);
@@ -224,12 +239,7 @@ impl SettingsDialog {
             return div()
                 .id("settings-no-results")
                 .role(Role::Status)
-                .px(px(8.))
-                .py(px(24.))
-                .text_center()
-                .text_size(px(fs_md()))
-                .text_color(t.text_subtle)
-                .child("No settings match")
+                .child(empty("No settings match", t))
                 .into_any_element();
         }
         let (hover, fg, muted, subtle) = (t.bg_hover, t.text, t.text_muted, t.text_subtle);
@@ -239,48 +249,55 @@ impl SettingsDialog {
                 Some(setting) => (setting, hit.page.label),
                 None => (hit.page.label, hit.page.group),
             };
-            button(
-                SharedString::from(format!("hit-{at}")),
-                SharedString::from(format!("{name}, {under}")),
-            )
-            .role(Role::ListBoxOption)
-            .aria_selected(current)
-            .flex_none()
-            .w_full()
-            .gap(px(10.))
-            .rounded(px(radius()))
-            .px(px(8.))
-            .py(px(6.))
-            .map(|b| {
-                if current {
-                    b.bg(hover).text_color(fg)
-                } else {
-                    b.text_color(muted)
-                }
-            })
-            .on_hover(cx.listener(move |d, over: &bool, _, cx| {
-                if *over && d.search_at != at {
-                    d.search_at = at;
-                    cx.notify();
-                }
-            }))
-            .child(div().text_color(subtle).child(icon(hit.page.icon, 15.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_size(px(fs_md())).child(name))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(fs_xs()))
-                            .text_color(subtle)
-                            .child(under),
-                    ),
-            )
-            .on_click(cx.listener(move |d, _, window, cx| d.open_hit(at, window, cx)))
+            Button::new(SharedString::from(format!("hit-{at}")))
+                .ghost()
+                .accessibility_label(SharedString::from(format!("{name}, {under}")))
+                .role(Role::ListBoxOption)
+                .selected(current)
+                .flex_none()
+                .w_full()
+                .h_auto()
+                .rounded(px(radius()))
+                .px_2()
+                .py_1p5()
+                .map(|b| {
+                    if current {
+                        b.bg(hover).text_color(fg)
+                    } else {
+                        b.text_color(muted)
+                    }
+                })
+                .on_hover(cx.listener(move |d, over: &bool, _, cx| {
+                    if *over && d.search_at != at {
+                        d.search_at = at;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .size_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .child(div().text_color(subtle).child(icon(hit.page.icon, 15.)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().text_size(px(fs_md())).child(name))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(fs_xs()))
+                                        .text_color(subtle)
+                                        .child(under),
+                                ),
+                        ),
+                )
+                .on_click(cx.listener(move |d, _, window, cx| d.open_hit(at, window, cx)))
         });
         div()
             .id("settings-results")
@@ -297,16 +314,15 @@ impl SettingsDialog {
         let section = self.section;
         let (hover, fg, muted, subtle) = (t.bg_hover, t.text, t.text_muted, t.text_subtle);
         // The web list lightens a row only partly under the pointer, so the open row still stands out.
-        let soft_hover = mix(t.bg_hover, t.bg_app, 60.);
         let mut rows = Vec::with_capacity(PAGES.len() + 4);
         for (at, page) in PAGES.iter().enumerate() {
             if at == 0 || PAGES[at - 1].group != page.group {
                 rows.push(
                     div()
                         .flex_none()
-                        .px(px(8.))
+                        .px_2()
                         .pt(px(if at == 0 { 8. } else { 16. }))
-                        .pb(px(4.))
+                        .pb_1()
                         .text_size(px(fs_xs()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(subtle)
@@ -322,29 +338,37 @@ impl SettingsDialog {
                 .or_insert_with(|| cx.focus_handle())
                 .clone();
             rows.push(
-                button(SharedString::from(format!("page-{id}")), page.label)
+                Button::new(SharedString::from(format!("page-{id}")))
+                    .ghost()
+                    .accessibility_label(page.label)
                     .track_focus(&focus)
-                    .aria_selected(on)
+                    .selected(on)
                     .flex_none()
-                    .h(px(32.))
-                    .gap(px(10.))
+                    .h_8()
                     .rounded(px(radius_sm()))
-                    .px(px(8.))
-                    .text_size(px(fs_md()))
+                    .px_2()
                     .map(|b| {
                         if on {
                             b.bg(hover).text_color(fg)
                         } else {
                             b.text_color(muted)
-                                .hover(move |s| s.bg(soft_hover).text_color(fg))
                         }
                     })
                     .child(
                         div()
-                            .text_color(if on { t.accent_text } else { subtle })
-                            .child(icon(if on { page.icon_on } else { page.icon }, 16.)),
+                            .size_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .text_size(px(fs_md()))
+                            .child(
+                                div()
+                                    .text_color(if on { t.accent_text } else { subtle })
+                                    .child(icon(if on { page.icon_on } else { page.icon }, 16.)),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(page.label)),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(page.label))
                     .on_click(cx.listener(move |d, _, _, cx| d.open_section(id, cx)))
                     .into_any_element(),
             );

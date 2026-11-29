@@ -8,8 +8,7 @@ use gpui::component::Sizable as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, FontWeight, Hsla, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
-    WeakEntity, div, prelude::*, px, rgb,
+    AnyElement, Div, FontWeight, Hsla, Role, SharedString, WeakEntity, div, prelude::*, px, rgb,
 };
 use patchwork_client::local::core::settings::{Settings, Theme as ThemeSetting};
 use patchwork_themes::{Palette, Scheme};
@@ -19,8 +18,8 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::radio;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_lg, fs_sm, Theme as Colors, radius, radius_sm, theme};
-use patchwork_design_components::menu::MenuItem;
-use patchwork_design_components::button;
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use patchwork_design_icons::icon;
 
 /// The color schemes that are not files, in the order their cards come: the id each has in
@@ -115,10 +114,10 @@ impl Slot {
 fn colors_swatch(surface: Hsla, text: Hsla, muted: Hsla, accent: Hsla) -> Div {
     div()
         .bg(surface)
-        .px(px(10.))
+        .px_2p5()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(
             div()
                 .text_size(px(fs_lg()))
@@ -133,7 +132,7 @@ fn colors_swatch(surface: Hsla, text: Hsla, muted: Hsla, accent: Hsla) -> Div {
                 .text_color(muted)
                 .child("Aa"),
         )
-        .child(div().size(px(14.)).rounded_full().bg(accent))
+        .child(div().size_3p5().rounded_full().bg(accent))
 }
 
 /// The picture of a built-in color scheme.
@@ -181,11 +180,11 @@ impl Tool {
         let act = Rc::clone(&self.act);
         let key = SharedString::from(self.key.clone());
         Button::new(key)
-            .cursor_pointer()
             .ghost()
             .small()
             .icon(self.icon)
             .accessibility_label(self.label.clone())
+            .tooltip(self.label.clone())
             .size(px(22.))
             .flex_none()
             .on_click(cx.listener(move |d, _, _, cx| {
@@ -195,16 +194,22 @@ impl Tool {
             .into_any_element()
     }
 
-    fn menu_item(&self, dialog: &WeakEntity<SettingsDialog>) -> MenuItem {
+    /// The tool's menu rows: Delete in red, in a group of its own at the end.
+    fn menu_items(&self, dialog: &WeakEntity<SettingsDialog>) -> Vec<PopupMenuItem> {
         let (act, dialog) = (Rc::clone(&self.act), dialog.clone());
-        let item = MenuItem::new(self.title, move |_, cx| {
-            let _ = dialog.update(cx, |d, cx| act(d, cx));
-        })
-        .icon(self.icon);
-        if self.title == DELETE {
-            item.danger().separated()
+        let title = self.title;
+        let item = if title == DELETE {
+            PopupMenuItem::element(move |_, cx| div().text_color(cx.theme().danger).child(title))
         } else {
-            item
+            PopupMenuItem::new(title)
+        };
+        let item = item.icon(self.icon).on_click(move |_, _, cx| {
+            let _ = dialog.update(cx, |d, cx| act(d, cx));
+        });
+        if title == DELETE {
+            vec![PopupMenuItem::separator(), item]
+        } else {
+            vec![item]
         }
     }
 }
@@ -233,21 +238,16 @@ pub(super) fn card(
     let name: SharedString = name.into();
     let Extras { notes, tools } = extras;
     let buttons: Vec<AnyElement> = tools.iter().map(|tool| tool.button(cx)).collect();
+    // A right click on the card opens a menu of its tools, for a reader who cannot reach the
+    // buttons.
     let menu = (!tools.is_empty()).then(|| {
-        let (menu_key, title) = (format!("menu-{key}"), name.clone());
-        cx.listener(move |d, e: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            let dialog = cx.entity().downgrade();
-            let items = tools.iter().map(|tool| tool.menu_item(&dialog)).collect();
-            d.toggle_menu(
-                menu_key.clone(),
-                title.clone(),
-                items,
-                e.position,
-                window,
-                cx,
-            );
-        })
+        let (tools, dialog) = (Rc::new(tools), cx.entity().downgrade());
+        move |menu: PopupMenu, _: &mut gpui::Window, _: &mut gpui::Context<PopupMenu>| {
+            tools
+                .iter()
+                .flat_map(|tool| tool.menu_items(&dialog))
+                .fold(menu, PopupMenu::item)
+        }
     });
     let warning = (!notes.is_empty()).then(|| {
         div()
@@ -266,8 +266,8 @@ pub(super) fn card(
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(4.))
-        .p(px(6.))
+        .gap_1()
+        .p_1p5()
         .rounded(px(radius()))
         .border_1()
         .map(|card| {
@@ -280,7 +280,7 @@ pub(super) fn card(
         })
         .child(
             swatch
-                .h(px(64.))
+                .h_16()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(t.border)
@@ -291,40 +291,48 @@ pub(super) fn card(
                 .h(px(22.))
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap_1()
                 .text_size(px(fs_sm()))
                 .child(div().id("name").flex_1().min_w_0().truncate().child(name))
                 .children(warning)
                 .children(buttons),
         )
         .on_click(cx.listener(move |d, _, _, cx| pick(d, cx)))
-        .when_some(menu, |card, menu| {
-            card.on_mouse_down(MouseButton::Right, menu)
+        .map(|card| match menu {
+            Some(menu) => card.context_menu(menu).into_any_element(),
+            None => card.into_any_element(),
         })
-        .into_any_element()
 }
 
 /// The card after a grid's last one that adds to the grid, the size of a card's picture.
-pub(super) fn add_card(id: &'static str, label: &'static str, t: &Colors) -> Stateful<Div> {
+pub(super) fn add_card(id: &'static str, label: &'static str, t: &Colors) -> Button {
     let t = *t;
-    button(id, label)
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
         // The size and place of a card's picture: inside the card's padding and border.
         .m(px(7.))
         .w(px(136.))
-        .h(px(64.))
+        .h_16()
+        .p_0()
         .flex_none()
-        .flex_col()
-        .justify_center()
-        .gap(px(6.))
         .rounded(px(radius_sm()))
         .border_1()
         .border_dashed()
         .border_color(t.border_strong)
-        .text_size(px(fs_sm()))
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(t.bg_hover).text_color(t.text))
-        .child(icon(IconName::Plus, 16.))
-        .child(label)
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1p5()
+                .text_size(px(fs_sm()))
+                .child(icon(IconName::Plus, 16.))
+                .child(label),
+        )
 }
 
 /// A grid of cards, of which one is picked.
@@ -342,10 +350,10 @@ pub(super) fn grid(
         .aria_label(label)
         .flex()
         .flex_wrap()
-        .gap(px(4.))
+        .gap_1()
         .children(cards)
         .children(after);
-    div().py(px(10.)).child(group).into_any_element()
+    div().py_2p5().child(group).into_any_element()
 }
 
 /// The color schemes of a grid: the built-in ones, then the files.

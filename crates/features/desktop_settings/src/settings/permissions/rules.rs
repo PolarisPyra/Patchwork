@@ -194,8 +194,6 @@ impl SettingsDialog {
             cx,
         );
         self.permissions.pattern.clear();
-        if let Some(area) = self.field_area(ADD_FIELD) {
-            area.update(cx, |a, cx| a.set_text("", cx));
-        }
+        self.clear_field(ADD_FIELD, cx);
     }
 }

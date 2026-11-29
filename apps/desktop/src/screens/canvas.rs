@@ -1,21 +1,18 @@
-//! The canvas beside the chat: what opens in it, and how wide it is. A quilt opened from the
+//! The canvas beside the chat and what opens in it. A quilt opened from the
 //! chat shows there too.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::GitModel;
-use gpui::{App, MouseButton, Role, WeakEntity, Window, div, prelude::*, px};
+use gpui::{App, WeakEntity, Window, prelude::*};
 use patchwork_core::chats::Message;
 use patchwork_core::source_control::FileChange;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use patchwork_desktop_quilts::QuiltsPage;
-use patchwork_desktop_canvas::{
-    CANVAS_MAX_FRACTION, CANVAS_MIN, Canvas, CanvasEvent, CanvasHost, CanvasTab,
-};
-use patchwork_design_theme::{ACTIVITY_BAR_W, theme};
+use patchwork_desktop_canvas::{Canvas, CanvasEvent, CanvasHost, CanvasTab};
 use crate::window::Workspace;
 
 /// The canvas's view of the workspace: the open chat's messages and the project's changes.
@@ -61,7 +58,8 @@ impl Workspace {
                     .detach();
                 let (core, thumbs) = (Arc::clone(&self.core), self.thumbs.clone());
                 let host = Rc::new(super::quilts::BrowserPreviews);
-                let page = cx.new(|cx| QuiltsPage::beside_chat(core, host, thumbs, id, n, cx));
+                let page =
+                    cx.new(|cx| QuiltsPage::beside_chat(core, host, thumbs, id, n, window, cx));
                 cx.subscribe_in(&page, window, Self::on_quilts).detach();
                 self.quilt_beside = Some((chat, page));
             }
@@ -223,91 +221,24 @@ impl Workspace {
         }
     }
 
-    /// The file panel's width: the dragged one, else `max(420px, 46%)` of the row it sits in,
-    /// kept between its narrowest and 70% of the row.
-    pub(crate) fn canvas_width(&self, window: &Window) -> (f32, f32) {
-        let sidebar = if self.sidebar_view().is_some() {
-            self.sidebar_width
-        } else {
-            0.
-        };
-        let body = f32::from(window.viewport_size().width) - ACTIVITY_BAR_W - sidebar;
-        let max = body * CANVAS_MAX_FRACTION;
-        let width = self.canvas_width.unwrap_or((body * 0.46).max(420.));
-        (width.min(max).max(CANVAS_MIN), max)
-    }
-
-    /// The file panel and the handle that resizes it, while its project is the open one.
-    pub(crate) fn canvas_area(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    /// What shows in the dock beside the chat while its project is the open one: a quilt opened
+    /// from the chat, else the Android panel, else the file panel.
+    pub(crate) fn canvas_area(&self, cx: &App) -> Option<gpui::AnyView> {
         let project = self.project(cx).map(|p| &p.id);
         let chat = self.chat.as_ref().map(|t| &t.id);
         let beside = self
             .quilt_beside
             .as_ref()
             .filter(|(of, _)| Some(of) == chat);
-        let (content, label): (gpui::AnyView, _) = match (&self.android, &self.canvas) {
-            _ if let Some((_, page)) = beside => (page.clone().into(), "Resize quilt panel"),
+        match (&self.android, &self.canvas) {
+            _ if let Some((_, page)) = beside => Some(page.clone().into()),
             (Some(android), _) if Some(&android.read(cx).project_id) == project => {
-                (android.clone().into(), "Resize Android panel")
+                Some(android.clone().into())
             }
             (_, Some(canvas)) if Some(&canvas.read(cx).project_id) == project => {
-                (canvas.clone().into(), "Resize file panel")
+                Some(canvas.clone().into())
             }
-            _ => return None,
-        };
-        let t = theme(cx);
-        let (width, max) = self.canvas_width(window);
-        let line = t.border;
-        let handle = div()
-            .id("canvas-resize")
-            .role(Role::Splitter)
-            .aria_label(label)
-            .aria_orientation(gpui::Orientation::Vertical)
-            .aria_numeric_value(f64::from(width.round()))
-            .aria_min_numeric_value(f64::from(CANVAS_MIN))
-            .aria_max_numeric_value(f64::from(max.round()))
-            .tab_index(0)
-            .relative()
-            .w(px(4.))
-            .flex_none()
-            .cursor_col_resize()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(1.5))
-                    .w(px(1.))
-                    .bg(line),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                    this.canvas_resizing = Some((f32::from(e.position.x), width));
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
-                let step = match e.keystroke.key.as_str() {
-                    "left" => 16.,
-                    "right" => -16.,
-                    _ => return,
-                };
-                this.canvas_width = Some((width + step).min(max).max(CANVAS_MIN));
-                cx.stop_propagation();
-                cx.notify();
-            }));
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .min_h_0()
-                .child(handle)
-                .child(div().flex().w(px(width)).min_h_0().child(content)),
-        )
+            _ => None,
+        }
     }
 }

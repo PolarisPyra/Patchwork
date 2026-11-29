@@ -6,13 +6,13 @@ use patchwork_client::AppState;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use gpui::{Entity, FocusHandle, Focusable, PathPromptOptions, Window, prelude::*};
+use gpui::{Entity, FocusHandle, Focusable, PathPromptOptions, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::agents::{
     BlockedTools, Agent, AgentUsage, KnowledgeFile, STARTING_POINTS,
 };
 use patchwork_model::permissions::PermissionKind;
-use patchwork_design_editor::{Submitted, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 use crate::host::{AgentEvent, AgentHost};
 use super::sections::Drill;
 
@@ -30,6 +30,19 @@ impl Tab {
         (Tab::Library, "Library"),
         (Tab::Computer, "Computer"),
     ];
+
+    /// Where `self` sits in [`Tab::ALL`], the order the tab bar draws.
+    pub fn index(self) -> usize {
+        Tab::ALL
+            .iter()
+            .position(|(tab, _)| *tab == self)
+            .unwrap_or_default()
+    }
+
+    /// The tab drawn at `index` in the tab bar.
+    pub fn from_index(index: usize) -> Option<Tab> {
+        Tab::ALL.get(index).map(|(tab, _)| *tab)
+    }
 }
 
 /// How much of the page is drawn.
@@ -47,7 +60,7 @@ pub struct AgentPage {
     pub(super) core: Arc<Core>,
     pub agent: Agent,
     pub(super) tab: Tab,
-    pub(super) name: Entity<TextArea>,
+    pub(super) name: Entity<InputState>,
     /// The linked project picked for the next run; None until one is picked.
     pub(super) run_in: Option<String>,
     pub(super) knowledge: Vec<KnowledgeFile>,
@@ -68,6 +81,8 @@ pub struct AgentPage {
     /// The MCP servers the agent could block, read when the Computer tab opens.
     pub(super) servers: Vec<String>,
     pub(super) focus: FocusHandle,
+    /// Enter in the name field, and the field losing focus, which saves the name.
+    _name_events: [Subscription; 2],
 }
 
 impl std::fmt::Debug for AgentPage {
@@ -95,25 +110,16 @@ impl AgentPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |text: &str, label: &str, single: bool, cx: &mut Context<Self>| {
-            let (text, label) = (text.to_string(), label.to_string());
-            cx.new(|cx| {
-                let mut area = TextArea::new(String::new(), label, cx);
-                area.single_line = single;
-                area.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-                area.set_text(&text, cx);
-                area
-            })
-        };
-        let name = field(&agent.name, "Name", true, cx);
-        // Moving the cursor out saves the name.
-        cx.subscribe_in(&name, window, |this, _, _: &Submitted, window, cx| {
-            window.focus(&this.focus, cx);
-        })
-        .detach();
+        let name = cx.new(|cx| InputState::new(window, cx));
+        // Enter moves the cursor out, which saves the name.
+        let name_events =
+            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    window.focus(&this.focus, cx);
+                }
+            });
         let focus = name.read(cx).focus_handle(cx);
-        cx.on_focus_out(&focus, window, |this, _, _, cx| this.save_name(cx))
-            .detach();
+        let name_blur = cx.on_focus_out(&focus, window, |this, _, _, cx| this.save_name(cx));
         let mut page = Self {
             host,
             core,
@@ -131,6 +137,7 @@ impl AgentPage {
             start_closed: false,
             servers: Vec::new(),
             focus: cx.focus_handle(),
+            _name_events: [name_events, name_blur],
         };
         page.load_knowledge(cx);
         page.load_usage(cx);
@@ -184,11 +191,6 @@ impl AgentPage {
         if agent.id != self.agent.id {
             return;
         }
-        self.name.update(cx, |a, cx| {
-            if a.content != agent.name {
-                a.set_text(&agent.name, cx);
-            }
-        });
         if let Some(run_in) = &self.run_in
             && !agent.projects.contains(run_in)
         {
@@ -200,7 +202,7 @@ impl AgentPage {
 
     /// Saves the name when it changed.
     fn save_name(&mut self, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).content.clone();
+        let name = self.name.read(cx).value().to_string();
         if name == self.agent.name {
             return;
         }
@@ -213,6 +215,9 @@ impl AgentPage {
 
     /// Shows the name as a field, with the cursor in it.
     pub(super) fn edit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.agent.name.clone();
+        self.name
+            .update(cx, |field, cx| field.set_value(name, window, cx));
         let focus = self.name.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -221,7 +226,8 @@ impl AgentPage {
     /// Drops the typed name and shows the saved one.
     pub(super) fn cancel_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.agent.name.clone();
-        self.name.update(cx, |a, cx| a.set_text(&name, cx));
+        self.name
+            .update(cx, |field, cx| field.set_value(name, window, cx));
         window.focus(&self.focus, cx);
     }
 

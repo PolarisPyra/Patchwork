@@ -201,8 +201,13 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                 Tag::secondary()
                     .small()
                     .child("")
-                    .gap(px(4.))
-                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                    .gap_1()
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(12.))
+                            .color(t.text_muted),
+                    )
                     .child("Scanning…")
                     .into_any_element(),
             );
@@ -233,14 +238,17 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
     let progress = this.importing.map(|p| {
         let scan = this.scan_of(p.kind).and_then(|s| s.as_ref());
         (
-            Spinner::new().with_size(gpui::px(12.)).color(t.text_muted),
+            Spinner::new()
+                .icon(gpui::component::IconName::LoaderCircle)
+                .with_size(gpui::px(12.))
+                .color(t.text_muted),
             describe_progress(p, scan),
         )
     });
     div()
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap_4()
         .child(heading("Conversations found on this computer"))
         .child(
             div()
@@ -249,7 +257,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                 .aria_label("Providers to import from")
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap_2()
                 .children(rows),
         )
         // Always present, so screen readers announce each provider as it starts.
@@ -259,7 +267,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                 .role(Role::Status)
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .when_some(progress, |d, (spin, text)| d.child(spin).child(text)),

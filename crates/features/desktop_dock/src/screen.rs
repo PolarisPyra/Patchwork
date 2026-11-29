@@ -6,6 +6,7 @@ use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
+use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,10 +90,17 @@ impl Dock {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .px(px(12.))
-                .text_size(px(fs_sm()))
-                .text_color(t.text_muted)
-                .child("Computer use is off. Turn it on under Settings → Permissions.")
+                .p_3()
+                .child(
+                    Empty::new().header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child("Computer use is off"))
+                            .description(
+                                EmptyDescription::new()
+                                    .child("Turn it on under Settings → Permissions"),
+                            ),
+                    ),
+                )
                 .into_any_element();
         }
         let busy = self.screen.busy;
@@ -139,21 +147,21 @@ impl Dock {
             .min_w_0()
             .child(
                 div()
-                    .h(px(28.))
+                    .h_7()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .px(px(12.))
+                    .gap_1p5()
+                    .px_3()
                     .text_size(px(fs_sm()))
                     .child(
                         Button::new("screen-capture")
                             .small()
                             .disabled(busy)
-                            .when(!busy, gpui::Styled::cursor_pointer)
                             .accessibility_label("Capture")
                             .child(if busy {
                                 Spinner::new()
+                                    .icon(gpui::component::IconName::LoaderCircle)
                                     .with_size(gpui::px(13.))
                                     .color(t.text_muted)
                                     .into_any_element()
@@ -167,7 +175,6 @@ impl Dock {
                     )
                     .child(
                         Button::new("screen-live")
-                            .cursor_pointer()
                             .small()
                             .accessibility_label("Live")
                             .toggled(live)
@@ -192,8 +199,8 @@ impl Dock {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .px(px(12.))
-                    .pb(px(8.))
+                    .px_3()
+                    .pb_2()
                     .child({
                         let this = cx.entity().downgrade();
                         canvas(
@@ -211,9 +218,9 @@ impl Dock {
                         )
                         .absolute()
                         .top_0()
-                        .left(px(12.))
-                        .right(px(12.))
-                        .bottom(px(8.))
+                        .left_3()
+                        .right_3()
+                        .bottom_2()
                     })
                     .children(self.screen.shot.as_ref().map(|(image, w, h)| {
                         img(Arc::clone(image))

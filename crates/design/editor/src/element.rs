@@ -11,12 +11,14 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Style, TextRun,
     UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
+use gpui::component::menu::ContextMenuExt as _;
 use super::markdown;
 use super::field::{DrawnLine, TextArea};
 use patchwork_design_theme::{font_mono, theme};
 
 impl Render for TextArea {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_blink(window, cx);
         div()
             .id("text-area")
             .role(if self.single_line {
@@ -70,17 +72,16 @@ impl Render for TextArea {
             .on_action(cx.listener(Self::select_page_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::paste_primary))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::open_menu))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::place_for_menu))
             .w_full()
             .child(TextElement {
                 area: cx.entity(),
                 theme: theme_colors(cx),
             })
-            .children(
-                self.menu
-                    .as_ref()
-                    .map(|(menu, at)| patchwork_design_components::menu::Menu::view(menu, *at)),
-            )
+            .context_menu({
+                let field = cx.entity();
+                move |menu, _, cx| TextArea::edit_menu(&field, menu, cx)
+            })
     }
 }
 
@@ -96,7 +97,7 @@ struct TextElement {
 /// The colors a field takes from the theme when its owner sets none.
 fn theme_colors(cx: &App) -> [Hsla; 3] {
     let t = theme(cx);
-    [t.text, t.text_subtle, t.accent.opacity(0.3)]
+    [t.text, t.text_subtle, t.text_selection()]
 }
 
 struct Prepainted {
@@ -396,7 +397,9 @@ impl Element for TextElement {
         // While selected text is dragged, the caret shows where it would go.
         let caret = match area.drop_at {
             Some(to) => at(area.shown_offset(to)),
-            None => selected.is_empty().then(|| at(cursor)).flatten(),
+            None => (selected.is_empty() && area.blink.visible())
+                .then(|| at(cursor))
+                .flatten(),
         };
         let caret = caret.map(|p| {
             fill(

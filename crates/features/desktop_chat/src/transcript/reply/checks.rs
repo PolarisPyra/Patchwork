@@ -4,13 +4,15 @@
 //! a reply whose checks ran, or that the person asked to check. "Passed" is only ever a command
 //! that exited zero having run something.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::collapsible::Collapsible;
 use gpui::component::spinner::Spinner;
 use crate::prelude::*;
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +22,6 @@ use patchwork_client::local::core::chats::{CheckStatus, Message, TurnChecks};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::button;
 use patchwork_design_text::full_elapsed;
 use patchwork_design_icons::icon;
 
@@ -89,6 +90,7 @@ fn status_icon(status: CheckStatus, t: &Theme) -> AnyElement {
     let (name, color) = match status {
         CheckStatus::Running => {
             return Spinner::new()
+                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(14.))
                 .color(t.text_muted)
                 .into_any_element();
@@ -169,54 +171,62 @@ pub fn checks_card<W: ChatWindow>(
     let running = checks.status == CheckStatus::Running;
     let auto_on = AppState::get(cx).settings.checks.on(&project_id);
     let (title, tone) = say(checks, t);
-    let fg = t.text;
 
-    let summary = button(
-        SharedString::from(format!("checks-{id}")),
-        if open { "Hide details" } else { "Show details" },
-    )
-    .aria_expanded(open)
-    .min_w_0()
-    .gap_x(px(8.))
-    .child(status_icon(checks.status, t))
-    .child(
-        div()
-            .flex_none()
-            .whitespace_nowrap()
-            .text_color(tone)
-            .child(title),
-    )
-    .children(checks.command.clone().map(|command| {
-        div()
-            .id(SharedString::from(format!("checks-command-{id}")))
-            .min_w_0()
-            .truncate()
-            .font_family(font_mono())
-            .text_size(px(fs_xs()))
-            .text_color(t.text_muted)
-            .child(command)
-    }))
-    .child(
-        icon(
-            if open {
-                IconName::CaretDown
-            } else {
-                IconName::CaretRight
-            },
-            12.,
+    let summary = Button::new(SharedString::from(format!("checks-{id}")))
+        .custom(ButtonCustomVariant::new(cx).foreground(t.text))
+        .accessibility_label(if open { "Hide details" } else { "Show details" })
+        .aria_expanded(open)
+        .min_w_0()
+        .h_auto()
+        .px_0()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_x_2()
+                .text_size(px(fs_sm()))
+                .child(status_icon(checks.status, t))
+                .child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_color(tone)
+                        .child(title),
+                )
+                .children(checks.command.clone().map(|command| {
+                    div()
+                        .id(SharedString::from(format!("checks-command-{id}")))
+                        .min_w_0()
+                        .truncate()
+                        .font_family(font_mono())
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_muted)
+                        .child(command)
+                }))
+                .child(
+                    icon(
+                        if open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        },
+                        12.,
+                    )
+                    .flex_none()
+                    .text_color(t.text_subtle),
+                ),
         )
-        .flex_none()
-        .text_color(t.text_subtle),
-    )
-    .on_click(cx.listener({
-        let id = id.clone();
-        move |w, _, _, cx| {
-            if !w.transcript.checks.open.remove(&id) {
-                w.transcript.checks.open.insert(id.clone());
+        .on_click(cx.listener({
+            let id = id.clone();
+            move |w, _, _, cx| {
+                if !w.transcript.checks.open.remove(&id) {
+                    w.transcript.checks.open.insert(id.clone());
+                }
+                cx.notify();
             }
-            cx.notify();
-        }
-    }));
+        }));
 
     let rerun = (!running).then(|| {
         let label = if rerunning {
@@ -229,10 +239,14 @@ pub fn checks_card<W: ChatWindow>(
         let b = Button::new(SharedString::from(format!("checks-rerun-{id}")))
             .small()
             .disabled(rerunning)
-            .when(!rerunning, gpui::Styled::cursor_pointer)
             .accessibility_label(label)
             .when(rerunning, |b| {
-                b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                b.child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(13.))
+                        .color(t.text_muted),
+                )
             })
             .child(label);
         if rerunning {
@@ -263,7 +277,7 @@ pub fn checks_card<W: ChatWindow>(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap_1()
                     .children(checks.failures.iter().map(|failure| {
                         div()
                             .flex()
@@ -284,21 +298,28 @@ pub fn checks_card<W: ChatWindow>(
         };
         let output = checks.output.clone().map(|output| {
             let shown = w.transcript.checks.output_open.contains(&id);
-            let toggle = button(SharedString::from(format!("checks-output-{id}")), "Output")
+            let toggle = Button::new(SharedString::from(format!("checks-output-{id}")))
+                .text()
+                .accessibility_label("Output")
                 .aria_expanded(shown)
-                .gap(px(4.))
-                .text_size(px(fs_xs()))
                 .text_color(t.text_muted)
-                .hover(move |s| s.text_color(fg))
-                .child(icon(
-                    if shown {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    11.,
-                ))
-                .child("Output")
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(fs_xs()))
+                        .child(icon(
+                            if shown {
+                                IconName::CaretDown
+                            } else {
+                                IconName::CaretRight
+                            },
+                            11.,
+                        ))
+                        .child("Output"),
+                )
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |w, _, _, cx| {
@@ -311,42 +332,49 @@ pub fn checks_card<W: ChatWindow>(
             div().flex().flex_col().child(toggle).when(shown, |d| {
                 d.child(
                     div()
-                        .id(SharedString::from(format!("checks-output-text-{id}")))
-                        .mt(px(6.))
-                        .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .mt_1p5()
                         .rounded(px(radius_sm()))
+                        .overflow_hidden()
                         .bg(t.bg_editor)
-                        .px(px(8.))
-                        .py(px(6.))
-                        .font_family(font_mono())
-                        .text_size(px(fs_xs()))
-                        .child(output),
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("checks-output-text-{id}")))
+                                .max_h_80()
+                                .px_2()
+                                .py_1p5()
+                                .font_family(font_mono())
+                                .text_size(px(fs_xs()))
+                                .child(output)
+                                .overflow_y_scrollbar()
+                                .id(SharedString::from(format!("checks-output-scroll-{id}"))),
+                        ),
                 )
             })
         });
         let project = project_id.clone();
-        let auto = button(
-            SharedString::from(format!("checks-auto-{id}")),
-            if auto_on {
-                "Stop running after every task"
-            } else {
-                "Run after every task"
-            },
-        )
-        .text_color(t.text_muted)
-        .hover(move |s| s.text_color(fg).underline())
-        .child(if auto_on {
+        let auto_label = if auto_on {
             "Stop running after every task"
         } else {
             "Run after every task"
-        })
-        .on_click(cx.listener(move |w, _, _, cx| w.set_project_checks(&project, !auto_on, cx)));
+        };
+        let auto_group = SharedString::from(format!("checks-auto-{id}"));
+        let auto = Button::new(auto_group.clone())
+            .text()
+            .accessibility_label(auto_label)
+            .group(auto_group.clone())
+            .text_color(t.text_muted)
+            .child(
+                div()
+                    .text_size(px(fs_xs()))
+                    .group_hover(auto_group, gpui::Styled::underline)
+                    .child(auto_label),
+            )
+            .on_click(cx.listener(move |w, _, _, cx| w.set_project_checks(&project, !auto_on, cx)));
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .pt(px(2.))
+            .gap_2()
+            .pt_0p5()
             .children(reasons)
             .children(output)
             .child(
@@ -371,30 +399,35 @@ pub fn checks_card<W: ChatWindow>(
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap_1()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
             .bg(t.bg_panel)
-            .px(px(12.))
-            .py(px(8.))
+            .px_3()
+            .py_2()
             .text_size(px(fs_sm()))
             .child(
-                div()
-                    .id(SharedString::from(format!("checks-row-{id}")))
-                    .role(Role::Status)
-                    .aria_label(say(checks, t).0)
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_x(px(12.))
-                    .gap_y(px(8.))
-                    .child(summary)
-                    .child(div().flex_1())
-                    .children(rerun),
+                Collapsible::new()
+                    .open(open)
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("checks-row-{id}")))
+                            .role(Role::Status)
+                            .aria_label(say(checks, t).0)
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_3()
+                            .gap_y_2()
+                            .child(summary)
+                            .child(div().flex_1())
+                            .children(rerun),
+                    )
+                    .children(note)
+                    .when_some(details, Collapsible::content),
             )
-            .children(note)
-            .children(details)
             .children(error),
     )
 }

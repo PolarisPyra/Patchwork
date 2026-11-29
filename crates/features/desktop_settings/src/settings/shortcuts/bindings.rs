@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction};
+use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction};
 use patchwork_client::local::core::Core;
 
 /// Where the user's keys are kept: a command's keys, apart by spaces, or null for one they
@@ -659,7 +659,15 @@ const SKIP_SHELL: &[&str] = &[
 /// search's and settings' go to the shell.
 pub fn bind_keys(core: &Core, cx: &mut App) {
     let overrides = load(core);
+    // gpui-kit's components bound their own keys (an input's Backspace and Enter, a list's
+    // arrows) when it started; they are kept across every rebuild, under the app's keys.
+    if !cx.has_global::<KitKeys>() {
+        let kit = cx.key_bindings().borrow().bindings().cloned().collect();
+        cx.set_global(KitKeys(kit));
+    }
+    let kit = cx.global::<KitKeys>().0.clone();
     cx.clear_key_bindings();
+    cx.bind_keys(kit);
     cx.bind_keys([
         KeyBinding::new("tab", patchwork_views_actions::FocusNext, None),
         KeyBinding::new("shift-tab", patchwork_views_actions::FocusPrev, None),
@@ -682,6 +690,11 @@ pub fn bind_keys(core: &Core, cx: &mut App) {
     cx.bind_keys(patchwork_design_editor::bindings());
     cx.bind_keys(patchwork_design_text::selection::bindings());
 }
+
+/// The keys gpui-kit's components bound at start-up.
+struct KitKeys(Vec<KeyBinding>);
+
+impl Global for KitKeys {}
 
 /// Binds `key` to command `c`'s action, and in a terminal leaves it to the shell unless the
 /// command is one the terminal lets through.

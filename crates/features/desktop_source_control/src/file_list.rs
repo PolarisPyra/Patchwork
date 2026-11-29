@@ -5,6 +5,8 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+
 use gpui::component::spinner::Spinner;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -19,7 +21,6 @@ use crate::host::SourceControlEvent;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, theme};
 use patchwork_design_text::base_name;
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 
 /// A group of changes, which decides the buttons on its header.
@@ -122,9 +123,13 @@ impl ChangesView {
         };
         match entry {
             Entry::Top => div()
+                .map(|d| {
+                    self.sync_message(window, cx);
+                    d
+                })
                 .flex()
                 .flex_col()
-                .child(self.commit_box(self.has_changes, &t, window, cx))
+                .child(self.commit_box(self.has_changes, &t, cx))
                 .children(
                     self.sync
                         .as_ref()
@@ -138,18 +143,18 @@ impl ChangesView {
                 group,
             } => group_header(title, count, self.header_actions(&group, cx), &t).into_any_element(),
             Entry::Change(c, side) => div()
-                .px(px(4.))
+                .px_1()
                 .child(self.change_row(&c, side, None, self.full_access, &t, cx))
                 .into_any_element(),
             Entry::BranchChange(c, since) => div()
-                .px(px(4.))
+                .px_1()
                 .child(self.change_row(&c, DiffSide::All, Some(since), true, &t, cx))
                 .into_any_element(),
             Entry::ReplyFile(path) => div()
-                .px(px(4.))
+                .px_1()
                 .child(self.reply_file(&path, cx))
                 .into_any_element(),
-            Entry::End => div().h(px(4.)).into_any_element(),
+            Entry::End => div().h_1().into_any_element(),
         }
     }
 
@@ -158,19 +163,19 @@ impl ChangesView {
         let t = *theme(cx);
         match group {
             Group::Branch(base) => {
-                let (open, hover, fg) = (self.compare_open, t.bg_hover, t.text);
+                let open = self.compare_open;
                 vec![
-                    button("branch-compare", format!("Changes since {base}"))
+                    Button::new("branch-compare")
+                        .ghost()
+                        .small()
+                        .accessibility_label(format!("Changes since {base}"))
                         .aria_expanded(open)
-                        .flex_none()
-                        .gap(px(4.))
+                        .h_auto()
                         .rounded(px(radius_sm()))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .text_size(px(fs_sm()))
+                        .px_1p5()
+                        .py_0p5()
                         .text_color(t.text_subtle)
-                        .hover(move |s| s.bg(hover).text_color(fg))
-                        .child(base.clone())
+                        .child(div().text_size(px(fs_sm())).child(base.clone()))
                         .child(icon(
                             if open {
                                 IconName::CaretDown
@@ -189,6 +194,7 @@ impl ChangesView {
             Group::Merge => {
                 let lead = if self.resolving {
                     Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
                         .with_size(gpui::px(12.))
                         .color(t.text_subtle)
                         .into_any_element()
@@ -267,7 +273,6 @@ impl ChangesView {
     /// since, as its turn's snapshots tell when it has them.
     fn reply_file(&self, path: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = *theme(cx);
-        let hover = t.bg_hover;
         let missing = self.missing.contains(path);
         let state = self.host.turn_file_state(path, cx);
         let note = match state {
@@ -279,39 +284,43 @@ impl ChangesView {
         };
         let open = path.to_string();
         let view = cx.weak_entity();
-        button(
-            SharedString::from(format!("reply-file:{path}")),
-            path.to_string(),
-        )
-        .h(px(22.))
-        .gap(px(6.))
-        .rounded(px(radius_sm()))
-        .pr(px(6.))
-        .pl(px(20.))
-        .text_size(px(fs_md()))
-        .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .when(missing, gpui::Styled::line_through)
-                .child(base_name(path).to_string()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_subtle)
-                .child(note),
-        )
-        .on_click(move |_, _, cx| {
-            let path = open.clone();
-            let _ = view.update(cx, |_, cx| {
-                cx.emit(SourceControlEvent::OpenChange { path, side: None });
-            });
-        })
-        .into_any_element()
+        Button::new(SharedString::from(format!("reply-file:{path}")))
+            .ghost()
+            .accessibility_label(path.to_string())
+            .h(px(22.))
+            .rounded(px(radius_sm()))
+            .pr_1p5()
+            .pl_5()
+            .text_color(t.text_muted)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_size(px(fs_md()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(missing, gpui::Styled::line_through)
+                            .child(base_name(path).to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_subtle)
+                            .child(note),
+                    ),
+            )
+            .on_click(move |_, _, cx| {
+                let path = open.clone();
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(SourceControlEvent::OpenChange { path, side: None });
+                });
+            })
+            .into_any_element()
     }
 }

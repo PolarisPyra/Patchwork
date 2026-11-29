@@ -9,9 +9,7 @@ use gpui::component::Sizable as _;
 use gpui::{EventEmitter, FontWeight, Role, Window, div, prelude::*, px};
 
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{radius, radius_sm, theme};
-use patchwork_design_components::{button, dialog_shadow};
-use patchwork_design_icons::icon;
+use gpui::component::ThemeStyled as _;
 
 /// The user asked to resume the interrupted replies.
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +44,6 @@ impl Render for InterruptedCard {
             1 => "1 reply was interrupted".to_string(),
             n => format!("{n} replies were interrupted"),
         };
-        let t = *theme(cx);
-        let (hover, fg) = (t.bg_hover, t.text);
         div()
             .id("interrupted-card")
             .role(Role::Status)
@@ -57,13 +53,9 @@ impl Render for InterruptedCard {
             .right(px(12.))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.border_strong)
-            .bg(t.bg_elevated)
-            .p(px(10.))
-            .shadow(dialog_shadow(&t))
+            .gap_2()
+            .popover_style(cx)
+            .p_2p5()
             .child(
                 div()
                     .min_w_0()
@@ -72,7 +64,6 @@ impl Render for InterruptedCard {
             )
             .child(
                 Button::new("resume-interrupted")
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .accessibility_label("Resume the interrupted replies")
@@ -83,14 +74,12 @@ impl Render for InterruptedCard {
                     })),
             )
             .child(
-                button("dismiss-interrupted", "Dismiss")
-                    .size(px(28.))
-                    .flex_none()
-                    .justify_center()
-                    .rounded(px(radius_sm()))
-                    .text_color(t.text_muted)
-                    .hover(move |s| s.bg(hover).text_color(fg))
-                    .child(icon(IconName::X, 14.))
+                Button::new("dismiss-interrupted")
+                    .ghost()
+                    .small()
+                    .icon(IconName::X)
+                    .accessibility_label("Dismiss")
+                    .tooltip("Dismiss")
                     .on_click(cx.listener(|this, _, _, cx| this.set(0, cx))),
             )
             .into_any_element()

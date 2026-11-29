@@ -3,19 +3,20 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use gpui::component::list::ListItem;
+use gpui::component::skeleton::Skeleton;
 use std::rc::Rc;
 
 use gpui::{AnyElement, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{self as ws, BlameRange, FileRevision};
 
-use super::body::centered;
+use super::body::{centered, empty_state};
 use super::open_file::{Canvas, CanvasTab};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, font_ui, fs_sm, radius};
+use patchwork_design_theme::{Theme, font_ui, fs_md, fs_sm, radius};
 use patchwork_design_text::format_date;
 use patchwork_design_icons::icon;
 
@@ -24,6 +25,9 @@ const PAGE: usize = 100;
 
 /// The width of the column that names each line's commit.
 const BLAME_WIDTH: f32 = 230.;
+
+/// How many placeholder rows stand in for the commits while they are read.
+const LOADING_ROWS: usize = 6;
 
 /// How many characters of a hash are shown.
 const SHORT_HASH: usize = 7;
@@ -135,8 +139,8 @@ impl Canvas {
             .id(("blame", i))
             .flex_none()
             .w(px(BLAME_WIDTH))
-            .pl(px(12.))
-            .pr(px(8.))
+            .pl_3()
+            .pr_2()
             .truncate()
             .font_family(font_ui())
             .text_size(px(fs_sm()))
@@ -166,7 +170,6 @@ impl Canvas {
                     range.author
                 ))
                 .tab_index(0)
-                .cursor_pointer()
                 .hover(move |s| s.text_color(fg))
                 .focus(move |s| s.text_color(fg))
                 .child(format!("{} · {day}", range.author))
@@ -191,9 +194,9 @@ impl Canvas {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(8.))
-                .py(px(6.))
-                .px(px(20.))
+                .gap_2()
+                .py_1p5()
+                .px_5()
                 .border_b_1()
                 .border_color(t.border)
                 .bg(t.bg_panel)
@@ -214,11 +217,11 @@ impl Canvas {
                 )
                 .child(
                     Button::new("close-revision")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Show uncommitted changes")
+                        .tooltip("Show uncommitted changes")
                         .on_click(cx.listener(|this, _, _, cx| this.clear_revision(cx))),
                 )
                 .into_any_element(),
@@ -229,11 +232,24 @@ impl Canvas {
     pub(super) fn history_view(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let revisions = match &self.history {
             None => {
-                return centered(div())
+                return div()
                     .id("canvas-history-loading")
                     .role(Role::Status)
                     .aria_label("Loading the file's history")
-                    .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .p_3()
+                    .children((0..LOADING_ROWS).map(|_| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .py_1p5()
+                            .px_2p5()
+                            .child(Skeleton::new().w_3_4().h_3p5())
+                            .child(Skeleton::new().secondary().w_1_2().h_3())
+                    }))
                     .into_any_element();
             }
             Some(Err(e)) => {
@@ -246,38 +262,33 @@ impl Canvas {
             }
             Some(Ok(revisions)) if revisions.is_empty() => {
                 return centered(div())
-                    .text_color(t.text_muted)
-                    .child("No commit has changed this file.")
+                    .child(empty_state("No commit has changed this file", t))
                     .into_any_element();
             }
             Some(Ok(revisions)) => revisions,
         };
         let shown = self.revision.as_ref().map(|r| r.hash.as_str());
-        let (hover, selected) = (t.bg_hover, t.bg_selected_muted);
-        let rows = revisions.iter().enumerate().map(|(i, revision)| {
+        let hover = t.bg_hover;
+        let rows = revisions.iter().map(|revision| {
             let on = shown == Some(revision.hash.as_str());
             let date = format_date(revision.time);
             let open = revision.clone();
-            div()
-                .id(("revision", i))
+            ListItem::new(SharedString::from(format!("revision-{}", revision.hash)))
                 .role(Role::ListItem)
-                .aria_label(format!(
+                .accessibility_label(format!(
                     "{}, {} by {}, {date}",
                     revision.subject,
                     short(&revision.hash),
                     revision.author
                 ))
                 .aria_selected(on)
+                .selected(on)
                 .tab_index(0)
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .py(px(6.))
-                .px(px(10.))
+                .py_1p5()
+                .px_2p5()
                 .rounded(px(radius()))
-                .cursor_pointer()
-                .when(on, |d| d.bg(selected))
-                .hover(move |s| s.bg(hover))
+                .text_size(px(fs_md()))
+                .text_color(t.text)
                 .focus(move |s| s.bg(hover))
                 .child(
                     div()
@@ -287,6 +298,7 @@ impl Canvas {
                 )
                 .child(
                     div()
+                        .mt_0p5()
                         .truncate()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
@@ -306,23 +318,31 @@ impl Canvas {
             .aria_label("Commits that changed this file")
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .p(px(12.))
+            .gap_0p5()
+            .p_3()
             .children(rows)
             .when(self.history_more, |d| {
                 d.child(
-                    patchwork_design_components::button(
-                        "more-history",
-                        SharedString::from("Show older commits"),
-                    )
-                    .mt(px(6.))
-                    .py(px(6.))
-                    .px(px(10.))
-                    .rounded(px(radius()))
-                    .text_color(t.text_muted)
-                    .hover(move |s| s.bg(hover))
-                    .child("Show older commits")
-                    .on_click(cx.listener(|this, _, _, cx| this.load_history(true, cx))),
+                    Button::new("more-history")
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(t.text_muted)
+                                .hover(hover)
+                                .active(hover),
+                        )
+                        .accessibility_label("Show older commits")
+                        .h_auto()
+                        .mt_1p5()
+                        .py_1p5()
+                        .px_2p5()
+                        .rounded(px(radius()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(fs_md()))
+                                .child("Show older commits"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.load_history(true, cx))),
                 )
             })
             .into_any_element()

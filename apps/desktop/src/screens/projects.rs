@@ -3,13 +3,15 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::WindowExt as _;
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Entity, Window, prelude::*};
+use gpui::{Entity, Focusable as _, Window, prelude::*, px};
 use patchwork_core::projects::{Project, ProjectChanged};
 use patchwork_desktop_dialogs::add_project::{AddProject, Closed as AddProjectClosed};
 
@@ -221,10 +223,28 @@ impl Workspace {
         let return_focus = window.focused(cx);
         let core = Arc::clone(&self.core);
         let dialog = cx.new(|cx| AddProject::new(core, host, window, cx));
+        // Whether the kit dialog holding it is still open, so closing from inside closes it too.
+        let kit_open = Rc::new(std::cell::Cell::new(true));
+        let (card, closed_by_kit) = (dialog.clone(), Rc::clone(&kit_open));
+        window.open_dialog(cx, move |d, _, _| {
+            let (card, closed_by_kit) = (card.clone(), Rc::clone(&closed_by_kit));
+            d.title("Add a project")
+                .w(px(560.))
+                .child(card.clone())
+                .on_close(move |_, _, cx| {
+                    closed_by_kit.set(false);
+                    card.update(cx, |_, cx| cx.emit(AddProjectClosed(None)));
+                })
+        });
+        let focus = dialog.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
         cx.subscribe_in(
             &dialog,
             window,
             move |this, _, closed: &AddProjectClosed, window, cx| {
+                if kit_open.replace(false) {
+                    window.close_dialog(cx);
+                }
                 this.dialogs_mut(cx, |d| d.add_project = None);
                 match &return_focus {
                     Some(focus) => window.focus(focus, cx),

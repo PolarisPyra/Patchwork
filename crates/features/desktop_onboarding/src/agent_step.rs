@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
@@ -17,8 +17,7 @@ use patchwork_model::provider::AgentKind;
 use super::{AGENT_KINDS, Onboarding, Probe};
 use super::rows::{choice_row, heading, key_id, picked, row_end, tick};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, radius, Theme};
-use patchwork_design_components::button;
+use patchwork_design_theme::{fs_md, fs_sm, radius, Theme};
 use patchwork_design_icons::icon;
 
 impl Onboarding {
@@ -158,10 +157,15 @@ impl Onboarding {
 
 /// Every badge is as wide as the longest usual one, so they line up from row to row.
 fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
-    let wide = |b: Tag| b.min_w(px(112.)).justify_center().gap(px(4.));
+    let wide = |b: Tag| b.min_w(px(112.)).justify_center().gap_1();
     let Some(probe) = probe.filter(|p| !p.checking) else {
         return wide(Tag::secondary().small().child(""))
-            .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+            .child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(12.))
+                    .color(t.text_muted),
+            )
             .child("Checking…")
             .into_any_element();
     };
@@ -178,7 +182,7 @@ fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
                     .map_or_else(|| "Ready".to_string(), |v| format!("Ready · {v}")),
             ),
         )
-        .bg(t.success.opacity(0.14))
+        .bg(t.success_soft())
         .text_color(t.success),
     };
     b.into_any_element()
@@ -187,23 +191,32 @@ fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
 pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> AnyElement {
     let checking = this.checking();
     let accent = t.accent_text;
-    let recheck = button("setup-recheck", "Check again")
-        .gap(px(4.))
-        .text_color(accent)
-        .child(if checking {
-            Spinner::new()
-                .with_size(gpui::px(14.))
-                .color(accent)
-                .into_any_element()
-        } else {
-            icon(IconName::ArrowsClockwise, 14.).into_any_element()
-        })
-        .child("Check again");
-    let recheck = if checking {
-        recheck.opacity(0.5).cursor_default()
-    } else {
-        recheck.on_click(cx.listener(|this, _, _, cx| this.check(cx)))
-    };
+    let recheck = Button::new("setup-recheck")
+        .text()
+        .disabled(checking)
+        .accessibility_label("Check again")
+        .when(checking, |b| b.opacity(0.5))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(fs_md()))
+                .text_color(accent)
+                .child(if checking {
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(14.))
+                        .color(accent)
+                        .into_any_element()
+                } else {
+                    icon(IconName::ArrowsClockwise, 14.).into_any_element()
+                })
+                .child("Check again"),
+        )
+        .when(!checking, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+        });
     let selected = this.agents.clone().unwrap_or_default();
     let rows = AGENT_KINDS.into_iter().map(|kind| {
         let probe = this.probes.get(&kind);
@@ -244,7 +257,7 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
         } else {
             row
         };
-        div().flex().flex_col().gap(px(6.)).child(row).children(
+        div().flex().flex_col().gap_1p5().child(row).children(
             this.install_errors
                 .get(&kind)
                 .map(|e| install_error(kind, e, t)),
@@ -253,7 +266,7 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
     div()
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap_4()
         .child(
             div()
                 .flex()
@@ -269,7 +282,7 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
                 .aria_label("Coding agents")
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap_2()
                 .children(rows),
         )
         .when(!selected.is_empty(), |s| {
@@ -290,7 +303,6 @@ fn download_button(
     Button::new(key_id("setup-download", kind))
         .small()
         .disabled(installing)
-        .when(!installing, gpui::Styled::cursor_pointer)
         .accessibility_label(if installing {
             format!("Installing {name}")
         } else {
@@ -298,7 +310,12 @@ fn download_button(
         })
         .when(installing, |b| {
             b.role(Role::Status)
-                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(12.))
+                        .color(t.text_muted),
+                )
                 .child("Installing…")
         })
         .when(!installing, |b| {
@@ -313,7 +330,7 @@ fn install_error(kind: AgentKind, error: &str, t: &Theme) -> impl IntoElement {
     div()
         .id(key_id("setup-download-error", kind))
         .role(Role::Alert)
-        .px(px(16.))
+        .px_4()
         .text_size(px(fs_sm()))
         .text_color(t.danger)
         .child(SharedString::from(error.to_string()))
@@ -346,15 +363,14 @@ fn default_agent(
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(12.))
+            .gap_3()
             .rounded(px(radius()))
             .border_1()
-            .p(px(16.))
+            .p_4()
             .text_size(px(fs_sm()))
-            .cursor_pointer()
             .child(
                 div()
-                    .size(px(40.))
+                    .size_10()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -379,10 +395,10 @@ fn default_agent(
     });
     let order = selected.to_vec();
     div()
-        .mt(px(8.))
+        .mt_2()
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap_4()
         .child(heading("Default agent"))
         .child(
             div()
@@ -391,7 +407,7 @@ fn default_agent(
                 .aria_label("Default agent")
                 .flex()
                 .flex_wrap()
-                .gap(px(8.))
+                .gap_2()
                 // Arrow keys pick the next or previous agent, as in any radio group.
                 .on_key_down(
                     cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {

@@ -15,7 +15,8 @@ use crate::top_right::subagent_list::{is_active, status_label, title_of};
 use patchwork_views_chat::turn_contents::tool_label;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::button;
+use gpui::component::collapsible::Collapsible;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::full_elapsed;
 use patchwork_design_icons::icon;
 
@@ -48,10 +49,10 @@ fn avatar(agent: AgentKind, dot: Option<Hsla>, t: &Theme) -> Div {
         .flex_none()
         .rounded_full()
         .bg(t.bg_editor)
-        .p(px(2.))
+        .p_0p5()
         .child(
             div()
-                .size(px(24.))
+                .size_6()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -64,9 +65,9 @@ fn avatar(agent: AgentKind, dot: Option<Hsla>, t: &Theme) -> Div {
         .children(dot.map(|dot| {
             div()
                 .absolute()
-                .right(px(0.))
-                .bottom(px(0.))
-                .size(px(12.))
+                .right_0()
+                .bottom_0()
+                .size_3()
                 .rounded_full()
                 .border_2()
                 .border_color(t.bg_editor)
@@ -105,13 +106,13 @@ fn card<W: ChatWindow>(
         .started_at
         .map(|s| tool.ended_at.unwrap_or(now).saturating_sub(s));
     let label = status_label(tool.status);
-    let body = |d: gpui::Stateful<Div>| {
+    // The card's row, inside whatever box holds it.
+    let body = |d: Div| {
         d.w_full()
             .min_w_0()
-            .gap(px(10.))
-            .rounded(px(radius_sm()))
-            .px(px(8.))
-            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap_2p5()
             .child(avatar(agent, Some(dot_of(tool.status, t)), t))
             .child(
                 div()
@@ -124,7 +125,7 @@ fn card<W: ChatWindow>(
                             .flex()
                             .min_w_0()
                             .items_baseline()
-                            .gap(px(8.))
+                            .gap_2()
                             .child(
                                 div()
                                     .min_w_0()
@@ -171,26 +172,36 @@ fn card<W: ChatWindow>(
     match tool.child_chat_id.clone() {
         Some(child) => {
             let hover = t.bg_hover;
-            body(button(
-                SharedString::from(format!("subagent-card-{}", tool.id)),
-                format!("Open {title}"),
-            ))
-            .hover(move |s| s.bg(hover))
-            .child(
-                icon(IconName::CaretRight, 14.)
-                    .flex_none()
-                    .text_color(t.text_subtle),
-            )
-            .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&child, cx)))
-            .into_any_element()
+            Button::new(SharedString::from(format!("subagent-card-{}", tool.id)))
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(t.text)
+                        .hover(hover)
+                        .active(hover),
+                )
+                .accessibility_label(format!("Open {title}"))
+                .w_full()
+                .min_w_0()
+                .h_auto()
+                .rounded(px(radius_sm()))
+                .px_2()
+                .py_1p5()
+                .child(
+                    body(div()).child(
+                        icon(IconName::CaretRight, 14.)
+                            .flex_none()
+                            .text_color(t.text_subtle),
+                    ),
+                )
+                .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&child, cx)))
+                .into_any_element()
         }
-        None => body(
-            div()
-                .id(SharedString::from(format!("subagent-card-{}", tool.id)))
-                .flex()
-                .items_center(),
-        )
-        .into_any_element(),
+        None => body(div())
+            .id(SharedString::from(format!("subagent-card-{}", tool.id)))
+            .rounded(px(radius_sm()))
+            .px_2()
+            .py_1p5()
+            .into_any_element(),
     }
 }
 
@@ -203,7 +214,7 @@ pub fn subagents<W: ChatWindow>(
 ) -> Div {
     let agent = w.chat.as_ref().map_or(AgentKind::Claude, |t| t.agent);
     let now = now_ms();
-    let out = div().pb(px(8.));
+    let out = div().pb_2();
     if let [only] = subagents {
         return out.child(card(only, &m.tools, agent, now, t, cx));
     }
@@ -257,12 +268,12 @@ pub fn subagents<W: ChatWindow>(
                     .ml(px(-6.))
                     .rounded_full()
                     .bg(t.bg_editor)
-                    .p(px(2.))
+                    .p_0p5()
                     .child(
                         div()
-                            .h(px(24.))
-                            .min_w(px(24.))
-                            .px(px(4.))
+                            .h_6()
+                            .min_w_6()
+                            .px_1()
                             .flex()
                             .items_center()
                             .justify_center()
@@ -274,76 +285,88 @@ pub fn subagents<W: ChatWindow>(
                     ),
             )
         });
-    let row = button(
-        SharedString::from(format!("subagents-{key}")),
-        format!("{count} subagents"),
-    )
-    .aria_expanded(open)
-    .w_full()
-    .min_w_0()
-    .gap(px(10.))
-    .rounded(px(radius_sm()))
-    .px(px(8.))
-    .py(px(6.))
-    .hover(move |s| s.bg(hover))
-    .text_color(if open || active { t.text } else { t.text_muted })
-    .when(!(open || active), |d| d.opacity(0.55))
-    .child(avatars)
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .text_size(px(fs_xs()))
-            .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{count} subagents")),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .text_color(if failed > 0 {
-                        t.danger
-                    } else if active {
-                        t.accent_text
-                    } else {
-                        t.text_subtle
-                    })
-                    .child(summary),
-            ),
-    )
-    .children(elapsed.map(|e| {
-        div()
-            .flex_none()
-            .text_size(px(fs_xs()))
-            .text_color(t.text_subtle)
-            .child(full_elapsed(e))
-    }))
-    .child(
-        icon(
-            if open {
-                IconName::CaretUp
-            } else {
-                IconName::CaretDown
-            },
-            14.,
+    let ink = if open || active { t.text } else { t.text_muted };
+    let row = Button::new(SharedString::from(format!("subagents-{key}")))
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(ink)
+                .hover(hover)
+                .active(hover),
         )
-        .flex_none()
-        .text_color(t.text_muted),
-    )
-    .on_click(cx.listener(move |w, _, _, cx| {
-        if !w.transcript.open_agents.remove(&key) {
-            w.transcript.open_agents.insert(key.clone());
-        }
-        cx.notify();
-    }));
-    out.child(row).when(open, |d| {
-        d.child(
+        .accessibility_label(format!("{count} subagents"))
+        .aria_expanded(open)
+        .w_full()
+        .min_w_0()
+        .h_auto()
+        .rounded(px(radius_sm()))
+        .px_2()
+        .py_1p5()
+        .text_color(ink)
+        .when(!(open || active), |d| d.opacity(0.55))
+        .child(
             div()
-                .mt(px(4.))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(avatars)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(fs_xs()))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("{count} subagents")),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(if failed > 0 {
+                                    t.danger
+                                } else if active {
+                                    t.accent_text
+                                } else {
+                                    t.text_subtle
+                                })
+                                .child(summary),
+                        ),
+                )
+                .children(elapsed.map(|e| {
+                    div()
+                        .flex_none()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child(full_elapsed(e))
+                }))
+                .child(
+                    icon(
+                        if open {
+                            IconName::CaretUp
+                        } else {
+                            IconName::CaretDown
+                        },
+                        14.,
+                    )
+                    .flex_none()
+                    .text_color(t.text_muted),
+                ),
+        )
+        .on_click(cx.listener(move |w, _, _, cx| {
+            if !w.transcript.open_agents.remove(&key) {
+                w.transcript.open_agents.insert(key.clone());
+            }
+            cx.notify();
+        }));
+    out.child(Collapsible::new().open(open).child(row).when(open, |c| {
+        c.content(
+            div()
+                .mt_1()
                 .flex()
                 .flex_col()
                 .gap(px(1.))
@@ -351,12 +374,12 @@ pub fn subagents<W: ChatWindow>(
                 .border_1()
                 .border_color(t.border)
                 .bg(t.bg_panel)
-                .p(px(4.))
+                .p_1()
                 .children(
                     subagents
                         .iter()
                         .map(|tool| card(tool, &m.tools, agent, now, t, cx)),
                 ),
         )
-    })
+    }))
 }

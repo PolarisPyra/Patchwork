@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, Window, div, prelude::*};
 use patchwork_model::provider::api::ProviderView;
 use patchwork_model::provider::AgentKind;
 use crate::settings::SettingsDialog;
@@ -58,7 +58,7 @@ pub fn render(
             d.providers
                 .error
                 .clone()
-                .map(|e| alert("providers-error", e, t.danger).pb(px(12.))),
+                .map(|e| alert("providers-error", e).pb_3()),
         )
         .child(Section::new("Agent CLIs").children(cli_rows))
         .children(cloud)

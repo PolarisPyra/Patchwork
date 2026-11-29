@@ -7,6 +7,8 @@ use patchwork_views_logos::agent_logo;
 use std::sync::Arc;
 use std::collections::HashMap;
 
+use gpui::component::Colorize as _;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::{
     AnyElement, Bounds, Div, FontWeight, Hsla, MouseButton, MouseDownEvent, PathBuilder, Pixels,
     Point, Role, SharedString, Window, canvas, div, point, prelude::*, px,
@@ -16,10 +18,11 @@ use patchwork_client::local::core::source_control::GitCommit;
 
 use super::git_status::ChangesView;
 use crate::host::SourceControlEvent;
-use patchwork_design_components::menu::MenuItem;
+use super::header_menu::Danger as _;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::menu::PopupMenuItem;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme};
-use patchwork_design_components::{button, mix};
 
 /// Row height, lane width, and the radius of the bends where a lane shifts over.
 const ROW: f32 = 22.;
@@ -55,9 +58,9 @@ fn is_head(commit: &GitCommit) -> bool {
 /// the order lanes open.
 fn lane_colors(t: &Theme) -> [Hsla; 4] {
     [
-        mix(t.accent, t.text_subtle, 45.),
+        t.accent.mix_oklab(t.text_subtle, 0.45),
         t.text_muted,
-        mix(t.accent, t.text_subtle, 20.),
+        t.accent.mix_oklab(t.text_subtle, 0.2),
         t.text_subtle,
     ]
 }
@@ -292,7 +295,7 @@ fn shorten(text: &str) -> String {
 }
 
 /// The undo menu's rows: one per reply the commit took in.
-fn undo_items(view: &Context<ChangesView>, commit: &GitCommit, chat: &str) -> Vec<MenuItem> {
+fn undo_items(view: &Context<ChangesView>, commit: &GitCommit, chat: &str) -> Vec<PopupMenuItem> {
     let entity = view.entity().downgrade();
     commit
         .replies
@@ -305,14 +308,15 @@ fn undo_items(view: &Context<ChangesView>, commit: &GitCommit, chat: &str) -> Ve
             };
             let (entity, chat) = (entity.clone(), chat.to_string());
             let (message, prompt) = (reply.message_id.clone(), reply.prompt.clone());
-            MenuItem::new(label, move |window, cx| {
-                let (chat, message, prompt) = (chat.clone(), message.clone(), prompt.clone());
-                let _ = entity.update(cx, |v, cx| {
-                    v.undo_reply(chat, message, prompt, window, cx);
-                });
-            })
-            .icon(IconName::ArrowUUpLeft)
-            .danger()
+            PopupMenuItem::new(label)
+                .on_click(move |_, window, cx| {
+                    let (chat, message, prompt) = (chat.clone(), message.clone(), prompt.clone());
+                    let _ = entity.update(cx, |v, cx| {
+                        v.undo_reply(chat, message, prompt, window, cx);
+                    });
+                })
+                .icon(IconName::ArrowUUpLeft)
+                .danger()
         })
         .collect()
 }
@@ -328,7 +332,7 @@ pub fn section(
         return div()
             .id("graph-error")
             .role(Role::Alert)
-            .px(px(8.))
+            .px_2()
             .text_size(px(fs_md()))
             .text_color(t.danger)
             .child(e.clone())
@@ -336,11 +340,17 @@ pub fn section(
     }
     let rows = layout(&view.commits, t);
     if rows.is_empty() {
-        return div()
-            .px(px(8.))
-            .text_size(px(fs_md()))
-            .text_color(t.text_muted)
-            .child("No commits")
+        return Empty::new()
+            .p_4()
+            .header(
+                EmptyHeader::new().title(
+                    EmptyTitle::new()
+                        .text_size(px(fs_md()))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.text_muted)
+                        .child("No commits"),
+                ),
+            )
             .into_any_element();
     }
     let live_by_id: HashMap<&str, &Chat> = live
@@ -387,22 +397,22 @@ pub fn section(
                 let label = format!("Committed from {}", th.title);
                 let id = th.id.clone();
                 let view = cx.weak_entity();
-                button(
-                    SharedString::from(format!("from:{}", commit.hash)),
-                    label.clone(),
-                )
-                .size(px(16.))
-                .flex_none()
-                .justify_center()
-                .rounded(px(radius_sm()))
-                .hover(move |s| s.bg(hover))
-                .child(logo)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let id = id.clone();
-                    let _ = view.update(cx, |_, cx| cx.emit(SourceControlEvent::OpenChat(id)));
-                })
-                .into_any_element()
+                Button::new(SharedString::from(format!("from:{}", commit.hash)))
+                    .ghost()
+                    .accessibility_label(label.clone())
+                    .tooltip(label.clone())
+                    .size_4()
+                    .p_0()
+                    .flex_none()
+                    .justify_center()
+                    .rounded(px(radius_sm()))
+                    .child(logo)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let id = id.clone();
+                        let _ = view.update(cx, |_, cx| cx.emit(SourceControlEvent::OpenChat(id)));
+                    })
+                    .into_any_element()
             } else {
                 let label = format!("Committed from {} (archived)", th.title);
                 div()
@@ -419,13 +429,16 @@ pub fn section(
         let undo = undoable.then(|| {
             let (hash, chat) = (commit.hash.clone(), chat_id.clone().unwrap_or_default());
             let replies = commit.clone();
-            button(SharedString::from(format!("undo:{hash}")), "Undo a reply")
-                .size(px(16.))
+            Button::new(SharedString::from(format!("undo:{hash}")))
+                .ghost()
+                .accessibility_label("Undo a reply")
+                .tooltip("Undo a reply")
+                .size_4()
+                .p_0()
                 .flex_none()
                 .justify_center()
                 .rounded(px(radius_sm()))
                 .text_color(t.text_muted)
-                .hover(move |s| s.bg(hover))
                 .aria_expanded(menu_open)
                 .when(!menu_open, |b| {
                     b.opacity(0.)
@@ -452,41 +465,43 @@ pub fn section(
             move |v: &ChangesView, cx: &mut Context<ChangesView>| {
                 let mut items = v.commit_items(&commit, cx);
                 if undoable {
-                    let undo = undo_items(cx, &commit, &chat).into_iter().enumerate();
-                    items
-                        .extend(undo.map(|(i, item)| if i == 0 { item.separated() } else { item }));
+                    let undo = undo_items(cx, &commit, &chat);
+                    if !undo.is_empty() {
+                        items.push(PopupMenuItem::separator());
+                    }
+                    items.extend(undo);
                 }
                 items
             }
         };
         let more = {
             let (items, key) = (items.clone(), more_key.clone());
-            button(
-                SharedString::from(format!("more:{}", commit.hash)),
-                "Commit actions",
-            )
-            .size(px(16.))
-            .flex_none()
-            .justify_center()
-            .rounded(px(radius_sm()))
-            .text_color(t.text_muted)
-            .hover(move |s| s.bg(hover))
-            .aria_expanded(more_open)
-            .when(!more_open, |b| {
-                b.opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
-                    .focus(|s| s.opacity(1.))
-            })
-            .child(patchwork_design_icons::icon(IconName::DotsThree, 12.))
-            .on_click(cx.listener(move |v, e: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if v.just_dismissed(e) {
-                    return;
-                }
-                let items = items(v, cx);
-                let at = e.position() + point(px(-8.), px(12.));
-                v.open_menu("Commit actions", items, at, Some(key.clone()), window, cx);
-            }))
+            Button::new(SharedString::from(format!("more:{}", commit.hash)))
+                .ghost()
+                .accessibility_label("Commit actions")
+                .tooltip("Commit actions")
+                .size_4()
+                .p_0()
+                .flex_none()
+                .justify_center()
+                .rounded(px(radius_sm()))
+                .text_color(t.text_muted)
+                .aria_expanded(more_open)
+                .when(!more_open, |b| {
+                    b.opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .focus(|s| s.opacity(1.))
+                })
+                .child(patchwork_design_icons::icon(IconName::DotsThree, 12.))
+                .on_click(cx.listener(move |v, e: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if v.just_dismissed(e) {
+                        return;
+                    }
+                    let items = items(v, cx);
+                    let at = e.position() + point(px(-8.), px(12.));
+                    v.open_menu("Commit actions", items, at, Some(key.clone()), window, cx);
+                }))
         };
         let detail_hash = commit.hash.clone();
         let refs = (head.is_some() || !remotes.is_empty()).then(|| {
@@ -511,23 +526,33 @@ pub fn section(
                 .h(px(ROW))
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .pr(px(8.))
-                .pl(px(4.))
+                .gap_1p5()
+                .pr_2()
+                .pl_1()
                 .hover(move |s| s.bg(hover))
                 .child(row_graph(row, t.bg_panel))
                 .children(mark)
                 .child(
-                    button(
-                        SharedString::from(format!("subject:{}", commit.hash)),
-                        commit.subject.clone(),
-                    )
-                    .min_w_0()
-                    .text_size(px(fs_md()))
-                    .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .aria_expanded(detail_open)
-                    .child(div().min_w_0().truncate().child(commit.subject.clone()))
-                    .on_click(cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx))),
+                    Button::new(SharedString::from(format!("subject:{}", commit.hash)))
+                        .ghost()
+                        .accessibility_label(commit.subject.clone())
+                        .h_auto()
+                        .p_0()
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .text_color(t.text)
+                        .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .aria_expanded(detail_open)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(fs_md()))
+                                .child(commit.subject.clone()),
+                        )
+                        .on_click(
+                            cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx)),
+                        ),
                 )
                 .child(
                     div()
@@ -554,20 +579,22 @@ pub fn section(
     }
     if view.more {
         list = list.child(
-            div().h(px(ROW)).flex().items_center().px(px(8.)).child(
-                button("load-more", "Load more")
-                    .text_size(px(fs_md()))
+            div().h(px(ROW)).flex().items_center().px_2().child(
+                Button::new("load-more")
+                    .ghost()
+                    .accessibility_label("Load more")
+                    .h_auto()
+                    .p_0()
                     .text_color(t.accent_text)
-                    .hover(gpui::Styled::underline)
-                    .child("Load more")
+                    .child(div().text_size(px(fs_md())).child("Load more"))
                     .on_click(cx.listener(|v, _, _, cx| v.load_more(cx))),
             ),
         );
     }
     let error: Option<Div> = view.undo_error.clone().map(|e| {
         div()
-            .px(px(8.))
-            .pb(px(4.))
+            .px_2()
+            .pb_1()
             .text_size(px(fs_sm()))
             .text_color(t.danger)
             .child(e)

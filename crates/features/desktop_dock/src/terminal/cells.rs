@@ -330,7 +330,7 @@ pub(crate) fn draw_screen(
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .h(px(2.))
+                    .h_0p5()
                     .bg(cursor_color),
             ),
             CursorStyle::Block if focused => at

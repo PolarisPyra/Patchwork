@@ -114,7 +114,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     selection::Owner, selection::clear, selection::copy, selection::has_marks,
                     selection::owner,
                 };
-                let chat = owner(cx) == Owner::Chat && has_marks(cx);
+                let chat = owner(cx) == Owner::Chat && has_marks(window, cx);
                 // The terminal has its own Ctrl+C: it copies or interrupts.
                 if this.dock.read(cx).terminal_focused(window) {
                     if !chat {
@@ -123,11 +123,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     }
                     // As the terminal does with its own, the copied text lets go, so the
                     // next Ctrl+C interrupts.
-                    copy(cx);
+                    copy(window, cx);
                     clear(window, cx);
                     return;
                 }
-                copy(cx);
+                copy(window, cx);
             },
         ))
         .on_action(cx.listener(
@@ -143,7 +143,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 }
                 // The whole chat is more than is drawn: it copies as its transcript.
                 let text = crate::row_menu::chat_markdown(chat);
-                patchwork_design_text::selection::select_all(text.clone(), text, window, cx);
+                patchwork_design_text::selection::select_all(text, window, cx);
             },
         ))
         .on_action(

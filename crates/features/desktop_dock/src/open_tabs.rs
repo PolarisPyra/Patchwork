@@ -1,13 +1,12 @@
 //! The dock's state: its tabs, its terminals, and showing or hiding it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::sync::Arc;
-use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Task, Window, prelude::*};
+use gpui::{App, EventEmitter, FocusHandle, Pixels, Point, Task, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::settings::{LogLevel, LoggingSettings, Settings, TerminalSettings};
 use patchwork_client::local::core::terminal::TerminalShell;
-use patchwork_design_components::menu::Menu;
 use crate::logs::OutputState;
 use crate::screen::ScreenState;
 use crate::terminal::Shell;
@@ -28,24 +27,9 @@ pub enum DockEvent {
     Close,
     /// A log's level changed here.
     SettingsChanged,
-    /// The panel was maximized or given back its own height.
-    Maximized,
     /// A command run in a terminal of its own ended: its exit code, zero too when its tab was
     /// closed, None when it did not start or was killed, and the end of what it printed.
     RunFinished { code: Option<u32>, output: String },
-}
-
-/// Which of the panel's menus is open.
-#[derive(PartialEq)]
-pub(crate) enum MenuFor {
-    /// The terminal chooser: the open terminals, find and kill.
-    Terminals,
-    Shells,
-    /// The terminal's other actions: find, clear and maximize.
-    More,
-    Logs,
-    Level,
-    Shell(u32),
 }
 
 #[expect(
@@ -57,10 +41,6 @@ pub struct Dock {
     pub tab: DockTab,
     /// Whether the window shows the panel now.
     pub visible: bool,
-    /// The panel's height as the user left it, and where a drag of its handle started: the
-    /// pointer's y and the height then.
-    pub(crate) height: f32,
-    pub(crate) resizing: Option<(f32, f32)>,
     pub(crate) focus: FocusHandle,
     pub(crate) term_focus: FocusHandle,
     pub(crate) settings: TerminalSettings,
@@ -89,8 +69,6 @@ pub struct Dock {
     /// The columns and rows the panel has room for, which `grid` takes once they hold still.
     pub(crate) target: Option<(u16, u16)>,
     pub(crate) resize_timer: Option<Task<()>>,
-    /// The panel takes all the room the chat column can give it.
-    pub maximized: bool,
     pub(crate) find: crate::terminal::FindState,
     /// A drag selecting on the screen is under way, and how it goes.
     pub(crate) selecting: bool,
@@ -106,8 +84,6 @@ pub struct Dock {
     pub(crate) error: Option<String>,
     pub(crate) shell_choices: Vec<TerminalShell>,
     pub(crate) picked: Option<String>,
-    pub(crate) menu: Option<(MenuFor, Entity<Menu>, Point<Pixels>)>,
-    pub(crate) menu_dismissed: Option<Point<Pixels>>,
     pub(crate) output: OutputState,
     pub(crate) screen: ScreenState,
 }
@@ -139,13 +115,10 @@ impl Dock {
             }
         })
         .detach();
-        let height = crate::height::kept_height(&core);
         Self {
             core,
             tab: DockTab::Terminal,
             visible: false,
-            height,
-            resizing: None,
             focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             settings: settings.terminal.clone(),
@@ -163,7 +136,6 @@ impl Dock {
             origin: Point::default(),
             target: None,
             resize_timer: None,
-            maximized: false,
             find: crate::terminal::FindState::default(),
             selecting: false,
             drag: crate::terminal::Drag::default(),
@@ -175,8 +147,6 @@ impl Dock {
             error: None,
             shell_choices: Vec::new(),
             picked,
-            menu: None,
-            menu_dismissed: None,
             output: OutputState::default(),
             screen: ScreenState::default(),
         }
@@ -215,7 +185,6 @@ impl Dock {
         if self.host != host {
             self.host = host;
             self.active = None;
-            self.menu = None;
             if self.visible && self.tab == DockTab::Terminal {
                 self.restore_then_start(false, cx);
                 self.focus_terminal = true;
@@ -268,7 +237,6 @@ impl Dock {
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        self.menu = None;
         // Focus asked for while the shell starts is dropped with the panel, so it does not take
         // the keys from the composer later.
         self.focus_terminal = false;
@@ -325,14 +293,6 @@ impl Dock {
         }
         self.picked = Some(path.clone());
         self.start(true, Some(path), cx);
-    }
-
-    /// Has the panel take all the room it may, or its own height again.
-    pub(crate) fn set_maximized(&mut self, maximized: bool, cx: &mut Context<Self>) {
-        self.maximized = maximized;
-        self.menu = None;
-        cx.emit(DockEvent::Maximized);
-        cx.notify();
     }
 
     pub(crate) fn set_level(

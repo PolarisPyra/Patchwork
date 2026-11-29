@@ -5,23 +5,15 @@
 
 use gpui::{AppContext, Context};
 use patchwork_client::local::core::extensions::agents::Agent;
-use patchwork_design_components::menu::MenuItem;
+use crate::composer::choices::Choice;
 use patchwork_design_icons::IconName;
 
 use super::Composer;
 use super::menus::{Pick, Roles};
 
-/// More agents than this and typing narrows the menu.
-const FILTER_FROM: usize = 8;
-
 impl Composer {
-    /// The agent menu's rows, with the agent named `current` checked, and whether typing should
-    /// narrow them.
-    pub(super) fn agent_items(
-        &self,
-        current: Option<&str>,
-        cx: &Context<Self>,
-    ) -> (Vec<MenuItem>, bool) {
+    /// The agent menu's rows, with the agent named `current` checked.
+    pub(super) fn agent_items(&self, current: Option<&str>, cx: &Context<Self>) -> Vec<Choice> {
         let agents = match &self.roles {
             Roles::Loaded(agents) => agents.as_slice(),
             Roles::Loading => &[],
@@ -36,12 +28,12 @@ impl Composer {
             }
         };
         let mut items = vec![
-            MenuItem::new("No agent", pick(None))
+            Choice::new("No agent", pick(None))
                 .icon(IconName::Prohibit)
                 .radio(current.is_none()),
         ];
         items.extend(agents.iter().enumerate().map(|(i, agent)| {
-            let item = MenuItem::new(agent.name.clone(), pick(Some(agent.name.clone())))
+            let item = Choice::new(agent.name.clone(), pick(Some(agent.name.clone())))
                 .icon(IconName::Robot)
                 .radio(current == Some(agent.name.as_str()));
             if i == 0 { item.separated() } else { item }
@@ -51,17 +43,17 @@ impl Composer {
                 .iter()
                 .map(|agent| {
                     let agent = agent.clone();
-                    MenuItem::new(agent.name.clone(), move |_, cx| open_agent(&agent, cx))
+                    Choice::new(agent.name.clone(), move |_, cx| open_agent(&agent, cx))
                         .icon(IconName::Robot)
                 })
                 .collect();
             items.push(
-                MenuItem::submenu("Edit agent", edits)
+                Choice::submenu("Edit agent", edits)
                     .icon(IconName::PencilSimple)
                     .separated(),
             );
         }
-        (items, agents.len() > FILTER_FROM)
+        items
     }
 }
 

@@ -2,18 +2,18 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use gpui::{
     App, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, ScrollHandle, SharedString,
-    Window, prelude::*, px,
+    Subscription, Window, prelude::*, px,
 };
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::settings::Settings;
-use patchwork_design_components::menu::Menu;
-use patchwork_design_editor::TextArea;
+use gpui::component::input::InputState;
 use patchwork_design_theme::theme;
-use super::controls::{Field, center_when_drawn, seek};
+use super::controls::{Field, SelectSlot, center_when_drawn, seek};
 use super::pages::resolve;
 use super::extensions;
 use super::gateway;
@@ -61,7 +61,9 @@ pub struct SettingsDialog {
     pub(super) section: &'static str,
     pub(super) focus: FocusHandle,
     /// The list's search field, made when the list is first drawn.
-    pub(super) search: Option<Entity<TextArea>>,
+    pub(super) search: Option<Entity<InputState>>,
+    /// The dialog's subscription to the search field.
+    pub(super) search_watch: Option<Subscription>,
     /// The search result the arrow keys have highlighted.
     pub(super) search_at: usize,
     /// The focus of each page's row in the list, by the page's id.
@@ -69,8 +71,8 @@ pub struct SettingsDialog {
     pub(super) scroll: ScrollHandle,
     /// The text fields drawn, by a name each pane gives them.
     pub(super) fields: HashMap<SharedString, Field>,
-    /// The dropdown whose menu is open: its name, the menu, and where it opened.
-    pub(super) menu: Option<(SharedString, Entity<Menu>, Point<Pixels>)>,
+    /// The selects drawn on the page showing, by a name each pane gives them.
+    pub(super) selects: RefCell<HashMap<SharedString, SelectSlot>>,
     /// Why the last save failed.
     pub(super) error: Option<String>,
     pub(super) general: general::GeneralState,
@@ -133,11 +135,12 @@ impl SettingsDialog {
             section: page,
             focus,
             search: None,
+            search_watch: None,
             search_at: 0,
             rows: HashMap::new(),
             scroll: ScrollHandle::new(),
             fields: HashMap::new(),
-            menu: None,
+            selects: RefCell::default(),
             error: None,
             general: general::GeneralState::default(),
             logs: logs::LogsState::default(),
@@ -214,7 +217,7 @@ impl SettingsDialog {
     /// Opens the page `id`, at its top.
     pub(super) fn open_section(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.section = id;
-        self.menu = None;
+        self.selects.get_mut().clear();
         // A theme written since the last look shows up.
         self.themes.loaded = false;
         // Costs add up again, counting replies since the last look.

@@ -1,17 +1,16 @@
 //! A reply's approvals and questions. The banner for the request the agent waits on is
 //! `above_composer/approval_banner.rs`.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use crate::prelude::*;
 use patchwork_client::AppState;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{
-    Anchor, AnyElement, Div, FontWeight, MouseButton, Role, SharedString, anchored, deferred, div,
-    point, prelude::*, px,
-};
+use gpui::{Anchor, AnyElement, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px};
+use gpui::component::menu::DropdownMenu as _;
+use crate::composer::choices::{self, Choice};
 use patchwork_client::local::core::permissions::{
     Effect, PermissionRule, PermissionScope, PermissionKind, RuleRef,
 };
@@ -19,7 +18,7 @@ use patchwork_platform::new_id;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, Message};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
-use patchwork_design_components::{button, popup};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use patchwork_client::local::core::Core;
 
@@ -67,8 +66,8 @@ pub fn approvals<W: ChatWindow>(
     div()
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .pb(px(8.))
+        .gap_2p5()
+        .pb_2()
         .children(groups.into_iter().map(|(a, count)| {
             if a.secret.is_some() {
                 secret_card(w, a, t, cx)
@@ -94,8 +93,8 @@ pub fn approval<W: ChatWindow>(
         return div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(4.))
+            .gap_1p5()
+            .px_1()
             .text_size(px(fs_sm()))
             .text_color(t.warning)
             .child(icon(IconName::ShieldWarning, 15.))
@@ -109,12 +108,12 @@ pub fn approval<W: ChatWindow>(
             .border_1()
             .border_color(t.border_strong)
             .bg(t.bg_panel)
-            .px(px(12.))
-            .py(px(8.))
+            .px_3()
+            .py_2()
             .text_size(px(fs_sm()))
     };
     if !a.questions.is_empty() {
-        return card().gap(px(6.)).children(a.questions.iter().map(|q| {
+        return card().gap_1p5().children(a.questions.iter().map(|q| {
             let answer = if a.status == ApprovalStatus::Denied {
                 "Not answered".to_string()
             } else {
@@ -126,7 +125,7 @@ pub fn approval<W: ChatWindow>(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_0p5()
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -160,8 +159,8 @@ pub fn approval<W: ChatWindow>(
             .flex()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
-            .px(px(4.))
+            .gap_1p5()
+            .px_1()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
             .child(mark)
@@ -179,12 +178,12 @@ pub fn approval<W: ChatWindow>(
             .child(div().ml_auto().flex_none().child(label));
     }
     card()
-        .gap(px(8.))
+        .gap_2()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(mark)
                 .child(
                     div()
@@ -211,7 +210,6 @@ pub fn rule_menu<W: ChatWindow>(
     if a.rule.is_none() && !saveable {
         return label.into_any_element();
     }
-    let open = w.rule_menu.as_deref() == Some(a.id.as_str());
     let permissions = &AppState::get(cx).settings.permissions;
     let found = a.rule.as_ref().and_then(|r| {
         let rules = match &r.scope {
@@ -227,141 +225,85 @@ pub fn rule_menu<W: ChatWindow>(
         .as_ref()
         .map(|r| W::scope_name(&r.scope, &AppState::get(cx).settings.projects))
         .unwrap_or_default();
-    let hover = t.bg_hover;
-    let item = |id: &str, label: String| {
-        div()
-            .id(SharedString::from(format!("rule-{id}")))
-            .role(Role::MenuItem)
-            .aria_label(label.clone())
-            .tab_index(0)
-            .focus_visible(patchwork_design_components::focus_ring)
-            .flex()
-            .items_center()
-            .rounded(px(radius_sm()))
-            .px(px(8.))
-            .py(px(5.))
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .text_color(t.text)
-            .hover(move |s| s.bg(hover))
-            .child(label)
-    };
-    let menu = open.then(|| {
-        let info = a.rule.as_ref().map(|r| {
-            let text = match (&r.rule_id, &found) {
-                (Some(_), Some(rule)) => format!(
-                    "{}: {} · {where_}",
-                    W::permission_label(rule.kind),
-                    shown_pattern(&rule.pattern)
-                ),
-                (Some(_), None) => format!("The rule was removed · {where_}"),
-                (None, _) => format!(
-                    "Default for {} · {where_}",
-                    a.kind.map_or("this kind", W::permission_label)
-                ),
-            };
-            div()
-                .max_w(px(360.))
-                .truncate()
-                .px(px(8.))
-                .py(px(4.))
-                .text_size(px(fs_xs()))
-                .text_color(t.text_muted)
-                .child(text)
-        });
-        let change = a.rule.as_ref().map(|r| {
-            let (scope, rule_id) = (r.scope.clone(), found.as_ref().map(|f| f.id.clone()));
-            item("change", "Change in Settings…".into()).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.rule_menu = None;
-                    this.open_rule(scope.clone(), rule_id.clone(), window, cx);
-                },
-            ))
-        });
-        let ask = a.rule.as_ref().zip(found.as_ref()).map(|(r, rule)| {
-            let (scope, rule_id) = (r.scope.clone(), rule.id.clone());
-            item("ask", "Ask next time".into()).on_click(cx.listener(move |this, _, _, cx| {
-                this.rule_menu = None;
-                this.save_rules(|s| s.remove_permission_rule(&scope, &rule_id), cx);
-            }))
-        });
-        let saves = saveable.then(|| {
-            let (local, local_name) = w.chat_scope(cx);
-            [
-                (local, format!("Always allow in {local_name}")),
-                (
-                    PermissionScope::Everywhere,
-                    "Always allow everywhere".to_string(),
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (scope, label))| {
-                let approval = a.clone();
-                item(&format!("save-{i}"), label).on_click(cx.listener(move |this, _, _, cx| {
-                    this.rule_menu = None;
-                    let rules = suggested_rules(&approval);
-                    this.save_rules(|s| s.save_permission_rules(&scope, rules), cx);
-                }))
-            })
-            .collect::<Vec<_>>()
-        });
-        div().absolute().top_0().right_0().child(
-            deferred(
-                anchored()
-                    .anchor(Anchor::BottomRight)
-                    .offset(point(px(0.), px(-4.)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(
-                        popup(t)
-                            .id("rule-menu")
-                            .role(Role::Menu)
-                            .aria_label("Approval rule")
-                            .occlude()
-                            .text_size(px(fs_sm()))
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.rule_menu = None;
-                                cx.notify();
-                            }))
-                            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
-                                if e.keystroke.key == "escape" {
-                                    this.rule_menu = None;
-                                    cx.notify();
-                                }
-                            }))
-                            .children(info)
-                            .children(change)
-                            .children(ask)
-                            .children(saves.into_iter().flatten()),
-                    ),
-            )
-            .with_priority(1),
-        )
+    let this = cx.entity().downgrade();
+    let info = a.rule.as_ref().map(|r| match (&r.rule_id, &found) {
+        (Some(_), Some(rule)) => format!(
+            "{}: {} · {where_}",
+            W::permission_label(rule.kind),
+            shown_pattern(&rule.pattern)
+        ),
+        (Some(_), None) => format!("The rule was removed · {where_}"),
+        (None, _) => format!(
+            "Default for {} · {where_}",
+            a.kind.map_or("this kind", W::permission_label)
+        ),
     });
-    let id = a.id.clone();
+    let mut items = Vec::new();
+    if let Some(r) = &a.rule {
+        let (scope, rule_id) = (r.scope.clone(), found.as_ref().map(|f| f.id.clone()));
+        let this = this.clone();
+        items.push(Choice::new("Change in Settings…", move |window, cx| {
+            let _ = this.update(cx, |w, cx| {
+                w.open_rule(scope.clone(), rule_id.clone(), window, cx);
+            });
+        }));
+    }
+    if let (Some(r), Some(rule)) = (&a.rule, &found) {
+        let (scope, rule_id) = (r.scope.clone(), rule.id.clone());
+        let this = this.clone();
+        items.push(Choice::new("Ask next time", move |_, cx| {
+            let _ = this.update(cx, |w, cx| {
+                w.save_rules(|s| s.remove_permission_rule(&scope, &rule_id), cx);
+            });
+        }));
+    }
+    if saveable {
+        let (local, local_name) = w.chat_scope(cx);
+        for (scope, label) in [
+            (local, format!("Always allow in {local_name}")),
+            (
+                PermissionScope::Everywhere,
+                "Always allow everywhere".to_string(),
+            ),
+        ] {
+            let (approval, this) = (a.clone(), this.clone());
+            items.push(Choice::new(label, move |_, cx| {
+                let rules = suggested_rules(&approval);
+                let scope = scope.clone();
+                let _ = this.update(cx, |w, cx| {
+                    w.save_rules(|s| s.save_permission_rules(&scope, rules), cx);
+                });
+            }));
+        }
+    }
+    if let (Some(info), Some(first)) = (info, items.first_mut()) {
+        *first = first.clone().heading(info);
+    }
+    let group = SharedString::from(format!("rule-menu-{}", a.id));
     div()
-        .relative()
         .flex()
         .child(
-            button(
-                SharedString::from(format!("rule-menu-{}", a.id)),
-                label.clone(),
-            )
-            .aria_expanded(open)
-            .gap(px(2.))
-            .hover(gpui::Styled::underline)
-            .child(label)
-            .child(icon(IconName::CaretDown, 11.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.rule_menu = match this.rule_menu {
-                    Some(_) => None,
-                    None => Some(id.clone()),
-                };
-                cx.notify();
-            })),
+            Button::new(group.clone())
+                .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
+                .accessibility_label(label.clone())
+                .group(group.clone())
+                .h_auto()
+                .px_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .text_size(px(fs_sm()))
+                        .group_hover(group, gpui::Styled::underline)
+                        .child(label)
+                        .child(icon(IconName::CaretDown, 11.)),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
+                    choices::fill(m.min_w(px(200.)), &items, window, cx)
+                }),
         )
-        .children(menu)
         .into_any_element()
 }
 
@@ -388,8 +330,8 @@ pub fn code_block(text: &str, t: &Theme) -> Div {
     div()
         .rounded(px(radius_sm()))
         .bg(t.bg_editor)
-        .px(px(8.))
-        .py(px(6.))
+        .px_2()
+        .py_1p5()
         .font_family(font_mono())
         .text_color(t.text)
         .child(text.to_string())
@@ -467,7 +409,6 @@ pub trait ApprovalsExt: ChatWindow {
             scope,
             rule_id: Some(r.id.clone()),
         });
-        self.allow_menu = None;
         if let Err(e) =
             self.core
                 .chats()

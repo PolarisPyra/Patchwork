@@ -50,7 +50,7 @@ fn tiles(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
             Status::Error(_) => ("failed", Some(t.danger)),
         };
         let open = d.gateway.selected == Some(platform);
-        tile(format!("gw-tile-{id}"), format!("{label}, {state}"), &t)
+        tile(format!("gw-tile-{id}"), format!("{label}, {state}"))
             .aria_expanded(open)
             .border_color(if open { t.accent } else { t.border })
             .bg(t.bg_panel)
@@ -60,7 +60,7 @@ fn tiles(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
                     .absolute()
                     .top(px(8.))
                     .right(px(8.))
-                    .size(px(8.))
+                    .size_2()
                     .rounded_full()
                     .bg(dot)
             }))
@@ -90,7 +90,7 @@ pub fn render(
     if let Some(each) = d.gateway.selected {
         return page(d, each, window, cx);
     }
-    let rows = general(d, cx);
+    let rows = general(d, window, cx);
     let apps = tiles(d, cx);
     let people = paired(d, cx);
     div()
@@ -100,7 +100,7 @@ pub fn render(
             d.gateway
                 .error
                 .clone()
-                .map(|e| alert("gw-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("gw-error", e).pt_0().pb_3()),
         )
         .child(Section::new("Chats from chat apps").children(rows))
         .child(Section::new("Chat apps").bare().child(apps))

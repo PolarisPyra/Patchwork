@@ -4,10 +4,14 @@
 
 use std::path::PathBuf;
 
-use gpui::{Div, ObjectFit, SharedString, Stateful, div, img, prelude::*, px};
-use patchwork_model::chats::{Attachment, AttachmentKind};
+use gpui::component::Sizable as _;
+use gpui::component::attachment::{
+    Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
+};
+use gpui::{ElementId, ObjectFit, SharedString, img, prelude::*};
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius};
+use patchwork_design_theme::Theme;
+use patchwork_model::chats::{Attachment, AttachmentKind};
 
 fn kind_name(kind: AttachmentKind) -> IconName {
     match kind {
@@ -26,53 +30,33 @@ fn drawable(path: &str) -> bool {
     })
 }
 
-/// A dropped file, folder, or image, shown as a badge with its full path on hover. A picture
-/// shows its thumbnail, or its icon if it cannot be read.
-pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -> Stateful<Div> {
+/// A dropped file, folder, or image as gpui-kit's attachment chip, with its full path on hover.
+/// A picture shows its thumbnail, or its icon if it cannot be read.
+pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -> Chip {
     let name = kind_name(a.kind);
     let muted = t.text_muted;
-    let lead = if a.kind == AttachmentKind::Image || drawable(&a.path) {
-        img(PathBuf::from(&a.path))
-            .size(px(20.))
-            .flex_none()
-            .rounded(px(2.))
-            .object_fit(ObjectFit::Cover)
-            .with_fallback(move || {
-                icon(IconName::Image, 13.)
-                    .flex_none()
-                    .text_color(muted)
-                    .into_any_element()
-            })
-            .into_any_element()
+    let media = if a.kind == AttachmentKind::Image || drawable(&a.path) {
+        AttachmentMedia::new().child(
+            img(PathBuf::from(&a.path))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || {
+                    icon(IconName::Image, 13.)
+                        .text_color(muted)
+                        .into_any_element()
+                }),
+        )
     } else {
-        icon(name, 13.)
-            .flex_none()
-            .text_color(t.text_muted)
-            .into_any_element()
+        AttachmentMedia::new().child(icon(name, 13.).text_color(muted))
     };
-    div()
-        .id(id.into())
-        .flex()
-        .flex_none()
-        .max_w(px(280.))
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(radius()))
-        .border_1()
-        .border_color(t.border_strong)
-        .bg(t.bg_panel)
-        .py(px(2.))
-        .pr(px(4.))
-        .pl(px(8.))
-        .text_size(px(fs_sm()))
-        .text_color(t.text)
-        .child(lead)
-        .child(div().min_w_0().truncate().child(a.name.clone()))
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(fs_xs()))
-                .text_color(t.text_subtle)
-                .child(name.kebab_name().to_uppercase()),
+    Chip::new()
+        .id(ElementId::Name(id.into()))
+        .small()
+        .tooltip(a.path.clone())
+        .media(media)
+        .content(
+            AttachmentContent::new()
+                .title(AttachmentTitle::new(a.name.clone()))
+                .description(AttachmentDescription::new(name.kebab_name().to_uppercase())),
         )
 }

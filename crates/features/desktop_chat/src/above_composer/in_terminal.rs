@@ -97,7 +97,7 @@ pub fn in_terminal<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Opti
     };
     Some(
         div()
-            .mb(px(6.))
+            .mb_1p5()
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
@@ -110,12 +110,12 @@ pub fn in_terminal<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Opti
                     .id("in-terminal")
                     .role(Role::Status)
                     .flex()
-                    .h(px(36.))
+                    .h_9()
                     .min_w_0()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .bg(t.bg_app)
-                    .px(px(10.))
+                    .px_2p5()
                     .child(
                         icon(IconName::Terminal, 13.)
                             .flex_none()

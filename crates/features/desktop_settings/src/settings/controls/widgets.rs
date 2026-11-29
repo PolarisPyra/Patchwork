@@ -5,15 +5,23 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
+use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
+use gpui::component::switch::Switch;
+use gpui::component::alert::{Alert, AlertVariant};
+use gpui::component::button::ButtonGroup;
+use gpui::component::empty::{
+    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+};
 use std::rc::Rc;
-use gpui::{AnyElement, Div, FontWeight, Hsla, Role, SharedString, Stateful, div, hsla, prelude::*, px};
-use patchwork_design_components::menu::MenuItem;
+use gpui::{
+    AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, div, prelude::*, px,
+};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use crate::settings::SettingsDialog;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, radius, radius_sm, theme, Theme};
 use super::found::anchored;
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 use patchwork_model::chats::AccessMode;
 
@@ -26,12 +34,19 @@ pub const ACCESS_MODES: [(AccessMode, &str); 4] = [
 ];
 
 /// A letter on a colour picked from the name, so each row is easy to spot.
-pub fn letter_badge(name: &str, size: f32) -> Div {
-    let mut hash: i32 = 0;
-    for c in name.encode_utf16() {
-        hash = hash.wrapping_mul(31).wrapping_add(i32::from(c));
-    }
-    let hue = (hash.unsigned_abs() % 360) as f32 / 360.;
+///
+/// The colour is one of the theme's syntax colours, so the badges follow the theme.
+pub fn letter_badge(name: &str, size: f32, t: &Theme) -> Div {
+    let hues = [
+        t.syn_keyword,
+        t.syn_string,
+        t.syn_property,
+        t.syn_type,
+        t.syn_number,
+        t.syn_function,
+        t.syn_tag,
+    ];
+    let ink = hues[badge_slot(name, hues.len())];
     let letter = name
         .chars()
         .find(char::is_ascii_alphanumeric)
@@ -42,12 +57,21 @@ pub fn letter_badge(name: &str, size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
-        .bg(hsla(hue, 0.7, 0.55, 0.18))
-        .text_color(hsla(hue, 0.75, 0.65, 1.))
+        .rounded_lg()
+        .bg(ink.opacity(0.18))
+        .text_color(ink)
         .text_size(px(size * 0.45))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
+}
+
+/// Which of `slots` colours a name's badge takes: the same name always takes the same one.
+fn badge_slot(name: &str, slots: usize) -> usize {
+    let mut hash: u32 = 0;
+    for c in name.encode_utf16() {
+        hash = hash.wrapping_mul(31).wrapping_add(u32::from(c));
+    }
+    hash as usize % slots.max(1)
 }
 
 /// One setting in a section's card: its name on the left, and the control the caller adds on
@@ -60,10 +84,10 @@ pub fn token_row(title: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
         .aria_label(title.clone())
         .flex()
         .items_center()
-        .gap(px(24.))
-        .min_h(px(48.))
-        .px(px(16.))
-        .py(px(10.))
+        .gap_6()
+        .min_h_12()
+        .px_4()
+        .py_2p5()
         .child(
             div()
                 .min_w_0()
@@ -79,53 +103,27 @@ pub fn section_heading(text: impl Into<SharedString>, first: bool, t: &Theme) ->
     let text = text.into();
     let heading = div().id(SharedString::from(format!("heading-{text}")));
     anchored(heading, &text)
-        .when(!first, |d| d.mt(px(24.)))
-        .mb(px(8.))
+        .when(!first, gpui::Styled::mt_6)
+        .mb_2()
         .text_size(px(fs_md()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text)
         .child(text)
 }
 
-/// `.toggle`: a switch, its knob at the right when on.
+/// A switch named `label`, in the accent color when on: gpui-kit's [`Switch`]. Its click
+/// handler gets the state asked for.
 pub fn switch(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     on: bool,
     t: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .role(Role::Switch)
-        .aria_label(label.into())
-        .aria_toggled(on.into())
-        .tab_index(0)
-        .focus_visible(patchwork_design_components::focus_ring)
-        .cursor_pointer()
-        .relative()
+) -> Switch {
+    Switch::new(ElementId::Name(id.into()))
+        .checked(on)
+        .accessibility_label(label.into())
+        .color(t.accent)
         .flex_none()
-        .w(px(34.))
-        .h(px(20.))
-        .rounded(px(10.))
-        .border_1()
-        .border_color(if on { t.accent } else { t.border_strong })
-        .bg(if on { t.accent } else { t.bg_selected_muted })
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(if on { 16. } else { 2. }))
-                .size(px(14.))
-                .rounded_full()
-                .bg(t.text_on_accent)
-                .shadow(vec![gpui::BoxShadow {
-                    color: hsla(0., 0., 0., 0.3),
-                    offset: gpui::point(px(0.), px(1.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]),
-        )
 }
 
 /// A detail page's heading: Back, then the item's `logo` and `title`. Back runs `back`.
@@ -139,14 +137,14 @@ pub fn detail_header(
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .child(
             Button::new(format!("{id}-back"))
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::CaretLeft)
                 .accessibility_label("Back")
+                .tooltip("Back")
                 .on_click(cx.listener(move |d, _, _, cx| back(d, cx))),
         )
         .child(logo)
@@ -177,14 +175,54 @@ pub fn search_box(field: Div, t: &Theme) -> Div {
         )
 }
 
-/// What a list shows when nothing is in it.
+/// What a list shows when nothing is in it: gpui-kit's [`Empty`] with the reason as its title.
 pub fn empty(text: impl Into<SharedString>, t: &Theme) -> Div {
-    div()
-        .py(px(24.))
-        .flex()
-        .justify_center()
+    empty_header(EmptyHeader::new().title(empty_title(text, t)))
+}
+
+/// An [`empty`] list's placeholder with what to do about it under the reason.
+pub fn empty_described(
+    text: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    t: &Theme,
+) -> Div {
+    empty_header(
+        EmptyHeader::new().title(empty_title(text, t)).description(
+            EmptyDescription::new()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_subtle)
+                .child(description.into()),
+        ),
+    )
+}
+
+/// An [`empty`] list's placeholder with `glyph` in the kit's icon frame over the reason.
+pub fn empty_icon(glyph: IconName, text: impl Into<SharedString>, t: &Theme) -> Div {
+    empty_header(
+        EmptyHeader::new()
+            .media(
+                EmptyMedia::new()
+                    .with_variant(EmptyMediaVariant::Icon)
+                    .child(icon(glyph, 16.)),
+            )
+            .title(empty_title(text, t)),
+    )
+}
+
+fn empty_title(text: impl Into<SharedString>, t: &Theme) -> EmptyTitle {
+    EmptyTitle::new()
+        .text_size(px(fs_md()))
+        .font_weight(FontWeight::NORMAL)
         .text_color(t.text_muted)
         .child(text.into())
+}
+
+fn empty_header(header: EmptyHeader) -> Div {
+    div()
+        .py_2()
+        .flex()
+        .justify_center()
+        .child(Empty::new().header(header))
 }
 
 /// The row of buttons under a form, set off by a rule.
@@ -192,10 +230,10 @@ pub fn form_footer(t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .border_t_1()
         .border_color(t.border)
-        .pt(px(12.))
+        .pt_3()
 }
 
 /// A form's Remove button: once `confirm` is set it reads `sure`, in the danger color.
@@ -206,7 +244,6 @@ pub fn remove_button(
     sure: &'static str,
     confirm: bool,
     busy: bool,
-    t: &Theme,
     click: impl Fn(&mut SettingsDialog, bool, &mut Context<SettingsDialog>) + 'static,
     cx: &mut Context<SettingsDialog>,
 ) -> Button {
@@ -214,9 +251,8 @@ pub fn remove_button(
     Button::new(id)
         .small()
         .disabled(busy)
-        .when(!busy, gpui::Styled::cursor_pointer)
         .accessibility_label(label)
-        .when(confirm, |b| b.text_color(t.danger))
+        .when(confirm, gpui::component::button::ButtonVariants::danger)
         .child(label)
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| click(d, confirm, cx)))
@@ -235,8 +271,6 @@ pub fn radio(
         .aria_label(label.into())
         .aria_toggled(checked.into())
         .tab_index(0)
-        .focus_visible(patchwork_design_components::focus_ring)
-        .cursor_pointer()
 }
 
 /// A row titled `title` with a switch named after it; a click runs `flip` with the new state.
@@ -252,8 +286,8 @@ pub fn switch_row(
         .child(switch(id, title, on, &t).on_click(cx.listener(move |d, _, _, cx| flip(d, !on, cx))))
 }
 
-/// Two to five choices side by side, as the theme picker. Each choice is `(label, checked)`;
-/// the caller adds the click to each with `pick`.
+/// Two to five choices side by side, as the theme picker: gpui-kit's [`ButtonGroup`], one
+/// selected at a time. A click runs `pick` with the choice's value.
 pub fn segmented<T: Copy + PartialEq + 'static>(
     id: &str,
     label: impl Into<SharedString>,
@@ -263,47 +297,36 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     pick: impl Fn(&mut SettingsDialog, T, &mut Context<SettingsDialog>) + 'static,
     cx: &mut Context<SettingsDialog>,
 ) -> Stateful<Div> {
-    let pick = Rc::new(pick);
-    let (hover, fg, muted) = (t.bg_hover, t.text, t.text_muted);
+    let values: Vec<T> = options.iter().map(|(option, _)| *option).collect();
+    let (fg, muted) = (t.text, t.text_muted);
+    let group = ButtonGroup::new(SharedString::from(format!("{id}-buttons")))
+        .outline()
+        .small()
+        // Every choice as wide as the widest (`auto-cols-fr`).
+        .grid()
+        .grid_cols_min_content(options.len() as u16)
+        .children(options.iter().enumerate().map(|(i, (option, text))| {
+            let text: SharedString = text.clone().into();
+            let checked = *option == value;
+            Button::new(SharedString::from(format!("{id}-{i}")))
+                .label(text.clone())
+                .accessibility_label(text)
+                .selected(checked)
+                .px_4()
+                .text_size(px(fs_sm()))
+                .text_color(if checked { fg } else { muted })
+        }))
+        .on_click(cx.listener(move |d, picked: &Vec<usize>, _, cx| {
+            if let Some(&value) = picked.first().and_then(|&i| values.get(i)) {
+                pick(d, value, cx);
+            }
+        }));
     div()
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::RadioGroup)
         .aria_label(label.into())
-        // Every choice as wide as the widest (`auto-cols-fr`).
-        .grid()
-        .grid_cols_min_content(options.len() as u16)
         .flex_none()
-        .overflow_hidden()
-        .rounded(px(radius_sm()))
-        .border_1()
-        .border_color(t.border_strong)
-        .children(options.iter().enumerate().map(|(i, (option, text))| {
-            let (option, text): (T, SharedString) = (*option, text.clone().into());
-            let checked = option == value;
-            let pick = Rc::clone(&pick);
-            radio(
-                SharedString::from(format!("{id}-{i}")),
-                text.clone(),
-                checked,
-            )
-            .flex()
-            .h(px(24.))
-            .items_center()
-            .justify_center()
-            .px(px(16.))
-            .whitespace_nowrap()
-            .text_size(px(fs_sm()))
-            .map(|d| {
-                if checked {
-                    d.bg(t.bg_selected).text_color(fg)
-                } else {
-                    d.text_color(muted)
-                        .hover(move |s| s.bg(hover).text_color(fg))
-                }
-            })
-            .child(text)
-            .on_click(cx.listener(move |d, _, _, cx| pick(d, option, cx)))
-        }))
+        .child(group)
 }
 
 /// A grid of tiles, such as the providers to add or the chat apps to answer on.
@@ -314,59 +337,81 @@ pub fn tile_grid(label: &'static str) -> Stateful<Div> {
         .aria_label(label)
         .grid()
         .grid_cols(6)
-        .gap(px(8.))
+        .gap_2()
         .w_full()
-        .py(px(10.))
+        .py_2p5()
 }
 
 /// One tile of a grid: a mark over a name.
-pub fn tile(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    t: &Theme,
-) -> Stateful<Div> {
-    let (hover, strong, fg) = (t.bg_hover, t.border_strong, t.text);
-    patchwork_design_components::button(id.into(), label)
-        .relative()
-        .h(px(72.))
-        .min_w_0()
-        .flex_col()
-        .justify_center()
-        .gap(px(8.))
-        .rounded(px(radius()))
-        .border_1()
-        .px(px(8.))
-        .text_size(px(fs_sm()))
-        .hover(move |s| s.border_color(strong).bg(hover).text_color(fg))
+pub fn tile(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Tile {
+    Tile {
+        button: Button::new(id.into())
+            .ghost()
+            .accessibility_label(label)
+            .relative()
+            .h(px(72.))
+            .min_w_0()
+            .p_0()
+            .rounded(px(radius()))
+            .border_1(),
+        children: Vec::new(),
+    }
 }
 
-/// A `<select>`: a bordered box with what is picked and a caret, which opens a menu of the choices.
-pub fn select_box(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    current: impl Into<SharedString>,
-    open: bool,
-    t: &Theme,
-) -> Stateful<Div> {
-    let (strong, fg) = (t.border_strong, t.text);
-    button(id.into(), label)
-        .aria_expanded(open)
-        .flex_none()
-        .h(px(32.))
-        .min_w(px(144.))
-        .max_w(px(240.))
-        .justify_between()
-        .gap(px(8.))
-        .rounded(px(radius()))
-        .border_1()
-        .border_color(if open { t.border_strong } else { t.border })
-        .bg(t.bg_input)
-        .px(px(10.))
-        .text_size(px(fs_md()))
-        .text_color(t.text)
-        .hover(move |s| s.border_color(strong).text_color(fg))
-        .child(div().min_w_0().truncate().child(current.into()))
-        .child(icon(IconName::CaretDown, 12.))
+/// A tile of a grid, which stacks what it is given in a column.
+#[derive(IntoElement)]
+pub struct Tile {
+    button: Button,
+    children: Vec<AnyElement>,
+}
+
+impl Tile {
+    /// Runs `handler` when the tile is pressed.
+    #[must_use]
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.button = self.button.on_click(handler);
+        self
+    }
+
+    /// Tells assistive tech whether what the tile opens is shown.
+    #[must_use]
+    pub fn aria_expanded(mut self, expanded: bool) -> Self {
+        self.button = self.button.aria_expanded(expanded);
+        self
+    }
+}
+
+impl Styled for Tile {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.button.style()
+    }
+}
+
+impl ParentElement for Tile {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Tile {
+    fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        self.button.child(
+            div()
+                .size_full()
+                .min_w_0()
+                .px_2()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_size(px(fs_sm()))
+                .children(self.children),
+        )
+    }
 }
 
 /// A menu row that runs `pick` on the dialog, marked when it is the current choice.
@@ -375,39 +420,28 @@ pub fn choice(
     label: impl Into<SharedString>,
     checked: bool,
     pick: impl Fn(&mut SettingsDialog, &mut Context<SettingsDialog>) + 'static,
-) -> MenuItem {
-    MenuItem::new(label, move |_, cx| {
-        let _ = dialog.update(cx, |d, cx| pick(d, cx));
-    })
-    .radio(checked)
+) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            let _ = dialog.update(cx, |d, cx| pick(d, cx));
+        })
 }
 
-/// A click handler that opens the dropdown `key`'s menu of `options`, or closes it when open.
-///
-/// The option equal to `chosen` is marked, and picking one runs `set` with its value; the menu
-/// closes itself on a pick.
-pub fn choices<T: Clone + PartialEq + 'static>(
-    key: impl Into<SharedString>,
+/// A menu row named `label`, marked with `icon` when it has one, that opens a submenu of `items`.
+pub fn submenu(
     label: impl Into<SharedString>,
-    options: Vec<(T, SharedString)>,
-    chosen: T,
-    set: impl Fn(&mut SettingsDialog, T, &mut Context<SettingsDialog>) + 'static,
-    cx: &mut Context<SettingsDialog>,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    let (key, label, set) = (key.into(), label.into(), Rc::new(set));
-    cx.listener(move |d, e: &gpui::ClickEvent, window, cx| {
-        let weak = cx.entity().downgrade();
-        let items = options
-            .iter()
-            .map(|(value, name)| {
-                let (value, set) = (value.clone(), Rc::clone(&set));
-                choice(weak.clone(), name.clone(), value == chosen, move |d, cx| {
-                    set(d, value.clone(), cx);
-                })
-            })
-            .collect();
-        d.toggle_menu(key.clone(), label.clone(), items, e.position(), window, cx);
-    })
+    icon: Option<IconName>,
+    items: Vec<PopupMenuItem>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> PopupMenuItem {
+    let menu = PopupMenu::build(window, cx, |menu, _, _| {
+        items
+            .into_iter()
+            .fold(menu.max_h(px(360.)).scrollable(true), PopupMenu::item)
+    });
+    PopupMenuItem::submenu(label, menu).when_some(icon, PopupMenuItem::icon)
 }
 
 /// The minutes between update checks that the stepper offers.
@@ -423,19 +457,19 @@ pub fn minutes_stepper(
 ) -> Stateful<Div> {
     let at = CHECK_MINUTES.iter().position(|&m| m == value).unwrap_or(0);
     let change = Rc::new(change);
-    let (hover, fg, muted) = (t.bg_hover, t.text, t.text_muted);
     let step = |id: &'static str, name: &'static str, glyph: IconName, to: Option<usize>| {
         let change = Rc::clone(&change);
-        button(id, name)
-            .size(px(24.))
-            .justify_center()
-            .text_color(muted)
-            .child(icon(glyph, 12.))
-            .map(|b| match to {
-                Some(to) => b
-                    .hover(move |s| s.bg(hover).text_color(fg))
-                    .on_click(cx.listener(move |d, _, _, cx| change(d, CHECK_MINUTES[to], cx))),
-                None => b.opacity(0.4).cursor_default(),
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(glyph)
+            .accessibility_label(name)
+            .tooltip(name)
+            .size_6()
+            .rounded_none()
+            .disabled(to.is_none())
+            .when_some(to, |b, to| {
+                b.on_click(cx.listener(move |d, _, _, cx| change(d, CHECK_MINUTES[to], cx)))
             })
     };
     let shown = if CHECK_MINUTES[at] == 60 {
@@ -477,19 +511,32 @@ pub fn minutes_stepper(
         ))
 }
 
-/// A line in red under what failed (`role="alert"`).
-pub fn alert(
+/// What failed, under the thing that failed: gpui-kit's error [`Alert`] (`role="alert"`).
+pub fn alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    tone_alert(id, text, AlertVariant::Error)
+}
+
+/// A caution in a warning [`Alert`], for what works but not fully.
+pub fn warning_alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    tone_alert(id, text, AlertVariant::Warning)
+}
+
+/// An [`Alert`] of `variant`, set off from what is above it; callers change the gap.
+fn tone_alert(
     id: impl Into<SharedString>,
     text: impl Into<SharedString>,
-    color: Hsla,
+    variant: AlertVariant,
 ) -> Stateful<Div> {
+    let id = id.into();
     div()
-        .id(id.into())
-        .role(Role::Alert)
-        .pt(px(8.))
-        .text_size(px(fs_sm()))
-        .text_color(color)
-        .child(text.into())
+        .id(SharedString::from(format!("{id}-gap")))
+        .pt_2()
+        .child(
+            Alert::new(ElementId::Name(id), text.into())
+                .with_variant(variant)
+                .small()
+                .text_size(px(fs_sm())),
+        )
 }
 
 /// A field with its label above it.
@@ -497,7 +544,7 @@ pub fn labeled(label: &'static str, field: Div, muted: Hsla) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap_1()
         .child(
             div()
                 .text_size(px(fs_sm()))
@@ -510,59 +557,50 @@ pub fn labeled(label: &'static str, field: Div, muted: Hsla) -> Div {
 
 /// What a pane that saves secrets says when neither the system keychain nor a password locks
 /// them: they need a password set, wait for the password, or cannot be unlocked this run.
-pub fn vault_notice(id: impl Into<SharedString>, t: &Theme) -> Option<Stateful<Div>> {
+pub fn vault_notice(id: impl Into<SharedString>) -> Option<Stateful<Div>> {
     use patchwork_client::local::core::vault::{Method, Status, status};
     match status() {
         Status::Locked(why) => Some(alert(
             id,
             format!("Saved secrets are locked, and new ones cannot be saved: {why}"),
-            t.danger,
         )),
-        Status::Open(Method::File) => Some(alert(
+        Status::Open(Method::File) => Some(warning_alert(
             id,
             "No system keychain: set a password in Settings, under Vault, to lock saved secrets",
-            t.warning,
         )),
         Status::Unset => Some(alert(
             id,
             "No system keychain: set a password in Settings, under Vault, to save secrets",
-            t.danger,
         )),
         Status::Waiting => Some(alert(
             id,
             "Saved secrets are locked until the password is entered in Settings, under Vault",
-            t.danger,
         )),
         Status::Open(Method::Keychain | Method::Password) | Status::Closed => None,
     }
 }
 
-/// A filter chip, filled when it is the one showing (`chip`). The caller adds what it shows.
+/// A filter chip, a kit [`Button`] that reads as pressed when it is the one showing. The
+/// caller adds what it shows.
 pub fn chip(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     on: bool,
     t: &Theme,
-) -> Stateful<Div> {
-    let hover = t.bg_hover;
-    button(id.into(), label)
-        .aria_toggled(on.into())
+) -> Button {
+    Button::new(ElementId::Name(id.into()))
+        .outline()
+        .small()
+        .selected(on)
+        .toggled(on)
+        .accessibility_label(label.into())
         .flex_none()
-        .h(px(28.))
-        .gap(px(6.))
-        .px(px(10.))
         .rounded_full()
-        .border_1()
+        .px_2p5()
         .whitespace_nowrap()
         .text_size(px(fs_sm()))
         .text_color(t.text)
-        .map(|b| {
-            if on {
-                b.border_color(t.accent).bg(t.bg_accent_soft)
-            } else {
-                b.border_color(t.border).hover(move |s| s.bg(hover))
-            }
-        })
+        .when(on, |b| b.border_color(t.accent).bg(t.bg_accent_soft))
 }
 
 /// The rows of a list in one card, a line between each.
@@ -591,8 +629,8 @@ pub fn example(text: &'static str, t: &Theme) -> Div {
     div()
         .child(
             div()
-                .mt(px(20.))
-                .mb(px(6.))
+                .mt_5()
+                .mb_1p5()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Example"),
         )
@@ -602,8 +640,8 @@ pub fn example(text: &'static str, t: &Theme) -> Div {
                 .border_1()
                 .border_color(t.border_strong)
                 .bg(t.bg_editor)
-                .px(px(12.))
-                .py(px(10.))
+                .px_3()
+                .py_2p5()
                 .font_family(font_mono())
                 .text_size(px(fs_xs()))
                 .line_height(gpui::relative(1.6))

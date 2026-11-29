@@ -11,11 +11,11 @@ use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Focusable, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_platform::ssh::config::{self as ssh, Host, Test};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, Section, alert, labeled};
+use crate::settings::controls::{FieldKind, Section, alert, empty, labeled};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius_sm, theme};
 
@@ -69,8 +69,8 @@ impl SettingsDialog {
         self.drop_fields(PREFIX);
         self.ssh.adding = Some(NewDevice::default());
         let _ = render(self, window, cx);
-        if let Some(area) = self.field_area(&format!("{PREFIX}name")) {
-            window.focus(&area.read(cx).focus_handle(cx), cx);
+        if let Some(focus) = self.field_focus(&format!("{PREFIX}name"), cx) {
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
@@ -129,10 +129,9 @@ fn add_device(
     let t = *theme(cx);
     let Some(draft) = d.ssh.adding.as_ref() else {
         return Button::new("ssh-add-device")
-            .cursor_pointer()
             .small()
             .accessibility_label("Add a host")
-            .gap(px(6.))
+            .gap_1p5()
             .child(icon(IconName::Plus, 14.))
             .child("Add a host")
             .on_click(cx.listener(|d, _, window, cx| d.open_add_device(window, cx)))
@@ -201,27 +200,26 @@ fn add_device(
         .aria_label("Add device")
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .px(px(16.))
-        .py(px(12.))
+        .gap_3()
+        .px_4()
+        .py_3()
         .child(labeled("Name", name_field, t.text_muted))
         .child(labeled("Address", host_field, t.text_muted))
         .child(labeled("User", user_field, t.text_muted))
-        .children(error.map(|e| alert("ssh-form-error", e, t.danger).pt_0()))
+        .children(error.map(|e| alert("ssh-form-error", e).pt_0()))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .border_t_1()
                 .border_color(t.border)
-                .pt(px(12.))
+                .pt_3()
                 .child(
                     Button::new("ssh-form-save")
                         .primary()
                         .small()
                         .disabled(!can_save)
-                        .when(can_save, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .child(if busy { "Saving…" } else { "Save" })
                         .when(can_save, |b| {
@@ -232,7 +230,6 @@ fn add_device(
                     Button::new("ssh-form-cancel")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Cancel")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.close_add_device(cx)))
@@ -263,9 +260,9 @@ pub fn render(
         div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(10.))
+            .gap_3()
+            .px_4()
+            .py_2p5()
             .child(
                 div()
                     .flex_none()
@@ -295,12 +292,16 @@ pub fn render(
                 let color = if r.ok { t.success } else { t.danger };
                 div()
                     .flex_none()
-                    .h(px(20.))
+                    .h_5()
                     .flex()
                     .items_center()
-                    .px(px(6.))
+                    .px_1p5()
                     .rounded(px(radius_sm()))
-                    .bg(color.opacity(0.14))
+                    .bg(if r.ok {
+                        t.success_soft()
+                    } else {
+                        t.danger_soft
+                    })
                     .text_size(px(fs_xs()))
                     .text_color(color)
                     .child(if r.ok { "Connected" } else { "Failed" })
@@ -309,11 +310,15 @@ pub fn render(
                 Button::new(SharedString::from(format!("ssh-test-{}", h.name)))
                     .small()
                     .disabled(busy)
-                    .when(!busy, gpui::Styled::cursor_pointer)
                     .accessibility_label(format!("Test {}", h.name))
-                    .gap(px(6.))
+                    .gap_1p5()
                     .when(busy, |b| {
-                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                        b.child(
+                            Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
+                                .with_size(gpui::px(13.))
+                                .color(t.text_muted),
+                        )
                     })
                     .child("Test")
                     .when(!busy, |b| {
@@ -340,28 +345,27 @@ pub fn render(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .py(px(10.))
+                    .gap_2()
+                    .px_4()
+                    .py_2p5()
                     .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(14.))
+                            .color(t.text_muted),
+                    )
                     .child("Reading ~/.ssh/config…"),
             )
         })
         .when(none, |col| {
-            col.child(
-                div()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .text_color(t.text_muted)
-                    .child("No hosts in ~/.ssh/config"),
-            )
+            col.child(empty("No hosts in ~/.ssh/config", &t))
         })
         .children(rows);
     div()
         .flex()
         .flex_col()
-        .children(error.map(|e| alert("ssh-error", e, t.danger).pt_0().pb(px(12.))))
+        .children(error.map(|e| alert("ssh-error", e).pt_0().pb_3()))
         .child(hosts)
         .children(form.map(|form| Section::new("Add a host").child(form)))
         .into_any_element()

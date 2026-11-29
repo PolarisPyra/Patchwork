@@ -2,8 +2,9 @@
 //! what was archived), the usage button, and the edge that resizes it.
 //!
 //! The sidebar reads the chats, projects and agents from [`AppState`], and what the window shows
-//! through a [`SidebarHost`]. What needs the window, such as opening a chat or a row's menu, it
-//! asks for with a [`SidebarEvent`].
+//! through a [`SidebarHost`]. What needs the window, such as opening a chat, it asks for with a
+//! [`SidebarEvent`]; a row's right-click menu gets the window's items from
+//! [`SidebarHost::row_menu`].
 
 #![expect(
     clippy::unused_self,
@@ -21,6 +22,7 @@ mod host;
 mod provider_folders;
 mod rename_field;
 mod reorder;
+mod row_menu;
 mod rows;
 mod task_list;
 
@@ -30,7 +32,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Empty, MouseDownEvent, ScrollHandle, Subscription, Window, prelude::*};
+use gpui::{Empty, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
@@ -58,7 +60,6 @@ pub struct Sidebar {
     hovered_row: Option<String>,
     /// The task a dragged task would land before.
     task_drop_before: Option<String>,
-    tree_scroll: ScrollHandle,
     _state: Subscription,
 }
 
@@ -90,7 +91,6 @@ impl Sidebar {
             sort_undo: HashMap::new(),
             hovered_row: None,
             task_drop_before: None,
-            tree_scroll: ScrollHandle::new(),
             _state: cx.observe_global::<AppState>(|_, cx| cx.notify()),
         }
     }
@@ -129,23 +129,6 @@ impl Sidebar {
     /// Chat `id` as the app state holds it.
     fn chat_by_id(&self, id: &str, cx: &gpui::App) -> Option<Arc<Chat>> {
         AppState::get(cx).chats.iter().find(|c| c.id == id).cloned()
-    }
-
-    /// Opens `row`'s menu where the pointer pressed. The press's default is prevented here, while
-    /// it is still being handled, so the menu keeps the focus it takes.
-    fn open_menu(
-        &mut self,
-        row: Row,
-        e: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.prevent_default();
-        cx.emit(SidebarEvent::OpenMenu {
-            row,
-            at: e.position,
-        });
-        cx.notify();
     }
 
     fn open_chat(&mut self, id: &str, cx: &mut Context<Self>) {

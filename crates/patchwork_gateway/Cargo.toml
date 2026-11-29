@@ -24,7 +24,6 @@ tungstenite = { workspace = true, features = ["handshake", "rustls-tls-webpki-ro
 base64 = { workspace = true, default-features = true }
 url = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
-sha2 = { workspace = true, default-features = true }
 
 [lints]
 workspace = true

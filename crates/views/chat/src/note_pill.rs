@@ -95,6 +95,7 @@ pub fn note_pill(m: &Message, i: usize, tool: &ToolCall, t: &Theme) -> Div {
     let color = if failed { t.danger } else { t.text_muted };
     let mark = if running {
         Spinner::new()
+            .icon(gpui::component::IconName::LoaderCircle)
             .with_size(gpui::px(11.))
             .color(color)
             .into_any_element()
@@ -110,16 +111,16 @@ pub fn note_pill(m: &Message, i: usize, tool: &ToolCall, t: &Theme) -> Div {
     } else {
         label.clone()
     };
-    div().pb(px(8.)).flex().justify_center().child(
+    div().pb_2().flex().justify_center().child(
         div()
             .id(SharedString::from(format!("{}-note-{i}", m.id)))
             .role(Role::Status)
             .aria_label(spoken)
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .h(px(22.))
-            .px(px(10.))
+            .px_2p5()
             .rounded_full()
             .bg(t.text_tint_8)
             .opacity(0.75)

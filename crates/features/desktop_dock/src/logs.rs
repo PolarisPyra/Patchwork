@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use patchwork_views_logos::agent_label;
 use gpui::{
-    ClickEvent, AnyElement, ClipboardItem, FocusHandle, HighlightStyle, KeyDownEvent, MouseButton,
+    AnyElement, ClipboardItem, FocusHandle, HighlightStyle, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Role, SharedString, StyledText, Task,
-    UniformListScrollHandle, Window, div, font, prelude::*, px, uniform_list,
+    UniformListScrollHandle, WeakEntity, Window, div, font, prelude::*, px, uniform_list,
 };
-use patchwork_design_components::menu::MenuItem;
+use gpui::component::menu::PopupMenuItem;
 use patchwork_model::logging::{LogLevel, LoggingSettings};
 use patchwork_design_theme::{font_mono, fs_sm, Theme, theme};
 
-use crate::open_tabs::{Dock, MenuFor};
+use crate::open_tabs::Dock;
 use crate::terminal::cells::ordered;
 
 /// How often a shown log is read for new lines.
@@ -402,53 +402,41 @@ fn line(
 }
 
 impl Dock {
-    pub(crate) fn logs_menu(
-        &mut self,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity().downgrade();
+    /// The logs there are, with the one shown checked.
+    pub(crate) fn log_items(&self, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
         let current = self.output.channel().map(|c| c.id.clone());
-        let items = self
-            .output
+        self.output
             .channels
             .iter()
             .map(|c| {
                 let (id, this) = (c.id.clone(), this.clone());
-                MenuItem::new(c.name.clone(), move |_, cx| {
-                    let id = id.clone();
-                    let _ = this.update(cx, |p, cx| p.pick_channel(id, cx));
-                })
-                .radio(current.as_ref() == Some(&c.id))
+                PopupMenuItem::new(c.name.clone())
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        let _ = this.update(cx, |p, cx| p.pick_channel(id, cx));
+                    })
+                    .checked(current.as_ref() == Some(&c.id))
             })
-            .collect();
-        self.toggle_menu(MenuFor::Logs, "Logs", items, e, window, cx);
+            .collect()
     }
 
-    pub(crate) fn level_menu(
-        &mut self,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The levels the shown log can be kept at, with its own checked.
+    pub(crate) fn level_items(&self, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
         let Some(channel) = self.output.channel().cloned() else {
-            return;
+            return Vec::new();
         };
-        let this = cx.entity().downgrade();
         let current = *(channel.setting)(&mut self.logging.clone());
-        let items = patchwork_model::logging::LOG_LEVELS
+        patchwork_model::logging::LOG_LEVELS
             .iter()
             .map(|&(level, label)| {
                 let this = this.clone();
                 let setting = channel.setting;
-                MenuItem::new(label, move |_, cx| {
-                    let _ = this.update(cx, |p, cx| p.set_level(setting, level, cx));
-                })
-                .radio(level == current)
+                PopupMenuItem::new(label)
+                    .on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |p, cx| p.set_level(setting, level, cx));
+                    })
+                    .checked(level == current)
             })
-            .collect();
-        let label = format!("{} log level", channel.name);
-        self.toggle_menu(MenuFor::Level, &label, items, e, window, cx);
+            .collect()
     }
 }

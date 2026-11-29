@@ -6,17 +6,14 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
-use gpui::{
-    AnyElement, ClickEvent, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, ElementId, WeakEntity, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::android::{self as android, Avd, Boot, Device, DeviceState};
 
 use super::devices::{AndroidPanel, Busy, Confirm, Run, device_key};
-use super::tools::device_menu;
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius, Theme, theme};
-use patchwork_design_components::button;
 use patchwork_design_icons::icon;
 
 /// A row that is one of several choices: a dot, filled when it is the one picked, then what its
@@ -26,21 +23,22 @@ pub(super) fn radio_row(
     label: impl Into<SharedString>,
     checked: bool,
     t: &Theme,
-) -> Stateful<gpui::Div> {
-    let hover = t.bg_hover;
-    button(id, label)
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
         .role(Role::RadioButton)
-        .aria_toggled(checked.into())
+        .toggled(checked)
         .flex_none()
-        .min_h(px(32.))
-        .gap(px(8.))
+        .h_auto()
+        .min_h_8()
+        .text_color(t.text)
         .rounded(px(radius()))
-        .px(px(8.))
+        .px_2()
         .when(checked, |row| row.bg(t.bg_selected_muted))
-        .hover(move |s| s.bg(hover))
         .child(
             div()
-                .size(px(12.))
+                .size_3()
                 .flex_none()
                 .flex()
                 .items_center()
@@ -49,7 +47,7 @@ pub(super) fn radio_row(
                 .border_1()
                 .border_color(if checked { t.accent } else { t.border_strong })
                 .when(checked, |dot| {
-                    dot.child(div().size(px(6.)).rounded_full().bg(t.accent))
+                    dot.child(div().size_1p5().rounded_full().bg(t.accent))
                 }),
         )
 }
@@ -69,11 +67,16 @@ fn status(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap_1p5()
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
         .when(turning, |d| {
-            d.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+            d.child(
+                Spinner::new()
+                    .icon(gpui::component::IconName::LoaderCircle)
+                    .with_size(gpui::px(12.))
+                    .color(t.text_muted),
+            )
         })
         .child(text)
 }
@@ -94,21 +97,26 @@ impl AndroidPanel {
                 .id(id)
                 .role(Role::Status)
                 .aria_label(format!("Running the app on {name}"))
-                .size(px(28.))
+                .size_7()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(14.))
+                        .color(t.text_muted),
+                )
                 .into_any_element();
         }
         let key = key.to_string();
         Button::new(id)
-            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::Play)
             .accessibility_label(format!("Run the app on {name}"))
+            .tooltip(format!("Run the app on {name}"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.select(key.clone(), cx);
@@ -117,24 +125,26 @@ impl AndroidPanel {
             .into_any_element()
     }
 
-    /// Opens the menu of a stopped virtual device: starting it without running the app, and the
+    /// The menu of a stopped virtual device: starting it without running the app, and the
     /// other ways to start it.
-    fn open_avd_menu(
-        &mut self,
-        avd: &str,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity().downgrade();
+    fn avd_items(this: &WeakEntity<Self>, avd: &str) -> Vec<PopupMenuItem> {
         let item =
             |label: &'static str, name: String, act: fn(&mut Self, &str, &mut Context<Self>)| {
                 let this = this.clone();
-                MenuItem::new(label, move |_, cx| {
+                PopupMenuItem::new(label).on_click(move |_, _, cx| {
                     let _ = this.update(cx, |this, cx| act(this, &name, cx));
                 })
             };
-        let items = vec![
+        let danger = |label: &'static str,
+                      name: String,
+                      act: fn(&mut Self, &str, &mut Context<Self>)| {
+            let this = this.clone();
+            PopupMenuItem::element(move |_, cx| div().text_color(cx.theme().danger).child(label))
+                .on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| act(this, &name, cx));
+                })
+        };
+        vec![
             item("Start", avd.to_string(), |this, name, cx| {
                 this.start(name, Boot::Quick, false, cx);
             })
@@ -143,33 +153,18 @@ impl AndroidPanel {
                 this.start(name, Boot::Cold, false, cx);
             })
             .icon(IconName::ArrowClockwise),
-            item("Wipe data…", avd.to_string(), |this, name, cx| {
+            danger("Wipe data…", avd.to_string(), |this, name, cx| {
                 this.confirm = Some((name.to_string(), Confirm::Wipe));
                 cx.notify();
             })
-            .icon(IconName::ArrowCounterClockwise)
-            .danger(),
-            item("Delete…", avd.to_string(), |this, name, cx| {
+            .icon(IconName::ArrowCounterClockwise),
+            PopupMenuItem::separator(),
+            danger("Delete…", avd.to_string(), |this, name, cx| {
                 this.confirm = Some((name.to_string(), Confirm::Delete));
                 cx.notify();
             })
-            .icon(IconName::Trash)
-            .danger()
-            .separated(),
-        ];
-        let menu = Menu::open_for(
-            format!("{avd} actions"),
-            items,
-            window,
-            cx,
-            |this, window, cx| {
-                this.menu = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            },
-        );
-        self.menu = Some((avd.to_string(), menu, e.position()));
-        cx.notify();
+            .icon(IconName::Trash),
+        ]
     }
 
     /// The button that opens the menu of what the running `device` can be asked.
@@ -180,18 +175,15 @@ impl AndroidPanel {
         name: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.menu_open(&device_menu(&device.serial));
         let device = device.clone();
         Button::new(id)
-            .cursor_pointer()
             .ghost()
             .small()
             .icon(IconName::DotsThree)
             .accessibility_label(format!("More for {name}"))
-            .aria_expanded(open)
-            .on_click(cx.listener(move |this, e, window, cx| {
-                cx.stop_propagation();
-                this.open_device_menu(&device, e, window, cx);
+            .tooltip(format!("More for {name}"))
+            .dropdown_menu(Self::panel_menu(cx.entity().downgrade(), move |_, this| {
+                Self::device_items(this, &device)
             }))
             .into_any_element()
     }
@@ -235,11 +227,11 @@ impl AndroidPanel {
                 }
                 controls.push(
                     Button::new(("avd-stop", i))
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::Stop)
                         .accessibility_label(format!("Stop {}", avd.display_name))
+                        .tooltip(format!("Stop {}", avd.display_name))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.stop(&name, serial.clone(), cx);
@@ -249,19 +241,16 @@ impl AndroidPanel {
             }
             (None, None) => {
                 let more = name.clone();
-                let open = self.menu.as_ref().is_some_and(|(of, _, _)| of == &avd.name);
                 controls.push(self.run_button(("avd-run", i), &name, &avd.display_name, cx));
                 controls.push(
                     Button::new(("avd-more", i))
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::DotsThree)
                         .accessibility_label(format!("More for {}", avd.display_name))
-                        .aria_expanded(open)
-                        .on_click(cx.listener(move |this, e, window, cx| {
-                            cx.stop_propagation();
-                            this.open_avd_menu(&more, e, window, cx);
+                        .tooltip(format!("More for {}", avd.display_name))
+                        .dropdown_menu(Self::panel_menu(cx.entity().downgrade(), move |_, this| {
+                            Self::avd_items(this, &more)
                         }))
                         .into_any_element(),
                 );
@@ -275,7 +264,7 @@ impl AndroidPanel {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .py(px(4.))
+                    .py_1()
                     .child(div().truncate().child(avd.display_name.clone()))
                     .child(
                         div()
@@ -315,15 +304,14 @@ impl AndroidPanel {
                     .aria_label(format!("{action}: {}", avd.display_name))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .pl(px(28.))
-                    .pr(px(8.))
-                    .pb(px(6.))
+                    .gap_2()
+                    .pl_7()
+                    .pr_2()
+                    .pb_1p5()
                     .text_size(px(fs_sm()))
                     .child(div().flex_1().min_w_0().child(question))
                     .child(
                         Button::new(("avd-wipe-cancel", i))
-                            .cursor_pointer()
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -333,10 +321,9 @@ impl AndroidPanel {
                     )
                     .child(
                         Button::new(("avd-wipe-confirm", i))
-                            .cursor_pointer()
                             .small()
+                            .danger()
                             .accessibility_label(action)
-                            .text_color(t.danger)
                             .child(action)
                             .on_click(cx.listener(move |this, _, _, cx| match asked {
                                 Confirm::Wipe => this.start(&wipe, Boot::Wipe, false, cx),
@@ -387,11 +374,11 @@ impl AndroidPanel {
         let stop = (device.emulator && !stopping).then(|| {
             let (key, serial) = (key.clone(), device.serial.clone());
             Button::new(("device-stop", i))
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::Stop)
                 .accessibility_label(format!("Stop {name}"))
+                .tooltip(format!("Stop {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.stop(&key, serial.clone(), cx);
@@ -408,7 +395,7 @@ impl AndroidPanel {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .py(px(4.))
+                    .py_1()
                     .child(div().truncate().child(name))
                     .child(
                         div()
@@ -436,9 +423,9 @@ impl AndroidPanel {
                     div()
                         .id(("device-problem", i))
                         .role(Role::Alert)
-                        .pl(px(28.))
-                        .pr(px(8.))
-                        .pb(px(6.))
+                        .pl_7()
+                        .pr_2()
+                        .pb_1p5()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
                         .child(problem),

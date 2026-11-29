@@ -5,7 +5,6 @@ members = [
   "crates/design/icons",
   "crates/design/theme",
   "crates/design/tasks",
-  "crates/design/components",
   "crates/design/text",
   "crates/design/editor",
   "crates/design/backgrounds",
@@ -107,7 +106,6 @@ patchwork-themes = { path = "crates/patchwork_themes" }
 patchwork-design-icons = { path = "crates/design/icons" }
 patchwork-design-theme = { path = "crates/design/theme" }
 patchwork-design-tasks = { path = "crates/design/tasks" }
-patchwork-design-components = { path = "crates/design/components" }
 patchwork-design-text = { path = "crates/design/text" }
 patchwork-design-editor = { path = "crates/design/editor" }
 patchwork-design-backgrounds = { path = "crates/design/backgrounds" }
@@ -170,7 +168,7 @@ ureq = { version = "3", default-features = false }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
-which = { version = "7", default-features = false }
+which = { version = "8", default-features = false }
 windows-sys = { version = "0.60", default-features = false }
 winreg = { version = "0.56", default-features = false }
 x11rb = { version = "0.13", default-features = false }

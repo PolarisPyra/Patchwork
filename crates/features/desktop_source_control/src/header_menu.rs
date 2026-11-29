@@ -11,11 +11,13 @@ use patchwork_client::local::core::source_control::{CommitOptions, RepoAction};
 
 use super::ref_pickers::{Pick, StashPick};
 use super::git_status::{ChangesView, GitAction};
-use patchwork_design_components::menu::MenuItem;
-use patchwork_design_editor::{Changed, Submitted, TextArea};
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, radius_sm};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonVariants as _};
+
 use patchwork_design_icons::icon;
 
 /// What marks the repository's menus among the view's menus.
@@ -58,7 +60,7 @@ impl Ask {
 
 /// The field a repository action waits on, and what it is for.
 pub(super) struct Asking {
-    field: Entity<TextArea>,
+    field: Entity<InputState>,
     what: Ask,
 }
 
@@ -67,11 +69,47 @@ pub(super) fn item(
     view: &WeakEntity<ChangesView>,
     label: impl Into<String>,
     run: impl Fn(&mut ChangesView, &mut Window, &mut Context<ChangesView>) + 'static,
-) -> MenuItem {
+) -> PopupMenuItem {
     let view = view.clone();
-    MenuItem::new(label.into(), move |window, cx| {
+    PopupMenuItem::new(label.into()).on_click(move |_, window, cx| {
         let _ = view.update(cx, |this, cx| run(this, window, cx));
     })
+}
+
+/// A menu row whose label is drawn in the theme's danger colour, for an action that loses work.
+pub(super) trait Danger {
+    #[must_use]
+    fn danger(self) -> Self;
+}
+
+impl Danger for PopupMenuItem {
+    fn danger(self) -> Self {
+        let PopupMenuItem::Item {
+            icon,
+            label,
+            disabled,
+            checked,
+            action,
+            handler,
+            ..
+        } = self
+        else {
+            return self;
+        };
+        PopupMenuItem::ElementItem {
+            icon,
+            disabled,
+            checked,
+            action,
+            render: Box::new(move |_, cx| {
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(label.clone())
+                    .into_any_element()
+            }),
+            handler,
+        }
+    }
 }
 
 impl ChangesView {
@@ -121,7 +159,7 @@ impl ChangesView {
                 this.act("Fetching…", RepoAction::Fetch { all: false }, cx);
             })
             .icon(IconName::ArrowDown),
-            item(&view, "Fetch All Remotes", |this, _, cx| {
+            item(&view, "Fetch all remotes", |this, _, cx| {
                 this.act("Fetching…", RepoAction::Fetch { all: true }, cx);
             }),
             item(&view, "Pull", |this, _, cx| {
@@ -135,12 +173,12 @@ impl ChangesView {
                 this.act("Syncing…", RepoAction::Sync, cx);
             })
             .icon(IconName::ArrowsClockwise),
-            item(&view, "Force Push…", |this, window, cx| {
+            item(&view, "Force push…", |this, window, cx| {
                 this.confirm(
                     "Force push",
                     "Replace the remote branch with yours? Commits it has that you don't are \
                      lost, unless someone pushed since you last fetched.",
-                    "Force Push",
+                    "Force push",
                     |this, cx| {
                         let action = RepoAction::Push {
                             remote: None,
@@ -153,11 +191,11 @@ impl ChangesView {
                 );
             })
             .danger(),
+            PopupMenuItem::separator(),
             item(&view, "Branch…", move |this, window, cx| {
                 this.open_branch_menu(at, window, cx);
             })
-            .icon(IconName::GitBranch)
-            .separated(),
+            .icon(IconName::GitBranch),
             item(&view, "Stash…", move |this, window, cx| {
                 this.open_stash_menu(at, window, cx);
             }),
@@ -173,7 +211,7 @@ impl ChangesView {
 
     pub(super) fn open_repo(
         &mut self,
-        items: Vec<MenuItem>,
+        items: Vec<PopupMenuItem>,
         label: &str,
         at: Point<Pixels>,
         window: &mut Window,
@@ -190,18 +228,19 @@ impl ChangesView {
             })
         };
         let items = vec![
-            item(&view, "New Branch…", |this, window, cx| {
+            item(&view, "New branch…", |this, window, cx| {
                 this.ask(Ask::NewBranch { from: None }, window, cx);
             })
             .icon(IconName::Plus),
-            pick("Check Out…", Pick::Checkout),
-            item(&view, "Rename Branch…", |this, window, cx| {
+            pick("Check out…", Pick::Checkout),
+            item(&view, "Rename branch…", |this, window, cx| {
                 this.ask(Ask::RenameBranch, window, cx);
             }),
-            pick("Delete Branch…", Pick::Delete).danger(),
-            pick("Set Upstream…", Pick::Upstream).separated(),
+            pick("Delete branch…", Pick::Delete).danger(),
+            PopupMenuItem::separator(),
+            pick("Set upstream…", Pick::Upstream),
             pick("Merge into Current…", Pick::Merge),
-            pick("Rebase Current onto…", Pick::Rebase),
+            pick("Rebase current onto…", Pick::Rebase),
         ];
         self.open_repo(items, "Branch", at, window, cx);
     }
@@ -223,12 +262,13 @@ impl ChangesView {
             })
         };
         let items = vec![
-            save("Stash Changes…", false, false),
-            save("Stash Including New Files…", true, false),
-            save("Stash Staged…", false, true),
-            pick("Apply Stash…", StashPick::Apply).separated(),
-            pick("Pop Stash…", StashPick::Pop),
-            pick("Drop Stash…", StashPick::Drop).danger(),
+            save("Stash changes…", false, false),
+            save("Stash including new files…", true, false),
+            save("Stash staged…", false, true),
+            PopupMenuItem::separator(),
+            pick("Apply stash…", StashPick::Apply),
+            pick("Pop stash…", StashPick::Pop),
+            pick("Drop stash…", StashPick::Drop).danger(),
         ];
         self.open_repo(items, "Stash", at, window, cx);
     }
@@ -236,18 +276,18 @@ impl ChangesView {
     fn open_tag_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let items = vec![
-            item(&view, "New Tag…", |this, window, cx| {
+            item(&view, "New tag…", |this, window, cx| {
                 this.ask(Ask::Tag { at: None }, window, cx);
             })
             .icon(IconName::Plus),
-            item(&view, "Delete Tag…", move |this, window, cx| {
+            item(&view, "Delete tag…", move |this, window, cx| {
                 this.pick_ref(Pick::DeleteTag, at, window, cx);
             })
             .danger(),
-            item(&view, "Push Tags", |this, _, cx| {
+            PopupMenuItem::separator(),
+            item(&view, "Push tags", |this, _, cx| {
                 this.act("Pushing tags…", RepoAction::PushTags, cx);
-            })
-            .separated(),
+            }),
         ];
         self.open_repo(items, "Tag", at, window, cx);
     }
@@ -259,13 +299,16 @@ impl ChangesView {
             .as_ref()
             .map_or_else(Vec::new, |s| s.remotes.clone());
         let mut items = vec![
-            item(&view, "Add Remote…", |this, window, cx| {
+            item(&view, "Add remote…", |this, window, cx| {
                 this.ask(Ask::RemoteName, window, cx);
             })
             .icon(IconName::Plus),
         ];
-        items.extend(remotes.into_iter().enumerate().map(|(i, name)| {
-            let row = item(
+        if !remotes.is_empty() {
+            items.push(PopupMenuItem::separator());
+        }
+        items.extend(remotes.into_iter().map(|name| {
+            item(
                 &view,
                 format!("Remove {name}…"),
                 move |this, window, cx| {
@@ -282,8 +325,7 @@ impl ChangesView {
                     );
                 },
             )
-            .danger();
-            if i == 0 { row.separated() } else { row }
+            .danger()
         }));
         self.open_repo(items, "Remote", at, window, cx);
     }
@@ -296,19 +338,22 @@ impl ChangesView {
             _ => None,
         };
         let field = cx.new(|cx| {
-            let mut field = TextArea::new(label, label, cx);
-            field.single_line = true;
-            if let Some(current) = &current {
-                field.set_text(current, cx);
+            let mut field = InputState::new(window, cx).placeholder(label);
+            if let Some(current) = current {
+                field.set_value(current, window, cx);
             }
             field
         });
-        cx.subscribe_in(&field, window, |this, _, _: &Submitted, window, cx| {
-            this.answer(window, cx);
-        })
+        cx.subscribe_in(
+            &field,
+            window,
+            |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => this.answer(window, cx),
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        )
         .detach();
-        cx.subscribe(&field, |_, _, _: &Changed, cx| cx.notify())
-            .detach();
         window.focus(&field.read(cx).focus_handle(cx), cx);
         self.asking = Some(Asking { field, what });
         // The field is at the top of Changes, which may be closed or scrolled away.
@@ -325,7 +370,7 @@ impl ChangesView {
         let Some(asking) = self.asking.take() else {
             return;
         };
-        let text = asking.field.read(cx).content.trim().to_string();
+        let text = asking.field.read(cx).value().trim().to_string();
         match asking.what {
             Ask::Stash {
                 untracked,
@@ -369,18 +414,18 @@ impl ChangesView {
     /// answers and Escape drops it.
     pub(super) fn ask_field(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let asking = self.asking.as_ref()?;
-        let (hover, fg) = (t.bg_hover, t.text);
+
         Some(
             div()
                 .id("repository-ask")
                 .role(Role::Group)
                 .aria_label(asking.what.label())
-                .h(px(28.))
+                .h_7()
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .pl(px(8.))
-                .pr(px(4.))
+                .gap_1()
+                .pl_2()
+                .pr_1()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .border_color(t.accent)
@@ -393,15 +438,21 @@ impl ChangesView {
                         cx.notify();
                     }
                 }))
-                .child(div().flex_1().min_w_0().child(asking.field.clone()))
                 .child(
-                    button("repository-ask-cancel", "Cancel")
-                        .size(px(20.))
-                        .flex_none()
-                        .justify_center()
+                    div().flex_1().min_w_0().child(
+                        Input::new(&asking.field)
+                            .appearance(false)
+                            .aria_label(asking.what.label()),
+                    ),
+                )
+                .child(
+                    Button::new("repository-ask-cancel")
+                        .ghost()
+                        .accessibility_label("Cancel")
+                        .size_5()
+                        .p_0()
                         .rounded(px(radius_sm()))
                         .text_color(t.text_muted)
-                        .hover(move |s| s.bg(hover).text_color(fg))
                         .child(icon(IconName::X, 12.))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.asking = None;

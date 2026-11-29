@@ -64,8 +64,8 @@ impl SettingsDialog {
         self.drop_fields(DRAFT_FIELD);
         // The field exists once drawn, so it takes focus as the web's `autoFocus` gives it.
         let _ = render(self, window, cx);
-        if let Some(area) = self.field_area(DRAFT_FIELD) {
-            window.focus(&gpui::Focusable::focus_handle(area.read(cx), cx), cx);
+        if let Some(focus) = self.field_focus(DRAFT_FIELD, cx) {
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
@@ -149,25 +149,25 @@ pub fn render(
         "agents-filter",
         "Show",
         vec![(false, "All", agents.len()), (true, "Primary", primaries)],
-        primary_only,
+        &primary_only,
         |d, primary, cx| {
             d.extensions.primary_only = primary;
             cx.notify();
         },
+        window,
         cx,
     );
     let tools = div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap_2()
         .child(filter)
         .child(search)
         .child(
             Button::new("agent-new")
-                .cursor_pointer()
                 .small()
                 .accessibility_label("New agent")
-                .px(px(10.))
+                .px_2p5()
                 .child(icon(IconName::Plus, 13.))
                 .child("New agent")
                 .on_click(cx.listener(|d, _, window, cx| d.open_draft(window, cx))),
@@ -200,16 +200,19 @@ pub fn render(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .px(px(16.))
-                .py(px(10.))
-                .child(letter_badge(if name.is_empty() { "?" } else { name }, 24.))
+                .gap_2p5()
+                .px_4()
+                .py_2p5()
+                .child(letter_badge(
+                    if name.is_empty() { "?" } else { name },
+                    24.,
+                    &t,
+                ))
                 .child(field.flex_1())
                 .child(
                     Button::new("agent-create")
                         .small()
                         .disabled(name.is_empty())
-                        .when(!name.is_empty(), gpui::Styled::cursor_pointer)
                         .label("Create")
                         .when(!name.is_empty(), |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.create_agent(cx)))
@@ -217,11 +220,11 @@ pub fn render(
                 )
                 .child(
                     Button::new("agent-cancel")
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Cancel")
+                        .tooltip("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {
                             d.cancel_draft(cx);
                         })),
@@ -236,17 +239,17 @@ pub fn render(
                 .flex()
                 .min_w_0()
                 .items_center()
-                .gap(px(10.))
-                .px(px(16.))
-                .py(px(10.))
-                .child(letter_badge(&agent.name, 24.))
+                .gap_2p5()
+                .px_4()
+                .py_2p5()
+                .child(letter_badge(&agent.name, 24., &t))
                 .child(
                     div().min_w_0().flex_1().child(
                         div()
                             .flex()
                             .min_w_0()
                             .items_center()
-                            .gap(px(6.))
+                            .gap_1p5()
                             .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(
                                 format!("{}{}", default_sigil(SigilKind::Agents), agent.name),
                             ))
@@ -256,7 +259,7 @@ pub fn render(
                                         .flex_none()
                                         .rounded(px(4.))
                                         .bg(t.bg_accent_soft)
-                                        .px(px(6.))
+                                        .px_1p5()
                                         .text_size(px(fs_xs()))
                                         .text_color(t.accent_text)
                                         .child("Primary"),
@@ -276,7 +279,6 @@ pub fn render(
                 }))
                 .child(
                     Button::new(SharedString::from(format!("agent-edit-{}", agent.path)))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label(format!("Edit {}", agent.name))
                         .child("Edit")

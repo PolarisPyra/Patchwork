@@ -7,10 +7,10 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{
     Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Subscription, Styled as _, Window,
+    div, px,
 };
 use patchwork_client::{Pairing, Session};
-use patchwork_design_components::input_box;
 use patchwork_design_theme::{Theme, fs_xxl, theme};
 
 /// What the pairing screen tells the app.
@@ -28,30 +28,40 @@ enum Field {
 }
 
 /// The pairing form, which shows how [`Session`]'s pairing stands.
-#[derive(Debug)]
 pub struct PairingScreen {
     address: String,
     code: String,
     field: Field,
     focus: FocusHandle,
+    /// Tells the app once the session connects, and redraws on every change.
+    _session: Subscription,
+}
+
+impl std::fmt::Debug for PairingScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingScreen")
+            .field("address", &self.address)
+            .field("field", &self.field)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PairingScreen {
     /// Makes the form, which tells the app once the session connects.
     #[must_use]
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        cx.observe_global::<Session>(|_, cx| {
+        let session = cx.observe_global::<Session>(|_, cx| {
             if let Pairing::Connected(address) = &Session::get(cx).connection.pairing {
                 cx.emit(PairingEvent::Paired(address.clone()));
             }
             cx.notify();
-        })
-        .detach();
+        });
         Self {
             address: String::new(),
             code: String::new(),
             field: Field::Address,
             focus: cx.focus_handle(),
+            _session: session,
         }
     }
 
@@ -107,20 +117,22 @@ impl PairingScreen {
         } else {
             div().text_color(t.text).child(text.clone())
         };
-        input_box(focused && self.field == field, t).w_full().child(
-            div()
-                .id(id)
-                .size_full()
-                .flex()
-                .items_center()
-                .child(shown)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.field = field;
-                    window.focus(&this.focus, cx);
-                    window.request_virtual_keyboard();
-                    cx.notify();
-                })),
-        )
+        crate::field_box(focused && self.field == field, t)
+            .w_full()
+            .child(
+                div()
+                    .id(id)
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .child(shown)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.field = field;
+                        window.focus(&this.focus, cx);
+                        window.request_virtual_keyboard();
+                        cx.notify();
+                    })),
+            )
     }
 }
 
@@ -141,8 +153,8 @@ impl Render for PairingScreen {
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(14.0))
-            .px(px(24.0))
+            .gap_3p5()
+            .px_6()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(
@@ -155,7 +167,6 @@ impl Render for PairingScreen {
             .child(self.field(Field::Code, focused, &t, cx))
             .child(
                 Button::new("pairing.pair")
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .label("Pair")

@@ -1,15 +1,15 @@
-//! The card's dropdowns: the rows each offers, and opening and closing them.
+//! The card's dropdowns: the rows each offers.
 
 // Rust guideline compliant 2026-11-23
 
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
-use gpui::{Entity, SharedString, WeakEntity, Window, anchored, deferred, div, point, prelude::*, px};
+use gpui::{SharedString, WeakEntity, Window, prelude::*, px};
 use patchwork_client::local::core::chats::Granular;
 use patchwork_model::provider::ModelOption;
 
 use super::card::{GranularDialog, Part, Slot, agent_of, edit, pick_of, set_agent};
 use patchwork_design_text::effort_label;
-use patchwork_design_components::{menu::Menu, menu::MenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 
 /// A menu row that makes `change` to the card's settings.
 fn choice(
@@ -17,42 +17,28 @@ fn choice(
     label: impl Into<SharedString>,
     checked: bool,
     change: impl Fn(&mut Granular) + 'static,
-) -> MenuItem {
+) -> PopupMenuItem {
     let dialog = dialog.clone();
-    MenuItem::new(label, move |_, cx| {
-        let _ = dialog.update(cx, |d, cx| {
-            change(&mut d.value);
-            d.error = None;
-            cx.notify();
-        });
-    })
-    .radio(checked)
-}
-
-/// Lays `menu` over the window with its top-left corner 4px under the bottom-left of the element
-/// this is a child of, which must be `relative`: a menu that drops from its select.
-pub(super) fn below(menu: Entity<Menu>) -> gpui::Div {
-    div().absolute().bottom_0().left_0().child(
-        deferred(
-            anchored()
-                .offset(point(px(0.), px(4.)))
-                .snap_to_window_with_margin(px(8.))
-                .child(menu),
-        )
-        .with_priority(3),
-    )
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            let _ = dialog.update(cx, |d, cx| {
+                change(&mut d.value);
+                d.error = None;
+                cx.notify();
+            });
+        })
 }
 
 impl GranularDialog {
     /// The rows of the dropdown for one part of a slot.
-    fn items(&self, slot: Slot, part: Part, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    fn items(&self, slot: Slot, part: Part, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
         let value = &self.value;
-        let this = cx.entity().downgrade();
         let pick = pick_of(value, slot);
         if part == Part::Agent {
             let current = pick.map(|p| p.agent);
             let none = (slot == Slot::Executor).then(|| {
-                choice(&this, "None", current.is_none(), move |v| {
+                choice(this, "None", current.is_none(), move |v| {
                     set_agent(v, slot, None);
                 })
             });
@@ -61,7 +47,7 @@ impl GranularDialog {
                 .filter(|kind| self.settings.agents.contains(kind))
                 .map(|kind| {
                     let to = self.default_pick(Some(kind));
-                    choice(&this, agent_label(kind), current == Some(kind), move |v| {
+                    choice(this, agent_label(kind), current == Some(kind), move |v| {
                         set_agent(v, slot, Some(to.clone()));
                     })
                 });
@@ -74,7 +60,7 @@ impl GranularDialog {
         let model = pick.and_then(|p| p.model.clone());
         if part == Part::Effort {
             let current = pick.and_then(|p| p.effort.clone());
-            let default = choice(&this, "Default", current.is_none(), move |v| {
+            let default = choice(this, "Default", current.is_none(), move |v| {
                 edit(v, slot, |p| p.effort = None);
             });
             let levels = agent
@@ -82,7 +68,7 @@ impl GranularDialog {
                 .into_iter()
                 .map(|level| {
                     let checked = current.as_deref() == Some(level.as_str());
-                    choice(&this, effort_label(&level), checked, move |v| {
+                    choice(this, effort_label(&level), checked, move |v| {
                         edit(v, slot, |p| p.effort = Some(level.clone()));
                     })
                 });
@@ -98,7 +84,7 @@ impl GranularDialog {
                 });
             }
         };
-        let default = choice(&this, "Default", model.is_none(), to_model(None));
+        let default = choice(this, "Default", model.is_none(), to_model(None));
         let listed = models
             .unwrap_or_default()
             .iter()
@@ -106,35 +92,27 @@ impl GranularDialog {
             .filter_map(|m: &ModelOption| {
                 let id = m.id.clone()?;
                 let checked = model.as_deref() == Some(id.as_str());
-                Some(choice(&this, m.label.clone(), checked, to_model(Some(id))))
+                Some(choice(this, m.label.clone(), checked, to_model(Some(id))))
             });
         std::iter::once(default).chain(listed).collect()
     }
 
-    /// Opens the dropdown of the chip `key`, or closes it when it is the one open.
-    pub(super) fn toggle_menu(
-        &mut self,
-        key: SharedString,
-        (slot, part): (Slot, Part),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.menu.as_ref().is_some_and(|(k, _)| *k == key) {
-            self.menu = None;
-            return cx.notify();
+    /// The builder of the dropdown for one part of a slot, which reads its rows as it opens.
+    pub(super) fn menu(
+        this: WeakEntity<Self>,
+        slot: Slot,
+        part: Part,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        move |menu, _, cx| {
+            let menu = menu.min_w(px(160.)).max_h(px(420.)).scrollable(true);
+            let Some(dialog) = this.upgrade() else {
+                return menu;
+            };
+            dialog
+                .read(cx)
+                .items(slot, part, &this)
+                .into_iter()
+                .fold(menu, PopupMenu::item)
         }
-        let items = self.items(slot, part, cx);
-        let label = match part {
-            Part::Agent => slot.name().to_string(),
-            Part::Model => format!("{} model", slot.name()),
-            Part::Effort => format!("{} effort", slot.name()),
-        };
-        let menu = Menu::open_for(label, items, window, cx, |this: &mut Self, window, cx| {
-            this.menu = None;
-            window.focus(&this.focus, cx);
-            cx.notify();
-        });
-        self.menu = Some((key, menu));
-        cx.notify();
     }
 }

@@ -169,7 +169,7 @@ fn credential_actions(
             .aria_label(format!("{name} saved"))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap_1()
             .text_size(px(fs_sm()))
             .text_color(t.success)
             .child(icon(IconName::Check, 13.).text_color(t.success))
@@ -181,19 +181,16 @@ fn credential_actions(
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(8.))
-        .pt(px(12.))
+        .gap_2()
+        .pt_3()
         .children(done)
         .child(
             Button::new(SharedString::from(format!("gw-{id}-{key}-clear")))
-                .cursor_pointer()
                 .small()
                 .accessibility_label(format!("Clear {name}"))
                 .child("Clear")
                 .on_click(cx.listener(move |d, _, _, cx| {
-                    if let Some(area) = d.field_area(&cleared) {
-                        area.update(cx, |a, cx| a.set_text("", cx));
-                    }
+                    d.clear_field(&cleared, cx);
                     d.gateway.just_saved.remove(&(platform, key));
                     if saved {
                         d.save_credential(platform, key, String::new(), cx);
@@ -203,7 +200,6 @@ fn credential_actions(
         )
         .child(
             Button::new(SharedString::from(format!("gw-{id}-{key}-save")))
-                .cursor_pointer()
                 .primary()
                 .small()
                 .accessibility_label(format!("Save {name}"))
@@ -219,15 +215,14 @@ pub(super) fn page(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let t = *theme(cx);
     let label = each.label();
     let back = |d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>| {
         d.close_gateway(cx);
     };
     let header = detail_header("gw", platform_logo(each, 24.), label, back, cx)
-        .pt(px(12.))
+        .pt_3()
         // 16 above the first step, with the 12 the steps bring of their own.
-        .pb(px(4.));
+        .pb_1();
     let steps = setup(each, cx);
     let rows = platform(d, each, window, cx);
     let pairing = pairing_row(d, each, cx);
@@ -241,12 +236,7 @@ pub(super) fn page(
         .child(steps)
         .children(rows)
         .child(pairing)
-        .children(vault_notice("gw-vault", &t))
-        .children(
-            d.gateway
-                .error
-                .clone()
-                .map(|e| alert("gw-error", e, t.danger)),
-        )
+        .children(vault_notice("gw-vault"))
+        .children(d.gateway.error.clone().map(|e| alert("gw-error", e)))
         .into_any_element()
 }

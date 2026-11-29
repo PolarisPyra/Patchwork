@@ -3,10 +3,13 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::input::Input;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::{
     AnyElement, ExternalPaths, FontWeight, KeyDownEvent, Role, SharedString, Window, div,
     prelude::*, px, relative,
@@ -15,21 +18,20 @@ use patchwork_client::local::core::Error;
 use patchwork_client::local::core::android::{self as android, Sdk};
 
 use super::devices::AndroidPanel;
-use patchwork_design_components::menu::Menu;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_lg, fs_sm, fs_xs, radius, Theme, theme};
-use patchwork_design_components::{button, input_box, scrollbar};
+
 use patchwork_design_icons::icon;
 
 /// What dismissing an alert does.
 pub(super) type Dismiss = fn(&mut AndroidPanel);
 
 impl Render for AndroidPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let header = self.header(&t, cx);
-        let body = self.body(&t, window, cx);
-        let footer = self.footer(&t, window, cx);
+        let body = self.body(&t, cx);
+        let footer = self.footer(&t, cx);
         let run_bar = self.run_bar(&t, cx);
         let log = self.log_view(&t, cx);
         let screen = self
@@ -95,21 +97,16 @@ impl Render for AndroidPanel {
                             .track_scroll(&self.scroll)
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
-                            .py(px(14.))
-                            .px(px(20.))
+                            .gap_3()
+                            .py_3p5()
+                            .px_5()
                             .children(body),
                     )
-                    .children(scrollbar(&self.scroll, 10., 2., t.border_strong)),
+                    .vertical_scrollbar(&self.scroll),
             )
             .children(screen)
             .children(log)
             .children(footer)
-            .children(
-                self.menu
-                    .as_ref()
-                    .map(|(_, menu, at)| Menu::view(menu, *at)),
-            )
     }
 }
 
@@ -118,10 +115,10 @@ impl AndroidPanel {
         div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap_3()
             .flex_none()
-            .py(px(14.))
-            .px(px(20.))
+            .py_3p5()
+            .px_5()
             .border_b_1()
             .border_color(t.border)
             .child(
@@ -130,7 +127,7 @@ impl AndroidPanel {
                     .items_center()
                     .justify_center()
                     .flex_none()
-                    .size(px(36.))
+                    .size_9()
                     .rounded(px(8.))
                     .bg(t.bg_accent_soft)
                     .text_color(t.accent_text)
@@ -163,17 +160,17 @@ impl AndroidPanel {
             )
             .child(
                 Button::new("close-android")
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::X)
                     .accessibility_label("Close Android devices")
+                    .tooltip("Close Android devices")
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
     }
 
     /// The panel's parts under the header, top to bottom.
-    fn body(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn body(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut parts: Vec<AnyElement> = Vec::new();
         if let Some(failure) = &self.failure {
             let dismiss: Dismiss = |this| this.failure = None;
@@ -188,9 +185,14 @@ impl AndroidPanel {
                     .aria_label("Looking for the Android SDK")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap_2()
                     .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                    .child(
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(14.))
+                            .color(t.text_muted),
+                    )
                     .child("Looking for the Android SDK")
                     .into_any_element(),
             );
@@ -200,7 +202,7 @@ impl AndroidPanel {
             Ok(sdk) => sdk,
             Err(e) => {
                 parts.push(self.alert("no-sdk", e, None, t, cx));
-                parts.push(self.sdk_form(t, window, cx));
+                parts.push(self.sdk_form(cx));
                 return parts;
             }
         };
@@ -213,11 +215,11 @@ impl AndroidPanel {
         if let Err(e) = &snapshot.devices {
             parts.push(self.alert("devices-error", e, None, t, cx));
         }
-        if let Some(create) = self.create_view(t, window, cx) {
+        if let Some(create) = self.create_view(t, cx) {
             parts.push(create);
             return parts;
         }
-        if let Some(sheet) = self.sheet_view(t, window, cx) {
+        if let Some(sheet) = self.sheet_view(t, cx) {
             parts.push(sheet);
             return parts;
         }
@@ -227,11 +229,10 @@ impl AndroidPanel {
                 .when(can_create, |row| {
                     row.child(
                         Button::new("android-new-device")
-                            .cursor_pointer()
                             .small()
                             .accessibility_label("New device")
                             .child(icon(IconName::Plus, 14.))
-                            .child("New device")
+                            .child("New device…")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_create(window, cx)),
                             ),
@@ -241,13 +242,12 @@ impl AndroidPanel {
         );
         if snapshot.avds.is_empty() {
             parts.push(
-                div()
-                    .text_color(t.text_muted)
-                    .child(if can_create {
-                        "No virtual devices yet."
-                    } else {
-                        "No virtual devices."
-                    })
+                Empty::new()
+                    .p_4()
+                    .header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child(no_avds_title(can_create))),
+                    )
                     .into_any_element(),
             );
         } else {
@@ -278,11 +278,10 @@ impl AndroidPanel {
             section("Connected devices", t)
                 .child(
                     Button::new("android-pair")
-                        .cursor_pointer()
                         .small()
                         .accessibility_label("Pair a phone over Wi-Fi")
                         .child(icon(IconName::PlugsConnected, 14.))
-                        .child("Pair over Wi-Fi")
+                        .child("Pair over Wi-Fi…")
                         .on_click(cx.listener(|this, _, window, cx| this.open_pair(window, cx))),
                 )
                 .into_any_element(),
@@ -303,16 +302,16 @@ impl AndroidPanel {
     }
 
     /// The SDK in use and what named it, with the way to point at another.
-    fn footer(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sdk: &Sdk = self.sdk()?;
         let body = if self.sdk_editing {
-            self.sdk_form(t, window, cx)
+            self.sdk_form(cx)
         } else {
             let path = sdk.root.to_string_lossy().into_owned();
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     div()
                         .id("android-sdk-path")
@@ -322,10 +321,12 @@ impl AndroidPanel {
                         .child(format!("SDK: {path}")),
                 )
                 .child(
-                    button("android-sdk-change", "Change the Android SDK folder")
-                        .flex_none()
-                        .text_color(t.accent_text)
-                        .child("Change")
+                    Button::new("android-sdk-change")
+                        .custom(ButtonCustomVariant::new(cx).foreground(t.accent_text))
+                        .accessibility_label("Change the Android SDK folder")
+                        .h_auto()
+                        .p_0()
+                        .child(div().text_size(px(fs_sm())).child("Change…"))
                         .on_click(cx.listener(|this, _, window, cx| this.edit_sdk(window, cx))),
                 )
                 .into_any_element()
@@ -335,8 +336,8 @@ impl AndroidPanel {
                 .flex_none()
                 .border_t_1()
                 .border_color(t.border)
-                .py(px(8.))
-                .px(px(20.))
+                .py_2()
+                .px_5()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .child(body)
@@ -345,24 +346,22 @@ impl AndroidPanel {
     }
 
     /// The field that sets the SDK's folder by hand.
-    fn sdk_form(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let focused = gpui::Focusable::focus_handle(self.sdk_field.read(cx), cx).is_focused(window);
+    fn sdk_form(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("android-sdk-form")
             .role(Role::Form)
             .aria_label("Android SDK folder")
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .child(
-                input_box(focused, t)
+                Input::new(&self.sdk_field)
                     .flex_1()
                     .font_family(font_mono())
-                    .child(div().flex_1().min_w_0().child(self.sdk_field.clone())),
+                    .aria_label("Android SDK folder"),
             )
             .child(
                 Button::new("android-sdk-save")
-                    .cursor_pointer()
                     .primary()
                     .small()
                     .accessibility_label("Use this SDK folder")
@@ -392,30 +391,30 @@ impl AndroidPanel {
             .role(Role::Alert)
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap_1p5()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.danger)
             .bg(t.danger_soft)
-            .py(px(8.))
-            .px(px(10.))
+            .py_2()
+            .px_2p5()
             .text_size(px(fs_sm()))
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.))
-                    .child(icon(IconName::Warning, 14.).mt(px(2.)).text_color(t.danger))
+                    .gap_2()
+                    .child(icon(IconName::Warning, 14.).mt_0p5().text_color(t.danger))
                     .child(div().flex_1().min_w_0().child(error.to_string()))
                     .when_some(dismiss, |row, dismiss| {
                         row.child(
                             Button::new(SharedString::from(format!("android-dismiss-{id}")))
-                                .cursor_pointer()
                                 .ghost()
                                 .small()
                                 .icon(IconName::X)
                                 .accessibility_label("Dismiss")
-                                .size(px(20.))
+                                .tooltip("Dismiss")
+                                .size_5()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     dismiss(this);
                                     cx.notify();
@@ -426,23 +425,25 @@ impl AndroidPanel {
             .when_some(detail, |alert, detail| {
                 alert
                     .child(
-                        button(
-                            SharedString::from(format!("android-detail-{id}")),
-                            "Tool output",
-                        )
-                        .aria_expanded(open)
-                        .gap(px(4.))
-                        .text_color(t.text_muted)
-                        .child(icon(
-                            if open {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            12.,
-                        ))
-                        .child("Tool output")
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_detail(&key, cx))),
+                        Button::new(SharedString::from(format!("android-detail-{id}")))
+                            .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
+                            .small()
+                            .accessibility_label("Tool output")
+                            .aria_expanded(open)
+                            .h_auto()
+                            .p_0()
+                            .child(icon(
+                                if open {
+                                    IconName::CaretDown
+                                } else {
+                                    IconName::CaretRight
+                                },
+                                12.,
+                            ))
+                            .child(div().text_size(px(fs_sm())).child("Tool output"))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.toggle_detail(&key, cx)),
+                            ),
                     )
                     .when(open, |alert| {
                         alert.child(
@@ -452,17 +453,15 @@ impl AndroidPanel {
                                 .aria_label("Tool output")
                                 .tab_index(0)
                                 .max_h(px(220.))
-                                .overflow_y_scroll()
+                                .overflow_y_scrollbar()
                                 .rounded(px(radius()))
                                 .bg(t.bg_app)
-                                .p(px(8.))
+                                .p_2()
                                 .font_family(font_mono())
                                 .text_size(px(fs_xs()))
                                 .text_color(t.text_muted)
                                 .children(detail.lines().map(|line| {
-                                    div()
-                                        .min_h(px(8.))
-                                        .child(SharedString::from(line.to_string()))
+                                    div().min_h_2().child(SharedString::from(line.to_string()))
                                 })),
                         )
                     })
@@ -473,7 +472,7 @@ impl AndroidPanel {
 
 /// A section's name, with room for its action at the right.
 fn section(name: &'static str, t: &Theme) -> gpui::Div {
-    div().flex().items_center().min_h(px(28.)).child(
+    div().flex().items_center().min_h_7().child(
         div()
             .id(name)
             .role(Role::Heading)
@@ -492,5 +491,25 @@ fn list(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .aria_label(label)
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap_0p5()
+}
+
+/// Names the empty device list: "yet" only when the user can make one here.
+fn no_avds_title(can_create: bool) -> &'static str {
+    if can_create {
+        "No virtual devices yet"
+    } else {
+        "No virtual devices"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_avds_title;
+
+    #[test]
+    fn the_empty_device_list_says_yet_only_when_one_can_be_made() {
+        assert_eq!(no_avds_title(true), "No virtual devices yet");
+        assert_eq!(no_avds_title(false), "No virtual devices");
+    }
 }

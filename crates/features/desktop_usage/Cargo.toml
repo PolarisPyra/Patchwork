@@ -11,10 +11,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-patchwork-design-components.workspace = true
 patchwork-design-icons.workspace = true
 patchwork-design-tasks.workspace = true
-patchwork-design-text.workspace = true
 patchwork-design-theme.workspace = true
 patchwork-views-logos.workspace = true
 patchwork-platform.workspace = true

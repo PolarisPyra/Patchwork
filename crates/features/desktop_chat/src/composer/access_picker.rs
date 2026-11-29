@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::Context;
-use patchwork_design_components::menu::MenuItem;
+use crate::composer::choices::Choice;
 use patchwork_design_icons::IconName;
 use patchwork_model::chats::AccessMode;
 
@@ -34,12 +34,12 @@ pub fn access_of(mode: AccessMode) -> (&'static str, IconName) {
 
 impl Composer {
     /// The permissions menu's rows, with `current` checked.
-    pub(super) fn access_items(&self, current: AccessMode, cx: &Context<Self>) -> Vec<MenuItem> {
+    pub(super) fn access_items(&self, current: AccessMode, cx: &Context<Self>) -> Vec<Choice> {
         ACCESS_MODES
             .iter()
             .map(|&(mode, label, glyph)| {
                 let composer = cx.entity().downgrade();
-                MenuItem::new(label, move |_, cx| {
+                Choice::new(label, move |_, cx| {
                     let _ = composer.update(cx, |c, cx| {
                         c.commit(Pick::Access(mode), cx);
                         cx.notify();

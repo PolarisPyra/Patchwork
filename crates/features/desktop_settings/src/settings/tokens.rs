@@ -6,12 +6,12 @@
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_model::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::{Settings, TokenSettings};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, choices, segmented, select_box, switch_row, token_row};
+use crate::settings::controls::{Section, segmented, switch_row, token_row};
 use patchwork_design_theme::{Theme, theme};
 use patchwork_design_text::format_tokens;
 
@@ -85,9 +85,9 @@ impl SettingsDialog {
         kind: AgentKind,
         label: &str,
         empty: &'static str,
-        value: Option<String>,
+        value: Option<&str>,
         set: impl Fn(&mut Settings, Option<String>) + Clone + 'static,
-        t: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.load_models(kind, cx);
@@ -99,34 +99,36 @@ impl SettingsDialog {
             .flatten()
             .filter_map(|m| m.id.clone().map(|id| (id, m.label.clone())))
             .collect();
-        let current = match &value {
+        let current = match value {
             None => empty.to_string(),
             Some(id) => models
                 .iter()
                 .find(|(m, _)| m == id)
-                .map_or_else(|| id.clone(), |(_, name)| name.clone()),
+                .map_or_else(|| id.to_string(), |(_, name)| name.clone()),
         };
-        let key = format!("model-{label}");
-        let open = self.menu_open(&key);
         let options = std::iter::once((None, SharedString::new_static(empty)))
             .chain(models.into_iter().map(|(id, name)| (Some(id), name.into())))
             .collect();
-        select_box(key.clone(), label.to_string(), current, open, t)
-            .w(px(200.))
-            .gap(px(4.))
-            .on_click(choices(
-                key,
-                label.to_string(),
-                options,
-                value,
-                move |d, pick, cx| d.update(|s| set(s, pick), cx),
-                cx,
-            ))
-            .into_any_element()
+        self.select(
+            format!("model-{label}"),
+            label.to_string(),
+            current,
+            options,
+            &value.map(str::to_string),
+            move |d, pick, cx| d.update(|s| set(s, pick), cx),
+            window,
+            cx,
+        )
+        .w(px(200.))
+        .into_any_element()
     }
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let t = *theme(cx);
     let tokens = d.settings.tokens.clone();
     let connected: Vec<AgentKind> = AGENT_KINDS
@@ -182,9 +184,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             AgentKind::Api,
             "Write titles with",
             "The chat's model",
-            tokens.title_model.clone(),
+            tokens.title_model.as_deref(),
             |s, id| s.tokens.title_model = id,
-            &t,
+            window,
             cx,
         );
         rows.push(
@@ -241,7 +243,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             kind,
             &format!("{name} model for new tasks"),
             "Default",
-            tokens.default_models.get(&kind).cloned(),
+            tokens.default_models.get(&kind).map(String::as_str),
             move |s, id| match id {
                 Some(id) => {
                     s.tokens.default_models.insert(kind, id);
@@ -250,7 +252,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     s.tokens.default_models.remove(&kind);
                 }
             },
-            &t,
+            window,
             cx,
         );
         models.push(

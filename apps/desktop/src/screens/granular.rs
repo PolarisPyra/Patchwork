@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gpui::{Focusable, Window, prelude::*};
 use patchwork_core::chats::NewChat;
+use gpui::component::WindowExt as _;
 use patchwork_desktop_dialogs::granular::{First, GranularDialog, GranularEvent, GranularScope};
 
 use crate::window::Workspace;
@@ -99,8 +100,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dialogs_mut(cx, |d| d.granular.take()).is_none() {
+        let Some(dialog) = self.dialogs_mut(cx, |d| d.granular.take()) else {
             return;
+        };
+        if dialog.read(cx).is_shown() {
+            window.close_dialog(cx);
         }
         self.reload(cx);
         let open = self.chat.as_ref().map(|t| t.id.as_str());

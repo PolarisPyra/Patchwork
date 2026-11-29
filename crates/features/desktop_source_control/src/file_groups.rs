@@ -2,13 +2,15 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAction};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme};
 use patchwork_design_text::{base_name, dir_name};
-use patchwork_design_components::button;
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+
 use patchwork_design_icons::icon;
 use crate::host::SourceControlEvent;
 use super::git_status::ChangesView;
@@ -32,15 +34,15 @@ pub(super) fn row_action(
     name: IconName,
     group: SharedString,
     t: &Theme,
-) -> Stateful<Div> {
-    let (hover, fg) = (t.bg_hover, t.text);
-    button(gpui::ElementId::Name(id.into()), label.to_string())
-        .size(px(20.))
-        .flex_none()
-        .justify_center()
+) -> Button {
+    Button::new(gpui::ElementId::Name(id.into()))
+        .ghost()
+        .accessibility_label(label.to_string())
+        .tooltip(label.to_string())
+        .size_5()
+        .p_0()
         .rounded(px(radius_sm()))
         .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
         .opacity(0.)
         .group_hover(group, |s| s.opacity(1.))
         .focus(|s| s.opacity(1.))
@@ -53,19 +55,18 @@ pub(super) fn group_button(
     label: &'static str,
     lead: AnyElement,
     t: &Theme,
-) -> Stateful<Div> {
-    let (hover, fg) = (t.bg_hover, t.text);
-    button(id, label)
-        .flex_none()
-        .gap(px(4.))
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .accessibility_label(label)
+        .h_auto()
         .rounded(px(radius_sm()))
-        .px(px(6.))
-        .py(px(2.))
-        .text_size(px(fs_sm()))
+        .px_1p5()
+        .py_0p5()
         .text_color(t.text_subtle)
-        .hover(move |s| s.bg(hover).text_color(fg))
         .child(lead)
-        .child(label)
+        .child(div().text_size(px(fs_sm())).child(label))
 }
 
 /// A group of files under its name, its actions, and a count.
@@ -76,7 +77,7 @@ pub(super) fn group_header(
     t: &Theme,
 ) -> Div {
     let name = SharedString::from(format!("group:{title}"));
-    div().flex().flex_col().px(px(4.)).child(
+    div().flex().flex_col().px_1().child(
         div()
             .id(name.clone())
             .group(name)
@@ -85,8 +86,8 @@ pub(super) fn group_header(
             .h(px(22.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .px(px(4.))
+            .gap_1()
+            .px_1()
             .text_size(px(fs_md()))
             .child(div().flex_1().min_w_0().truncate().child(title))
             .children(actions)
@@ -95,7 +96,7 @@ pub(super) fn group_header(
                     .min_w(px(18.))
                     .rounded_full()
                     .bg(t.bg_selected_muted)
-                    .px(px(6.))
+                    .px_1p5()
                     .flex()
                     .justify_center()
                     .text_size(px(fs_sm()))
@@ -218,60 +219,68 @@ impl ChangesView {
             .h(px(22.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_1p5()
             .rounded(px(radius_sm()))
-            .pr(px(6.))
-            .pl(px(20.))
+            .pr_1p5()
+            .pl_5()
             .hover(move |s| s.bg(hover))
             .child(
-                button(
-                    SharedString::from(format!("open:{side}:{path}")),
-                    format!("{path} • {label}"),
-                )
-                .flex_1()
-                .min_w_0()
-                .items_baseline()
-                .gap(px(6.))
-                .text_size(px(fs_md()))
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w_full()
-                        .truncate()
-                        .text_color(if deleted { t.text_muted } else { t.text })
-                        .when(deleted, gpui::Styled::line_through)
-                        .child(base_name(&path).to_string()),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(fs_sm()))
-                        .text_color(t.text_subtle)
-                        .child(dir_name(&path).to_string()),
-                )
-                .on_click(move |_, _, cx| {
-                    let path = open.clone();
-                    let event = match since.clone() {
-                        Some(since) => SourceControlEvent::OpenChangeSince { path, since },
-                        None => SourceControlEvent::OpenChange {
-                            path,
-                            side: Some(shown),
-                        },
-                    };
-                    let _ = view.update(cx, |_, cx| cx.emit(event));
-                }),
+                Button::new(SharedString::from(format!("open:{side}:{path}")))
+                    .ghost()
+                    .accessibility_label(format!("{path} • {label}"))
+                    .h_auto()
+                    .p_0()
+                    .flex_1()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .gap_1p5()
+                            .text_size(px(fs_md()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w_full()
+                                    .truncate()
+                                    .text_color(if deleted { t.text_muted } else { t.text })
+                                    .when(deleted, gpui::Styled::line_through)
+                                    .child(base_name(&path).to_string()),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(fs_sm()))
+                                    .text_color(t.text_subtle)
+                                    .child(dir_name(&path).to_string()),
+                            ),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let path = open.clone();
+                        let event = match since.clone() {
+                            Some(since) => SourceControlEvent::OpenChangeSince { path, since },
+                            None => SourceControlEvent::OpenChange {
+                                path,
+                                side: Some(shown),
+                            },
+                        };
+                        let _ = view.update(cx, |_, cx| cx.emit(event));
+                    }),
             )
             .children(actions)
             .child(
                 div()
                     .flex()
                     .flex_none()
-                    .gap(px(4.))
+                    .gap_1()
                     .text_size(px(fs_sm()))
                     .child(
                         div()
-                            .min_w(px(28.))
+                            .min_w_7()
                             .flex()
                             .justify_end()
                             .text_color(t.success)
@@ -279,7 +288,7 @@ impl ChangesView {
                     )
                     .child(
                         div()
-                            .min_w(px(28.))
+                            .min_w_7()
                             .flex()
                             .justify_end()
                             .text_color(t.danger)
@@ -291,7 +300,7 @@ impl ChangesView {
                     .id("status")
                     .role(Role::Image)
                     .aria_label(label)
-                    .w(px(12.))
+                    .w_3()
                     .flex_none()
                     .flex()
                     .justify_center()

@@ -1,9 +1,10 @@
 //! A plan the agent proposed in plan mode. A long plan shows its
 //! start until expanded; the menu copies or saves it as Markdown.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::menu::DropdownMenu as _;
 use gpui::component::Sizable as _;
 use gpui::component::tag::Tag;
 use crate::prelude::*;
@@ -12,30 +13,25 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
-    ClickEvent, ClipboardItem, Div, Entity, FontWeight, Pixels, Point, SharedString, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    Anchor, ClipboardItem, Div, FontWeight, SharedString, div, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 
 use patchwork_design_text::markdown::markdown;
 use super::plan_steps::plan_title;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, radius_sm, Theme};
-use patchwork_design_components::button;
-use patchwork_design_components::menu::{Dismissed, Menu, MenuItem};
+use crate::composer::choices::{self, Choice};
 use patchwork_design_icons::icon;
 use patchwork_design_text::slug_file_name;
 
 /// How tall a collapsed plan is drawn.
 const COLLAPSED_HEIGHT: f32 = 416.;
 
-/// The plans expanded and the open plan menu, by card.
+/// The plans expanded, by card.
 #[derive(Default)]
 pub struct ProposedPlans {
     expanded: HashSet<String>,
-    /// The card whose menu is open, the menu, and where it opened.
-    menu: Option<(String, Entity<Menu>, Point<Pixels>)>,
-    /// Where the press that closed the menu landed, so it doesn't open the menu again.
-    menu_dismissed: Option<Point<Pixels>>,
 }
 
 /// The plan without its title heading, and without a "Summary" heading right after it.
@@ -66,49 +62,8 @@ fn plan_body(markdown: &str) -> String {
 
 /// The window's proposed plan methods, for any [`ChatWindow`].
 pub trait ProposedPlanExt: ChatWindow {
-    /// Opens or closes a plan's menu: copy it, or save it as Markdown.
-    fn toggle_plan_menu(
-        &mut self,
-        key: String,
-        title: String,
-        text: String,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let closing_press = matches!(e, ClickEvent::Mouse(click)
-            if self.proposed.menu_dismissed.take() == Some(click.down.position));
-        if closing_press || self.proposed.menu.take().is_some() {
-            cx.notify();
-            return;
-        }
-        let copy = text.clone();
-        let this = cx.entity().downgrade();
-        let items = vec![
-            MenuItem::new("Copy", move |_, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-            })
-            .icon(IconName::Copy),
-            MenuItem::new("Download as Markdown", move |_, cx| {
-                let _ = this.update(cx, |w, cx| w.download_plan(&title, text.clone(), cx));
-            })
-            .icon(IconName::Export),
-        ];
-        let menu = Menu::open("Plan actions", items, window, cx);
-        cx.subscribe_in(&menu, window, |this, _, e: &Dismissed, window, cx| {
-            this.proposed.menu_dismissed = e.0;
-            this.proposed.menu = None;
-            window.focus(&this.focus, cx);
-            cx.notify();
-        })
-        .detach();
-        self.proposed.menu = Some((key, menu, e.position()));
-        cx.notify();
-    }
-
     /// Asks where to save the plan, and writes it there.
     fn download_plan(&mut self, title: &str, text: String, cx: &mut Context<Self>) {
-        self.proposed.menu = None;
         let home = patchwork_platform::files::paths::home_dir().unwrap_or_default();
         let picked = cx.prompt_for_new_path(&home, Some(&slug_file_name(title, "plan")));
         let core = Arc::clone(&self.core);
@@ -152,38 +107,35 @@ pub fn proposed_plan<W: ChatWindow>(
             .filter(|l| !l.trim().is_empty())
             .take(10)
             .collect();
-        lines.extend(["", "..."]);
+        lines.extend(["", "…"]);
         lines.join("\n")
     } else {
         body
     };
-    let menu = w
-        .proposed
-        .menu
-        .as_ref()
-        .filter(|(k, ..)| *k == key)
-        .map(|(_, menu, at)| Menu::view(menu, *at));
-    let menu_open = menu.is_some();
     let full = format!("{}\n", source.trim_end());
-    let (hover, fg) = (t.bg_hover, t.text);
     let actions = {
-        let (key, title) = (key.clone(), title.clone());
-        button(
-            SharedString::from(format!("plan-actions-{key}")),
-            "Plan actions",
-        )
-        .aria_expanded(menu_open)
-        .justify_center()
-        .size(px(24.))
-        .rounded(px(radius_sm()))
-        .border_1()
-        .border_color(t.border)
-        .text_color(t.text_muted)
-        .hover(move |s| s.bg(hover).text_color(fg))
-        .child(icon(IconName::DotsThree, 14.))
-        .on_click(cx.listener(move |w, e, window, cx| {
-            w.toggle_plan_menu(key.clone(), title.clone(), full.clone(), e, window, cx);
-        }))
+        // Muted at rest; the hover fill and full text on hover, the border kept.
+        let look = ButtonCustomVariant::new(cx)
+            .color(t.border)
+            .foreground(t.text)
+            .hover(t.bg_hover)
+            .active(t.bg_hover);
+        let items = plan_menu(title.clone(), full, cx);
+        Button::new(SharedString::from(format!("plan-actions-{key}")))
+            .custom(look)
+            .accessibility_label("Plan actions")
+            .tooltip("Plan actions")
+            .size_6()
+            .px_0()
+            .rounded(px(radius_sm()))
+            .border_1()
+            .border_color(t.border)
+            .bg(gpui::transparent_black())
+            .text_color(t.text_muted)
+            .child(icon(IconName::DotsThree, 14.))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                choices::fill(m.min_w(px(200.)), &items, window, cx)
+            })
     };
     let panel = t.bg_panel;
     div()
@@ -191,12 +143,12 @@ pub fn proposed_plan<W: ChatWindow>(
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
-        .p(px(16.))
+        .p_4()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap_3()
                 .child(Tag::secondary().small().child("Plan"))
                 .child(
                     div()
@@ -208,30 +160,24 @@ pub fn proposed_plan<W: ChatWindow>(
                         .text_color(t.text)
                         .child(title),
                 )
-                .child(div().relative().flex_none().child(actions).children(menu)),
+                .child(div().flex_none().child(actions)),
         )
         .child(
             div()
                 .relative()
-                .mt(px(16.))
+                .mt_4()
                 .when(collapsed, |d| {
                     d.max_h(px(COLLAPSED_HEIGHT)).overflow_hidden()
                 })
-                .child(markdown(&preview, format!("{key}-body"), cx))
+                .child(markdown(preview.clone(), format!("{key}-body")))
                 .when(collapsed, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(px(96.))
-                            .bg(linear_gradient(
-                                0.,
-                                linear_color_stop(panel, 0.),
-                                linear_color_stop(panel.opacity(0.), 1.),
-                            )),
-                    )
+                    d.child(div().absolute().left_0().right_0().bottom_0().h_24().bg(
+                        linear_gradient(
+                            0.,
+                            linear_color_stop(panel, 0.),
+                            linear_color_stop(panel.opacity(0.), 1.),
+                        ),
+                    ))
                 }),
         )
         .when(can_collapse, |d| {
@@ -241,9 +187,8 @@ pub fn proposed_plan<W: ChatWindow>(
                 "Expand plan"
             };
             d.child(
-                div().mt(px(12.)).flex().justify_center().child(
+                div().mt_3().flex().justify_center().child(
                     Button::new(SharedString::from(format!("plan-expand-{key}")))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label(label)
                         .aria_expanded(expanded)
@@ -257,4 +202,39 @@ pub fn proposed_plan<W: ChatWindow>(
                 ),
             )
         })
+}
+
+/// A plan's menu: copy it, or save it as Markdown where the user picks.
+fn plan_menu<W: ChatWindow>(title: String, text: String, cx: &Context<W>) -> Vec<Choice> {
+    let copy = text.clone();
+    let this = cx.entity().downgrade();
+    vec![
+        Choice::new("Copy", move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+        })
+        .icon(IconName::Copy),
+        Choice::new("Download as Markdown…", move |_, cx| {
+            let _ = this.update(cx, |w, cx| w.download_plan(&title, text.clone(), cx));
+        })
+        .icon(IconName::Export),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan_body;
+
+    #[test]
+    fn body_drops_the_title_and_a_summary_heading() {
+        assert_eq!(
+            plan_body("# Ship it\n\n## Summary\nDo the thing"),
+            "Do the thing"
+        );
+    }
+
+    #[test]
+    fn body_keeps_later_headings_and_untitled_plans() {
+        assert_eq!(plan_body("# Ship it\n## Steps\n- one"), "## Steps\n- one");
+        assert_eq!(plan_body("No heading\n\ntext"), "No heading\n\ntext");
+    }
 }

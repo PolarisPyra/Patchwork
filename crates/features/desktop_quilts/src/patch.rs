@@ -9,14 +9,12 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     Bounds, ContentMask, Hsla, PathBuilder, Pixels, Point, Window, canvas, fill, point, prelude::*,
     px, rgb, size,
 };
-
-use patchwork_design_components::redraw_after;
 
 /// A point in Patch's units.
 type Spot = [f32; 2];
@@ -45,9 +43,6 @@ impl Act {
 
 /// How long a hop takes, in seconds.
 const HOP: f32 = 0.45;
-
-/// How long Patch waits between frames while it moves: 60 a second, as the shared motion clock steps.
-const FRAME: Duration = Duration::from_millis(1000 / 60);
 
 /// Patch's drawing, in its own units.
 const WIDTH: f32 = 160.;
@@ -287,7 +282,7 @@ pub(super) fn patch(act: Option<(Act, Instant)>, sad: bool, side: f32) -> impl I
                 .map(|(act, since)| (act, since.elapsed().as_secs_f32()))
                 .filter(|&(act, e)| e < act.length() && !still);
             if acting.is_some() {
-                redraw_after(FRAME, window, cx);
+                window.request_animation_frame();
             }
 
             let hop = match acting {

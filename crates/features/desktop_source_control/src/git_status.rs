@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Point, ScrollHandle, Window, prelude::*};
+use gpui::{App, Entity, SharedString, Pixels, Point, Window, prelude::*};
 use patchwork_client::AppState;
 use std::rc::Rc;
 use patchwork_client::local::core::worktree::BranchCompare;
@@ -14,8 +14,8 @@ use patchwork_client::local::core::source_control::{
     CommitDetail, CommitOptions, GitCommit, GitSyncState, Operation, PullRequest,
 };
 
-use patchwork_design_editor::{Changed, Submitted, TextArea};
-use patchwork_design_components::menu::Menu;
+use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::menu::PopupMenu;
 use crate::host::{SourceControlEvent, SourceControlHost};
 use super::header_menu::Asking;
 
@@ -47,12 +47,12 @@ impl GitAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Commit => "Commit",
-            Self::CommitPush => "Commit & Push",
-            Self::CommitPushPr => "Commit, Push & Open Pull Request",
+            Self::CommitPush => "Commit & push",
+            Self::CommitPushPr => "Commit, push & open pull request",
             Self::Pull => "Pull",
             Self::Push => "Push",
-            Self::OpenPr => "Open Pull Request",
-            Self::ViewPr => "View Pull Request",
+            Self::OpenPr => "Open pull request",
+            Self::ViewPr => "View pull request",
             Self::Sync => "Sync",
             Self::Continue => "Continue",
             Self::Abort => "Abort",
@@ -65,7 +65,7 @@ pub(super) fn operation_title(operation: Operation) -> &'static str {
     match operation {
         Operation::Rebase => "Rebase",
         Operation::Merge => "Merge",
-        Operation::CherryPick => "Cherry-Pick",
+        Operation::CherryPick => "Cherry-pick",
         Operation::Revert => "Revert",
     }
 }
@@ -144,15 +144,15 @@ pub(super) fn git_actions(
         // A push would be refused until the upstream's commits are in.
         (Some(GitAction::Pull), format!("Pull ↓{}", state.behind))
     } else if can_push && !state.has_upstream {
-        (Some(GitAction::Push), "Publish Branch".into())
+        (Some(GitAction::Push), "Publish branch".into())
     } else if can_push {
         (Some(GitAction::Push), format!("Push ↑{}", state.ahead))
     } else if can_pr && state.has_upstream {
-        (Some(GitAction::OpenPr), "Open Pull Request".into())
+        (Some(GitAction::OpenPr), "Open pull request".into())
     } else if let Some(pr) = pr {
         (
             Some(GitAction::ViewPr),
-            format!("View Pull Request #{}", pr.number),
+            format!("View pull request #{}", pr.number),
         )
     } else {
         (None, commit())
@@ -180,7 +180,11 @@ pub struct ChangesView {
     pub(super) graph_height: f32,
     /// Where a divider drag started: the pointer's y and the Graph's height then.
     pub(super) resizing: Option<(f32, f32)>,
-    pub(super) message: Entity<TextArea>,
+    pub(super) message: Entity<TextareaState>,
+    /// Text the message takes on its next draw, set where no window is at hand.
+    pub(super) message_next: Option<String>,
+    /// The hint drawn over the empty message, wrapped to the box (the kit's placeholder keeps to one line).
+    pub(super) message_hint: SharedString,
     /// Unsent commit messages by folder.
     pub(super) drafts: HashMap<String, String>,
     pub(super) busy: Option<String>,
@@ -195,7 +199,7 @@ pub struct ChangesView {
     /// The reply files that no longer exist.
     pub(super) missing: HashSet<String>,
     /// The commit actions menu, or a commit's undo menu with its commit, and where it opened.
-    pub(super) menu: Option<(Entity<Menu>, Point<Pixels>, Option<String>)>,
+    pub(super) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Option<String>)>,
     pub(super) dismissed: Option<Point<Pixels>>,
     /// The changed files, as the list that draws the ones in view, the entries it draws, and
     /// what their heights last depended on.
@@ -206,7 +210,6 @@ pub struct ChangesView {
     /// buttons, and whether there is anything to commit.
     pub(super) full_access: bool,
     pub(super) has_changes: bool,
-    pub(super) graph_scroll: ScrollHandle,
     /// The name or message a repository action waits for.
     pub(super) asking: Option<Asking>,
     /// The message git prepared that was last put in the box, so it is put there once.
@@ -229,29 +232,45 @@ impl std::fmt::Debug for ChangesView {
 }
 
 impl ChangesView {
+    /// What the commit message holds, or the text it takes on its next draw.
+    pub(super) fn message_text(&self, cx: &App) -> String {
+        self.message_next
+            .clone()
+            .unwrap_or_else(|| self.message.read(cx).value().to_string())
+    }
+
+    /// Gives the commit message the text set since its last draw.
+    pub(super) fn sync_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.message_next.take() {
+            self.message
+                .update(cx, |m, cx| m.set_value(text, window, cx));
+        }
+    }
+
     /// The view, reading the window it is drawn in through `host`.
     pub fn new(
         host: Rc<dyn SourceControlHost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let message = cx.new(|cx| {
-            let mut area = TextArea::new("Message (Ctrl+Enter to commit)", "Commit message", cx);
-            area.enter_newline = true;
-            area
-        });
-        cx.subscribe_in(&message, window, |this, _, _: &Submitted, _, cx| {
-            if this.has_changes(cx) && this.busy.is_none() {
-                this.run(GitAction::Commit, None, CommitOptions::default(), cx);
+        let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 10));
+        cx.subscribe(&message, |this, area, event: &InputEvent, cx| match event {
+            // Enter makes a new line; Ctrl+Enter commits.
+            InputEvent::PressEnter {
+                secondary: true, ..
+            } => {
+                if this.has_changes(cx) && this.busy.is_none() {
+                    this.run(GitAction::Commit, None, CommitOptions::default(), cx);
+                }
             }
-        })
-        .detach();
-        cx.subscribe(&message, |this, area, _: &Changed, cx| {
-            if let Some(id) = &this.root {
-                this.drafts
-                    .insert(id.clone(), area.read(cx).content.clone());
+            InputEvent::Change => {
+                if let Some(id) = &this.root {
+                    this.drafts
+                        .insert(id.clone(), area.read(cx).value().to_string());
+                }
+                cx.notify();
             }
-            cx.notify();
+            _ => {}
         })
         .detach();
         Self {
@@ -268,6 +287,8 @@ impl ChangesView {
             graph_height: GRAPH_HEIGHT,
             resizing: None,
             message,
+            message_next: None,
+            message_hint: "Message (Ctrl+Enter to commit)".into(),
             drafts: HashMap::new(),
             busy: None,
             result: None,
@@ -285,7 +306,6 @@ impl ChangesView {
             list_shape: 0,
             full_access: false,
             has_changes: false,
-            graph_scroll: ScrollHandle::new(),
             asking: None,
             prefilled: None,
             detail: None,
@@ -338,7 +358,7 @@ impl ChangesView {
                 .as_ref()
                 .and_then(|r| self.drafts.get(r).cloned())
                 .unwrap_or_default();
-            self.message.update(cx, |m, cx| m.set_text(&draft, cx));
+            self.message_next = Some(draft);
             self.root = root;
         }
         self.project_id = project;
@@ -389,21 +409,18 @@ impl ChangesView {
                 let prepared = state.prepared_message.clone();
                 if prepared != this.prefilled {
                     if let Some(text) = prepared.as_deref()
-                        && this.message.read(cx).content.trim().is_empty()
+                        && this.message_text(cx).trim().is_empty()
                     {
-                        this.message.update(cx, |m, cx| m.set_text(text, cx));
+                        this.message_next = Some(text.to_owned());
                     }
                     this.prefilled = prepared;
                 }
                 this.sync = Some(state);
-                this.message.update(cx, |m, cx| {
-                    m.placeholder = match branch {
-                        Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
-                        None => "Message (Ctrl+Enter to commit)".into(),
-                    }
-                    .into();
-                    cx.notify();
-                });
+                this.message_hint = match branch {
+                    Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
+                    None => "Message (Ctrl+Enter to commit)".into(),
+                }
+                .into();
                 if !fetch {
                     this.read_sync(true, cx);
                 }

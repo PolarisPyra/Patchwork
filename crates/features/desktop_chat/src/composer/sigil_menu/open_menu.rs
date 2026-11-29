@@ -6,31 +6,30 @@ use patchwork_client::AppState;
 use super::commands::Item;
 use super::commands::Token;
 use std::sync::Arc;
-use gpui::{Entity, ScrollHandle, Subscription, prelude::*};
-use patchwork_design_components::menu::{Dismissed, Menu};
+use gpui::component::menu::PopupMenu;
+use gpui::{DismissEvent, Entity, ScrollHandle, Subscription, prelude::*};
 use crate::composer::Composer;
 use patchwork_views_chat::sigils::SigilKind;
 
-/// The host's places, in the app's menu: what it was made for, and the menu.
+/// The host's places, in gpui-kit's menu: what it was made for, and the menu.
 pub(super) struct Mentions {
     /// The word typed after `@` and the ids listed, which make a new menu when they change.
     pub(super) made_for: (String, Vec<String>),
-    pub(super) menu: Entity<Menu>,
+    pub(super) menu: Entity<PopupMenu>,
     _dismissed: Subscription,
 }
 
 impl Mentions {
     pub(super) fn new(
         made_for: (String, Vec<String>),
-        menu: Entity<Menu>,
+        menu: Entity<PopupMenu>,
         cx: &mut Context<Composer>,
     ) -> Self {
-        // A press outside hides it, as Escape does, until the draft changes.
-        let dismissed = cx.subscribe(&menu, |this, _, e: &Dismissed, cx| {
-            if e.0.is_some() {
-                this.sigil.closed = true;
-                cx.notify();
-            }
+        // A press outside hides it, as Escape does, until the draft changes; a pick changes the
+        // draft, which shows it again for the word then typed.
+        let dismissed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.sigil.closed = true;
+            cx.notify();
         });
         Self {
             made_for,

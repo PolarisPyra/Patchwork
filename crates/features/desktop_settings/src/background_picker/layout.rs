@@ -4,28 +4,36 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::spinner::Spinner;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit,
-    Role, SharedString, Window, canvas, div, img, prelude::*, px, relative,
+    AnyElement, FocusHandle, FontWeight, KeyDownEvent, ObjectFit, Role, SharedString, Window,
+    canvas, div, img, prelude::*, px, relative,
 };
 use patchwork_model::backgrounds::ChatBackground;
 
 use super::choices::{BackgroundPicker, CARD, GAP, PICTURE, SHARED_VEIL};
 use patchwork_design_backgrounds::{PRESETS, butterfly_preview, preset_fill, scene_preview};
-use patchwork_design_components::menu::Menu;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, applied, fs_sm, radius, radius_sm, theme};
-use patchwork_design_components::{button, focus_ring};
+use gpui::component::ThemeStyled as _;
+use gpui::component::ActiveTheme as _;
+use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use patchwork_design_icons::icon;
 
 impl BackgroundPicker {
     /// The first choice: "No background", or the shared background under a veil.
-    fn clear_choice(&self, focus: &FocusHandle, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn clear_choice(
+        &self,
+        focus: &FocusHandle,
+        t: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let checked = self.clear_checked();
         let label = if self.cleared.is_some() {
             "No background"
@@ -75,6 +83,8 @@ impl BackgroundPicker {
             focus,
             fill,
             t,
+            window,
+            cx,
         )
         .on_click(cx.listener(move |p, _, _, cx| p.pick(cleared.clone(), cx)))
         .into_any_element()
@@ -83,6 +93,10 @@ impl BackgroundPicker {
 
 /// A choice of the picker: the card Settings draws for a background, with `fill` as its picture
 /// and its name beneath.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate piece of what it draws"
+)]
 fn swatch(
     id: SharedString,
     name: SharedString,
@@ -90,6 +104,8 @@ fn swatch(
     focus: &FocusHandle,
     fill: impl IntoElement,
     t: &Theme,
+    window: &Window,
+    cx: &gpui::App,
 ) -> gpui::Stateful<gpui::Div> {
     let hover = t.bg_hover;
     div()
@@ -98,14 +114,13 @@ fn swatch(
         .aria_label(name.clone())
         .aria_toggled(checked.into())
         .track_focus(focus)
-        .focus_visible(focus_ring)
-        .cursor_pointer()
+        .when(focus.is_focused(window), |d| d.focus_ring_style(window, cx))
         .w(px(CARD))
         .flex_none()
         .flex()
         .flex_col()
         .gap(px(GAP))
-        .p(px(6.))
+        .p_1p5()
         .rounded(px(radius()))
         .border_1()
         .map(|card| {
@@ -138,10 +153,10 @@ fn swatch(
 }
 
 impl Render for BackgroundPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let value = self.value.clone();
-        let (hover, muted, fg) = (t.bg_hover, t.text_muted, t.text);
+        let (muted, fg) = (t.text_muted, t.text);
         let choices = self.choices();
         while self.radios.len() < choices.len() {
             self.radios.push(cx.focus_handle());
@@ -162,7 +177,7 @@ impl Render for BackgroundPicker {
             .enumerate()
             .map(|(i, f)| f.clone().tab_index(0).tab_stop(i == stop))
             .collect();
-        let clear = self.clear_choice(&radios[0], &t, cx);
+        let clear = self.clear_choice(&radios[0], &t, window, cx);
         let first_scene = 2;
         let first_preset = first_scene + self.scenes.len();
         let presets = PRESETS.iter().enumerate().map(|(n, &(id, name))| {
@@ -174,6 +189,8 @@ impl Render for BackgroundPicker {
                 &radios[first_preset + n],
                 div().absolute().inset_0().children(preset_fill(id, &t)),
                 &t,
+                window,
+                cx,
             )
             .on_click(cx.listener(move |p, _, _, cx| {
                 p.pick(Some(ChatBackground::Preset { id: id.to_string() }), cx);
@@ -190,6 +207,8 @@ impl Render for BackgroundPicker {
                 .inset_0()
                 .child(butterfly_preview(&self.flight, still)),
             &t,
+            window,
+            cx,
         )
         .on_click(cx.listener(|p, _, _, cx| p.pick(Some(ChatBackground::Butterfly), cx)));
         let scenes = self.scenes.iter().enumerate().map(|(n, saved)| {
@@ -207,6 +226,8 @@ impl Render for BackgroundPicker {
                     still,
                 )),
                 &t,
+                window,
+                cx,
             )
             .on_click(cx.listener(move |p, _, _, cx| {
                 p.pick(Some(ChatBackground::Scene { id: id.clone() }), cx);
@@ -224,7 +245,8 @@ impl Render for BackgroundPicker {
             let group = SharedString::from(format!("picture-{i}"));
             let removed_name = name.clone();
             let at = first_picture + i;
-            let clicked = (at, image.file.clone(), name.clone());
+            let (picker, file) = (cx.entity().downgrade(), image.file.clone());
+            let menu_name = name.clone();
             let keyed = (image.file.clone(), name.clone());
             div()
                 .group(group.clone())
@@ -241,13 +263,8 @@ impl Render for BackgroundPicker {
                             .size_full()
                             .object_fit(ObjectFit::Cover),
                         &t,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |p, e: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            p.open_menu(clicked.clone(), e.position, window, cx);
-                        }),
+                        window,
+                        cx,
                     )
                     .on_key_down(cx.listener(move |p, e: &KeyDownEvent, _, cx| {
                         if e.keystroke.key == "delete" {
@@ -257,32 +274,53 @@ impl Render for BackgroundPicker {
                     }))
                     .on_click(cx.listener(move |p, _, _, cx| {
                         p.pick(Some(ChatBackground::Image { file: pick.clone() }), cx);
-                    })),
+                    }))
+                    .context_menu(move |menu, _, _| {
+                        let (picker, file, name) =
+                            (picker.clone(), file.clone(), menu_name.clone());
+                        let delete = PopupMenuItem::element(|_, cx| {
+                            div().text_color(cx.theme().danger).child("Delete")
+                        })
+                        .icon(IconName::Trash)
+                        .on_click(move |_, _, cx| {
+                            let _ = picker
+                                .update(cx, |p, cx| p.remove_picture(&file, name.clone(), cx));
+                        });
+                        menu.min_w(px(140.)).item(delete)
+                    }),
                 )
                 .child(
-                    button(
-                        SharedString::from(format!("remove-picture-{i}")),
-                        format!("Remove {name}"),
-                    )
-                    .absolute()
-                    // On the corner of the card's picture.
-                    .top(px(2.))
-                    .right(px(2.))
-                    .size(px(16.))
-                    .justify_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .bg(t.bg_elevated)
-                    .text_color(muted)
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
-                    .focus(|s| s.opacity(1.))
-                    .hover(move |s| s.text_color(fg))
-                    .child(icon(IconName::X, 9.))
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.remove_picture(&remove, removed_name.clone(), cx);
-                    })),
+                    Button::new(SharedString::from(format!("remove-picture-{i}")))
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(muted)
+                                .hover(t.bg_elevated)
+                                .active(t.bg_elevated),
+                        )
+                        .accessibility_label(format!("Remove {name}"))
+                        .group("remove-picture")
+                        .absolute()
+                        // On the corner of the card's picture.
+                        .top(px(2.))
+                        .right(px(2.))
+                        .size_4()
+                        .p_0()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(t.border_strong)
+                        .bg(t.bg_elevated)
+                        .opacity(0.)
+                        .group_hover(group, |s| s.opacity(1.))
+                        .focus(|s| s.opacity(1.))
+                        .child(
+                            div()
+                                .text_color(muted)
+                                .group_hover("remove-picture", move |s| s.text_color(fg))
+                                .child(icon(IconName::X, 9.)),
+                        )
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            p.remove_picture(&remove, removed_name.clone(), cx);
+                        })),
                 )
         });
         let importing = self.importing;
@@ -328,33 +366,46 @@ impl Render for BackgroundPicker {
                                 .rounded(px(radius_sm()))
                                 .border_1()
                                 .border_color(t.border)
-                                .child(Spinner::new().with_size(gpui::px(18.)).color(muted)),
+                                .child(
+                                    Spinner::new()
+                                        .icon(gpui::component::IconName::LoaderCircle)
+                                        .with_size(gpui::px(18.))
+                                        .color(muted),
+                                ),
                         )
                     })
                     .child(
                         // The same card as the one that adds a background in Settings.
-                        button("choose-picture", "Add background")
+                        Button::new("choose-picture")
+                            .ghost()
+                            .accessibility_label("Add background")
                             .m(px(7.))
                             .w(px(CARD - 14.))
                             .h(px(PICTURE))
+                            .p_0()
                             .flex_none()
-                            .flex_col()
-                            .justify_center()
-                            .gap(px(6.))
                             .rounded(px(radius_sm()))
                             .border_1()
                             .border_dashed()
                             .border_color(t.border_strong)
-                            .text_size(px(patchwork_design_theme::fs_sm()))
                             .text_color(muted)
-                            .child(icon(IconName::Plus, 16.))
-                            .child("Add background")
+                            .child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1p5()
+                                    .text_size(px(patchwork_design_theme::fs_sm()))
+                                    .child(icon(IconName::Plus, 16.))
+                                    .child("Add background"),
+                            )
                             .map(|b| {
                                 if importing {
-                                    b.cursor_default()
+                                    b
                                 } else {
-                                    b.hover(move |s| s.bg(hover).text_color(t.text))
-                                        .on_click(cx.listener(|p, _, _, cx| p.choose_picture(cx)))
+                                    b.on_click(cx.listener(|p, _, _, cx| p.choose_picture(cx)))
                                 }
                             }),
                     ),
@@ -365,17 +416,24 @@ impl Render for BackgroundPicker {
                     .role(Role::Status)
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .pt(px(8.))
+                    .gap_2()
+                    .pt_2()
                     .text_size(px(fs_sm()))
                     .text_color(muted)
                     .child(div().min_w_0().truncate().child(format!("Removed {name}")))
                     .child(
-                        button("undo-remove-picture", "Undo")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.accent_text)
-                            .hover(gpui::Styled::underline)
-                            .child("Undo")
+                        Button::new("undo-remove-picture")
+                            .text()
+                            .accessibility_label("Undo")
+                            .group("undo-remove-picture")
+                            .child(
+                                div()
+                                    .text_size(px(fs_sm()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.accent_text)
+                                    .group_hover("undo-remove-picture", gpui::Styled::underline)
+                                    .child("Undo"),
+                            )
                             .on_click(cx.listener(|p, _, _, cx| p.take_back(cx))),
                     )
             }))
@@ -383,16 +441,11 @@ impl Render for BackgroundPicker {
                 div()
                     .id("picker-error")
                     .role(Role::Alert)
-                    .pt(px(8.))
+                    .pt_2()
                     .text_size(px(fs_sm()))
                     .text_color(t.danger)
                     .child(e)
             }))
-            .children(
-                self.menu
-                    .as_ref()
-                    .map(|(menu, at, _)| Menu::view(menu, *at)),
-            )
             .line_height(relative(1.5))
     }
 }

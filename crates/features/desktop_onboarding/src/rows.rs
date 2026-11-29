@@ -2,11 +2,11 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::Colorize as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_lg, fs_md, fs_sm, radius, radius_sm, Theme};
 use patchwork_design_icons::icon;
-use patchwork_design_components::mix;
 
 /// A step's small heading.
 pub(super) fn heading(text: &'static str) -> Div {
@@ -19,7 +19,7 @@ pub(super) fn heading(text: &'static str) -> Div {
 /// A picked setup choice: a plain, slightly lighter fill and a stronger border, no colour.
 pub(super) fn picked(row: Stateful<Div>, t: &Theme) -> Stateful<Div> {
     row.border_color(t.border_strong)
-        .bg(mix(t.text, t.bg_editor, 6.))
+        .bg(t.text.mix_oklab(t.bg_editor, 0.06))
 }
 
 /// A row to tick (`AgentRow`, and a provider to import from): a logo tile, and a name with a line
@@ -43,14 +43,14 @@ pub(super) fn choice_row(
         .flex()
         .w_full()
         .items_center()
-        .gap(px(16.))
+        .gap_4()
         .rounded(px(radius()))
         .border_1()
-        .p(px(16.))
+        .p_4()
         .text_color(t.text)
         .child(
             div()
-                .size(px(44.))
+                .size_11()
                 .flex_none()
                 .flex()
                 .items_center()
@@ -63,7 +63,7 @@ pub(super) fn choice_row(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap_0p5()
                 .flex_1()
                 .min_w_0()
                 .child(
@@ -85,7 +85,7 @@ pub(super) fn choice_row(
         row.border_color(t.border)
     };
     if enabled {
-        let row = row.tab_index(0).cursor_pointer();
+        let row = row.tab_index(0);
         if checked {
             row
         } else {
@@ -102,7 +102,7 @@ pub(super) fn row_end(end: Vec<AnyElement>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .children(end)
 }
 

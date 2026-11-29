@@ -3,19 +3,22 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_client::AppState;
+use gpui::component::collapsible::Collapsible;
+use gpui::component::resizable::resize_handle;
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::{
-    AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
-    div, list, prelude::*, px,
+    AnyElement, Axis, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
+    Window, div, list, prelude::*, px,
 };
 use patchwork_model::chats::AccessMode;
 use patchwork_client::local::core::source_control::{DiffSide, FileChange};
 
 use super::commit_graph;
-use patchwork_design_components::menu::Menu;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme, theme};
-use patchwork_design_components::{button, list_scrollbar, scrollbar};
 use patchwork_design_icons::icon;
+use gpui::component::button::{Button, ButtonVariants as _};
+
 use super::file_list::{Entry, Group};
 use super::header_menu::REPO_MENU;
 use super::git_status::{ChangesView, PANE_MIN};
@@ -50,35 +53,51 @@ impl ChangesView {
                 _ => d.flex_none(),
             })
             .child(
-                div()
-                    .h(px(22.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pr(px(8.))
+                Collapsible::new()
+                    .open(open)
+                    .min_h_0()
+                    .when(open, Styled::flex_1)
                     .child(
-                        button(SharedString::from(format!("pane:{title}")), title)
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(4.))
-                            .px(px(4.))
-                            .text_size(px(fs_sm()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .aria_expanded(open)
-                            .child(icon(caret, 12.))
-                            .child(title)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if title == "Graph" {
-                                    this.graph_open = !this.graph_open;
-                                } else {
-                                    this.changes_open = !this.changes_open;
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                        div()
+                            .h(px(22.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .pr_2()
+                            .child(
+                                Button::new(SharedString::from(format!("pane:{title}")))
+                                    .ghost()
+                                    .accessibility_label(title)
+                                    .h_auto()
+                                    .flex_1()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .px_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text)
+                                    .aria_expanded(open)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_size(px(fs_sm()))
+                                            .child(icon(caret, 12.))
+                                            .child(title),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if title == "Graph" {
+                                            this.graph_open = !this.graph_open;
+                                        } else {
+                                            this.changes_open = !this.changes_open;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .content(body),
             )
-            .when(open, |d| d.child(body))
     }
 }
 
@@ -158,7 +177,7 @@ impl Render for ChangesView {
         }
         if !conflicted.is_empty() {
             entries.push(Entry::Header {
-                title: "Merge Changes",
+                title: "Merge changes",
                 count: conflicted.len(),
                 group: Group::Merge,
             });
@@ -188,7 +207,7 @@ impl Render for ChangesView {
         }
         if !staged.is_empty() {
             entries.push(Entry::Header {
-                title: "Staged Changes",
+                title: "Staged changes",
                 count: staged.len(),
                 group: Group::Staged(staged.iter().map(|(c, _)| c.path.clone()).collect()),
             });
@@ -209,7 +228,7 @@ impl Render for ChangesView {
             .filter(|c| c.commits > 0 && !c.files.is_empty())
         {
             entries.push(Entry::Header {
-                title: "Branch Changes",
+                title: "Branch changes",
                 count: compare.files.len(),
                 group: Group::Branch(compare.base.clone()),
             });
@@ -238,7 +257,7 @@ impl Render for ChangesView {
                 )
                 .size_full(),
             )
-            .children(list_scrollbar(&self.list, 4., 0., t.border_strong))
+            .vertical_scrollbar(&self.list)
             .into_any_element();
         let graph_body = div()
             .relative()
@@ -247,35 +266,25 @@ impl Render for ChangesView {
             .child(
                 div()
                     .id("graph-scroll")
-                    .track_scroll(&self.graph_scroll)
-                    .overflow_y_scroll()
                     .size_full()
-                    .pb(px(4.))
+                    .pb_1()
                     .when(has_project, |d| {
                         d.child(commit_graph::section(self, &live, &archived, &t, cx))
-                    }),
+                    })
+                    .overflow_y_scrollbar(),
             )
-            .children(scrollbar(&self.graph_scroll, 4., 0., t.border_strong))
             .into_any_element();
 
-        let (fg, hover) = (t.text, t.bg_hover);
         let graph_height = self.changes_open.then_some(self.graph_height);
         let divider = (self.changes_open && self.graph_open).then(|| {
             let height = self.graph_height;
-            div()
-                .id("graph-resize")
+            resize_handle::<(), gpui::Empty>("graph-resize", Axis::Vertical)
                 .role(Role::Splitter)
                 .aria_orientation(gpui::Orientation::Horizontal)
                 .aria_label("Resize graph")
                 .aria_numeric_value(f64::from(height))
                 .aria_min_numeric_value(f64::from(PANE_MIN))
                 .tab_index(0)
-                .relative()
-                .h(px(4.))
-                .mb(px(-4.))
-                .flex_none()
-                .cursor_row_resize()
-                .focus(|s| s.bg(t.accent))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -295,7 +304,15 @@ impl Render for ChangesView {
                 }))
         });
 
-        let menu = self.menu.as_ref().map(|(m, at, _)| Menu::view(m, *at));
+        let menu = self.menu.as_ref().map(|(m, at, _)| {
+            gpui::deferred(
+                gpui::anchored()
+                    .position(*at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(m.clone()),
+            )
+            .with_priority(gpui::base::POPUP_PRIORITY)
+        });
         let repo_open = self.menu_for(REPO_MENU);
         div()
             .flex_1()
@@ -304,38 +321,42 @@ impl Render for ChangesView {
             .flex_col()
             .child(
                 div()
-                    .mt(px(6.))
-                    .h(px(32.))
+                    .mt_1p5()
+                    .h_8()
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(12.))
+                    .px_3()
                     .text_size(px(fs_md()))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Source Control")
+                    .child("Source control")
                     .child(
                         div()
                             .flex()
                             .flex_none()
                             .child(
-                                button("refresh-changes", "Refresh")
-                                    .size(px(28.))
-                                    .justify_center()
+                                Button::new("refresh-changes")
+                                    .ghost()
+                                    .accessibility_label("Refresh")
+                                    .tooltip("Refresh")
+                                    .size_7()
+                                    .p_0()
                                     .rounded(px(radius_sm()))
                                     .text_color(t.text_muted)
-                                    .hover(move |s| s.bg(hover).text_color(fg))
                                     .child(icon(IconName::ArrowsClockwise, 18.).mt(px(1.)))
                                     .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
                             )
                             .when(has_project, |d| {
                                 d.child(
-                                    button("repository-actions", "Repository actions")
-                                        .size(px(28.))
-                                        .justify_center()
+                                    Button::new("repository-actions")
+                                        .ghost()
+                                        .accessibility_label("Repository actions")
+                                        .tooltip("Repository actions")
+                                        .size_7()
+                                        .p_0()
                                         .rounded(px(radius_sm()))
                                         .text_color(t.text_muted)
-                                        .hover(move |s| s.bg(hover).text_color(fg))
                                         .aria_expanded(repo_open)
                                         .child(icon(IconName::DotsThree, 18.))
                                         .on_click(cx.listener(
@@ -380,8 +401,12 @@ impl Render for ChangesView {
                         }),
                     )
                     .child(self.pane("Changes", self.changes_open, None, changes_body, &t, cx))
-                    .children(divider)
-                    .child(self.pane("Graph", self.graph_open, graph_height, graph_body, &t, cx)),
+                    // The handle straddles the Graph pane's top edge.
+                    .child(
+                        self.pane("Graph", self.graph_open, graph_height, graph_body, &t, cx)
+                            .relative()
+                            .children(divider),
+                    ),
             )
             .children(menu)
             .into_any_element()

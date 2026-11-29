@@ -98,15 +98,14 @@ fn env_editor(
             let removed = value.is_none();
             let (toggle, delete) = (name.clone(), name.clone());
             div()
-                .mt(px(6.))
+                .mt_1p5()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(name_field)
                 .child(div().min_w_0().flex_1().child(value_field))
                 .child(
                     Button::new(SharedString::from(format!("term-env-remove-{i}")))
-                        .cursor_pointer()
                         .small()
                         .accessibility_label("Remove from shell")
                         .toggled(removed)
@@ -124,11 +123,11 @@ fn env_editor(
                 )
                 .child(
                     Button::new(SharedString::from(format!("term-env-delete-{i}")))
-                        .cursor_pointer()
                         .ghost()
                         .small()
                         .icon(IconName::X)
                         .accessibility_label(format!("Delete {name}"))
+                        .tooltip(format!("Delete {name}"))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             let name = delete.clone();
                             d.set_terminal(
@@ -142,13 +141,13 @@ fn env_editor(
         })
         .collect();
     div()
-        .px(px(16.))
-        .py(px(10.))
+        .px_4()
+        .py_2p5()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap_3()
                 .child(
                     div()
                         .min_w_0()
@@ -157,7 +156,6 @@ fn env_editor(
                 )
                 .child(
                     Button::new("term-env-add")
-                        .cursor_pointer()
                         .small()
                         .label("Add")
                         .on_click(cx.listener(|d, _, _, cx| {
@@ -394,7 +392,6 @@ pub fn sections(
     );
 
     let reset = Button::new("term-reset")
-        .cursor_pointer()
         .small()
         .label("Reset to defaults")
         .on_click(cx.listener(|d, _, _, cx| {

@@ -14,7 +14,6 @@ categories.workspace = true
 patchwork-model.workspace = true
 log = { workspace = true, default-features = true }
 patchwork-platform.workspace = true
-serde = { workspace = true, default-features = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }
 
 [lints]

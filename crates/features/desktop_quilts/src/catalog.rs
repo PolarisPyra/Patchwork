@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Entity, EventEmitter, FocusHandle, Pixels, Point, ScrollHandle,
+    App, Bounds, Entity, EventEmitter, FocusHandle, Pixels, ScrollHandle, Subscription, Window,
     UniformListScrollHandle, prelude::*,
 };
 use patchwork_client::local::core::Core;
@@ -18,9 +18,8 @@ use patchwork_client::local::core::quilts::{Quilt, QuiltKind, QuiltVersion, Chan
 
 use super::thumbs::Thumbs;
 use crate::host::{PickedElement, QuiltPreview, QuiltsHost};
-use patchwork_design_components::menu::Menu;
 use patchwork_design_tasks::off_thread;
-use patchwork_design_editor::{Changed, TextArea};
+use gpui::component::input::{InputEvent, InputState};
 
 /// What the page asks the window to do.
 #[derive(Debug)]
@@ -74,7 +73,7 @@ pub struct QuiltsPage {
     /// The chat open when the page opened, by its id.
     pub(super) came_from: Option<String>,
     pub(super) place: Place,
-    pub(super) search: Entity<TextArea>,
+    pub(super) search: Entity<InputState>,
     /// The kind the gallery shows, or every kind.
     pub(super) filter: Option<QuiltKind>,
     /// Whether the gallery shows cards rather than rows.
@@ -92,10 +91,10 @@ pub struct QuiltsPage {
     pub(super) changes: Vec<ChangeRow>,
     pub(super) preview: Option<Rc<dyn QuiltPreview>>,
     pub(super) error: Option<String>,
-    /// A quilt's menu and where it shows.
-    pub(super) menu: Option<(Entity<Menu>, Point<Pixels>)>,
     /// The field in place of the opened quilt's title while it is renamed.
-    pub(super) renaming: Option<Entity<TextArea>>,
+    pub(super) renaming: Option<Entity<InputState>>,
+    /// Enter in the rename field, which saves the title.
+    pub(super) rename_events: Option<Subscription>,
     /// Whether this is the panel beside a chat, which shows one quilt and no gallery.
     pub(super) docked: bool,
     /// The chat the window shows over the page, by its id.
@@ -110,6 +109,8 @@ pub struct QuiltsPage {
     pub(super) spots: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// The kind whose quilts are lit after its tile was picked, and since when.
     pub(super) flash: Option<(QuiltKind, std::time::Instant)>,
+    /// The search field's changes and the thumbnails being drawn, which redraw the page.
+    _watched: Vec<Subscription>,
 }
 
 impl QuiltsPage {
@@ -119,17 +120,18 @@ impl QuiltsPage {
         host: Rc<dyn QuiltsHost>,
         thumbs: Entity<Thumbs>,
         came_from: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| {
-            let mut field = TextArea::new("Search quilts", "Search quilts", cx);
-            field.single_line = true;
-            field.placeholder_color = Some(patchwork_design_theme::input_placeholder());
-            field
-        });
-        cx.subscribe(&search, |_, _, _: &Changed, cx| cx.notify())
-            .detach();
-        cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search quilts"));
+        let watched = vec![
+            cx.subscribe(&search, |_, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&thumbs, |_, _, cx| cx.notify()),
+        ];
         let mut page = Self {
             core,
             host,
@@ -149,8 +151,8 @@ impl QuiltsPage {
             changes: Vec::new(),
             preview: None,
             error: None,
-            menu: None,
             renaming: None,
+            rename_events: None,
             docked: false,
             chat_shown: None,
             focus: cx.focus_handle(),
@@ -160,6 +162,7 @@ impl QuiltsPage {
             patch: None,
             spots: Rc::default(),
             flash: None,
+            _watched: watched,
         };
         page.reload(cx);
         page
@@ -172,9 +175,10 @@ impl QuiltsPage {
         thumbs: Entity<Thumbs>,
         id: String,
         n: u32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut page = Self::new(core, host, thumbs, None, cx);
+        let mut page = Self::new(core, host, thumbs, None, window, cx);
         page.docked = true;
         page.open(id, n, cx);
         page
@@ -299,7 +303,7 @@ impl QuiltsPage {
 
     /// The quilts the filters and the search match, by title, type or chat.
     pub(super) fn matching(&self, cx: &App) -> Vec<&Quilt> {
-        let typed = self.search.read(cx).content.trim().to_lowercase();
+        let typed = self.search.read(cx).value().trim().to_lowercase();
         self.list
             .iter()
             .filter(|a| self.filter.is_none_or(|k| a.kind == k))

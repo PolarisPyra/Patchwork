@@ -5,15 +5,16 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::button::Button;
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
 use patchwork_client::local::core::settings::KeepWorktrees;
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, choices, select_box, switch, switch_row, token_row};
+use crate::settings::controls::{Section, switch, switch_row, token_row};
 use patchwork_design_theme::{Theme, fs_sm, theme};
 
 /// What a project's worktree's folder is kept for, and their names.
@@ -60,7 +61,11 @@ impl SettingsDialog {
     }
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let t = *theme(cx);
     let worktrees = d.settings.worktrees.clone();
     let on = !worktrees.disabled;
@@ -87,7 +92,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     );
     let projects = project_rows(d, &t, cx);
     let stale = stale_row(&t, d, cx);
-    let keep = keep_row(worktrees.cleanup.keep, &t, d, cx);
+    let keep = keep_row(worktrees.cleanup.keep, &t, d, window, cx);
     div()
         .flex()
         .flex_col()
@@ -151,9 +156,9 @@ fn stale_row(t: &Theme, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
         }))
         .child(
             Button::new("worktrees-stale")
+                .danger()
                 .small()
                 .disabled(running)
-                .when(!running, gpui::Styled::cursor_pointer)
                 .accessibility_label(title)
                 .child(if running { "Deleting…" } else { "Delete" })
                 .when(!running, |b| {
@@ -167,21 +172,26 @@ fn keep_row(
     keep: KeepWorktrees,
     t: &Theme,
     d: &SettingsDialog,
+    window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Stateful<Div> {
-    let key = SharedString::from("worktrees-keep");
-    let name = SharedString::from("Keep when");
+    let name = "Keep when";
     let current = KEEPS
         .iter()
         .find(|(k, _)| *k == keep)
         .map_or("", |(_, label)| label);
-    let open = d.menu_open(&key);
     let options = KEEPS.iter().map(|&(k, label)| (k, label.into())).collect();
     let set = |d: &mut SettingsDialog, k, cx: &mut Context<SettingsDialog>| {
         d.update(|s| s.worktrees.cleanup.keep = k, cx);
     };
-    token_row(name.clone(), t).child(
-        select_box(key.clone(), name.clone(), current, open, t)
-            .on_click(choices(key, name, options, keep, set, cx)),
-    )
+    token_row(name, t).child(d.select(
+        "worktrees-keep",
+        name,
+        current,
+        options,
+        &keep,
+        set,
+        window,
+        cx,
+    ))
 }

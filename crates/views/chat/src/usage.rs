@@ -17,7 +17,7 @@ pub fn usage_line(chat: &Chat, warn_above: u64, t: &Theme) -> Div {
         .flex()
         .flex_wrap()
         .justify_end()
-        .gap_x(px(12.))
+        .gap_x_3()
         .text_size(px(fs_xs()))
         .line_height(px(16.));
     let Some(last) = chat.messages.iter().rev().find_map(|m| m.usage.as_ref()) else {
@@ -37,7 +37,7 @@ pub fn usage_line(chat: &Chat, warn_above: u64, t: &Theme) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap_1()
                 .when(large, |d| d.child(icon(IconName::Warning, 13.)))
                 .child(if large {
                     format!("Context over {}", format_tokens(warn_above))

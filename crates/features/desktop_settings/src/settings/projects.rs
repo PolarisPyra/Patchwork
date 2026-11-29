@@ -10,10 +10,10 @@ use gpui::component::Sizable as _;
 use patchwork_views_logos::{agent_label, agent_logo};
 use std::sync::Arc;
 
-use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_model::import::{ImportScan, ImportSource};
 
-use crate::settings::controls::{Section, alert, switch, token_row};
+use crate::settings::controls::{Section, alert, empty, switch, token_row};
 use super::themes::project_look;
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_icons::IconName;
@@ -97,7 +97,11 @@ impl SettingsDialog {
     }
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let t = *theme(cx);
     let sources = ImportSource::offered(&d.settings.agents);
     if !std::mem::replace(&mut d.projects.asked, true) {
@@ -114,7 +118,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             &t,
         )
         // In line with each project's switch, which has its remove button after it.
-        .when(!d.settings.projects.is_empty(), |s| s.mr(px(40.)))
+        .when(!d.settings.projects.is_empty(), gpui::Styled::mr_10)
         .on_click(cx.listener(move |d, _, _, cx| {
             d.update(|s| s.checks.after_every_task = !after_every_task, cx);
         })),
@@ -129,7 +133,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .collect();
     let mut looks: Vec<_> = named
         .iter()
-        .map(|(id, name)| Some(project_look(d, id, name, cx)))
+        .map(|(id, name)| Some(project_look(d, id, name, window, cx)))
         .collect();
     let projects = d.settings.projects.iter().zip(&mut looks).map(|(p, look)| {
         let own = checks.projects.get(&p.id).copied();
@@ -141,9 +145,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .aria_label(SharedString::from(p.name.clone()))
             .flex()
             .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(10.))
+            .gap_3()
+            .px_4()
+            .py_2p5()
             .child(
                 div().min_w_0().flex_1().child(
                     div()
@@ -153,24 +157,30 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             )
             .when(own.is_some(), |row| {
                 row.child(
-                    patchwork_design_components::button(
-                        SharedString::from(format!("checks-follow-{}", p.id)),
-                        format!("Use the default checks setting in {}", p.name),
-                    )
-                    .whitespace_nowrap()
-                    .text_size(px(fs_sm()))
-                    .text_color(accent)
-                    .hover(gpui::Styled::underline)
-                    .child("Use the default")
-                    .on_click(cx.listener(move |d, _, _, cx| {
-                        let id = follow.clone();
-                        d.update(
-                            |s| {
-                                s.checks.projects.remove(&id);
-                            },
-                            cx,
-                        );
-                    })),
+                    Button::new(SharedString::from(format!("checks-follow-{}", p.id)))
+                        .text()
+                        .accessibility_label(format!(
+                            "Use the default checks setting in {}",
+                            p.name
+                        ))
+                        .group("checks-follow")
+                        .child(
+                            div()
+                                .whitespace_nowrap()
+                                .text_size(px(fs_sm()))
+                                .text_color(accent)
+                                .group_hover("checks-follow", gpui::Styled::underline)
+                                .child("Use the default"),
+                        )
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            let id = follow.clone();
+                            d.update(
+                                |s| {
+                                    s.checks.projects.remove(&id);
+                                },
+                                cx,
+                            );
+                        })),
                 )
             })
             .children(look.take().into_iter().flatten())
@@ -199,11 +209,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             )
             .child(
                 Button::new(SharedString::from(format!("project-remove-{}", p.id)))
-                    .cursor_pointer()
                     .ghost()
                     .small()
                     .icon(IconName::Trash)
                     .accessibility_label(format!("Remove {}", p.name))
+                    .tooltip(format!("Remove {}", p.name))
                     .on_click(cx.listener(move |d, _, _, cx| d.remove_project(remove.clone(), cx))),
             )
     });
@@ -220,9 +230,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
-                .px(px(16.))
-                .py(px(10.))
+                .gap_3()
+                .px_4()
+                .py_2p5()
                 .child(agent_logo(agent, None, 20.))
                 .child(
                     div()
@@ -234,7 +244,6 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     Button::new(SharedString::from(format!("import-{label}")))
                         .small()
                         .disabled(disabled)
-                        .when(!disabled, gpui::Styled::cursor_pointer)
                         .accessibility_label(format!("Import from {label}"))
                         .child(if busy == Some(source) {
                             "Importing…"
@@ -250,7 +259,6 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let imports: Vec<_> = imports.collect();
 
     let run_setup = Button::new("run-setup")
-        .cursor_pointer()
         .small()
         .label("Run setup again")
         .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.onboarded = false, cx)));
@@ -261,22 +269,13 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             d.projects
                 .error
                 .clone()
-                .map(|e| alert("projects-error", e, t.danger).pt_0().pb(px(12.))),
+                .map(|e| alert("projects-error", e).pt_0().pb_3()),
         )
         .child(
             Section::new("Projects")
                 .action(run_setup)
                 .child(default_row)
-                .when(no_projects, |col| {
-                    col.child(
-                        div()
-                            .px(px(16.))
-                            .py(px(10.))
-                            .text_size(px(fs_sm()))
-                            .text_color(t.text_subtle)
-                            .child("No projects yet"),
-                    )
-                })
+                .when(no_projects, |col| col.child(empty("No projects yet", &t)))
                 .children(projects),
         )
         .child(
@@ -284,7 +283,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 d.projects
                     .import_error
                     .clone()
-                    .map(|e| alert("imports-error", e, t.danger).px(px(16.)).pb(px(10.))),
+                    .map(|e| alert("imports-error", e).px_4().pb_2p5()),
             ),
         )
         .into_any_element()

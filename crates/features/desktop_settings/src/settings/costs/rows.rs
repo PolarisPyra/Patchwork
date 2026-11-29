@@ -3,10 +3,9 @@
 // Rust guideline compliant 2026-10-09
 
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, div, prelude::*,
-    px, rgb,
-};
+use gpui::component::Sizable as _;
+use gpui::component::progress::Progress;
+use gpui::{AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, div, prelude::*, px, rgb};
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::costs::{ChatCost, CostFilter, ProviderCost, Tally};
 
@@ -14,7 +13,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::list_box;
 use crate::settings::dialog::SettingsEvent;
 use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius};
-use patchwork_design_components::button;
+use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::format_tokens;
 
 /// `$12.34`, `$1,234`, or `<$0.01` for a cost too small to show.
@@ -97,10 +96,10 @@ pub(super) fn strip(
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(2.))
+                .gap_0p5()
                 .min_w_0()
-                .px(px(8.))
-                .py(px(12.))
+                .px_2()
+                .py_3()
                 .when(i > 0, |d| d.border_l_1().border_color(border))
                 .child(
                     div()
@@ -127,19 +126,11 @@ pub(super) fn strip(
 }
 
 /// A thin bar filled to `share` (0–1) of its width.
-fn share_bar(share: f64, color: Hsla, t: &Theme) -> Div {
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded(px(2.))
-        .bg(t.bg_hover)
-        .child(
-            div()
-                .h_full()
-                .rounded(px(2.))
-                .bg(color)
-                .w(gpui::relative(share.clamp(0., 1.) as f32)),
-        )
+fn share_bar(id: impl Into<ElementId>, share: f64, color: Hsla) -> Progress {
+    Progress::new(id)
+        .xsmall()
+        .color(color)
+        .value((share.clamp(0., 1.) * 100.) as f32)
 }
 
 /// `tally`'s share of `whole`: of the cost, or of the tokens when nothing has a cost.
@@ -163,7 +154,7 @@ fn line(name: String, tally: &Tally, t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap_3()
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()
@@ -175,7 +166,7 @@ fn line(name: String, tally: &Tally, t: &Theme) -> Div {
         .child(
             div()
                 .flex_none()
-                .w(px(80.))
+                .w_20()
                 .text_right()
                 .font_weight(FontWeight::MEDIUM)
                 .when(tally.unpriced >= tally.tokens(), |d| {
@@ -208,11 +199,11 @@ pub(super) fn row(id: usize, name: String, tally: &Tally, whole: &Tally, t: &The
         .aria_label(spoken(&name, tally))
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .px(px(12.))
-        .py(px(8.))
+        .gap_1p5()
+        .px_3()
+        .py_2()
         .child(line(name, tally, t))
-        .child(share_bar(share(tally, whole), t.accent, t))
+        .child(share_bar(("cost-share", id), share(tally, whole), t.accent))
         .into_any_element()
 }
 
@@ -279,20 +270,31 @@ fn filter_row(
     label: String,
     filter: CostFilter,
     on: Option<&CostFilter>,
+    content: Vec<AnyElement>,
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
-) -> Stateful<Div> {
+) -> Button {
     let on = on == Some(&filter);
-    let hover = t.bg_hover;
-    button(ElementId::Integer(ix as u64), label)
-        .aria_toggled(on.into())
-        .items_stretch()
-        .flex_col()
-        .gap(px(6.))
-        .px(px(12.))
-        .py(px(8.))
+    Button::new(ElementId::Integer(ix as u64))
+        .ghost()
+        .accessibility_label(label)
+        .toggled(on)
+        .h_auto()
+        .px_3()
+        .py_2()
+        .rounded_none()
         .when(on, |d| d.bg(t.bg_selected))
-        .hover(move |s| s.bg(hover))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_stretch()
+                .gap_1p5()
+                .text_base()
+                .children(content),
+        )
         .on_click(cx.listener(move |d, _, _, cx| {
             d.toggle_cost_filter(Some(filter.clone()), cx);
         }))
@@ -315,11 +317,14 @@ pub(super) fn pick_row(
         Some(more) => format!("{}. {more}", spoken(&name, tally)),
         None => spoken(&name, tally).to_string(),
     };
-    filter_row(ix, label, filter, on, t, cx)
-        .child(line(name, tally, t))
-        .child(share_bar(share(tally, whole), t.accent, t))
-        .children(more.map(|m| detail(m, t)))
-        .into_any_element()
+    let content = [
+        line(name, tally, t).into_any_element(),
+        share_bar(("cost-pick-share", ix), share(tally, whole), t.accent).into_any_element(),
+    ]
+    .into_iter()
+    .chain(more.map(|m| detail(m, t).into_any_element()))
+    .collect();
+    filter_row(ix, label, filter, on, content, t, cx).into_any_element()
 }
 
 /// A provider's row: its share of the range in its chart colour, what a reply costs, then its
@@ -341,19 +346,24 @@ pub(super) fn provider_row(
     );
     let each = per_reply(&p.in_range);
     let label = format!("{}. {each}. {periods}", spoken(&name, &p.in_range));
-    filter_row(ix, label, CostFilter::Provider(p.agent), on, t, cx)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(agent_logo(p.agent, None, 16.))
-                .child(line(name, &p.in_range, t).flex_1().min_w_0()),
+    let content = vec![
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(agent_logo(p.agent, None, 16.))
+            .child(line(name, &p.in_range, t).flex_1().min_w_0())
+            .into_any_element(),
+        share_bar(
+            ("cost-provider-share", ix),
+            share(&p.in_range, whole),
+            series(p.agent, t),
         )
-        .child(share_bar(share(&p.in_range, whole), series(p.agent, t), t))
-        .child(detail(each, t))
-        .child(detail(periods, t))
-        .into_any_element()
+        .into_any_element(),
+        detail(each, t).into_any_element(),
+        detail(periods, t).into_any_element(),
+    ];
+    filter_row(ix, label, CostFilter::Provider(p.agent), on, content, t, cx).into_any_element()
 }
 
 /// The range's cost split between the agents' own replies and their subagents and background
@@ -437,33 +447,37 @@ pub(super) fn chat_row(
         Some(s) => SharedString::from(format!("{}. {s}", spoken(name, &chat.tally))),
         None => spoken(name, &chat.tally),
     };
-    let body = |d: Stateful<Div>| {
-        d.flex()
+    let body = || {
+        div()
+            .flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(8.))
+            .gap_1p5()
             .child(line(name.clone(), &chat.tally, t))
-            .child(share_bar(share(&chat.tally, whole), t.accent, t))
+            .child(share_bar(
+                SharedString::from(format!("cost-chat-share-{name}")),
+                share(&chat.tally, whole),
+                t.accent,
+            ))
             .children(subagents.clone().map(|s| detail(s, t)))
     };
     if !chat.open {
-        return body(
-            div()
-                .id(ElementId::Integer(ix as u64))
-                .role(Role::ListItem)
-                .aria_label(spoken_as(&name)),
-        )
-        .into_any_element();
+        return body()
+            .id(ElementId::Integer(ix as u64))
+            .role(Role::ListItem)
+            .aria_label(spoken_as(&name))
+            .px_3()
+            .py_2()
+            .into_any_element();
     }
     let id = chat.chat_id.clone();
-    let hover = t.bg_hover;
-    body(button(
-        ElementId::Integer(ix as u64),
-        spoken_as(&format!("Open {name}")),
-    ))
-    .items_stretch()
-    .hover(move |s| s.bg(hover))
-    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenChat(id.clone()))))
-    .into_any_element()
+    Button::new(ElementId::Integer(ix as u64))
+        .ghost()
+        .accessibility_label(spoken_as(&format!("Open {name}")))
+        .h_auto()
+        .px_3()
+        .py_2()
+        .rounded_none()
+        .child(body().w_full().min_w_0().items_stretch().text_base())
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenChat(id.clone()))))
+        .into_any_element()
 }

@@ -4,13 +4,13 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::spinner::Spinner;
 use std::collections::HashMap;
 
-use gpui::{Global, prelude::*, AnyElement, Div, Focusable, SharedString, Window, div, px};
+use gpui::{Global, prelude::*, AnyElement, Div, SharedString, Window, div, px};
 use patchwork_client::local::core::provider::api::{
     self, ApiModel, ApiProvider, DiscoveredServer, ProviderHealth, KeyChange, ProviderView, servers,
 };
@@ -193,15 +193,15 @@ impl SettingsDialog {
             let (find_id, base) = (p.id.clone(), p.base_url.clone());
             div()
                 .flex()
-                .gap(px(8.))
+                .gap_2()
                 .child(
                     Button::new("find-server")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label(format!("Find where {} moved", p.name))
                         .child(if busy {
                             Spinner::new()
+                                .icon(gpui::component::IconName::LoaderCircle)
                                 .with_size(gpui::px(13.))
                                 .color(t.text_muted)
                                 .into_any_element()
@@ -224,14 +224,13 @@ impl SettingsDialog {
                     Button::new("change-address")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .label("Change address")
                         .when(!busy, |b| {
                             b.on_click(cx.listener(move |d, _, window, cx| {
                                 d.providers.local.address = Some(base.clone());
                                 let _ = d.address_field(window, cx);
-                                if let Some(area) = d.field_area(ADDRESS_FIELD) {
-                                    area.read(cx).focus_handle(cx).focus(window, cx);
+                                if let Some(focus) = d.field_focus(ADDRESS_FIELD, cx) {
+                                    focus.focus(window, cx);
                                 }
                                 cx.notify();
                             }))
@@ -259,16 +258,20 @@ impl SettingsDialog {
             self.on_submit(ADDRESS_FIELD, move |d, _, cx| submit(d, cx));
             div()
                 .flex()
-                .gap(px(8.))
+                .gap_2()
                 .child(field.flex_1())
                 .child(
                     Button::new("address-save")
                         .small()
                         .disabled(busy)
-                        .when(!busy, gpui::Styled::cursor_pointer)
                         .accessibility_label("Save")
                         .when(busy, |b| {
-                            b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                            b.child(
+                                Spinner::new()
+                                    .icon(gpui::component::IconName::LoaderCircle)
+                                    .with_size(gpui::px(13.))
+                                    .color(t.text_muted),
+                            )
                         })
                         .child("Save")
                         .when(!busy, |b| {
@@ -277,7 +280,6 @@ impl SettingsDialog {
                 )
                 .child(
                     Button::new("address-cancel")
-                        .cursor_pointer()
                         .small()
                         .label("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {
@@ -289,12 +291,12 @@ impl SettingsDialog {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap_2()
             .border_b_1()
             .border_color(t.border)
-            .py(px(10.))
+            .py_2p5()
             .child(body)
-            .children(error.map(|e| alert("repair-error", e, t.danger).pt(px(0.))))
+            .children(error.map(|e| alert("repair-error", e).pt(px(0.))))
     }
 
     fn address_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -347,14 +349,13 @@ impl SettingsDialog {
             .prompt
             .as_ref()
             .is_some_and(|x| x.of == PromptOf::Api(id.clone()));
-        let (hover, fg) = (t.bg_hover, t.text);
         let recheck = id.clone();
         let row = div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(10.))
+            .gap_3()
+            .px_4()
+            .py_2p5()
             .child(provider_logo(&p.preset, p.logo.as_deref(), 20.))
             .child(provider_title(view, "local-", cx))
             .child(status_badge(
@@ -370,28 +371,27 @@ impl SettingsDialog {
                 &t,
             ))
             .child(
-                patchwork_design_components::button(
-                    SharedString::from(format!("recheck-{id}")),
-                    format!("Recheck {}", p.name),
-                )
-                .size(px(28.))
-                .justify_center()
-                .rounded(px(radius_sm()))
-                .text_color(t.text_muted)
-                .hover(move |s| s.bg(hover).text_color(fg))
-                .child(if checking {
-                    Spinner::new()
-                        .with_size(gpui::px(13.))
-                        .color(t.text_muted)
-                        .into_any_element()
-                } else {
-                    icon(IconName::ArrowsClockwise, 15.).into_any_element()
-                })
-                .on_click(cx.listener(move |d, _, _, cx| {
-                    d.providers.local.health.remove(&recheck);
-                    d.probe_one(recheck.clone(), cx);
-                    cx.notify();
-                })),
+                Button::new(SharedString::from(format!("recheck-{id}")))
+                    .ghost()
+                    .accessibility_label(format!("Recheck {}", p.name))
+                    .size_7()
+                    .p_0()
+                    .rounded(px(radius_sm()))
+                    .text_color(t.text_muted)
+                    .child(if checking {
+                        Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
+                            .with_size(gpui::px(13.))
+                            .color(t.text_muted)
+                            .into_any_element()
+                    } else {
+                        icon(IconName::ArrowsClockwise, 15.).into_any_element()
+                    })
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        d.providers.local.health.remove(&recheck);
+                        d.probe_one(recheck.clone(), cx);
+                        cx.notify();
+                    })),
             )
             .children(provider_actions(view, "local-", prompting, &t, cx));
         let mut rows = vec![row.into_any_element()];
@@ -451,7 +451,7 @@ pub fn render(
         let open = selected.as_deref() == Some(p.id.as_str());
         let id = p.id.clone();
         tiles.push(
-            tile(format!("local-{id}"), format!("{}, {status}", p.name), &t)
+            tile(format!("local-{id}"), format!("{}, {status}", p.name))
                 .aria_expanded(open)
                 .border_color(if open { t.accent } else { t.border })
                 .bg(t.bg_panel)
@@ -461,7 +461,7 @@ pub fn render(
                         .absolute()
                         .top(px(8.))
                         .right(px(8.))
-                        .size(px(8.))
+                        .size_2()
                         .rounded_full()
                         .bg(dot),
                 )
@@ -487,7 +487,6 @@ pub fn render(
             tile(
                 SharedString::from(format!("found-{}", found.base_url)),
                 format!("Add {}", found.name),
-                &t,
             )
             .border_color(t.border)
             .bg(t.bg_panel)

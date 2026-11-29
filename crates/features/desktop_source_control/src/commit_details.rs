@@ -7,9 +7,9 @@ use gpui::component::spinner::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{GitCommit, RepoAction};
 
-use super::header_menu::{Ask, item};
+use super::header_menu::{Ask, Danger as _, item};
 use super::git_status::ChangesView;
-use patchwork_design_components::menu::MenuItem;
+use gpui::component::menu::PopupMenuItem;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_sm};
 
@@ -19,7 +19,7 @@ const DETAIL_INSET: f32 = 28.;
 impl ChangesView {
     /// The rows of a commit's menu: checking it out, branching or tagging there, bringing it
     /// onto the branch or taking it back out, moving the branch to it, and copying it.
-    pub fn commit_items(&self, commit: &GitCommit, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    pub fn commit_items(&self, commit: &GitCommit, cx: &mut Context<Self>) -> Vec<PopupMenuItem> {
         let view = cx.entity().downgrade();
         let hash = commit.hash.clone();
         let act = |label: &str, busy: &'static str, action: RepoAction| {
@@ -31,41 +31,41 @@ impl ChangesView {
         let (copy_hash, copy_subject) = (hash.clone(), commit.subject.clone());
         vec![
             act(
-                "Check Out (Detached)",
+                "Check out (detached)",
                 "Checking out…",
                 RepoAction::Checkout {
                     name: hash.clone(),
                     detached: true,
                 },
             ),
-            item(&view, "New Branch Here…", move |this, window, cx| {
+            item(&view, "New branch here…", move |this, window, cx| {
                 let from = Some(branch_at.clone());
                 this.ask(Ask::NewBranch { from }, window, cx);
             })
             .icon(IconName::GitBranch),
-            item(&view, "New Tag Here…", move |this, window, cx| {
+            item(&view, "New tag here…", move |this, window, cx| {
                 let at = Some(tag_at.clone());
                 this.ask(Ask::Tag { at }, window, cx);
             }),
+            PopupMenuItem::separator(),
             act(
-                "Cherry-Pick",
+                "Cherry-pick",
                 "Cherry-picking…",
                 RepoAction::CherryPick { hash: hash.clone() },
-            )
-            .separated(),
+            ),
             act(
                 "Revert",
                 "Reverting…",
                 RepoAction::Revert { hash: hash.clone() },
             ),
             act(
-                "Reset Branch Here, Keeping Changes",
+                "Reset branch here, keeping changes",
                 "Resetting…",
                 RepoAction::Reset { hash, hard: false },
             ),
             item(
                 &view,
-                "Reset Branch Here, Discarding Changes…",
+                "Reset branch here, discarding changes…",
                 move |this, window, cx| {
                     let hash = reset_at.clone();
                     this.confirm(
@@ -82,12 +82,13 @@ impl ChangesView {
                 },
             )
             .danger(),
-            MenuItem::new("Copy Hash", move |_, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_hash.clone()));
-            })
-            .icon(IconName::Copy)
-            .separated(),
-            MenuItem::new("Copy Message", move |_, cx| {
+            PopupMenuItem::separator(),
+            PopupMenuItem::new("Copy hash")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_hash.clone()));
+                })
+                .icon(IconName::Copy),
+            PopupMenuItem::new("Copy message").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_subject.clone()));
             }),
         ]
@@ -138,17 +139,22 @@ impl ChangesView {
             .id(SharedString::from(format!("detail:{hash}")))
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap_0p5()
             .pl(px(DETAIL_INSET))
-            .pr(px(8.))
-            .pb(px(4.))
+            .pr_2()
+            .pb_1()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted);
         let view = match detail {
             None => frame
                 .role(Role::Status)
                 .aria_label("Reading the commit")
-                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_subtle)),
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(12.))
+                        .color(t.text_subtle),
+                ),
             Some(Err(e)) => frame
                 .role(Role::Alert)
                 .text_color(t.danger)
@@ -180,7 +186,7 @@ impl ChangesView {
                                     file.path, file.status, file.additions, file.deletions
                                 ))
                                 .flex()
-                                .gap(px(6.))
+                                .gap_1p5()
                                 .child(div().flex_1().min_w_0().truncate().child(file.path.clone()))
                                 .child(
                                     div()

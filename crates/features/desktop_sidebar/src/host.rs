@@ -4,7 +4,8 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyView, App, EventEmitter, Pixels, Point};
+use gpui::component::menu::PopupMenu;
+use gpui::{AnyView, App, Context, EventEmitter, Window};
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::local::core::worktree::WorktreeMark;
 
@@ -59,6 +60,18 @@ pub trait SidebarHost {
 
     /// The usage button at the sidebar's foot.
     fn usage(&self, cx: &App) -> Option<AnyView>;
+
+    /// Fills `menu`, the right-click menu of `row`, with what the row offers.
+    ///
+    /// The kit calls it as the menu opens, after the press, so the sidebar is not being updated.
+    /// `row` is already the picked rows when the right-clicked row is one of them.
+    fn row_menu(
+        &self,
+        row: Row,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu;
 }
 
 /// What the sidebar asks of the window that holds it.
@@ -72,14 +85,6 @@ pub enum SidebarEvent {
     StartResize(f32),
     /// The sidebar's edge was moved with the keyboard, or reset, to this width.
     SetWidth(f32),
-    /// A row was right-clicked: its menu opens at `at`. The press's default was prevented, so
-    /// the menu keeps the focus it takes.
-    OpenMenu {
-        /// The row, or the picked rows, the menu acts on.
-        row: Row,
-        /// Where the pointer pressed.
-        at: Point<Pixels>,
-    },
     /// A chat's row was clicked.
     OpenChat(String),
     /// A chat's archive button was pressed.

@@ -12,7 +12,6 @@ categories.workspace = true
 publish = false
 
 [dependencies]
-patchwork-design-components.workspace = true
 patchwork-design-text.workspace = true
 patchwork-design-theme.workspace = true
 patchwork-views-chat.workspace = true

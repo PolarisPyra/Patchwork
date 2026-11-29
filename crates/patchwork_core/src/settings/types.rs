@@ -97,6 +97,8 @@ pub struct Settings {
     pub text_size: TextSize,
     /// Nothing moves on its own: animations and the Orchestrator's backdrop hold still.
     pub reduce_motion: bool,
+    /// The caret of a focused text field blinks; off, it stays lit.
+    pub cursor_blink: bool,
     /// What the Orchestrator page shows behind it.
     pub orchestrator_backdrop: BackdropChoice,
     /// What it shows in a light window while `theme` is System. None is `orchestrator_backdrop`.
@@ -195,6 +197,7 @@ impl Default for Settings {
             generator: None,
             text_size: TextSize::default(),
             reduce_motion: false,
+            cursor_blink: true,
             orchestrator_backdrop: BackdropChoice::default(),
             system_light_backdrop: None,
             system_dark_backdrop: None,

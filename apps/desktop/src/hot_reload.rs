@@ -9,12 +9,13 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::separator::Separator;
 use gpui::component::spinner::Spinner;
 use std::io::Write as _;
 use std::time::Duration;
 
 use gpui::{AnyElement, App, Global, Role, Task, div, prelude::*, px};
-use patchwork_design_components::button;
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_xs, radius};
 
@@ -196,18 +197,19 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
         Build::Ready => ("Ready", t.success, t.text_muted),
     };
     let indicator = div()
-        .size(px(10.))
+        .size_2p5()
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .child(if busy {
             Spinner::new()
+                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(10.))
                 .color(t.text_muted)
                 .into_any_element()
         } else {
-            div().size(px(6.)).rounded_full().bg(dot).into_any_element()
+            div().size_1p5().rounded_full().bg(dot).into_any_element()
         });
     let controls = dev.control.is_some().then(|| {
         let paused = dev.paused;
@@ -219,8 +221,8 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
         div()
             .flex()
             .items_center()
-            .gap(px(2.))
-            .child(div().w(px(1.)).h(px(14.)).mr(px(4.)).bg(t.border))
+            .gap_0p5()
+            .child(Separator::vertical().h_3p5().mr_1().color(t.border))
             .child(
                 ghost("dx-apply", "Apply changes (F5)", IconName::Check, false, t)
                     .on_click(|_, _, cx| send("apply", cx)),
@@ -246,11 +248,11 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
             .role(Role::Status)
             .aria_label(format!("Hot reload: {detail}"))
             .h(px(HEIGHT))
-            .pl(px(10.))
+            .pl_2p5()
             .pr(px(if controls.is_some() { 3. } else { 10. }))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap_2()
             .rounded(px(radius()))
             .border_1()
             .border_color(t.border)
@@ -270,19 +272,13 @@ pub(crate) fn bar(t: &Theme, cx: &App) -> Option<AnyElement> {
 }
 
 /// One of the bar's icon buttons; `lit` colours it while its setting is off.
-fn ghost(
-    id: &'static str,
-    label: &'static str,
-    name: IconName,
-    lit: bool,
-    t: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let (hover, fg) = (t.bg_hover, t.text);
-    button(id, label)
+fn ghost(id: &'static str, label: &'static str, name: IconName, lit: bool, t: &Theme) -> Button {
+    Button::new(id)
+        .ghost()
+        .accessibility_label(label)
         .size(px(BUTTON))
-        .justify_center()
+        .p_0()
         .rounded(px(radius() - 2.))
         .text_color(if lit { t.warning } else { t.text_subtle })
-        .hover(move |s| s.bg(hover).text_color(fg))
         .child(icon(name, 14.))
 }

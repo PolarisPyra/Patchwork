@@ -2,18 +2,18 @@
 
 // Rust guideline compliant 2026-11-27
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    Subscription, Styled as _, Window, div, px,
 };
 use patchwork_client::Session;
 use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::{Message, Part, Role};
-use patchwork_design_components::input_box;
 use patchwork_design_text::markdown::markdown;
 use patchwork_design_theme::{Theme, fs_sm, theme};
 use patchwork_views_chat::image_markdown::without_image_markdown;
@@ -28,20 +28,29 @@ pub enum ChatEvent {
 }
 
 /// The open chat, drawn from [`Session`].
-#[derive(Debug)]
 pub struct ChatScreen {
     focus: FocusHandle,
     draft: String,
+    /// Redraws the screen whenever the session changes.
+    _session: Subscription,
+}
+
+impl std::fmt::Debug for ChatScreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatScreen")
+            .field("draft", &self.draft)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ChatScreen {
     /// Makes the screen, which draws again whenever the session changes.
     #[must_use]
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        cx.observe_global::<Session>(|_, cx| cx.notify()).detach();
         Self {
             focus: cx.focus_handle(),
             draft: String::new(),
+            _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
         }
     }
 
@@ -94,7 +103,7 @@ impl Render for ChatScreen {
             .messages
             .list
             .iter()
-            .map(|m| message(m, &t, cx))
+            .map(|m| message(m, &t))
             .collect();
         let back = back_button("chat.back").on_click(cx.listener(|_, _, _, cx| {
             Session::close(cx);
@@ -111,10 +120,10 @@ impl Render for ChatScreen {
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .overflow_y_scroll()
+                    .gap_2p5()
+                    .px_4()
+                    .py_3()
+                    .overflow_y_scrollbar()
                     .children(messages),
             )
             .child(self.composer(running, &t, window, cx))
@@ -137,61 +146,57 @@ impl ChatScreen {
         };
         let button = if running {
             Button::new("composer.stop")
-                .cursor_pointer()
                 .small()
-                .accessibility_label("Stop")
+                .label("Stop")
                 .on_click(cx.listener(|_, _, _, cx| Session::stop(cx)))
         } else {
             Button::new("composer.send")
-                .cursor_pointer()
                 .primary()
                 .small()
-                .accessibility_label("Send")
+                .label("Send")
                 .on_click(cx.listener(|this, _, _, cx| this.send(cx)))
         };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.0))
-            .p(px(12.0))
+            .gap_3()
+            .p_3()
             .border_t_1()
             .border_color(t.border)
             .child(
-                input_box(self.focus.is_focused(window), t).flex_1().child(
-                    div()
-                        .id("composer.input")
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .track_focus(&self.focus)
-                        .on_key_down(cx.listener(Self::key))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            window.focus(&this.focus, cx);
-                            window.request_virtual_keyboard();
-                        }))
-                        .child(draft),
-                ),
+                crate::field_box(self.focus.is_focused(window), t)
+                    .flex_1()
+                    .child(
+                        div()
+                            .id("composer.input")
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .track_focus(&self.focus)
+                            .on_key_down(cx.listener(Self::key))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.focus, cx);
+                                window.request_virtual_keyboard();
+                            }))
+                            .child(draft),
+                    ),
             )
             .child(button)
     }
 }
 
 /// One message: its text as markdown, and a line for each tool it ran.
-fn message(message: &Message, t: &Theme, cx: &App) -> impl IntoElement + use<> {
+fn message(message: &Message, t: &Theme) -> impl IntoElement + use<> {
     let lines = message
         .parts
         .iter()
         .enumerate()
         .filter_map(|(i, part)| match part {
-            Part::Text { text } => Some(
-                markdown(
-                    &without_image_markdown(text),
-                    format!("message.text:{}:{i}", message.id),
-                    cx,
-                )
-                .text_color(t.text),
-            ),
+            Part::Text { text } => Some(div().text_color(t.text).child(markdown(
+                without_image_markdown(text),
+                format!("message.text:{}:{i}", message.id),
+            ))),
             Part::Tool { summary, .. } => Some(
                 div()
                     .text_size(px(fs_sm()))
@@ -209,13 +214,13 @@ fn message(message: &Message, t: &Theme, cx: &App) -> impl IntoElement + use<> {
         )))
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .gap_1p5()
+        .px_3()
+        .py_2()
         .rounded(px(10.0))
         .children(lines);
     match message.role {
-        Role::User => bubble.bg(t.bubble).ml(px(48.0)),
+        Role::User => bubble.bg(t.bubble).ml_12(),
         Role::Assistant => bubble,
     }
 }

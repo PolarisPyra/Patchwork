@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::{PromptLevel, Window, prelude::*, px};
+use gpui::{PromptLevel, Window, prelude::*};
 use patchwork_client::local::core::source_control::HunkAction;
 use patchwork_design_text::base_name;
 use super::diff::{Review, review_message};
@@ -143,38 +143,15 @@ impl Canvas {
         .detach();
     }
 
-    /// Scrolls the next or previous change to the top of the view.
+    /// Scrolls to the next or previous change.
     pub(super) fn jump_to_change(&mut self, step: isize, cx: &mut Context<Self>) {
-        let Some(parsed) = &self.diff_rows else {
-            return;
-        };
-        // A change's header is item `row + 1` of the diff's list.
-        let changes: Vec<usize> = parsed
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.kind == super::diff::Kind::Hunk)
-            .map(|(row, _)| row + 1)
-            .collect();
-        let top = self.diff_list.logical_scroll_top();
-        let target = if step > 0 {
-            changes.iter().copied().find(|&item| item > top.item_ix)
-        } else if changes.contains(&top.item_ix) && top.offset_in_item > px(1.) {
-            Some(top.item_ix)
-        } else {
-            changes
-                .iter()
-                .rev()
-                .copied()
-                .find(|&item| item < top.item_ix)
-        };
-        if let Some(item_ix) = target {
-            self.diff_list.scroll_to(gpui::ListOffset {
-                item_ix,
-                offset_in_item: px(0.),
-            });
-            cx.notify();
-        }
+        self.diff_state.update(cx, |s, cx| {
+            if step > 0 {
+                s.next_change(cx);
+            } else {
+                s.previous_change(cx);
+            }
+        });
     }
 
     pub(super) fn send_review(&mut self, cx: &mut Context<Self>) {

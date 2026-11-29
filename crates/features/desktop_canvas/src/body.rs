@@ -2,15 +2,18 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::Colorize as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::spinner::Spinner;
 use std::path::PathBuf;
 use gpui::{
-    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role, StyledText, div, img,
-    prelude::*, px, relative, uniform_list,
+    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role, SharedString,
+    StyledText, div, img, Window, prelude::*, px, relative, uniform_list,
 };
 use patchwork_model::chats::{Message, StepStatus};
 use patchwork_design_icons::IconName;
@@ -30,7 +33,6 @@ impl Canvas {
             .map(|m| PathBuf::from(&m.absolute))
             .map(|file| {
                 Button::new("open-pdf")
-                    .cursor_pointer()
                     .small()
                     .accessibility_label(format!("Open {name} in the default app"))
                     .child("Open in default app")
@@ -41,11 +43,16 @@ impl Canvas {
                 .id("pdf-loading")
                 .role(Role::Status)
                 .aria_label(format!("Drawing {name}"))
-                .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(18.))
+                        .color(t.text_subtle),
+                )
                 .into_any_element(),
             Some(Err(e)) => centered(div())
                 .flex_col()
-                .gap(px(12.))
+                .gap_3()
                 .text_color(t.text_muted)
                 .child(
                     div()
@@ -69,8 +76,8 @@ impl Canvas {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(12.))
-                    .p(px(16.))
+                    .gap_3()
+                    .p_4()
                     .children(pages.iter().enumerate().map(|(i, page)| {
                         img(page.clone())
                             .id(("pdf-page", i))
@@ -82,12 +89,18 @@ impl Canvas {
                             .border_1()
                             .border_color(t.border)
                     }))
+                    .vertical_scrollbar(&self.body)
                     .into_any_element()
             }
         }
     }
 
-    pub(super) fn body(&mut self, message: Option<&Message>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn body(
+        &mut self,
+        message: Option<&Message>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = *theme(cx);
         let active = self.active_tab();
         let path = match (&self.path, active) {
@@ -104,7 +117,7 @@ impl Canvas {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(px(16.))
+                    .p_4()
                     .child(
                         img(PathBuf::from(&media.absolute))
                             .id("canvas-image")
@@ -123,13 +136,12 @@ impl Canvas {
                 let file = PathBuf::from(&media.absolute);
                 return centered(div())
                     .flex_col()
-                    .gap(px(12.))
+                    .gap_3()
                     .text_color(t.text_muted)
                     .child(icon(IconName::Play, 32.))
                     .child(base_name(&path).to_string())
                     .child(
                         Button::new("play-video")
-                            .cursor_pointer()
                             .small()
                             .accessibility_label("Play")
                             .child(icon(IconName::Play, 14.))
@@ -150,7 +162,12 @@ impl Canvas {
         match result {
             None => centered(div())
                 .text_color(t.text_subtle)
-                .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
+                .child(
+                    Spinner::new()
+                        .icon(gpui::component::IconName::LoaderCircle)
+                        .with_size(gpui::px(18.))
+                        .color(t.text_subtle),
+                )
                 .into_any_element(),
             Some(Err(_)) => centered(div())
                 .id("canvas-error")
@@ -164,15 +181,14 @@ impl Canvas {
             Some(Ok(text)) if active == CanvasTab::Code => {
                 if text.is_empty() {
                     return centered(div())
-                        .text_color(t.text_muted)
-                        .child("This file is empty.")
+                        .child(empty_state("This file is empty", &t))
                         .into_any_element();
                 }
                 self.code_view(&t, cx).into_any_element()
             }
             Some(Ok(_)) => {
                 let bar = self.revision_bar(&t, cx);
-                let diff = self.diff_view(&path, &t, cx);
+                let diff = self.diff_view(&path, &t, window, cx);
                 div()
                     .size_full()
                     .flex()
@@ -186,10 +202,7 @@ impl Canvas {
 
     pub(super) fn code_view(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = *t;
-        let (subtle, hover) = (
-            t.text_subtle,
-            patchwork_design_components::mix(t.bg_hover, t.bg_editor, 40.),
-        );
+        let (subtle, hover) = (t.text_subtle, t.bg_hover.mix_oklab(t.bg_editor, 0.4));
         uniform_list(
             "canvas-code",
             self.lines.len(),
@@ -212,8 +225,8 @@ impl Canvas {
                             .child(
                                 div()
                                     .flex_none()
-                                    .min_w(px(48.))
-                                    .pr(px(16.))
+                                    .min_w_12()
+                                    .pr_4()
                                     .flex()
                                     .justify_end()
                                     .text_color(subtle)
@@ -223,7 +236,7 @@ impl Canvas {
                                 div()
                                     .flex_none()
                                     .whitespace_nowrap()
-                                    .pr(px(16.))
+                                    .pr_4()
                                     .child(StyledText::new(line).with_highlights(runs)),
                             )
                             .children(this.conflict_actions(i, &theme, cx))
@@ -235,7 +248,7 @@ impl Canvas {
         .with_width_from_item(self.widest)
         .track_scroll(&self.code_scroll)
         .size_full()
-        .py(px(12.))
+        .py_3()
         .font_family(font_mono())
         .text_size(px(fs_md()))
         .line_height(relative(1.65))
@@ -273,7 +286,7 @@ impl Canvas {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap_1p5()
                 .child(icon(IconName::Check, 14.).text_color(t.success))
                 .child(
                     div()
@@ -292,10 +305,10 @@ impl Canvas {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.))
+                .gap_2()
                 .flex_none()
-                .py(px(12.))
-                .px(px(20.))
+                .py_3()
+                .px_5()
                 .border_t_1()
                 .border_color(t.border)
                 .bg(t.bg_panel)
@@ -304,13 +317,13 @@ impl Canvas {
                     div()
                         .flex()
                         .flex_none()
-                        .gap(px(8.))
+                        .gap_2()
                         .child(
                             Button::new("reject-file")
+                                .danger()
                                 .small()
                                 .disabled(busy)
-                                .when(!busy, gpui::Styled::cursor_pointer)
-                                .label("Reject")
+                                .label("Reject…")
                                 .when(!busy, |b| {
                                     b.on_click(
                                         cx.listener(|this, _, window, cx| this.reject(window, cx)),
@@ -322,7 +335,6 @@ impl Canvas {
                                 .success()
                                 .small()
                                 .disabled(busy || unsettled)
-                                .when(!(busy || unsettled), gpui::Styled::cursor_pointer)
                                 .accessibility_label(accept)
                                 .child(icon(
                                     if conflicted {
@@ -343,13 +355,26 @@ impl Canvas {
 }
 
 /// A message in the middle of the body.
+/// gpui-kit's [`Empty`] with `title` as the reason the canvas has nothing to show.
+pub(super) fn empty_state(title: &'static str, t: &Theme) -> Empty {
+    Empty::new().header(
+        EmptyHeader::new().title(
+            EmptyTitle::new()
+                .text_size(px(fs_md()))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_muted)
+                .child(title),
+        ),
+    )
+}
+
 pub(super) fn centered(d: gpui::Div) -> gpui::Div {
     d.size_full()
         .min_h(px(120.))
         .flex()
         .items_center()
         .justify_center()
-        .p(px(24.))
+        .p_6()
         .text_center()
 }
 
@@ -358,23 +383,25 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
     let steps = message.map(|m| m.plan.as_slice()).unwrap_or_default();
     let files = message.map(|m| m.files.as_slice()).unwrap_or_default();
     div()
-        .py(px(16.))
-        .px(px(20.))
+        .py_4()
+        .px_5()
         .child(if steps.is_empty() {
-            centered(div())
-                .text_color(t.text_muted)
-                .child("The agent hasn't shared a plan for this task.")
+            centered(div()).child(empty_state(
+                "The agent hasn't shared a plan for this task",
+                t,
+            ))
         } else {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap_2()
                 .children(steps.iter().map(|step| {
                     let mark = match step.status {
                         StepStatus::Done => icon(IconName::Check, 14.)
                             .text_color(t.accent_text)
                             .into_any_element(),
                         StepStatus::Running => Spinner::new()
+                            .icon(gpui::component::IconName::LoaderCircle)
                             .with_size(gpui::px(14.))
                             .color(t.accent_text)
                             .into_any_element(),
@@ -388,31 +415,31 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(8.))
-                        .child(div().mt(px(4.)).flex_none().child(mark))
+                        .gap_2()
+                        .child(div().mt_1().flex_none().child(mark))
                         .child(div().min_w_0().child(step.text.clone()))
                 }))
         })
         .when(!files.is_empty(), |d| {
             d.child(
                 div()
-                    .mt(px(24.))
-                    .mb(px(8.))
+                    .mt_6()
+                    .mb_2()
                     .text_size(px(patchwork_design_theme::fs_xs()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_subtle)
-                    .child("FILES CHANGED"),
+                    .child("Files changed"),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
-                    .children(files.iter().enumerate().map(|(i, file)| {
+                    .gap_1()
+                    .children(files.iter().map(|file| {
                         div()
-                            .id(i)
-                            .py(px(4.))
-                            .px(px(8.))
+                            .id(SharedString::from(format!("changed-{file}")))
+                            .py_1()
+                            .px_2()
                             .font_family(font_mono())
                             .text_size(px(fs_sm()))
                             .truncate()

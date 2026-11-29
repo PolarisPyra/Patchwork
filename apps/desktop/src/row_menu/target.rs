@@ -4,8 +4,8 @@
 
 use std::rc::Rc;
 
-use gpui::{Action, Entity, Pixels, Point, SharedString, Subscription};
-use patchwork_design_components::menu::Menu;
+use gpui::{Action, SharedString, Subscription, WeakEntity};
+use gpui::component::menu::PopupMenu;
 use patchwork_core::gateway::Platform;
 use patchwork_desktop_sidebar::Row;
 use patchwork_design_icons::IconName;
@@ -29,11 +29,10 @@ pub enum Target {
     Pane(patchwork_desktop_chat::panes::PaneId),
 }
 
-/// The open menu: where it was opened, for which row, and the menu itself.
-pub struct ContextMenu {
-    pub(super) at: Point<Pixels>,
+/// The open menu: which row it is for, and the kit's menu, which the Delete key closes.
+pub struct OpenMenu {
     pub(super) target: Target,
-    pub(super) menu: Entity<Menu>,
+    pub(super) menu: WeakEntity<PopupMenu>,
     pub(super) _closed: Subscription,
 }
 
@@ -82,6 +81,8 @@ pub(super) enum Act {
     ChangeFolder,
     OpenFolder,
     Remove,
+    /// Move an agent to the Archived view, as its row's archive button does.
+    Archive,
     Restore,
     /// Show an agent's page: its instructions, files, tools and runs.
     Details,
@@ -150,6 +151,18 @@ pub(super) fn grouped(groups: impl IntoIterator<Item = Vec<Item>>) -> Vec<Item> 
         items.append(&mut group);
     }
     items
+}
+
+impl From<patchwork_desktop_chat::MenuTarget> for Target {
+    fn from(target: patchwork_desktop_chat::MenuTarget) -> Self {
+        use patchwork_desktop_chat::MenuTarget;
+        match target {
+            MenuTarget::Pane(pane) => Self::Pane(pane),
+            MenuTarget::Tabs(project) => Self::Tabs(project),
+            MenuTarget::Layouts => Self::Layouts,
+            MenuTarget::Chat(id) => Self::Chat(id),
+        }
+    }
 }
 
 impl From<Row> for Target {

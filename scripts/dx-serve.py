@@ -13,6 +13,8 @@ script sits between the terminal and dx:
   them into the open app and stays paused, and resuming patches them too.
 - Shift+F5 rebuilds and restarts the app (dx's `r`), and F8 shows dx's debug lines too. Every
   other key, ctrl+c included, goes to dx as typed.
+- When the app crashes, or a patch reaches a crate the app doesn't build (dx then fails every
+  patch until a full rebuild), the script rebuilds and restarts the app once on its own.
 - dx's own screen is hidden. In its place each compiler error and warning, and each thing dx
   does, prints as one coloured line, with a status line under them. dx writes its log to a file
   this script follows, and the compiler's diagnostics as JSON among its output.
@@ -87,6 +89,12 @@ SUMMARY = re.compile(
 # What rustc warns each time dx replays a crate for a patch: dx reruns it with the jobserver
 # variable cargo set for the first build, whose file descriptors are long closed.
 JOBSERVER = "failed to connect to jobserver"
+# What dx logs when a patch reaches a workspace crate the app doesn't build, such as the Android
+# app. dx counts every crate that depends on a saved one, and keeps failing each patch after
+# until a full rebuild clears its list.
+STUCK = "Missing captured rustc args"
+# What dx logs when the app it opened dies, as from a patch it couldn't take.
+CRASHED = re.compile(r"^Application \[\w+\] exited with error: signal")
 
 RESET, BOLD, DIM = "\x1b[0m", "\x1b[1m", "\x1b[2m"
 RED, GREEN, YELLOW, CYAN = "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[36m"
@@ -263,6 +271,8 @@ class Build:
         self.failure: str | None = None
         # The diagnostics shown for this build; dx prints each one twice.
         self.seen: set[tuple[str, str, str]] = set()
+        # Why the app needs a full rebuild, when a patch can't fix it; the owner rebuilds.
+        self.rebuild: str | None = None
 
     def begin(self) -> None:
         if self.state != "building":
@@ -341,6 +351,13 @@ class Build:
             self.patches += 1
             took = seconds(int(patched[2]) / 1000)
             self.screen.entry("ok", f"Patched {patched[1]} in {took}{self.tally()}")
+        elif STUCK in text:
+            self.state = "failed"
+            self.rebuild = "A patch reached a crate the app doesn't build"
+        elif CRASHED.match(text):
+            self.state = "failed"
+            self.screen.entry("error", text)
+            self.rebuild = "The app crashed"
         elif text.startswith(("Build failed", "Failed to hot-patch")):
             # The compiler's errors for a patch come on the lines under this record, so the line
             # waits for them; see `settle`.
@@ -406,6 +423,8 @@ class Serve:
         self.last = b""
         # Whether dx has started drawing its screen.
         self.drawing = False
+        # Whether a full rebuild this script asked for hasn't finished yet, so it asks only once.
+        self.rebuilding = False
         self.input = b""
         self.log: int | None = None
         self.log_pending = b""
@@ -501,9 +520,21 @@ class Serve:
         self.tell_all()
 
     def restart(self) -> None:
+        self.rebuilding = True
         write_all(self.master, b"r")
         # The rebuild takes every save, so none is left to apply.
         self.since = time.time()
+
+    def recover(self) -> None:
+        """Rebuilds and restarts the app when a patch left it where no patch can help. A build
+        this script started that fails the same way is left for the user, so it doesn't loop."""
+        reason, self.build.rebuild = self.build.rebuild, None
+        if self.build.state == "ready":
+            self.rebuilding = False
+        if reason is None or self.rebuilding:
+            return
+        self.screen.entry("info", f"{reason}; rebuilding and restarting it")
+        self.restart()
 
     def toggle_verbose(self) -> None:
         self.screen.verbose = not self.screen.verbose
@@ -632,6 +663,7 @@ class Serve:
                     if (self.build.state, self.build.patches) != before:
                         patched = self.build.patches != before[1]
                         self.tell_all(b"patched\n" if patched else b"")
+                    self.recover()
                 elif start := JSON_START.search(line):
                     # A failed patch logs the compiler's output under its record, not on screen.
                     self.build.compiler(line[start.start() :].rstrip(b"\r"))

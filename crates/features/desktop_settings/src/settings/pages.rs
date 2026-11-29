@@ -88,6 +88,7 @@ pub(super) const PAGES: &[Page] = &[
             "Interface",
             "Text size",
             "Reduce motion",
+            "Blinking cursor",
             "Sync backgrounds",
             "App icon",
         ],

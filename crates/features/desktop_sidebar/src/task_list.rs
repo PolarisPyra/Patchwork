@@ -2,22 +2,19 @@
 
 // Rust guideline compliant 2026-10-09
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::sync::Arc;
 
-use gpui::{
-    ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, Stateful, div,
-    prelude::*, px,
-};
+use gpui::{ClickEvent, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_model::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use patchwork_views_chat::chat_drag::ChatDrag;
-use patchwork_design_components::{button, scrollbar};
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{fs_md, theme};
+use patchwork_design_theme::{fs_md, fs_sm, theme};
 
 use crate::agents_section::agents_section;
 use crate::chat_row::{TREE_GUTTER, chat_row, indent_guide, reveal_button, tree_row};
@@ -66,13 +63,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .role(Role::Tree)
         .aria_label("Tasks")
         .group("tree")
-        .track_scroll(&w.tree_scroll)
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap(px(1.))
         .size_full()
-        .p(px(8.))
+        .p_2()
         // The web tree's `overflow-y: scroll` keeps a 10px scrollbar gutter, so rows end clear of it.
         .pr(px(8. + TREE_GUTTER));
 
@@ -96,27 +91,28 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         ));
     }
 
-    let (muted, fg) = (t.text_muted, t.text);
+    let muted = t.text_muted;
     let projects_action = div()
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap_1()
         .child(
-            button("collapse-all", "Collapse all")
-                .gap(px(4.))
+            Button::new("collapse-all")
+                .text()
+                .small()
+                .accessibility_label("Collapse all")
                 .text_color(muted)
-                .hover(move |s| s.text_color(fg))
                 .child(icon(IconName::ArrowsInLineVertical, 15.))
-                .child("Collapse all")
+                .child(div().text_size(px(fs_sm())).child("Collapse all"))
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
         )
         .child(
             Button::new("open-folder")
-                .cursor_pointer()
                 .ghost()
                 .small()
                 .icon(IconName::FolderPlus)
                 .accessibility_label("Open folder")
+                .tooltip("Open folder")
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
         )
         .into_any_element();
@@ -165,7 +161,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let key = SharedString::from(format!("project:{}", p.id));
         let group = SharedString::from(format!("project-row:{}", p.id));
         // Shown on hover or focus, and always in the accessibility tree, over the end of the name.
-        let reveal = |b: Stateful<Div>| {
+        let reveal = |b: Button| {
             b.opacity(0.)
                 .group_hover(group.clone(), |s| s.opacity(1.))
                 .focus(|s| s.opacity(1.))
@@ -173,10 +169,10 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let undo_id = p.id.clone();
         let actions = div()
             .absolute()
-            .right(px(2.))
+            .right_0p5()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap_1()
             .when(sorted, |row| {
                 row.child(reveal(
                     reveal_button(
@@ -199,7 +195,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     &t,
                 )
                 // The wand is drawn right of centre, so it needs 2px more to look evenly spaced.
-                .mr(px(2.))
+                .mr_0p5()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.sort_by_agent(&sort_id, cx);
@@ -237,22 +233,16 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .group(group.clone())
             .group_hover(group, move |s| s.pr(px(clear)))
             .relative()
-            .pl(px(4.))
+            .pl_1()
             .child(twistie(open))
             .child(name)
             .child(actions)
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    let row = this.menu_row(target.clone());
-                    this.open_menu(row, e, window, cx);
-                }),
-            )
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if !this.pick_row(&pick, e.modifiers(), cx) {
                     this.toggle_collapsed(&id, cx);
                 }
             }));
+        let row = w.with_menu(row, target, true, cx);
 
         let mut group = div().flex_none().child(row);
         if open {
@@ -261,18 +251,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .flex()
                 .flex_col()
                 .py(px(1.))
-                .child(indent_guide(16.));
+                .child(indent_guide(16., &t));
             if tasks.is_empty() && folders.is_empty() {
-                children = children.child(
-                    div()
-                        .h(px(patchwork_design_theme::roomy(28.)))
-                        .flex()
-                        .items_center()
-                        .pl(px(30.))
-                        .text_size(px(fs_md()))
-                        .text_color(t.text_muted)
-                        .child("No tasks yet"),
-                );
+                children = children.child(empty_row("No tasks yet", &t).pl(px(30.)));
             }
             for th in &pinned {
                 rows.push(Row::Chat(th.id.clone()));
@@ -302,7 +283,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let group = SharedString::from(format!("folder-row:{}", f.id));
                 let folder = tree_row(key, f.name.clone(), 2, open, picked, &t)
                     .group(group.clone())
-                    .pl(px(12.))
+                    .pl_3()
                     .child(twistie(open))
                     .child(name)
                     .child(
@@ -321,13 +302,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                             this.new_chat_in(Some(project), Some(folder), cx);
                         })),
                     )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            let row = this.menu_row(target.clone());
-                            this.open_menu(row, e, window, cx);
-                        }),
-                    )
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                         if !this.pick_row(&pick, e.modifiers(), cx) {
                             this.toggle_collapsed(&toggle_key, cx);
@@ -338,9 +312,10 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .on_drop(cx.listener(move |this, drag: &ChatDrag, _, cx| {
                         this.drop_task_in_folder(&drag.chat, &drop_project, &drop_folder, cx);
                     }));
+                let folder = w.with_menu(folder, target, true, cx);
                 children = children.child(folder);
                 if open {
-                    let mut inside = div().relative().py(px(1.)).child(indent_guide(24.));
+                    let mut inside = div().relative().py(px(1.)).child(indent_guide(24., &t));
                     for th in unpinned
                         .iter()
                         .filter(|th| th.folder_id.as_ref() == Some(&f.id))
@@ -366,6 +341,5 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .relative()
         .flex_1()
         .min_h_0()
-        .child(tree)
-        .children(scrollbar(&w.tree_scroll, TREE_GUTTER, 2., t.border_strong))
+        .child(tree.overflow_y_scrollbar())
 }

@@ -245,7 +245,7 @@ fn picker(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> Entity<Ba
             cx,
         )
     });
-    cx.subscribe(&picker, |d, _, e: &PickerEvent, cx| match e {
+    let watch = cx.subscribe(&picker, |d, _, e: &PickerEvent, cx| match e {
         PickerEvent::Picked(Some(background)) => {
             let background = background.clone();
             d.update(|s| s.pick_chat_background(background), cx);
@@ -257,8 +257,8 @@ fn picker(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> Entity<Ba
             cx.emit(SettingsEvent::Changed);
             cx.notify();
         }
-    })
-    .detach();
+    });
+    d.themes.picker_watch.push(watch);
     d.themes.picker = Some(picker.clone());
     picker
 }
@@ -276,7 +276,7 @@ pub(crate) fn orchestrator_background_pane(
     let slot = d.backdrop_slot(cx);
     let windows = slot.map(|scheme| {
         div()
-            .pt(px(12.))
+            .pt_3()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
             .child(match scheme {
@@ -326,7 +326,7 @@ pub(crate) fn chat_background_pane(
         .flex()
         .flex_col()
         // The same room above and below the cards as every grid of cards in Appearance.
-        .child(div().py(px(10.)).child(chat_background))
+        .child(div().py_2p5().child(chat_background))
         // The row that draws a picture comes right under the pictures, with no line between.
         .child(new_picture)
         .into_any_element()
@@ -359,7 +359,7 @@ fn quilts_picker(
             cx,
         )
     });
-    cx.subscribe(&picker, |d, _, e: &PickerEvent, cx| match e {
+    let watch = cx.subscribe(&picker, |d, _, e: &PickerEvent, cx| match e {
         PickerEvent::Picked(Some(background)) => {
             let background = background.clone();
             d.update(|s| s.pick_quilts_background(background), cx);
@@ -371,8 +371,8 @@ fn quilts_picker(
             cx.emit(SettingsEvent::Changed);
             cx.notify();
         }
-    })
-    .detach();
+    });
+    d.themes.picker_watch.push(watch);
     d.themes.quilts_picker = Some(picker.clone());
     picker
 }
@@ -385,5 +385,5 @@ pub(crate) fn quilts_background_pane(
         d.load_themes(cx);
     }
     let picker = quilts_picker(d, cx);
-    div().py(px(10.)).child(picker).into_any_element()
+    div().py_2p5().child(picker).into_any_element()
 }

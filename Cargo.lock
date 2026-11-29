@@ -1868,12 +1868,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "env_home"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7f84e12ccf0a7ddc17a6c41c93326024c42920d7ee630d04950e6926645c0fe"
-
-[[package]]
 name = "equator"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3338,7 +3332,7 @@ checksum = "27c41cd20c86d5bcc8e8c86efd075f1c3727b2b2f14c01e2d0f11d8bc11a5c0a"
 dependencies = [
  "anyhow",
  "log",
- "which 8.0.6",
+ "which",
 ]
 
 [[package]]
@@ -5747,13 +5741,11 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gpui-pre",
- "image",
  "log",
  "mimalloc",
  "patchwork-android",
  "patchwork-client",
  "patchwork-core",
- "patchwork-design-components",
  "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
@@ -5783,9 +5775,6 @@ dependencies = [
  "patchwork-views-actions",
  "patchwork-views-chat",
  "patchwork-views-logos",
- "serde",
- "serde_json",
- "vt100",
 ]
 
 [[package]]
@@ -5842,7 +5831,6 @@ version = "26.11.166"
 dependencies = [
  "base64 0.22.1",
  "chrono",
- "globset",
  "ignore",
  "image",
  "libc",
@@ -5887,18 +5875,8 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "log",
- "patchwork-design-components",
  "patchwork-design-theme",
  "patchwork-themes",
-]
-
-[[package]]
-name = "patchwork-design-components"
-version = "26.11.166"
-dependencies = [
- "gpui-kit",
- "patchwork-design-icons",
- "patchwork-design-theme",
 ]
 
 [[package]]
@@ -5907,7 +5885,6 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "log",
- "patchwork-design-components",
  "patchwork-design-icons",
  "patchwork-design-text",
  "patchwork-design-theme",
@@ -5937,8 +5914,6 @@ version = "26.11.166"
 dependencies = [
  "chrono",
  "gpui-kit",
- "patchwork-design-components",
- "patchwork-design-icons",
  "patchwork-design-theme",
  "pulldown-cmark",
  "syntect",
@@ -5962,7 +5937,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
  "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
@@ -5979,8 +5953,6 @@ dependencies = [
  "gpui-kit",
  "image",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-theme",
 ]
@@ -5991,8 +5963,6 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6011,7 +5981,6 @@ dependencies = [
  "log",
  "patchwork-client",
  "patchwork-design-backgrounds",
- "patchwork-design-components",
  "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
@@ -6033,8 +6002,6 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6052,8 +6019,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6074,8 +6039,6 @@ dependencies = [
  "image",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-theme",
@@ -6088,8 +6051,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-theme",
@@ -6106,17 +6067,12 @@ dependencies = [
  "log",
  "patchwork-client",
  "patchwork-design-backgrounds",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
- "patchwork-design-tasks",
  "patchwork-design-text",
  "patchwork-design-theme",
  "patchwork-desktop-chat",
  "patchwork-model",
  "patchwork-themes",
- "patchwork-views-chat",
- "patchwork-views-logos",
 ]
 
 [[package]]
@@ -6126,8 +6082,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6140,9 +6094,6 @@ name = "patchwork-desktop-search"
 version = "26.11.166"
 dependencies = [
  "gpui-kit",
- "patchwork-design-components",
- "patchwork-design-editor",
- "patchwork-design-icons",
  "patchwork-design-theme",
 ]
 
@@ -6159,7 +6110,6 @@ dependencies = [
  "log",
  "patchwork-client",
  "patchwork-design-backgrounds",
- "patchwork-design-components",
  "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
@@ -6182,8 +6132,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6202,8 +6150,6 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-components",
- "patchwork-design-editor",
  "patchwork-design-icons",
  "patchwork-design-tasks",
  "patchwork-design-text",
@@ -6219,10 +6165,8 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-components",
  "patchwork-design-icons",
  "patchwork-design-tasks",
- "patchwork-design-text",
  "patchwork-design-theme",
  "patchwork-model",
  "patchwork-platform",
@@ -6241,7 +6185,6 @@ dependencies = [
  "patchwork-platform",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tungstenite 0.30.0",
  "ureq",
  "url",
@@ -6304,7 +6247,6 @@ version = "26.11.166"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-components",
  "patchwork-design-text",
  "patchwork-design-theme",
  "patchwork-protocol",
@@ -6316,7 +6258,6 @@ name = "patchwork-model"
 version = "26.11.166"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -6337,7 +6278,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trash",
  "uuid",
- "which 7.0.3",
+ "which",
  "windows-sys 0.60.2",
  "winreg 0.56.0",
 ]
@@ -6409,7 +6350,6 @@ dependencies = [
  "log",
  "patchwork-model",
  "patchwork-platform",
- "serde",
  "serde_json",
 ]
 
@@ -6462,7 +6402,6 @@ dependencies = [
 name = "patchwork-sidecars"
 version = "26.11.166"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "enigo",
  "futures",
@@ -6484,7 +6423,6 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
- "windows-sys 0.60.2",
  "x11rb",
  "xcap",
  "zbus",
@@ -6527,7 +6465,6 @@ version = "26.11.166"
 dependencies = [
  "chrono",
  "gpui-kit",
- "patchwork-design-components",
  "patchwork-design-icons",
  "patchwork-design-text",
  "patchwork-design-theme",
@@ -9826,18 +9763,6 @@ dependencies = [
 
 [[package]]
 name = "which"
-version = "7.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24d643ce3fd3e5b54854602a080f34fb10ab75e0b813ee32d00ca2b44fa74762"
-dependencies = [
- "either",
- "env_home",
- "rustix 1.1.6",
- "winsafe",
-]
-
-[[package]]
-name = "which"
 version = "8.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
@@ -10518,12 +10443,6 @@ dependencies = [
  "cfg-if",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "winsafe"
-version = "0.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d135d17ab770252ad95e9a872d365cf3090e3be864a34ab46f48555993efc904"
 
 [[package]]
 name = "wio"

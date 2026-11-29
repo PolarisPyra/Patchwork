@@ -2,15 +2,13 @@
 
 // Rust guideline compliant 2026-10-09
 
-use crate::open_tabs::MenuFor;
-use gpui::ClickEvent;
-use patchwork_design_components::menu::MenuItem;
+use gpui::component::menu::PopupMenuItem;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{Bounds, FontWeight, Pixels, SharedString, Task, Window, font, prelude::*, px};
+use gpui::{Bounds, FontWeight, Pixels, SharedString, Task, WeakEntity, Window, font, prelude::*, px};
 use patchwork_client::local::core::settings::TerminalSettings;
 use patchwork_client::local::core::terminal::{AttachedTerminal, FrameSink, TerminalFrame};
 
@@ -628,35 +626,25 @@ fn exit_text(name: &str, code: u32) -> String {
 }
 
 impl Dock {
-    /// Opens the menu of shells a new terminal can start.
-    pub(crate) fn shells_menu(
-        &mut self,
-        e: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.menu_open(&MenuFor::Shells) {
-            self.find_shells(cx);
-        }
-        let this = cx.entity().downgrade();
+    /// The shells a new terminal can start, with the one picked checked.
+    pub(crate) fn shell_items(&self, this: &WeakEntity<Self>) -> Vec<PopupMenuItem> {
         let picked = self
             .shell_choices
             .iter()
             .find(|s| Some(&s.path) == self.picked.as_ref())
             .or(self.shell_choices.first())
             .map(|s| s.path.clone());
-        let items = self
-            .shell_choices
+        self.shell_choices
             .iter()
             .map(|s| {
                 let (path, this) = (s.path.clone(), this.clone());
-                MenuItem::new(s.name.clone(), move |_, cx| {
-                    let path = path.clone();
-                    let _ = this.update(cx, |p, cx| p.pick_shell(path, cx));
-                })
-                .radio(picked.as_ref() == Some(&s.path))
+                PopupMenuItem::new(s.name.clone())
+                    .on_click(move |_, _, cx| {
+                        let path = path.clone();
+                        let _ = this.update(cx, |p, cx| p.pick_shell(path, cx));
+                    })
+                    .checked(picked.as_ref() == Some(&s.path))
             })
-            .collect();
-        self.toggle_menu(MenuFor::Shells, "Shells", items, e, window, cx);
+            .collect()
     }
 }
