@@ -1,6 +1,6 @@
 //! The Settings dialog drawn: the list at the left, and the open page with its header.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
@@ -111,7 +111,7 @@ impl Render for SettingsDialog {
             window.request_animation_frame();
         }
         let field = self.nav_field(window, cx);
-        let list = self.nav_list(cx);
+        let list = self.nav_list(window, cx);
         // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
         let fills = self.section == "shortcuts";
         let body = div()

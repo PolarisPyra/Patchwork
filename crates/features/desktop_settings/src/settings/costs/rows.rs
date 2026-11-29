@@ -218,12 +218,12 @@ pub(super) fn series(agent: AgentKind, t: &Theme) -> Hsla {
         AgentKind::Claude => rgb(0x00d9_7757).into(),
         AgentKind::Codex => t.text,
         AgentKind::Api => rgb(0x004c_8df6).into(),
-        AgentKind::Antigravity => t.syn_string,
-        AgentKind::OpenCode => t.syn_keyword,
-        AgentKind::Qwen => t.syn_function,
-        AgentKind::Kimi => t.syn_number,
+        AgentKind::Antigravity => t.hues[1],
+        AgentKind::OpenCode => t.hues[0],
+        AgentKind::Qwen => t.hues[5],
+        AgentKind::Kimi => t.hues[4],
         // Auggie, and any agent added later until it is given a colour of its own.
-        _ => t.syn_type,
+        _ => t.hues[3],
     }
 }
 

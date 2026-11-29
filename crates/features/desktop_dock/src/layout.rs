@@ -1,13 +1,14 @@
 //! Each view of the dock drawn: the terminal, the logs or the screen, under a problem when one
 //! happened. gpui-kit's dock area draws the tabs, the tools and the edge that resizes it.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::{AnyElement, Role, Window, div, prelude::*, px};
 use gpui::component::Sizable as _;
+use gpui::component::alert::Alert;
 use gpui::component::button::ButtonVariants as _;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, radius_sm, theme};
+use patchwork_design_theme::{alert_with_actions, fs_sm, radius, theme};
 
 use super::open_tabs::{Dock, DockTab};
 
@@ -75,35 +76,31 @@ impl Dock {
             .child(body)
             // A problem shows over the top of the view, as the web panel's does.
             .children(self.error.clone().map(|e| {
-                div()
-                    .id("panel-error")
-                    .role(Role::Alert)
-                    .absolute()
-                    .top_1()
-                    .left_2()
-                    .right_2()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(radius_sm()))
-                    .bg(t.danger_soft)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.danger)
-                    .child(div().flex_1().min_w_0().child(e))
-                    .child(
-                        patchwork_design_theme::button("panel-error-dismiss")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::X)
-                            .accessibility_label("Dismiss")
-                            .tooltip("Dismiss")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.error = None;
-                                cx.notify();
-                            })),
-                    )
+                let dismiss = patchwork_design_theme::button("panel-error-dismiss")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::X)
+                    .accessibility_label("Dismiss")
+                    .tooltip("Dismiss")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }));
+                alert_with_actions(
+                    Alert::error("panel-error", e)
+                        .xsmall()
+                        .text_size(px(fs_sm())),
+                    [dismiss.into_any_element()],
+                )
+                .absolute()
+                .top_1()
+                .left_2()
+                .right_2()
+                // Its edges are set, so its width is what they leave.
+                .w_auto()
+                // The alert's own fill is a tint, and the view under it would show through.
+                .rounded(px(radius()))
+                .bg(t.bg_editor)
             }))
             .into_any_element()
     }

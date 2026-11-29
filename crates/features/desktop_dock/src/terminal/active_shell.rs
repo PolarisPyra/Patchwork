@@ -1,25 +1,23 @@
 //! The active shell drawn in the panel, with the handlers its screen takes.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use std::time::Duration;
 
+use gpui::component::scroll::ScrollableElement as _;
 use gpui::{
-    AnyElement, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Role, ScrollEvent, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
+    ScrollEvent, Window, canvas, div, prelude::*, px,
 };
 
 use crate::Dock;
 use crate::terminal::cells::draw_screen;
 use crate::terminal::input::Mouse;
 use patchwork_design_text::selection::from_primary;
-use patchwork_design_theme::{Theme, fs_md, theme};
+use patchwork_design_theme::{fs_md, theme};
 
-use super::select::{kept, spans, top_line};
+use super::select::{kept, spans};
 use super::shell::Metrics;
-
-/// The width of the scrollbar beside the screen, as the web terminal's thin one.
-const SCROLLBAR_W: f32 = 6.;
 
 /// How long the cursor shows, then hides, while it blinks.
 const BLINK: Duration = Duration::from_millis(600);
@@ -38,11 +36,13 @@ impl Dock {
             let this = cx.entity().downgrade();
             let metrics = metrics.clone();
             let selecting = self.selecting;
+            let scroll = self.term_scroll.clone();
             canvas(
                 {
                     let this = this.clone();
                     let metrics = metrics.clone();
                     move |bounds, _, cx| {
+                        scroll.set_viewport(bounds);
                         let _ = this.update(cx, |this, cx| this.fit(bounds, &metrics, cx));
                     }
                 },
@@ -97,9 +97,7 @@ impl Dock {
             })
             .unwrap_or_default();
         let matches = self.find_marks(cx);
-        let bar = self
-            .active_shell_mut()
-            .and_then(|shell| scrollbar(shell.parser.screen_mut(), &t));
+        self.sync_scrollbar(metrics.line_h);
         let shift = self.view_shift();
         let screen = self.active_shell().map(|shell| {
             let screen = shell.parser.screen();
@@ -247,33 +245,28 @@ impl Dock {
             )
             .child(measure)
             .children(screen)
-            .children(bar)
+            // gpui-kit's scrollbar, over the screen's right edge while lines are kept above it.
+            .vertical_scrollbar(&self.term_scroll)
             .children(waiting)
             .into_any_element()
     }
-}
 
-/// Where the view sits in the lines kept, as a thin bar at the screen's right edge, while there
-/// are lines above the screen. It only shows the place; the wheel and the keys scroll.
-fn scrollbar(screen: &mut vt100::Screen, t: &Theme) -> Option<Div> {
-    if screen.alternate_screen() {
-        return None;
+    /// Scrolls the screen to where a drag of the scrollbar's thumb put it, then tells the
+    /// scrollbar how many lines the screen keeps and where the view is in them.
+    fn sync_scrollbar(&mut self, line_h: f32) {
+        let moved = self.term_scroll.take_moved();
+        let place = self.active_shell_mut().and_then(|shell| {
+            let screen = shell.parser.screen_mut();
+            // A full-screen program keeps no lines.
+            if screen.alternate_screen() {
+                return None;
+            }
+            if let Some(back) = moved {
+                screen.set_scrollback(back);
+            }
+            Some((kept(screen), screen.scrollback()))
+        });
+        let (kept, back) = place.unwrap_or_default();
+        self.term_scroll.show(kept, back, line_h);
     }
-    let kept = kept(screen);
-    if kept == 0 {
-        return None;
-    }
-    let rows = f32::from(screen.size().0);
-    let total = kept as f32 + rows;
-    let top = top_line(screen) as f32;
-    Some(
-        div()
-            .absolute()
-            .right_0()
-            .w(px(SCROLLBAR_W))
-            .top(relative(top / total))
-            .h(relative(rows / total))
-            .rounded(px(SCROLLBAR_W / 2.))
-            .bg(t.border_strong),
-    )
 }

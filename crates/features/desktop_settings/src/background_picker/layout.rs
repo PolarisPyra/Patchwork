@@ -1,7 +1,7 @@
 //! The picker drawn: its cards in a wrapping grid, the card that adds a picture, and the line
 //! that takes a removed picture back.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::base::{Radio, RadioGroup};
 use gpui::{
     AnyElement, FocusHandle, FontWeight, KeyDownEvent, ObjectFit, Role, SharedString, Window,
     canvas, div, img, prelude::*, px, relative,
@@ -106,14 +107,15 @@ fn swatch(
     t: &Theme,
     window: &Window,
     cx: &gpui::App,
-) -> gpui::Stateful<gpui::Div> {
+) -> Radio {
     let hover = t.bg_hover;
-    div()
-        .id(id)
-        .role(Role::RadioButton)
-        .aria_label(name.clone())
-        .aria_toggled(checked.into())
+    // The kit's unstyled radio carries the role, the checked state and the focus. Tab stops on
+    // one card only, which the handle says.
+    Radio::new(id)
+        .accessibility_label(name.clone())
+        .checked(checked)
         .track_focus(focus)
+        .tab_stop(focus.tab_stop)
         .when(focus.is_focused(window), |d| d.focus_ring_style(window, cx))
         .w(px(CARD))
         .flex_none()
@@ -336,9 +338,7 @@ impl Render for BackgroundPicker {
         div()
             .on_key_down(cx.listener(Self::on_key))
             .child(
-                div()
-                    .id("chat-background")
-                    .role(Role::RadioGroup)
+                RadioGroup::new("chat-background")
                     .aria_label(self.label)
                     .relative()
                     .flex()

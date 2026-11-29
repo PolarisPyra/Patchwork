@@ -15,7 +15,7 @@ use gpui::{AnyElement, FontWeight, Role, ScrollHandle, SharedString, div, prelud
 use patchwork_client::local::core::android::SystemImage;
 
 use super::picks::{Create, Install, Step};
-use crate::rows::radio_row;
+use crate::rows::{radio_row, row_parts};
 use crate::devices::AndroidPanel;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, Theme};
 
@@ -78,18 +78,21 @@ impl AndroidPanel {
                 let picked = profile.clone();
                 radio_row(("android-profile", i), profile.name.clone(), checked, t)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(profile.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(fs_sm()))
-                            .text_color(t.text_muted)
-                            .child(profile.oem.clone()),
+                        row_parts()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(profile.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(fs_sm()))
+                                    .text_color(t.text_muted)
+                                    .child(profile.oem.clone()),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(create) = &mut this.create {
@@ -169,19 +172,22 @@ impl AndroidPanel {
                 }
             );
             radio_row(("android-image", i), label, checked, t)
-                .child(div().flex_1().min_w_0().truncate().child(version))
                 .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(fs_sm()))
-                        .text_color(t.text_muted)
-                        .child(format!("{} · {}", image.variant(), image.abi)),
+                    row_parts()
+                        .child(div().flex_1().min_w_0().truncate().child(version))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text_muted)
+                                .child(format!("{} · {}", image.variant(), image.abi)),
+                        )
+                        .child(Tag::secondary().small().child(if image.installed {
+                            "Installed"
+                        } else {
+                            "Download"
+                        })),
                 )
-                .child(Tag::secondary().small().child(if image.installed {
-                    "Installed"
-                } else {
-                    "Download"
-                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(create) = &mut this.create {
                         create.image = Some(image.clone());

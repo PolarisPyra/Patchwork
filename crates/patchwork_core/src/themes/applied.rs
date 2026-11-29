@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::library::{SCENES, palette, syntax};
+use super::library::{SCENES, palette};
 use super::schedule::dark_now;
 use patchwork_themes::{Applied, Backdrop, BackdropChoice, Color, Paint, Palette, Scheme, Shown};
 use crate::Core;
@@ -45,7 +45,7 @@ impl ProjectLook {
 }
 
 impl Core {
-    /// What the appearance settings come to: the palettes, the code themes, the backdrop.
+    /// What the appearance settings come to: the palettes, the backdrop, the fonts.
     /// Reads their files, so call it off the UI thread once the window is open.
     #[must_use]
     pub fn applied_theme(&self) -> Applied {
@@ -101,8 +101,6 @@ impl Core {
         let named = |font: &Option<String>| font.clone().filter(|font| !font.trim().is_empty());
         Applied {
             paint,
-            code_light: syntax(settings.code_theme_light.as_deref(), Scheme::Light),
-            code_dark: syntax(settings.code_theme_dark.as_deref(), Scheme::Dark),
             backdrop,
             system_backdrops,
             accent: look.accent.or(settings.accent),
@@ -235,15 +233,6 @@ impl Settings {
             }
         }
         self.project_looks.retain(|_, look| !look.is_empty());
-    }
-
-    /// Stops highlighting code in the code theme `id`, which was deleted.
-    pub fn drop_code_theme(&mut self, id: &str) {
-        for picked in [&mut self.code_theme_light, &mut self.code_theme_dark] {
-            if picked.as_deref() == Some(id) {
-                *picked = None;
-            }
-        }
     }
 
     /// Sets what the project `id` is drawn in. A look that changes nothing is not kept.

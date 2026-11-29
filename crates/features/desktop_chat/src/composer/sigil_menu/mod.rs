@@ -4,12 +4,13 @@
 //! Up and Down move
 //! the highlight, Tab or Enter picks it, and Escape hides the menu until the draft changes.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 pub mod commands;
 pub mod open_menu;
 pub mod layout;
 pub mod keys;
+mod rows;
 
 pub use commands::{local_command};
 pub use open_menu::{SigilMenu};

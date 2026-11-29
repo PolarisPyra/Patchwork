@@ -30,6 +30,6 @@ mod versions;
 pub(crate) use calls::{CLAUDE_NAME, fill_in};
 pub(crate) use patchwork_harness::own_tools::quilt::Written;
 pub use calls::{is_quilt_call, saved_by};
-pub use changes::{ChangeRow, quilt_changes};
+pub use changes::quilt_patch;
 pub use tool::TOOL;
 pub use types::{Quilt, QuiltKind, QuiltVersion};

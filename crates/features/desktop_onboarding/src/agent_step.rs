@@ -1,7 +1,7 @@
 //! Setup's first step: which agent CLIs are installed and signed in, which to
 //! connect, and which one new tasks start with.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -15,7 +15,7 @@ use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_model::provider::AgentKind;
 
 use super::{AGENT_KINDS, Onboarding, Probe};
-use super::rows::{choice_row, heading, key_id, picked, row_end, tick};
+use super::rows::{choice_row, heading, key_id, picked};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius, Theme};
 use patchwork_design_icons::icon;
@@ -223,28 +223,23 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
             .filter(|p| !p.checking)
             .and_then(|p| p.status.as_ref())
             .is_some_and(|s| !s.installed);
-        // The badges and ticks stay in one column from row to row: the download button goes
-        // before the badge, and a row with no tick keeps its space.
+        // The badges stay in one column from row to row: the download button goes before the
+        // badge, and every row ends with its box, dimmed while the agent can't be picked.
         let mut end = Vec::new();
         if missing {
             end.push(download_button(this, kind, t, cx));
         }
         end.push(status_badge(probe, t));
-        end.push(if ready {
-            tick(checked, t)
-        } else {
-            div().size(px(18.)).flex_none().into_any_element()
-        });
         let row = choice_row(
             key_id("setup-agent", kind),
             agent_label(kind),
             detail,
             agent_logo(kind, None, 26.),
+            end,
             checked,
             ready,
             t,
-        )
-        .child(row_end(end));
+        );
         let row = if ready {
             row.on_click(cx.listener(move |this, _, _, cx| this.toggle_agent(kind, cx)))
         } else {

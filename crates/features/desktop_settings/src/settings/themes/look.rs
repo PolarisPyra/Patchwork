@@ -3,16 +3,16 @@
 //! Interface. A project's own color scheme and accent are picked here too, from Settings →
 //! Projects.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
-use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, SharedString, Window, div, prelude::*, px, rgb};
 use patchwork_client::local::core::themes::{Follow, ProjectLook, clock_minutes, clock_text};
 use patchwork_themes::{Color, Density};
 
 use super::cards::{Extras, card, grid};
 use super::reading::titled;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{segmented, token_row, radio};
+use crate::settings::controls::{RadioSet, radio, segmented, token_row};
 use patchwork_design_theme::theme;
 
 /// The accents offered in place of a color scheme's own.
@@ -84,14 +84,11 @@ pub(super) fn accent_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -
             })
             .on_click(cx.listener(move |d, _, _, cx| d.update(|s| s.accent = accent, cx)))
     });
-    let group = div()
-        .id("accents")
-        .role(Role::RadioGroup)
-        .aria_label("Accent")
+    let group = RadioSet::new("accents", "Accent")
         .flex()
         .flex_wrap()
         .gap_1p5()
-        .children(swatches);
+        .items(swatches);
     token_row("Accent", &t).child(group).into_any_element()
 }
 

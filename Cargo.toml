@@ -129,9 +129,9 @@ globset = { version = "0.4", default-features = false }
 http = { version = "1", default-features = false }
 # GPUI through Longbridge's gpui-kit: GPUI itself (`gpui-pre`) plus its base and component layers.
 # `use gpui::...` resolves to gpui-kit, which re-exports GPUI.
-gpui = { package = "gpui-kit", version = "0.11", default-features = false }
-# Only for GPUI features gpui-kit does not forward (hot reload). Must match gpui-kit's exact pin.
-gpui-hot-reload = { package = "gpui-pre", version = "=0.3.14", default-features = false }
+# `syntect` turns on the kit's own syntax highlighting: diffs, code blocks and code editors are
+# coloured by its grammars, in its syntax theme.
+gpui = { package = "gpui-kit", version = "0.11", default-features = false, features = ["syntect"] }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 keyring = { version = "3", default-features = false }

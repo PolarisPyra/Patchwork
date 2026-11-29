@@ -21,5 +21,9 @@ gpui = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 log = { workspace = true, default-features = true }
 
+[dev-dependencies]
+# Lays out and draws views in a test window.
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
 [lints]
 workspace = true

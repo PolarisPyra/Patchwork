@@ -1,5 +1,5 @@
-//! Settings → Appearance: light or dark, the accent, the palettes, the colors of code, the
-//! backgrounds, the interface, and having an agent write a palette, code theme or background.
+//! Settings → Appearance: light or dark, the accent, the palettes, the backgrounds, the
+//! interface, and having an agent write a palette or a background.
 
 // Rust guideline compliant 2026-10-09
 

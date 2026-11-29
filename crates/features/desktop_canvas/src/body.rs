@@ -235,8 +235,11 @@ impl Canvas {
 
     pub(super) fn code_view(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = *t;
+        // Coloured in gpui-kit's syntax theme, as its diff and code blocks are.
+        let syntax =
+            std::sync::Arc::clone(&gpui::component::ActiveTheme::theme(&**cx).highlight_theme);
         let (subtle, hover) = (t.text_subtle, t.bg_hover.mix_oklab(t.bg_editor, 0.4));
-        uniform_list(
+        let code = uniform_list(
             "canvas-code",
             self.lines.len(),
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -245,7 +248,9 @@ impl Canvas {
                         let line = this.lines[i].clone();
                         let runs = this.runs.get(i).map_or_else(Vec::new, |runs| {
                             runs.iter()
-                                .map(|(range, token)| (range.clone(), token.style(&theme)))
+                                .map(|(range, token)| {
+                                    (range.clone(), token.style(&theme, &syntax.style.syntax))
+                                })
                                 .collect()
                         });
                         div()
@@ -285,7 +290,12 @@ impl Canvas {
         .font_family(font_mono())
         .text_size(px(fs_md()))
         .line_height(relative(1.65))
-        .text_color(t.text)
+        .text_color(t.text);
+        // The lines share one height and the widest sets the width, so both bars are exact.
+        div().relative().size_full().child(code).scrollbar(
+            &self.code_scroll,
+            gpui::component::scroll::ScrollbarAxis::Both,
+        )
     }
 
     pub(super) fn footer(

@@ -7,7 +7,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::backdrop::Backdrop;
-use crate::theme_file::Syntax;
 use crate::theme_file::{Color, Scheme, ThemeFile};
 
 /// How large the app's text is.
@@ -112,10 +111,6 @@ impl Default for Paint {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Applied {
     pub paint: Paint,
-    /// The picked code theme's colors in a light window. None uses the palette's own.
-    pub code_light: Option<Syntax>,
-    /// The picked code theme's colors in a dark window. None uses the palette's own.
-    pub code_dark: Option<Syntax>,
     pub backdrop: Backdrop,
     /// The backdrops of a light window and of a dark one, when `paint` follows the system and
     /// each has its own. `backdrop` is then the one of the window that is showing.

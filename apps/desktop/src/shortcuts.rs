@@ -1,6 +1,6 @@
 //! What the window's shortcuts and menus do: search, settings, rules, and the theme.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
@@ -16,11 +16,6 @@ use patchwork_design_theme::theme;
 use crate::window::Workspace;
 
 impl Workspace {
-    /// Starts dragging the sidebar's edge from `x`.
-    pub fn start_resize(&mut self, x: f32) {
-        self.resizing = Some((x, self.sidebar_width));
-    }
-
     /// Opens search, or closes it when it is open.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialogs.read(cx).palette.is_some() {

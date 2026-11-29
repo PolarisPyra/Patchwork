@@ -1,13 +1,16 @@
 //! The open menu, and reading the files and skills it lists.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_client::AppState;
 use super::commands::Item;
 use super::commands::Token;
+use super::rows::SigilRows;
+use std::rc::Rc;
 use std::sync::Arc;
+use gpui::component::list::{ListEvent, ListState};
 use gpui::component::menu::PopupMenu;
-use gpui::{DismissEvent, Entity, ScrollHandle, Subscription, prelude::*};
+use gpui::{DismissEvent, Entity, Subscription, Window, prelude::*};
 use crate::composer::Composer;
 use patchwork_views_chat::sigils::SigilKind;
 
@@ -53,11 +56,41 @@ pub struct SigilMenu {
     /// The enabled skills' names and descriptions.
     pub(super) skills: Vec<(String, Option<String>)>,
     /// The word and entries of the open menu, as last drawn.
-    pub(super) open: Option<(Token, Vec<Item>)>,
-    pub(super) scroll: ScrollHandle,
+    pub(super) open: Option<(Token, Rc<[Item]>)>,
+    /// gpui-kit's list of the entries, made the first time a menu shows.
+    pub(super) list: Option<Rows>,
+}
+
+/// gpui-kit's list of the open menu's entries, and the composer hearing a click on one.
+pub(super) struct Rows {
+    pub(super) state: Entity<ListState<SigilRows>>,
+    _picked: Subscription,
 }
 
 impl Composer {
+    /// The list the menu's entries are drawn in.
+    pub(super) fn sigil_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ListState<SigilRows>> {
+        if let Some(rows) = &self.sigil.list {
+            return rows.state.clone();
+        }
+        let state = cx.new(|cx| ListState::new(SigilRows::new(), window, cx));
+        // The list reports a click on a row as a pick; the keys never reach it.
+        let picked = cx.subscribe_in(&state, window, |this, _, event: &ListEvent, window, cx| {
+            if let ListEvent::Confirm(ix) = event {
+                this.sigil_select(ix.row, window, cx);
+            }
+        });
+        self.sigil.list = Some(Rows {
+            state: state.clone(),
+            _picked: picked,
+        });
+        state
+    }
+
     /// The draft changed: the menu shows again, from the top, for the word now typed.
     pub(in crate::composer) fn draft_changed(&mut self) {
         self.sigil.closed = false;

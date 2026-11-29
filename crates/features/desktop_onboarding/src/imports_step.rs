@@ -1,7 +1,7 @@
 //! Setup's second step: the conversations each agent saved on this computer,
 //! and importing the ones picked.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -13,7 +13,7 @@ use gpui::{AnyElement, Role, Window, div, prelude::*, px};
 use patchwork_model::import::{ImportScan, ImportSource};
 
 use super::{IMPORTS_STEP, ImportProgress, ImportResult, Onboarding, OnboardingEvent};
-use super::rows::{choice_row, heading, key_id, row_end, tick};
+use super::rows::{choice_row, heading, key_id};
 use patchwork_views_logos::source_label;
 use patchwork_design_theme::{fs_sm, Theme};
 
@@ -218,9 +218,6 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                     .into_any_element(),
             );
         }
-        if importable {
-            end.push(tick(checked, t));
-        }
         let logo = match kind.agent() {
             Some(agent) => agent_logo(agent, None, 26.),
             None => div().into_any_element(),
@@ -230,11 +227,11 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
             source_label(kind),
             describe_scan(scan),
             logo,
+            end,
             checked,
             enabled,
             t,
-        )
-        .child(row_end(end));
+        );
         if enabled {
             row.on_click(cx.listener(move |this, _, _, cx| this.toggle_import(kind, cx)))
         } else {

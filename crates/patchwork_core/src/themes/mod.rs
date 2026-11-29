@@ -1,8 +1,7 @@
 //! Themes: the color schemes the app is drawn from, and the Orchestrator page's backdrops.
 //!
-//! A color scheme is one file in the themes folder, an animated background is one file in the
-//! scenes folder, and a code theme is one file in the code themes folder. Patchwork comes with
-//! some of each, which it writes into those folders at launch, and a person or an agent writes
+//! A color scheme is one file in the themes folder, and an animated background is one file in the
+//! scenes folder. Patchwork comes with some of each, which it writes into those folders at launch, and a person or an agent writes
 //! the rest.
 
 // Rust guideline compliant 2026-10-09

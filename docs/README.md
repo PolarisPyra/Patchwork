@@ -5,7 +5,7 @@ for people using it.
 
 | Guide | What it covers |
 | --- | --- |
-| [Development](development.md) | Requirements, running the app, hot reload, building, and checks |
+| [Development](development.md) | Requirements, running the app, building, and checks |
 | [Architecture](architecture.md) | Repo layout, the SQLite data model, and where tasks and chats run |
 | [Agent CLIs](agent-clis.md) | How each agent is detected, run, approved, steered, and imported |
 | [Scheduled tasks, hooks, computer use](artifacts-and-automation.md) | The three features around the agents, and how each one decides what to do |

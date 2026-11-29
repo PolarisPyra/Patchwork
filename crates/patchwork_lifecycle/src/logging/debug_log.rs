@@ -27,7 +27,7 @@ pub static WINDOW_LOG: DebugLog = DebugLog::new("window.log");
 /// import added. Written with `import::ilog!`.
 pub static IMPORT_LOG: DebugLog = DebugLog::new("imports.log");
 
-/// `themes.log`: each color scheme, animated background, code theme and background picture
+/// `themes.log`: each color scheme, animated background and background picture
 /// added, written by a chat, reset or deleted, and each file that cannot be read or written.
 pub static THEME_LOG: DebugLog = DebugLog::new("themes.log");
 

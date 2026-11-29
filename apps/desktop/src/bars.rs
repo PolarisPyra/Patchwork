@@ -212,7 +212,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(crate::hot_reload::bar(&t, cx))
                     .child(
                         div()
                             .px_1p5()

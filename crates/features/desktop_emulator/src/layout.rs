@@ -1,10 +1,12 @@
 //! The Android panel drawn: its header, what is wrong, the devices, and the
 //! SDK it found.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::alert::Alert;
 use gpui::component::button::ButtonCustomVariant;
+use gpui::component::collapsible::Collapsible;
 use gpui::component::input::Input;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -20,7 +22,9 @@ use patchwork_client::local::core::android::{self as android, Sdk};
 
 use super::devices::AndroidPanel;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_lg, fs_sm, fs_xs, radius, radius_lg, Theme, theme};
+use patchwork_design_theme::{
+    Theme, alert_with_actions, font_mono, fs_lg, fs_sm, fs_xs, radius, radius_lg, theme,
+};
 
 use patchwork_design_icons::icon;
 
@@ -403,7 +407,8 @@ impl AndroidPanel {
             .into_any_element()
     }
 
-    /// An error: what went wrong and what to do, with what the tool printed behind a disclosure.
+    /// An error: what went wrong and what to do in gpui-kit's alert, with what the tool printed
+    /// behind a disclosure under it.
     pub(super) fn alert(
         &self,
         id: &str,
@@ -418,71 +423,64 @@ impl AndroidPanel {
         };
         let open = self.open_details.contains(id);
         let key = id.to_string();
+        let dismiss = dismiss.map(|dismiss| {
+            patchwork_design_theme::button(SharedString::from(format!("android-dismiss-{id}")))
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .accessibility_label("Dismiss")
+                .tooltip("Dismiss")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    dismiss(this);
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
         div()
-            .id(SharedString::from(format!("android-alert-{id}")))
-            .role(Role::Alert)
             .flex()
             .flex_col()
             .gap_1p5()
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.danger)
-            .bg(t.danger_soft)
-            .py_2()
-            .px_2p5()
             .text_size(px(fs_sm()))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .child(icon(IconName::Warning, 14.).mt_0p5().text_color(t.danger))
-                    .child(div().flex_1().min_w_0().child(error.to_string()))
-                    .when_some(dismiss, |row, dismiss| {
-                        row.child(
+            .child(alert_with_actions(
+                Alert::error(
+                    SharedString::from(format!("android-alert-{id}")),
+                    error.to_string(),
+                )
+                .small()
+                .text_size(px(fs_sm())),
+                dismiss,
+            ))
+            .when_some(detail, |alert, detail| {
+                alert.child(
+                    Collapsible::new()
+                        .open(open)
+                        .gap_1p5()
+                        .child(
                             patchwork_design_theme::button(SharedString::from(format!(
-                                "android-dismiss-{id}"
+                                "android-detail-{id}"
                             )))
-                            .ghost()
+                            .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
                             .small()
-                            .icon(IconName::X)
-                            .accessibility_label("Dismiss")
-                            .tooltip("Dismiss")
-                            .size_5()
+                            .accessibility_label("Tool output")
+                            .aria_expanded(open)
+                            .h_auto()
+                            .p_0()
+                            .child(icon(
+                                if open {
+                                    IconName::CaretDown
+                                } else {
+                                    IconName::CaretRight
+                                },
+                                12.,
+                            ))
+                            .child(div().text_size(px(fs_sm())).child("Tool output"))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    dismiss(this);
-                                    cx.notify();
+                                    this.toggle_detail(&key, cx);
                                 },
                             )),
                         )
-                    }),
-            )
-            .when_some(detail, |alert, detail| {
-                alert
-                    .child(
-                        patchwork_design_theme::button(SharedString::from(format!(
-                            "android-detail-{id}"
-                        )))
-                        .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
-                        .small()
-                        .accessibility_label("Tool output")
-                        .aria_expanded(open)
-                        .h_auto()
-                        .p_0()
-                        .child(icon(
-                            if open {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            12.,
-                        ))
-                        .child(div().text_size(px(fs_sm())).child("Tool output"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_detail(&key, cx))),
-                    )
-                    .when(open, |alert| {
-                        alert.child(
+                        .content(
                             div()
                                 .id(SharedString::from(format!("android-output-{id}")))
                                 .role(Role::Region)
@@ -499,8 +497,8 @@ impl AndroidPanel {
                                 .children(detail.lines().map(|line| {
                                     div().min_h_2().child(SharedString::from(line.to_string()))
                                 })),
-                        )
-                    })
+                        ),
+                )
             })
             .into_any_element()
     }

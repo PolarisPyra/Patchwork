@@ -1,11 +1,12 @@
 //! Setup's last step: what was chosen, and where tasks run.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::agent_label;
 use gpui::component::Sizable as _;
 use gpui::component::description_list::{DescriptionItem, DescriptionList};
-use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::base::{Radio, RadioGroup};
+use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{ImportResult, Onboarding};
 use super::rows::{heading, picked};
@@ -93,13 +94,14 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
         .default_machine
         .clone()
         .filter(|d| hosts.contains(d));
+    // The kit's unstyled radio carries the role, the checked state and the focus; the row
+    // draws itself as a card. Tab stops on the picked place, and the arrow keys reach the rest.
     let option = |i: usize, label: &str, checked: bool| {
-        div()
-            .id(SharedString::from(format!("setup-runs-on-{i}")))
-            .role(Role::RadioButton)
-            .aria_label(SharedString::from(label.to_string()))
-            .aria_toggled(checked.into())
-            .when_some(this.runs_on.get(i), gpui::InteractiveElement::track_focus)
+        Radio::new(SharedString::from(format!("setup-runs-on-{i}")))
+            .accessibility_label(SharedString::from(label.to_string()))
+            .checked(checked)
+            .tab_stop(checked)
+            .when_some(this.runs_on.get(i), Radio::track_focus)
             .flex()
             .w_full()
             .items_center()
@@ -152,7 +154,7 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
                     this.save(|s| s.window.default_machine = pick, cx);
                 }));
             if checked {
-                picked(row, t).tab_index(0).into_any_element()
+                picked(row, t).into_any_element()
             } else {
                 row.border_color(t.border)
                     .hover(move |s| s.bg(hover))
@@ -183,9 +185,7 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
         .gap_4()
         .child(heading("Where tasks run"))
         .child(
-            div()
-                .id("setup-runs-on")
-                .role(Role::RadioGroup)
+            RadioGroup::new("setup-runs-on")
                 .aria_label("Where tasks run")
                 .flex()
                 .flex_col()

@@ -46,20 +46,10 @@ chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 futures = { workspace = true, default-features = true }
 gpui = { workspace = true, default-features = true }
-gpui-hot-reload = { workspace = true, optional = true }
-# Not used by the app. dx replays every workspace crate over a changed one when it patches, and
-# can only replay crates the app's build compiled, so hot reload builds the Android client's too.
-patchwork-mobile = { workspace = true, optional = true }
-patchwork-android = { path = "../android", optional = true }
 log = { workspace = true, default-features = true }
 # The global allocator: it is faster than the system one on the allocation-heavy paths of
 # layout and text shaping.
 mimalloc = { workspace = true, default-features = true }
-
-[features]
-# Patches changed code into the running app in place: GPUI connects to `dx serve --hot-patch`
-# (`cargo run desktop`) and every view renders through a patchable function.
-hot-reload = ["gpui-hot-reload/hot-reload", "dep:patchwork-mobile", "dep:patchwork-android"]
 
 [build-dependencies]
 # Embeds the Windows icon in the exe.

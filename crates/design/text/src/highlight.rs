@@ -1,8 +1,9 @@
-//! File kinds and syntax colours for the canvas and chat code blocks.
+//! File kinds, and the tokens of the canvas's code view and a quilt's source.
 //!
 //! syntect reads each line with the language's Sublime Text grammar, from the grammars two-face
-//! bundles, and each scope it finds is sorted into a [`Token`]. The theme colours a token only when
-//! it is drawn, so a change of theme does not read the code again.
+//! bundles, and each scope it finds is sorted into a [`Token`]. A token takes its colour from
+//! gpui-kit's syntax theme only when it is drawn, so a change of theme does not read the code
+//! again. Diffs and chat code blocks are highlighted by gpui-kit itself.
 
 // Rust guideline compliant 2026-10-09
 
@@ -16,6 +17,7 @@ use gpui::{FontStyle, HighlightStyle};
 use syntect::highlighting::ScopeSelectors;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
+use gpui::component::highlighter::SyntaxColors;
 use patchwork_design_theme::Theme;
 
 /// Files longer than this are shown without highlighting.
@@ -25,7 +27,7 @@ pub const MAX_HIGHLIGHT_LINES: usize = 5000;
 /// this the cache starts over; it is about one long chat's worth of blocks.
 const MAX_CACHED_BLOCKS: usize = 256;
 
-/// What a run of code is; the theme picks its colour.
+/// What a run of code is; gpui-kit's syntax theme picks its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
     Keyword,
@@ -41,25 +43,44 @@ pub enum Token {
 }
 
 impl Token {
-    /// How the token is drawn in `t`.
+    /// The name gpui-kit's syntax theme gives the token, or none for a diff's added and removed
+    /// lines, which take the app's status colours.
     #[must_use]
-    pub fn style(self, t: &Theme) -> HighlightStyle {
-        let color = match self {
-            Self::Keyword => t.syn_keyword,
-            Self::String => t.syn_string,
-            Self::Property => t.syn_property,
-            Self::Type => t.syn_type,
-            Self::Number => t.syn_number,
-            Self::Comment => t.syn_comment,
-            Self::Function => t.syn_function,
-            Self::Tag => t.syn_tag,
-            Self::Inserted => t.success,
-            Self::Deleted => t.danger,
-        };
-        HighlightStyle {
+    pub const fn scope(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Keyword => "keyword",
+            Self::String => "string",
+            Self::Property => "property",
+            Self::Type => "type",
+            Self::Number => "number",
+            Self::Comment => "comment",
+            Self::Function => "function",
+            Self::Tag => "tag",
+            Self::Inserted | Self::Deleted => return None,
+        })
+    }
+
+    /// How the token is drawn: in `syntax`'s colours, gpui-kit's syntax theme, with a diff's
+    /// added and removed lines in `t`'s success and danger colours.
+    #[must_use]
+    pub fn style(self, t: &Theme, syntax: &SyntaxColors) -> HighlightStyle {
+        let status = |color| HighlightStyle {
             color: Some(color),
-            font_style: (self == Self::Comment).then_some(FontStyle::Italic),
             ..Default::default()
+        };
+        match self {
+            Self::Inserted => status(t.success),
+            Self::Deleted => status(t.danger),
+            _ => {
+                let mut style = self
+                    .scope()
+                    .and_then(|name| syntax.style(name))
+                    .unwrap_or_default();
+                if self == Self::Comment && style.font_style.is_none() {
+                    style.font_style = Some(FontStyle::Italic);
+                }
+                style
+            }
         }
     }
 }
@@ -317,7 +338,6 @@ fn push_run(runs: &mut Vec<Run>, range: Range<usize>, token: Option<Token>) {
 mod tests {
     use std::sync::Arc;
 
-    use gpui::FontStyle;
     use patchwork_design_theme::Theme;
 
     use super::{
@@ -442,13 +462,18 @@ mod tests {
     }
 
     #[test]
-    fn tokens_take_the_theme_colours() {
+    fn tokens_take_the_kit_syntax_colours() {
         let t = Theme::dark();
+        let kit = gpui::component::highlighter::HighlightTheme::default_dark();
+        let syntax = &kit.style.syntax;
 
-        assert_eq!(Token::Keyword.style(&t).color, Some(t.syn_keyword));
-        assert_eq!(Token::Inserted.style(&t).color, Some(t.success));
-        assert_eq!(Token::Deleted.style(&t).color, Some(t.danger));
-        assert_eq!(Token::Comment.style(&t).font_style, Some(FontStyle::Italic));
-        assert_eq!(Token::String.style(&t).font_style, None);
+        assert_eq!(
+            Token::Keyword.style(&t, syntax).color,
+            syntax.style("keyword").and_then(|s| s.color)
+        );
+        assert!(Token::Keyword.style(&t, syntax).color.is_some());
+        assert_eq!(Token::Inserted.style(&t, syntax).color, Some(t.success));
+        assert_eq!(Token::Deleted.style(&t, syntax).color, Some(t.danger));
+        assert!(Token::Comment.style(&t, syntax).font_style.is_some());
     }
 }

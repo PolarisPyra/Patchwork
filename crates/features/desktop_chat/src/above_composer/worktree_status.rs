@@ -3,11 +3,15 @@
 //!
 //! Its files open on their diffs, and its menu copies or opens its folder.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::group_box::{GroupBox, GroupBoxVariants as _};
+use gpui::component::tag::Tag;
+use gpui::component::toolbar::Toolbar;
+use gpui::component::tooltip::Tooltip;
 use crate::prelude::*;
 use patchwork_client::GitModel;
 use std::sync::Arc;
@@ -15,7 +19,7 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 use gpui::{
     Anchor, ClipboardItem, FontWeight, PromptButton, PromptLevel, Role, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    StyleRefinement, Window, div, prelude::*, px,
 };
 use patchwork_platform::ssh::is_remote;
 use patchwork_client::local::core::worktree::WorktreeState;
@@ -394,8 +398,28 @@ fn summary(state: &WorktreeState) -> String {
     parts.join(" · ")
 }
 
+/// One line of the strip's status as a tag: red with a warning for what went wrong, quiet for
+/// what went through. A line too long for the strip is cut short, so its owner shows it whole
+/// in a tooltip.
+fn status_tag(text: SharedString, failed: bool) -> Tag {
+    if failed {
+        Tag::danger()
+    } else {
+        Tag::secondary()
+    }
+    .outline()
+    .small()
+    .min_w_0()
+    .gap_1()
+    .text_size(px(fs_xs()))
+    .when(failed, |tag| {
+        tag.child(icon(IconName::Warning, 12.).flex_none())
+    })
+    .child(div().min_w_0().truncate().child(text))
+}
+
 /// The status of a task that was to get a worktree and edits the project's own folder instead.
-fn no_worktree(error: &str, t: &Theme) -> Stateful<gpui::Div> {
+fn no_worktree(error: &str) -> Stateful<gpui::Div> {
     let text: SharedString = format!("No worktree, so this task edits the project: {error}").into();
     div()
         .id("worktree")
@@ -404,14 +428,11 @@ fn no_worktree(error: &str, t: &Theme) -> Stateful<gpui::Div> {
         .flex()
         .min_w_0()
         .items_center()
-        .gap_1p5()
-        .text_color(t.danger)
         .tooltip({
             let text = text.clone();
-            move |window, cx| gpui::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+            move |window, cx| Tooltip::new(text.clone()).build(window, cx)
         })
-        .child(icon(IconName::Warning, 13.).flex_none())
-        .child(div().min_w_0().truncate().child(text))
+        .child(status_tag(text, true))
 }
 
 /// The open task's worktree, when it works in one and there is something to say about it.
@@ -430,7 +451,7 @@ pub fn worktree_strip<W: ChatWindow>(
     if strip.state.is_none()
         && let Some(failed) = &strip.failed
     {
-        return (Some(no_worktree(failed, t)), None);
+        return (Some(no_worktree(failed)), None);
     }
     let Some(state) = strip.state.clone() else {
         return (None, None);
@@ -505,11 +526,11 @@ pub fn worktree_strip<W: ChatWindow>(
                         .child(label),
                 )
                 .child(
-                    div()
+                    Tag::secondary()
+                        .outline()
+                        .small()
                         .min_w_0()
-                        .truncate()
-                        .text_color(t.text_subtle)
-                        .child(branch.clone()),
+                        .child(div().min_w_0().truncate().child(branch)),
                 )
                 .when(can_open, |b| {
                     b.child(
@@ -548,17 +569,58 @@ pub fn worktree_strip<W: ChatWindow>(
             .id("worktree-message")
             .role(if failed { Role::Alert } else { Role::Status })
             .aria_label(shown.clone())
+            .flex()
             .min_w_0()
-            .truncate()
-            .text_color(if failed { t.danger } else { t.text_muted })
             .tooltip({
                 let shown = shown.clone();
-                move |window, cx| {
-                    gpui::component::tooltip::Tooltip::new(shown.clone()).build(window, cx)
-                }
+                move |window, cx| Tooltip::new(shown.clone()).build(window, cx)
             })
-            .child(shown)
+            .child(status_tag(shown, failed))
+            .into_any_element()
     });
+    let controls = Toolbar::new("worktree-controls")
+        // One line of the composer's controls, so the bar takes no room of its own and gives
+        // way to them: a long message is cut short instead of pushing them out.
+        .min_h_0()
+        .p_0()
+        .gap_2()
+        .min_w_0()
+        .flex_shrink(1.)
+        // Its buttons keep their own look and height, which hosting them as sized controls
+        // would replace with the bar's.
+        .content(toggle)
+        .content(more)
+        .when(idle && conflicted, |d| {
+            d.content(
+                strip_action("worktree-resolve", "Ask to resolve", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.resolve_worktree(cx))),
+            )
+        })
+        .when(idle && off_branch.is_some(), |d| {
+            d.content(
+                strip_action("worktree-switch-back", "Switch back", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::SwitchBack, cx))),
+            )
+        })
+        .when(idle && landed_on.is_some(), |d| {
+            d.content(
+                strip_action("worktree-clean-up", "Clean up", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::CleanUp, cx))),
+            )
+        })
+        .when(idle && state.behind > 0 && off_branch.is_none(), |d| {
+            d.content(
+                strip_action("worktree-update", "Update", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Update, cx))),
+            )
+        })
+        .contents(message)
+        .when(retry, |d| {
+            d.content(
+                strip_action("worktree-retry", "Retry", t)
+                    .on_click(cx.listener(|w, _, window, cx| w.retry_worktree(window, cx))),
+            )
+        });
     let status = div()
         .id("worktree")
         .role(Role::Region)
@@ -566,40 +628,7 @@ pub fn worktree_strip<W: ChatWindow>(
         .flex()
         .min_w_0()
         .items_center()
-        .gap_2()
-        .child(toggle)
-        .child(more)
-        .when(idle && conflicted, |d| {
-            d.child(
-                strip_action("worktree-resolve", "Ask to resolve", t)
-                    .on_click(cx.listener(|w, _, _, cx| w.resolve_worktree(cx))),
-            )
-        })
-        .when(idle && off_branch.is_some(), |d| {
-            d.child(
-                strip_action("worktree-switch-back", "Switch back", t)
-                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::SwitchBack, cx))),
-            )
-        })
-        .when(idle && landed_on.is_some(), |d| {
-            d.child(
-                strip_action("worktree-clean-up", "Clean up", t)
-                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::CleanUp, cx))),
-            )
-        })
-        .when(idle && state.behind > 0 && off_branch.is_none(), |d| {
-            d.child(
-                strip_action("worktree-update", "Update", t)
-                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Update, cx))),
-            )
-        })
-        .children(message)
-        .when(retry, |d| {
-            d.child(
-                strip_action("worktree-retry", "Retry", t)
-                    .on_click(cx.listener(|w, _, window, cx| w.retry_worktree(window, cx))),
-            )
-        });
+        .child(controls);
     let root = state.worktree.root.clone();
     let hover = t.bg_hover;
     let file_look = ButtonCustomVariant::new(cx)
@@ -682,13 +711,24 @@ pub fn worktree_strip<W: ChatWindow>(
             .role(Role::Region)
             .aria_label("Worktree changes")
             .mb_1p5()
-            .rounded(px(radius_sm()))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .children(list)
-            .children(actions)
+            .child(
+                GroupBox::new()
+                    .id("worktree-changes")
+                    .outline()
+                    // The files run edge to edge and sit on the row above the actions, so the
+                    // box drops its own padding and the gap between its children.
+                    .content_style(
+                        StyleRefinement::default()
+                            .p_0()
+                            .gap_0()
+                            .rounded(px(radius_sm()))
+                            .border_color(t.border)
+                            .bg(t.bg_panel),
+                    )
+                    .children(list)
+                    .children(actions),
+            )
     });
     (Some(status), panel)
 }
@@ -720,4 +760,54 @@ fn worktree_menu<W: ChatWindow>(root: &str, cx: &Context<W>) -> Vec<Choice> {
         );
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_worktree;
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{Pixels, TestAppContext, Window, div, prelude::*, px};
+
+    /// The width of the composer's control row the status is drawn in.
+    const ROW: f32 = 240.;
+
+    /// The status of a task without its worktree in a row as the composer's, saying `error`.
+    struct Status(&'static str);
+
+    impl Render for Status {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(ROW)).flex().child(
+                div()
+                    .id("status")
+                    .test_support()
+                    .flex()
+                    .min_w_0()
+                    .child(no_worktree(self.0)),
+            )
+        }
+    }
+
+    /// How wide the status is drawn when it says `error`.
+    fn drawn(cx: &mut TestAppContext, error: &'static str) -> Pixels {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+        });
+        let (_, cx) = cx.add_window_view(move |_, _| Status(error));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("status").bounds().size.width
+        })
+    }
+
+    #[gpui::test]
+    fn a_missing_worktree_is_cut_short_to_fit_its_row(cx: &mut TestAppContext) {
+        let short = drawn(cx, "no git");
+        assert!(short > px(0.) && short <= px(ROW), "{short:?}");
+        let long = drawn(
+            cx,
+            "the folder is not a git repository, and none of the folders above it is one either",
+        );
+        assert_eq!(long, px(ROW), "a long reason runs past its row");
+    }
 }

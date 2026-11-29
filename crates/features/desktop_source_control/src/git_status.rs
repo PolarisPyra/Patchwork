@@ -1,6 +1,6 @@
 //! What Source Control holds, and reading it: the changed files, the branch and its history.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,11 +15,12 @@ use patchwork_client::local::core::source_control::{
 };
 
 use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::resizable::ResizableState;
 use crate::host::{SourceControlEvent, SourceControlHost};
 use super::header_menu::Asking;
 
 /// The Graph's height while Changes is open too, and the least either pane is dragged to.
-const GRAPH_HEIGHT: f32 = 260.;
+pub(super) const GRAPH_HEIGHT: f32 = 260.;
 pub(super) const PANE_MIN: f32 = 88.;
 /// How long a finished action's note stays.
 const RESULT_FOR: Duration = Duration::from_secs(10);
@@ -179,9 +180,8 @@ pub struct ChangesView {
     pub(super) log_loaded: bool,
     pub(super) changes_open: bool,
     pub(super) graph_open: bool,
-    pub(super) graph_height: f32,
-    /// Where a divider drag started: the pointer's y and the Graph's height then.
-    pub(super) resizing: Option<(f32, f32)>,
+    /// The sizes of Changes and Graph while both are open, which the divider between them drags.
+    pub(super) split: Entity<ResizableState>,
     pub(super) message: Entity<TextareaState>,
     /// Text the message takes on its next draw, set where no window is at hand.
     pub(super) message_next: Option<String>,
@@ -204,7 +204,8 @@ pub struct ChangesView {
     pub(super) menu_open: Option<String>,
     /// The changed files, as the list that draws the ones in view, the entries it draws, and
     /// what their heights last depended on.
-    pub(super) list: gpui::ListState,
+    /// The changes, with every entry's height on record for the scrollbar.
+    pub(super) list: patchwork_design_theme::MeasuredList,
     pub(super) entries: std::rc::Rc<Vec<super::file_list::Entry>>,
     pub(super) list_shape: u64,
     /// What the entries are drawn with: whether the chat may act unasked, so rows need no
@@ -286,8 +287,7 @@ impl ChangesView {
             log_loaded: false,
             changes_open: true,
             graph_open: true,
-            graph_height: GRAPH_HEIGHT,
-            resizing: None,
+            split: cx.new(|_| ResizableState::default()),
             message,
             message_next: None,
             message_hint: "Message (Ctrl+Enter to commit)".into(),
@@ -302,7 +302,7 @@ impl ChangesView {
             undo_error: None,
             missing: HashSet::new(),
             menu_open: None,
-            list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(200.)),
+            list: patchwork_design_theme::MeasuredList::new(gpui::px(200.)),
             entries: std::rc::Rc::new(Vec::new()),
             list_shape: 0,
             full_access: false,

@@ -398,57 +398,50 @@ pub fn render(
             }
         };
         let tiles = tools.iter().map(|tool| {
-            let body = |d: gpui::Stateful<gpui::Div>| {
-                d.min_w_0()
-                    .overflow_hidden()
-                    .rounded(px(radius_sm()))
-                    .border_1()
-                    .px_2p5()
-                    .py_1p5()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family(font_mono())
-                            .text_size(px(fs_sm()))
-                            .child(tool.name.clone()),
-                    )
-            };
-            let id = SharedString::from(format!("mcp-tool-{}", tool.name));
-            match &own {
-                None => body(div().id(id)).border_color(t.border).into_any_element(),
-                Some(o) => {
-                    let is_on = !off.contains(&tool.name);
-                    let (o, name, off) = (o.clone(), tool.name.clone(), off.clone());
-                    let (accent, faded) = (t.accent, t.accent.opacity(0.6));
-                    body(div().id(id))
-                        .role(gpui::Role::Switch)
-                        .aria_label(SharedString::from(tool.name.clone()))
-                        .aria_toggled(is_on.into())
-                        .tab_index(0)
-                        .map(|b| {
-                            if is_on {
-                                b.border_color(faded).hover(move |s| s.border_color(accent))
-                            } else {
-                                // Muted text rather than a faded tile, so an off tool's name
-                                // stays readable.
-                                let strong = t.border_strong;
-                                b.border_color(t.border)
-                                    .text_color(t.text_muted)
-                                    .hover(move |s| s.border_color(strong))
-                            }
-                        })
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            let mut next = off.clone();
-                            if is_on {
-                                next.push(name.clone());
-                            } else {
-                                next.retain(|n| *n != name);
-                            }
-                            d.save_own(&o, |s| s.disabled_tools = next, cx);
-                        }))
-                        .into_any_element()
-                }
-            }
+            let is_on = own.is_none() || !off.contains(&tool.name);
+            let toggle = own.clone().map(|o| {
+                let (name, off) = (tool.name.clone(), off.clone());
+                switch(
+                    SharedString::from(format!("mcp-tool-{}", tool.name)),
+                    tool.name.clone(),
+                    is_on,
+                    &t,
+                )
+                .small()
+                .on_click(cx.listener(move |d, on: &bool, _, cx| {
+                    let mut next = off.clone();
+                    next.retain(|n| *n != name);
+                    if !*on {
+                        next.push(name.clone());
+                    }
+                    d.save_own(&o, |s| s.disabled_tools = next, cx);
+                }))
+            });
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .overflow_hidden()
+                .rounded(px(radius_sm()))
+                .border_1()
+                .border_color(t.border)
+                .px_2p5()
+                .py_1p5()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .font_family(font_mono())
+                        .text_size(px(fs_sm()))
+                        // Muted text rather than a faded tile, so an off tool's name stays
+                        // readable.
+                        .when(!is_on, |name| name.text_color(t.text_muted))
+                        .child(tool.name.clone()),
+                )
+                .children(toggle)
+                .into_any_element()
         });
         let tiles: Vec<AnyElement> = tiles.collect();
         div()

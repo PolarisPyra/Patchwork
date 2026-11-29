@@ -4,6 +4,7 @@
 // Rust guideline compliant 2026-11-27
 
 use gpui::base::input::CursorBlink;
+use gpui::component::highlighter::HighlightTheme;
 use gpui::component::theme::{Theme as KitTheme, ThemeMode};
 use gpui::{App, Hsla, px};
 
@@ -32,6 +33,12 @@ pub(crate) fn mirror(theme: &Theme, blink: bool, cx: &mut App) {
         kit.font_size = px(fs(16.));
         kit.radius = px(radius());
         kit.radius_lg = px(radius_lg());
+        // Code is coloured by the kit's own syntax theme, its light or dark one by the window's.
+        kit.highlight_theme = if t.is_dark() {
+            HighlightTheme::default_dark()
+        } else {
+            HighlightTheme::default_light()
+        };
         kit.shadow = false;
         kit.cursor_blink = if blink {
             CursorBlink::default()

@@ -1,6 +1,6 @@
 //! The workspace's state: the open chat, the views around it, and the window's regions.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{Task, AnyElement, Entity, Focusable, Subscription, WeakEntity, Window, div, prelude::*};
+use gpui::component::resizable::ResizableState;
 use patchwork_core::Core;
 use patchwork_core::permissions::PermissionKind;
 use patchwork_core::projects::Project;
@@ -25,7 +26,7 @@ use crate::row_menu::OpenMenu;
 use crate::nav::{Page, Place, View};
 use crate::panels::dock as place;
 
-pub use patchwork_desktop_sidebar::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH};
+pub use patchwork_desktop_sidebar::SIDEBAR_WIDTH;
 
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
@@ -82,9 +83,8 @@ pub struct Workspace {
     pub(crate) quilts_backdrop_region: Entity<Region>,
     /// The status bar, so its spinner redraws only the bar as it turns, not the whole workspace.
     pub(crate) status_region: Entity<Region>,
-    pub sidebar_width: f32,
-    /// Where a sidebar drag started: the pointer's x and the width then.
-    pub(crate) resizing: Option<(f32, f32)>,
+    /// The sidebar's width beside the page, which the edge between them drags.
+    pub(crate) sidebar_split: Entity<ResizableState>,
     /// The wait for the clock or the sun to change the theme.
     pub(crate) theme_switch: Option<Task<()>>,
     /// The project whose look the app is drawn in.
@@ -202,8 +202,7 @@ impl Workspace {
             backdrop_region,
             quilts_backdrop_region,
             status_region,
-            sidebar_width: SIDEBAR_WIDTH,
-            resizing: None,
+            sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
             themed_project,
             usage,

@@ -11,7 +11,7 @@
     reason = "a view acts through its `Context<Self>`, so some of its methods never read the view itself"
 )]
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 mod agents_section;
 mod archived_list;
@@ -24,6 +24,7 @@ mod rename_field;
 mod reorder;
 mod row_menu;
 mod rows;
+mod split;
 mod task_list;
 
 use std::collections::{HashMap, HashSet};
@@ -39,6 +40,7 @@ use patchwork_client::AppState;
 
 pub use host::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH, SidebarEvent, SidebarHost, View};
 pub use rows::Row;
+pub use split::{sidebar_split, sidebar_width};
 
 use provider_folders::SortUndo;
 use rename_field::Renaming;

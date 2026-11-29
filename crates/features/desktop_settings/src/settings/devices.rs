@@ -4,11 +4,12 @@
 //! Every call to the server's API may touch disk, so each runs off the UI thread through
 //! [`SettingsDialog::run`], and the page draws what came back.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
+use gpui::component::alert::Alert;
 use gpui::component::Sizable as _;
 use gpui::component::clipboard::Clipboard;
 use gpui::component::skeleton::Skeleton;
@@ -298,26 +299,28 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .on_click(cx.listener(move |d, _, _, cx| d.set_network(!network, cx))),
     );
     let restart = info.restart_needed.then(|| {
-        div()
-            .id("devices-restart")
-            .role(Role::Status)
-            .px_4()
-            .py_2p5()
-            .bg(t.warning_soft)
-            .text_size(px(fs_sm()))
-            .text_color(t.warning)
-            .child("Restart Patchwork for the network setting to take effect.")
+        // A banner like the server's error under it, edge to edge in the section's box.
+        Alert::warning(
+            "devices-restart",
+            "Restart Patchwork for the network setting to take effect.",
+        )
+        .banner()
+        .small()
+        .px_4()
+        .border_0()
+        .text_size(px(fs_sm()))
     });
     let server_error = info.error.clone().map(|e| {
-        div()
-            .id("devices-server-error")
-            .role(Role::Alert)
-            .px_4()
-            .py_2p5()
-            .bg(t.danger_soft)
-            .text_size(px(fs_sm()))
-            .text_color(t.danger)
-            .child(format!("The server is not running: {e}"))
+        // A banner, so it runs edge to edge like the rows above it in the section's box.
+        Alert::error(
+            "devices-server-error",
+            format!("The server is not running: {e}"),
+        )
+        .banner()
+        .small()
+        .px_4()
+        .border_0()
+        .text_size(px(fs_sm()))
     });
     let this_computer = Section::new("This computer")
         .child(address_row)

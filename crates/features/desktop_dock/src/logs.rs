@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::menu::PopupMenuItem;
+use gpui::component::scroll::ScrollableElement as _;
 use patchwork_model::logging::{LogLevel, LoggingSettings};
 use patchwork_design_theme::{font_mono, fs_sm, Theme, theme};
 
@@ -303,6 +304,7 @@ impl Dock {
             .role(Role::Log)
             .aria_label("Output")
             .track_focus(&focus)
+            .relative()
             .size_full()
             .min_w_0()
             .cursor_text()
@@ -347,7 +349,7 @@ impl Dock {
                         ),
                     )
                 } else {
-                    d.child(list)
+                    d.child(list).vertical_scrollbar(&self.output.scroll)
                 }
             })
             .font_family(font_mono())

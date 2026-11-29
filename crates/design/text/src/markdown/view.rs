@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-11-28
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::base::text::{
@@ -19,7 +18,6 @@ use patchwork_design_theme::{Theme, font_mono, fs_lg, fs_md, fs_sm, fs_xs, radiu
 
 use super::store::state_for;
 use super::tree::{self, TreeBlock};
-use crate::highlight::{Token, highlight_code};
 use crate::links::{clickable, open_link};
 use crate::selection::{Owner, claim};
 
@@ -84,7 +82,6 @@ impl RenderOnce for Markdown {
         let state = state_for(&self.key, &self.source, self.chips, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
-        let highlighter = highlighter(&t, cx);
         let extensions = extensions(cx);
         let mut root = div().w_full().min_w_0().when(self.after_cut, Styled::pt_2);
         root.style().refine(&self.style);
@@ -102,7 +99,6 @@ impl RenderOnce for Markdown {
                     .selectable(true)
                     .selection_format(SelectionFormat::Source)
                     .style(style)
-                    .shared_code_block_highlighter(highlighter)
                     .code_block_actions(code_actions)
                     .on_link_click(|url, _, window, cx| open_link(url, window, cx))
                     .link(|link, _| kept_link(link))
@@ -173,59 +169,6 @@ pub fn code_label(lang: Option<&str>) -> SharedString {
         Some(lang) if !lang.is_empty() => SharedString::from(lang.to_owned()),
         _ => SharedString::new_static("text"),
     }
-}
-
-/// A code block's colours in `t`, by byte range of its code, from Patchwork's grammars.
-#[must_use]
-pub fn code_highlights(block: &CodeBlock, t: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
-    let Some(lang) = block.lang() else {
-        return Vec::new();
-    };
-    highlight_code(&block.code(), &lang)
-        .iter()
-        .map(|(range, token)| (range.clone(), token.style(t)))
-        .collect()
-}
-
-type Highlighter = Arc<dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync>;
-
-/// Every token, to tell when the theme's code colours change.
-const TOKENS: [Token; 10] = [
-    Token::Keyword,
-    Token::String,
-    Token::Property,
-    Token::Type,
-    Token::Number,
-    Token::Comment,
-    Token::Function,
-    Token::Tag,
-    Token::Inserted,
-    Token::Deleted,
-];
-
-/// The one highlighter every text view is handed while the code colours stay the same, so the
-/// views keep their code blocks' colours from frame to frame.
-struct CodeColors {
-    styles: Vec<HighlightStyle>,
-    highlighter: Highlighter,
-}
-
-impl Global for CodeColors {}
-
-fn highlighter(t: &Theme, cx: &mut App) -> Highlighter {
-    let styles: Vec<HighlightStyle> = TOKENS.iter().map(|token| token.style(t)).collect();
-    if let Some(colors) = cx.try_global::<CodeColors>()
-        && colors.styles == styles
-    {
-        return Arc::clone(&colors.highlighter);
-    }
-    let t = *t;
-    let highlighter: Highlighter = Arc::new(move |block| code_highlights(block, &t));
-    cx.set_global(CodeColors {
-        styles,
-        highlighter: Arc::clone(&highlighter),
-    });
-    highlighter
 }
 
 /// The blocks Patchwork draws itself: an `svg` block as its drawing, a tree such as a folder
@@ -325,29 +268,15 @@ fn hash_of(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use gpui::base::text::{CodeBlock, Link};
-    use patchwork_design_theme::Theme;
+    use gpui::base::text::Link;
 
-    use super::{code_highlights, code_label, kept_link};
+    use super::{code_label, kept_link};
 
     #[test]
     fn code_is_labelled_with_its_language_or_text() {
         assert_eq!(code_label(Some("rust")).as_ref(), "rust");
         assert_eq!(code_label(Some("  ")).as_ref(), "text");
         assert_eq!(code_label(None).as_ref(), "text");
-    }
-
-    #[test]
-    fn code_is_coloured_by_patchwork_grammars() {
-        let t = Theme::dark();
-        let block = CodeBlock::from_code("fn main() {}", Some("rust"));
-        let runs = code_highlights(&block, &t);
-        let (range, style) = runs.first().expect("rust code has highlighted runs");
-        assert_eq!(*range, 0..2);
-        assert_eq!(style.color, Some(t.syn_keyword));
-        assert!(
-            code_highlights(&CodeBlock::from_code("fn main() {}", None::<&str>), &t).is_empty()
-        );
     }
 
     #[test]

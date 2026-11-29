@@ -4,17 +4,15 @@
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
+use gpui::component::ActiveTheme as _;
 use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui::component::{ActiveTheme as _, IconName};
+use gpui::component::IconName;
 use crate::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Div, FollowMode, ListState, Pixels, Role, SharedString, Window, div, list,
-    prelude::*, px,
-};
+use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
 
@@ -25,6 +23,7 @@ use crate::window::{is_busy};
 use crate::panes::PaneId;
 use super::reply::{is_open, pieces_of, reply_piece};
 use patchwork_views_chat::turn_contents::Compaction;
+use super::view_state::TranscriptList;
 use super::{turn_rail, user_message};
 
 /// The key of the part of a reply's text step `step` that starts at byte `from`, under which find
@@ -69,9 +68,6 @@ pub struct Pieces {
     open: bool,
     cut: Vec<Piece>,
 }
-
-/// The height a transcript row is taken to have until it is laid out.
-const ROW_ESTIMATE: Pixels = px(96.);
 
 /// Keeps the transcript's list in step with the open chat.
 ///
@@ -124,7 +120,7 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
     }
     changed |= cut.len() != shown;
     cut.truncate(shown);
-    let list = &w.transcript.list;
+    let list = w.transcript.list.clone();
     if same_chat && !changed {
         let old = &w.transcript.rows.1;
         // Rows are in message order, so a message's last piece is found without a walk.
@@ -161,10 +157,9 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
             .count();
         list.splice(same..old.len() - tail, rows.len() - same - tail);
     } else {
-        // Only the rows in view are laid out; the rest stand at a typical row's height until
-        // they scroll in, so a long chat opens in one frame.
-        list.reset_with_uniform_height(rows.len(), ROW_ESTIMATE);
-        list.set_follow_mode(FollowMode::Tail);
+        // Only the rows in view are laid out, from the end, so a long chat opens in one frame;
+        // the rest are measured for the scrollbar over the frames after.
+        list.reset(rows.len());
         w.transcript.rail.clear();
     }
     w.transcript.rows = (Some(chat.id.clone()), rows);
@@ -329,17 +324,48 @@ pub fn transcript<W: ChatWindow>(
         })
         .collect();
     let theme = *t;
-    let rows = list(
-        w.transcript.list.clone(),
-        cx.processor(move |w, i: usize, _, cx| match pane {
-            None => transcript_row(w, i, &before, busy, &theme, cx),
-            Some(pane) => w
-                .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
-                .unwrap_or_else(|| gpui::Empty.into_any_element()),
-        }),
+    let list = w.transcript.list.clone();
+    let render = cx.processor(move |w, i: usize, _, cx| match pane {
+        None => transcript_row(w, i, &before, busy, &theme, cx),
+        Some(pane) => w
+            .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
+            .unwrap_or_else(|| gpui::Empty.into_any_element()),
+    });
+    // The rail's strips reach 44px in from the edge when they widen, so the rows keep clear of
+    // them. The room is beside the list, not in it: a list measures its length from its rows.
+    let room = if pane.is_none() && turn_rail::has_rail(w, &shown) {
+        px(28.)
+    } else {
+        px(0.)
+    };
+    let state = list.state().clone();
+    let view = cx.entity_id();
+    let render = std::rc::Rc::new(render);
+    // Over the list and after it, so it has the list's width and this frame's rows to read.
+    let measure = gpui::canvas(
+        {
+            let (list, render) = (list.clone(), std::rc::Rc::clone(&render));
+            move |bounds, window, cx| list.measure(bounds.size.width, &*render, window, cx)
+        },
+        |_, (), _, _| {},
     )
-    .flex_1()
-    .min_h_0();
+    .absolute()
+    .size_full();
+    let rows = gpui::base::ScrollBounce::new(
+        if pane.is_none() {
+            "transcript-rows"
+        } else {
+            "pane-transcript-rows"
+        },
+        &state,
+        gpui::list(state.clone(), move |i, window, cx| render(i, window, cx))
+            .size_full()
+            .min_h_0(),
+    )
+    // The button to catch up shows and hides as the transcript scrolls.
+    .on_scroll(move |_, cx| cx.notify(view));
+    // A pane out of focus has no rail, and no button to catch up with its chat.
+    let jump = pane.is_none().then(|| jump_to_latest(&list, cx)).flatten();
     div()
         .relative()
         .flex()
@@ -351,58 +377,33 @@ pub fn transcript<W: ChatWindow>(
                 .id("transcript")
                 .role(Role::Log)
                 .aria_label("Transcript")
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                // The rail's strips reach 44px in from the edge when they widen.
-                .when(pane.is_none() && turn_rail::has_rail(w, &shown), |d| {
-                    d.pr(px(28.))
-                })
                 .text_size(px(patchwork_design_theme::fs_md()))
-                .child(rows)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .pr(room)
+                        .child(rows)
+                        .child(measure),
+                )
+                // The scrollbar sits at the transcript's edge and reads every row's measured
+                // height, so its thumb shows the chat's real length.
+                .vertical_scrollbar(&list)
                 .context_menu(text_menu),
         )
-        .vertical_scrollbar(&w.transcript.list)
-        .children(
-            pane.is_none()
-                .then(|| jump_to_latest(&w.transcript.list, cx))
-                .flatten(),
-        )
+        .children(jump)
         .children(rail)
 }
 
-/// The transcript's right-click menu: copy the selected text, or select the whole chat as
-/// Ctrl+A does. The menu is built as it opens; Copy takes the text then, since the press on the
-/// item drops the selection before the item runs.
-fn text_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    use patchwork_design_text::selection::{SelectAllText, copy_text, selected_text};
-    let text = selected_text(window, cx);
-    let empty = text.is_empty();
-    menu.item(
-        PopupMenuItem::new("Copy")
-            .icon(IconName::Copy)
-            .disabled(empty)
-            .on_click(move |_, _, cx| copy_text(text.clone(), cx)),
-    )
-    .item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
-}
-
-/// Whether the transcript is scrolled up from its end: it can scroll, it does not follow new
-/// output, and it is not at the bottom.
-fn is_scrolled_up(max_offset_y: Pixels, following: bool, at_end: bool) -> bool {
-    max_offset_y > px(0.) && !following && !at_end
-}
-
-/// gpui-kit's `MessageScroller` jump-to-latest button, over the transcript's own list: the turn
-/// rail and the text selection read that list, and the kit's scroller keeps its list private.
-/// Shown once the list is scrolled up from its end; a click follows the tail again.
-fn jump_to_latest<W: ChatWindow>(list: &ListState, cx: &mut Context<W>) -> Option<AnyElement> {
-    if !is_scrolled_up(
-        list.max_offset_for_scrollbar().y,
-        list.is_following_tail(),
-        list.is_scrolled_to_end().unwrap_or(false),
-    ) {
+/// The button that returns to the newest message, shown while the transcript is scrolled up.
+fn jump_to_latest<W: ChatWindow>(list: &TranscriptList, cx: &mut Context<W>) -> Option<AnyElement> {
+    if !list.is_scrolled_up() {
         return None;
     }
     let tokens = cx.theme().semantic_tokens();
@@ -426,14 +427,28 @@ fn jump_to_latest<W: ChatWindow>(list: &ListState, cx: &mut Context<W>) -> Optio
                     .bg(tokens.colors.background)
                     .text_color(tokens.colors.foreground)
                     .on_click(cx.listener(|w, _, _, cx| {
-                        let list = &w.transcript.list;
-                        list.set_follow_mode(FollowMode::Tail);
-                        list.scroll_to_end();
+                        w.transcript.list.jump_to_end();
                         cx.notify();
                     })),
             )
             .into_any_element(),
     )
+}
+
+/// The transcript's right-click menu: copy the selected text, or select the whole chat as
+/// Ctrl+A does. The menu is built as it opens; Copy takes the text then, since the press on the
+/// item drops the selection before the item runs.
+fn text_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    use patchwork_design_text::selection::{SelectAllText, copy_text, selected_text};
+    let text = selected_text(window, cx);
+    let empty = text.is_empty();
+    menu.item(
+        PopupMenuItem::new("Copy")
+            .icon(IconName::Copy)
+            .disabled(empty)
+            .on_click(move |_, _, cx| copy_text(text.clone(), cx)),
+    )
+    .item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
 }
 
 /// The gap above a chat's first message, which keeps it clear of the controls floating over the
@@ -540,8 +555,7 @@ fn transcript_row<W: ChatWindow>(
 
 #[cfg(test)]
 mod tests {
-    use super::{compaction_state, is_scrolled_up};
-    use gpui::px;
+    use super::compaction_state;
     use patchwork_client::local::core::chats::Message;
     use patchwork_views_chat::turn_contents::Compaction;
 
@@ -554,14 +568,6 @@ mod tests {
 
     const COMPACTED: &str = r#"[{"type":"compaction","done":true}]"#;
     const WENT_ON: &str = r#"[{"type":"compaction","done":true},{"type":"text","text":"on"}]"#;
-
-    #[test]
-    fn jump_shows_only_when_scrolled_up() {
-        assert!(is_scrolled_up(px(120.), false, false));
-        assert!(!is_scrolled_up(px(0.), false, false), "nothing to scroll");
-        assert!(!is_scrolled_up(px(120.), true, false), "following the tail");
-        assert!(!is_scrolled_up(px(120.), false, true), "at the end");
-    }
 
     #[test]
     fn no_reply_compacts_while_busy_and_stops_after() {

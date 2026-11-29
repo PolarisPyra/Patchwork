@@ -83,14 +83,14 @@ what you want done, pin a project with `@`, and it starts a task there while you
   <img src="docs/screenshots/orchestrator-night-reef.png" alt="The Orchestrator page in the Night Reef theme, with a turtle, fish and a jellyfish drawn in text characters behind four finished request cards" width="860">
 </p>
 
-**Settings → Appearance** sets each part of the look in its own pane: Window theme, Syntax theme,
-Orchestrator theme and Chat theme.
+**Settings → Appearance** sets each part of the look in its own pane: Window theme, Orchestrator
+theme and Chat theme. Code is colored by gpui-kit's syntax theme, in its light or dark version.
 
 - Pick a color scheme and an accent, or use one scheme for light and another for dark when
   matching the system.
-- Describe a color scheme, a syntax theme or a background, and an agent writes it for you.
+- Describe a color scheme or a background, and an agent writes it for you.
 - Export a scheme with its background as one file, and import one with a button or by dropping it
-  on the page. A base16 scheme imports as a syntax theme.
+  on the page. A base16 scheme, a VS Code color theme or a Zed theme imports as a color scheme.
 - The Orchestrator page and chats pick from the same backgrounds: a ready-made one, an animated
   one, or your own picture.
 

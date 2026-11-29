@@ -6,6 +6,7 @@ use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::collapsible::Collapsible;
 use gpui::{AnyElement, Div, FontWeight, Role, Window, div, prelude::*, px};
 use patchwork_model::provider::api::KeyStore;
 
@@ -356,36 +357,41 @@ pub fn render(
         )
         .child(models)
         .child(
-            patchwork_design_theme::button("headers-toggle")
-                .text()
-                .accessibility_label("Headers")
-                .aria_expanded(advanced)
-                .self_start()
-                .text_color(muted)
+            Collapsible::new()
+                .open(advanced)
+                .gap_3()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(px(fs_sm()))
-                        .child(icon(
-                            if advanced {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            12.,
-                        ))
-                        .child("Headers"),
+                    patchwork_design_theme::button("headers-toggle")
+                        .text()
+                        .accessibility_label("Headers")
+                        .aria_expanded(advanced)
+                        .self_start()
+                        .text_color(muted)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(px(fs_sm()))
+                                .child(icon(
+                                    if advanced {
+                                        IconName::CaretDown
+                                    } else {
+                                        IconName::CaretRight
+                                    },
+                                    12.,
+                                ))
+                                .child("Headers"),
+                        )
+                        .on_click(cx.listener(|d, _, _, cx| {
+                            if let Some(f) = d.form_mut() {
+                                f.advanced = !f.advanced;
+                            }
+                            cx.notify();
+                        })),
                 )
-                .on_click(cx.listener(|d, _, _, cx| {
-                    if let Some(f) = d.form_mut() {
-                        f.advanced = !f.advanced;
-                    }
-                    cx.notify();
-                })),
+                .when_some(headers, Collapsible::content),
         )
-        .children(headers)
         .children(vault_notice("form-vault"))
         .children(error.map(|e| alert("form-error", e)))
         .child(

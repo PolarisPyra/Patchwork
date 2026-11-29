@@ -24,4 +24,4 @@ pub use parts::parts_of;
 #[doc(inline)]
 pub use store::{found_in, mark_found, reveal, select_all_texts};
 #[doc(inline)]
-pub use view::{Markdown, code_highlights, code_label, markdown, markdown_part, user_markdown};
+pub use view::{Markdown, code_label, markdown, markdown_part, user_markdown};

@@ -2,11 +2,11 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
+use gpui::component::radio::Radio;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
-use gpui::{AnyElement, ElementId, WeakEntity, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Div, ElementId, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::android::{self as android, Avd, Boot, Device, DeviceState};
 
 use super::devices::{AndroidPanel, Busy, Confirm, Run, device_key};
@@ -16,40 +16,39 @@ use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius, Theme, theme};
 use patchwork_design_icons::icon;
 
-/// A row that is one of several choices: a dot, filled when it is the one picked, then what its
-/// owner adds.
+/// A row that is one of several choices: gpui-kit's [`Radio`], drawn as a row that fills when it
+/// is the one picked. Its owner adds one [`row_parts`] holding what the row shows.
 pub(super) fn radio_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
     t: &Theme,
-) -> Button {
-    patchwork_design_theme::button(id)
-        .ghost()
+) -> Radio {
+    let hover = t.bg_hover;
+    Radio::new(id)
         .accessibility_label(label)
-        .role(Role::RadioButton)
-        .toggled(checked)
+        .checked(checked)
+        .cursor_pointer()
         .flex_none()
-        .h_auto()
+        .items_center()
         .min_h_8()
         .text_color(t.text)
         .rounded(px(radius()))
         .px_2()
-        .when(checked, |row| row.bg(t.bg_selected_muted))
-        .child(
-            div()
-                .size_3()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(if checked { t.accent } else { t.border_strong })
-                .when(checked, |dot| {
-                    dot.child(div().size_1p5().rounded_full().bg(t.accent))
-                }),
-        )
+        .map(|row| {
+            if checked {
+                row.bg(t.bg_selected_muted)
+            } else {
+                row.hover(move |style| style.bg(hover))
+            }
+        })
+}
+
+/// What a [`radio_row`] shows beside its dot, set out in one line that can be cut to fit.
+pub(super) fn row_parts() -> Div {
+    // No width of its own, then as wide as the radio's column: the column takes the room the row
+    // has left, where a line as wide as its text would push the row's end out of the list.
+    div().flex().items_center().gap_2().w_0().min_w_full()
 }
 
 /// What a device is doing, beside a spinner while it changes.
@@ -248,7 +247,7 @@ impl AndroidPanel {
             // Nothing while it starts, stops or is deleted.
             (Some(_), _) => {}
         }
-        let row = radio_row(("avd", i), label, checked, t)
+        let parts = row_parts()
             .child(icon(IconName::DeviceMobile, 16.).text_color(t.text_muted))
             .child(
                 div()
@@ -273,7 +272,9 @@ impl AndroidPanel {
                     ),
             )
             .child(status(("avd-status", i).into(), state, turning, t))
-            .children(controls)
+            .children(controls);
+        let row = radio_row(("avd", i), label, checked, t)
+            .child(parts)
             .on_click(cx.listener({
                 let name = name.clone();
                 move |this, _, _, cx| this.select(name.clone(), cx)
@@ -387,7 +388,7 @@ impl AndroidPanel {
         } else {
             IconName::Plug
         };
-        let row = radio_row(("device", i), label, checked, t)
+        let parts = row_parts()
             .child(icon(glyph, 16.).text_color(t.text_muted))
             .child(
                 div()
@@ -416,7 +417,9 @@ impl AndroidPanel {
             )
             .children(run)
             .children(more)
-            .children(stop)
+            .children(stop);
+        let row = radio_row(("device", i), label, checked, t)
+            .child(parts)
             .on_click(cx.listener(move |this, _, _, cx| this.select(key.clone(), cx)));
         match problem {
             None => row.into_any_element(),
@@ -437,5 +440,74 @@ impl AndroidPanel {
                 )
                 .into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{radio_row, row_parts};
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{Bounds, Pixels, TestAppContext, Window, div, prelude::*, px};
+    use patchwork_design_theme::Theme;
+
+    /// The width of the list the row is drawn in.
+    const LIST: f32 = 240.;
+
+    /// A device's row in a list as the panel's: a name cut to fit, then a control at its end.
+    struct Row(&'static str);
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(LIST)).flex().flex_col().child(
+                radio_row("row", self.0, true, &Theme::dark()).child(
+                    row_parts()
+                        .child(
+                            div()
+                                .id("name")
+                                .test_support()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.0),
+                        )
+                        .child(div().id("end").test_support().flex_none().size_4()),
+                ),
+            )
+        }
+    }
+
+    /// Where the name and the control at the row's end are drawn for a device called `name`.
+    fn drawn(cx: &mut TestAppContext, name: &'static str) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+        });
+        let (_, cx) = cx.add_window_view(move |_, _| Row(name));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            (window.find("name").bounds(), window.find("end").bounds())
+        })
+    }
+
+    #[gpui::test]
+    fn a_long_name_is_cut_so_the_controls_stay_in_the_row(cx: &mut TestAppContext) {
+        let (name, end) = drawn(
+            cx,
+            "Pixel 9 Pro Fold with a name far longer than the panel is wide API 36",
+        );
+        assert!(
+            end.right() <= px(LIST),
+            "the control ends at {:?}, outside the {LIST}px list",
+            end.right()
+        );
+        assert!(name.right() <= end.left());
+    }
+
+    #[gpui::test]
+    fn a_short_name_leaves_the_controls_at_the_right_edge(cx: &mut TestAppContext) {
+        let (name, end) = drawn(cx, "Pixel 9");
+        assert!(name.left() < end.left());
+        // The row's padding is all that is between the control and the list's edge.
+        assert_eq!(end.right(), px(LIST - 8.));
     }
 }

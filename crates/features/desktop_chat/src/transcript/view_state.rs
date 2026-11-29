@@ -4,7 +4,8 @@
 
 use std::collections::HashSet;
 
-use gpui::{App, ListAlignment, ListState, px};
+use gpui::{App, Pixels, px};
+use patchwork_design_theme::MeasuredList;
 
 use crate::transcript::message_list::{Pieces, Row};
 use crate::transcript::reply::checks::ChecksState;
@@ -17,7 +18,7 @@ use crate::transcript::user_message::UserState;
 /// trade places when the focus moves between panes.
 pub struct TranscriptView {
     /// The transcript, drawn a screenful at a time.
-    pub list: ListState,
+    pub list: TranscriptList,
     /// The chat the list last held, and the items it was cut into.
     pub rows: (Option<String>, Vec<Row>),
     /// The pieces each shown message was last cut into, so a frame cuts only what changed.
@@ -40,8 +41,7 @@ impl TranscriptView {
     /// Nothing laid out, scrolled, or opened yet.
     pub fn new(cx: &mut App) -> Self {
         Self {
-            // Only rows in reach are laid out, so opening or resizing a long chat costs one screen.
-            list: ListState::new(0, ListAlignment::Top, px(800.)),
+            list: TranscriptList::following_tail(OVERDRAW),
             rows: (None, Vec::new()),
             pieces: Vec::new(),
             streamed: HashSet::new(),
@@ -55,3 +55,10 @@ impl TranscriptView {
         }
     }
 }
+
+/// The transcript's scroll: a list that follows new output, with every row's height on record
+/// so the scrollbar shows the transcript's real length.
+pub type TranscriptList = MeasuredList;
+
+/// How far past the view the transcript lays rows out, so a scroll has rows ready.
+const OVERDRAW: Pixels = px(800.);

@@ -7,7 +7,7 @@ use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use std::time::Duration;
-use gpui::{Focusable, FollowMode, Window, prelude::*};
+use gpui::{Focusable, Window, prelude::*};
 use patchwork_client::local::core::events::{
     ChatEvent, ChatEventEnvelope, Place as Shown, ToWindow, WindowCommand,
 };
@@ -74,7 +74,7 @@ pub trait SessionExt: ChatWindow {
                 }
             })
             .detach();
-            self.transcript.list.set_follow_mode(FollowMode::Tail);
+            self.transcript.list.follow_tail();
             self.opened_at = std::time::Instant::now();
             patchwork_design_tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
             if changed_project {
@@ -482,7 +482,7 @@ pub trait SessionExt: ChatWindow {
                             .update(cx, |c, cx| c.put_back(&text, attachments, cx));
                     }
                 }
-                this.transcript.list.set_follow_mode(FollowMode::Tail);
+                this.transcript.list.follow_tail();
             })
         })
         .detach();

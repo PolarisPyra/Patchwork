@@ -1,21 +1,19 @@
 //! The cards of Settings → Themes: a color scheme or a backdrop as a picture over its name.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, Div, FontWeight, Hsla, Role, SharedString, WeakEntity, div, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, WeakEntity, div, prelude::*, px, rgb};
 use patchwork_client::local::core::settings::{Settings, Theme as ThemeSetting};
 use patchwork_themes::{Palette, Scheme};
 
 use super::files::{Filed, file_tools};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::radio;
+use crate::settings::controls::{RadioItem, RadioSet, radio};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_lg, fs_sm, Theme as Colors, radius, radius_sm, theme};
 use gpui::component::ActiveTheme as _;
@@ -232,7 +230,7 @@ pub(super) fn card(
     extras: Extras<'_>,
     pick: impl Fn(&mut SettingsDialog, &mut Context<SettingsDialog>) + 'static,
     cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
+) -> RadioItem {
     let t = *theme(cx);
     let name: SharedString = name.into();
     let Extras { notes, tools } = extras;
@@ -260,7 +258,7 @@ pub(super) fn card(
         .chain(notes.iter().cloned())
         .collect::<Vec<_>>()
         .join(". ");
-    radio(SharedString::from(key), label, checked)
+    let card = radio(SharedString::from(key), label, checked)
         .w(px(150.))
         .flex_none()
         .flex()
@@ -296,11 +294,12 @@ pub(super) fn card(
                 .children(warning)
                 .children(buttons),
         )
-        .on_click(cx.listener(move |d, _, _, cx| pick(d, cx)))
-        .map(|card| match menu {
-            Some(menu) => card.context_menu(menu).into_any_element(),
-            None => card.into_any_element(),
-        })
+        .on_click(cx.listener(move |d, _, _, cx| pick(d, cx)));
+    match menu {
+        // The set gives the card its focus before the menu is put around it.
+        Some(menu) => RadioItem::from(card).wrap(|card| card.context_menu(menu).into_any_element()),
+        None => card.into(),
+    }
 }
 
 /// The card after a grid's last one that adds to the grid, the size of a card's picture.
@@ -340,18 +339,15 @@ pub(super) fn add_card(id: &'static str, label: &'static str, t: &Colors) -> But
 pub(super) fn grid(
     id: &'static str,
     label: &'static str,
-    cards: Vec<AnyElement>,
+    cards: Vec<RadioItem>,
     after: Option<AnyElement>,
 ) -> AnyElement {
-    let group = div()
-        .id(id)
-        .role(Role::RadioGroup)
-        .aria_label(label)
+    let group = RadioSet::new(id, label)
         .flex()
         .flex_wrap()
         .gap_1()
-        .children(cards)
-        .children(after);
+        .items(cards)
+        .after(after);
     div().py_2p5().child(group).into_any_element()
 }
 
@@ -360,9 +356,9 @@ pub(super) fn scheme_cards(
     d: &SettingsDialog,
     slot: Slot,
     cx: &mut Context<SettingsDialog>,
-) -> Vec<AnyElement> {
+) -> Vec<RadioItem> {
     let (picked, picked_file) = slot.picked(&d.settings);
-    let mut cards: Vec<AnyElement> = BUILT_IN
+    let mut cards: Vec<RadioItem> = BUILT_IN
         .iter()
         .filter(|(_, _, scheme, _)| slot.takes(*scheme))
         .map(|(id, name, _, palette)| {

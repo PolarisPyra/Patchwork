@@ -1,10 +1,10 @@
 //! The Quilts page drawn: the gallery, or the quilt opened, drawn live or as its source,
 //! with its versions.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonCustomVariant;
+use gpui::component::alert::{Alert, AlertVariant};
 
 use gpui::component::Disableable as _;
 use gpui::component::button::ButtonVariants as _;
@@ -13,22 +13,28 @@ use gpui::component::input::Input;
 use gpui::component::tooltip::Tooltip;
 use gpui::component::clipboard::Clipboard;
 use gpui::component::tab::{Tab, TabBar};
-use gpui::{
-    AnyElement, Div, KeyDownEvent, Role, SharedString, StyledText, Window, div, prelude::*, px,
-    uniform_list,
-};
-use patchwork_client::local::core::quilts::{Quilt, QuiltKind, ChangeRow};
+use gpui::{AnyElement, Div, KeyDownEvent, Role, SharedString, StyledText, Window, div, prelude::*, px};
+use patchwork_client::local::core::quilts::{Quilt, QuiltKind};
+use gpui::component::diff::{Diff, DiffHoverHighlight};
 
 use super::catalog::{QuiltsPage, Show};
 use patchwork_design_icons::{IconName, Spinner};
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm, tabular_figures, theme};
+use patchwork_design_theme::{
+    Theme, alert_with_actions, font_mono, fs_md, fs_sm, radius_sm, tabular_figures, theme,
+};
 use patchwork_design_text::format_relative;
 
-/// The height of a line of the changes.
-const CHANGE_LINE: f32 = 20.;
+/// The line the page's errors show as: the first, and how many more there are.
+fn page_error_line(errors: &[String]) -> Option<String> {
+    let first = errors.first()?;
+    Some(match errors.len() - 1 {
+        0 => first.clone(),
+        more => format!("{first} (and {more} more)"),
+    })
+}
 
 /// The language the source is coloured as.
-fn language(quilt: &Quilt) -> &str {
+pub(super) fn language(quilt: &Quilt) -> &str {
     match quilt.kind {
         QuiltKind::Html | QuiltKind::Slides | QuiltKind::Design | QuiltKind::Data => "html",
         QuiltKind::Svg | QuiltKind::Whiteboard => "xml",
@@ -359,70 +365,51 @@ impl QuiltsPage {
             })
     }
 
-    /// The errors the page met, with a button that asks the chat that made it to fix them.
-    fn page_alert(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+    /// The errors the page met in gpui-kit's alert, with a button that asks the chat that made
+    /// it to fix them.
+    fn page_alert(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let errors = self.page_errors(cx);
-        let first = errors.first()?.clone();
-        let more = errors.len() - 1;
-        // The line is cut to fit; every error reads in full on hover.
+        let message = page_error_line(&errors)?;
+        // The line names the first error; every error reads in full on hover.
         let all: SharedString = errors.join("\n").into();
-        let (hover, fg) = (t.bg_hover, t.text);
+        let ask = patchwork_design_theme::button("quilt-ask-fix")
+            .outline()
+            .xsmall()
+            .label("Ask to fix")
+            .accessibility_label("Ask to fix")
+            .on_click(cx.listener(|this, _, _, cx| this.ask_fix(cx)));
         Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2p5()
-                .px_3()
-                .py_1p5()
-                .bg(t.danger_soft)
-                .text_size(px(fs_sm()))
-                .child(
-                    div()
-                        .id("quilt-page-errors")
-                        .role(Role::Alert)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx))
-                        .child(if more == 0 {
-                            first
-                        } else {
-                            format!("{first} (and {more} more)")
-                        }),
-                )
-                .child(
-                    patchwork_design_theme::button("quilt-ask-fix")
-                        .custom(
-                            ButtonCustomVariant::new(cx)
-                                .foreground(fg)
-                                .hover(hover)
-                                .active(hover),
-                        )
-                        .accessibility_label("Ask to fix")
-                        .h_auto()
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(radius_sm()))
-                        .border_1()
-                        .border_color(t.border)
-                        .child(div().text_size(px(fs_sm())).child("Ask to fix"))
-                        .on_click(cx.listener(|this, _, _, cx| this.ask_fix(cx))),
-                ),
+            alert_with_actions(
+                Alert::error("quilt-page-errors", message)
+                    .banner()
+                    .xsmall()
+                    .text_size(px(fs_sm())),
+                [ask.into_any_element()],
+            )
+            .id("quilt-page-alert")
+            .flex_none()
+            .pr_3()
+            .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx))
+            .into_any_element(),
         )
     }
 
     /// The version's source, coloured.
-    fn source(&self, quilt: &Quilt, t: &Theme) -> AnyElement {
+    fn source(&self, quilt: &Quilt, t: &Theme, cx: &gpui::App) -> AnyElement {
         let code: SharedString = self
             .version()
             .map(|v| v.content.clone())
             .unwrap_or_default()
             .into();
         let runs = patchwork_design_text::highlight::highlight_code(&code, language(quilt));
+        // Coloured in gpui-kit's syntax theme, as its diff and code blocks are.
+        let syntax = &gpui::component::ActiveTheme::theme(cx)
+            .highlight_theme
+            .style
+            .syntax;
         let text = StyledText::new(code).with_highlights(
             runs.iter()
-                .map(|(range, token)| (range.clone(), token.style(t))),
+                .map(|(range, token)| (range.clone(), token.style(t, syntax))),
         );
         div()
             .relative()
@@ -447,56 +434,31 @@ impl QuiltsPage {
             .into_any_element()
     }
 
-    /// What changed in the version since the one before it: lines taken out, then put in, with
-    /// the unchanged lines far from a change folded.
+    /// What changed in the version shown since the one before it, in gpui-kit's diff viewer,
+    /// with the unchanged lines far from a change left out.
     fn changes_view(&self, quilt: &Quilt, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let t = *t;
-        let list = uniform_list(
-            "quilt-changes-lines",
-            self.changes.len(),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
-                range
-                    .filter_map(|i| this.changes.get(i))
-                    .map(|row| {
-                        let (mark, text, bg, fg) = match row {
-                            ChangeRow::Same(s) => (" ", s.clone(), None, t.text),
-                            ChangeRow::Added(s) => ("+", s.clone(), Some(t.diff_add_bg), t.text),
-                            ChangeRow::Removed(s) => ("-", s.clone(), Some(t.diff_del_bg), t.text),
-                            ChangeRow::Folded(n) => (
-                                " ",
-                                format!("{n} unchanged lines"),
-                                Some(t.bg_hover),
-                                t.text_muted,
-                            ),
-                        };
-                        div()
-                            .h(px(CHANGE_LINE))
-                            .flex()
-                            .items_center()
-                            .whitespace_nowrap()
-                            .text_color(fg)
-                            .when_some(bg, gpui::Styled::bg)
-                            .child(div().flex_none().w_5().pl_1p5().child(mark))
-                            .child(SharedString::from(text))
-                            .into_any_element()
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(&self.changes_scroll)
-        .size_full();
+        if self.changes.read(cx).files().is_empty() {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.text_muted)
+                .child("No changes in this version")
+                .into_any_element();
+        }
         div()
             .id("quilt-changes")
             .role(Role::Document)
             .aria_label(format!("{} changes", quilt.title))
-            .tab_index(0)
             .flex_1()
             .min_h_0()
-            .py_2()
-            .bg(t.bg_editor)
-            .font_family(font_mono())
-            .text_size(px(fs_sm()))
-            .child(list)
+            .p_3()
+            .child(
+                Diff::new(&self.changes)
+                    .hover_highlight(DiffHoverHighlight::Both)
+                    .size_full(),
+            )
             .into_any_element()
     }
 
@@ -506,8 +468,8 @@ impl QuiltsPage {
         };
         let body = match self.show {
             Show::Changes => self.changes_view(&quilt, t, cx),
-            Show::Code => self.source(&quilt, t),
-            Show::Preview if !quilt.kind.drawn() => self.source(&quilt, t),
+            Show::Code => self.source(&quilt, t, cx),
+            Show::Preview if !quilt.kind.drawn() => self.source(&quilt, t, cx),
             Show::Preview => match &self.preview {
                 Some(view) => div()
                     .flex_1()
@@ -532,16 +494,14 @@ impl QuiltsPage {
             .min_w_0()
             .min_h_0()
             .child(self.header(&quilt, t, cx))
-            .children(self.page_alert(t, cx))
+            .children(self.page_alert(cx))
             .children(self.error.clone().map(|e| {
-                div()
-                    .id("quilt-error")
-                    .role(Role::Alert)
-                    .px_3()
-                    .py_1p5()
-                    .bg(t.danger_soft)
+                Alert::new("quilt-error", e)
+                    .with_variant(AlertVariant::Error)
+                    .banner()
+                    .xsmall()
+                    .flex_none()
                     .text_size(px(fs_sm()))
-                    .child(e)
             }))
             .child(body)
             .into_any_element()
@@ -584,7 +544,18 @@ impl Render for QuiltsPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{Show, shows};
+    use super::{Show, page_error_line, shows};
+
+    #[test]
+    fn page_errors_show_the_first_and_count_the_rest() {
+        let errors = |n: usize| (1..=n).map(|i| format!("error {i}")).collect::<Vec<_>>();
+        assert_eq!(page_error_line(&errors(0)), None);
+        assert_eq!(page_error_line(&errors(1)).as_deref(), Some("error 1"));
+        assert_eq!(
+            page_error_line(&errors(3)).as_deref(),
+            Some("error 1 (and 2 more)")
+        );
+    }
 
     #[test]
     fn a_drawn_quilt_opens_on_preview_first() {

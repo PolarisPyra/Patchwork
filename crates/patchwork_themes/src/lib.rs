@@ -1,5 +1,5 @@
-//! Patchwork's appearance as data: color schemes, animated backgrounds, code themes, and what
-//! the appearance settings come to.
+//! Patchwork's appearance as data: color schemes, animated backgrounds, and what the appearance
+//! settings come to.
 //!
 //! The core reads and writes these files and settings; the views draw from them. Nothing here
 //! reads a file or the settings itself.
@@ -16,8 +16,6 @@ mod theme_file;
 pub use applied::{Applied, Density, Paint, Palette, TextSize};
 #[doc(inline)]
 pub use backdrop::{Backdrop, BackdropChoice, Shown};
-#[doc(inline)]
-pub use theme_file::{CodeTheme, CodeThemeFile, Syntax};
 #[doc(inline)]
 pub use entry::{Entry, SavedScene, Theme, Unreadable};
 #[doc(inline)]

@@ -1,9 +1,10 @@
 //! The row under the draft, as the web composer's footer: the "+" menu, the model and the agent
 //! role at the left; the context ring, access, Stop and the round send button at the right.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::agent_logo;
+use gpui::base::Popup;
 use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md};
@@ -216,7 +217,7 @@ impl Composer {
         t: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Popup {
         let compact = &s.compact;
         let button = match &s.context {
             Some((used, tokens, detail)) => trigger(

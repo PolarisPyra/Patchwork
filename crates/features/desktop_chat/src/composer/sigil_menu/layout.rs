@@ -1,7 +1,7 @@
 //! The menu drawn over the chat box while a `/` command, `$` skill, `@` file or `&` agent is
 //! typed, as the web composer's slash and mention menus.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use super::commands::scored;
 use super::commands::Item;
@@ -11,25 +11,18 @@ use super::commands::FILE_LIMIT;
 use super::commands::token;
 use super::commands::{Runs, Token, runs_of};
 use super::open_menu::Mentions;
-use gpui::{
-    AnyElement, FontWeight, Role, SharedString, WeakEntity, Window, deferred, div, prelude::*, px,
-    relative,
-};
+use super::rows;
+use std::rc::Rc;
+use gpui::{AnyElement, WeakEntity, Window, deferred, div, prelude::*, px, relative};
 use patchwork_model::provider::{AgentKind, ProviderSlashCommand};
 use crate::composer::Composer;
 use crate::composer::menus::Roles;
 use crate::host::Mention;
 use patchwork_views_chat::{sigils::SigilKind, sigils::Sigils};
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, font_mono, fs_xs};
-use gpui::component::Selectable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use patchwork_design_theme::Theme;
 use crate::composer::choices::{self, Choice};
-use gpui::component::ThemeStyled as _;
-use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::menu::PopupMenu;
 use gpui::Focusable as _;
-use patchwork_design_icons::icon;
 
 impl Composer {
     /// Works out the menu for the word before the caret, reading its list when it opens, and
@@ -114,173 +107,23 @@ impl Composer {
             return None;
         };
         self.sigil.highlight = self.sigil.highlight.min(items.len().saturating_sub(1));
-        let drawn = self.draw_sigil_menu(tk.kind, &items, &sigils, t, cx);
+        let items: Rc<[Item]> = items.into();
+        // gpui-kit's list draws the rows; the keys stay in the draft, which moves its highlight.
+        let list = self.sigil_list(window, cx);
+        let (kind, sigil) = (tk.kind, sigils.of(tk.kind));
+        let highlight = self.sigil.highlight;
+        rows::show(&list, kind, sigil, Rc::clone(&items), highlight, window, cx);
         self.sigil.open = Some((tk, items));
-        Some(drawn)
-    }
-
-    /// The menu, as the web's slash and mention menus: a heading naming the list, then a row per
-    /// item with its icon, its name in the code font and what it does, or for a file its folder.
-    fn draw_sigil_menu(
-        &self,
-        kind: SigilKind,
-        items: &[Item],
-        sigils: &Sigils,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (label, empty, lead) = match kind {
-            SigilKind::Files => ("Files", "No matching files", IconName::File),
-            SigilKind::Commands => ("Commands", "No matching command.", IconName::Terminal),
-            SigilKind::Skills => ("Skills", "No matching skill.", IconName::Sparkle),
-            SigilKind::Agents => ("Agents", "No matching agent.", IconName::Robot),
-        };
-        let sigil = sigils.of(kind);
-        let look = ButtonCustomVariant::new(cx)
-            .foreground(t.text)
-            .hover(t.bg_hover)
-            .active(t.bg_hover);
-        let rows = items.iter().enumerate().map(|(i, item)| {
-            let active = i == self.sigil.highlight;
-            let files = kind == SigilKind::Files;
-            let shown = format!("{sigil}{}", item.name.get(1..).unwrap_or_default());
-            let aria = if files {
-                item.name.clone()
-            } else {
-                shown.clone()
-            };
-            let content = div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(fs_xs()));
-            let content = if files {
-                // The name first and its folder after it, quieter, as the web's mention rows.
-                let folder_at = item
-                    .name
-                    .trim_end_matches('/')
-                    .rfind('/')
-                    .map_or(0, |at| at + 1);
-                let (folder, name) = item.name.split_at(folder_at);
-                let is_folder = item.name.ends_with('/');
-                content
-                    .font_family(font_mono())
-                    .child(
-                        icon(
-                            if is_folder {
-                                IconName::FolderSimple
-                            } else {
-                                IconName::File
-                            },
-                            12.,
-                        )
-                        .flex_none()
-                        .text_color(t.text_muted),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .max_w(relative(0.6))
-                            .truncate()
-                            .child(name.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(t.text_subtle)
-                            .child(folder.to_owned()),
-                    )
-            } else {
-                content
-                    .child(icon(lead, 13.).flex_none().text_color(t.text_muted))
-                    .child(div().flex_none().font_family(font_mono()).child(shown))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(t.text_muted)
-                            .child(item.description.clone()),
-                    )
-            };
-            // The highlighted row keeps its fill and skips the hover one.
-            patchwork_design_theme::button(SharedString::from(format!("sigil-item-{i}")))
-                .custom(look)
-                .accessibility_label(aria)
-                .role(Role::ListBoxOption)
-                .selected(active)
-                .w_full()
-                .flex_none()
-                .h(px(if files { 28. } else { 32. }))
-                .px_2()
-                .rounded(px(4.))
-                .text_color(t.text)
-                .when(active, |b| b.bg(t.bg_selected))
-                .child(content)
-                .on_click(cx.listener(move |this, _, window, cx| this.sigil_select(i, window, cx)))
-        });
-        let list = div()
-            .id("sigil-menu")
-            .role(Role::ListBox)
-            .aria_label(label)
-            .flex()
-            .flex_col()
-            .max_h(px(480.))
-            .overflow_y_scroll()
-            .track_scroll(&self.sigil.scroll)
-            .when(items.is_empty(), |list| {
-                list.child(
-                    div()
-                        .px_2()
-                        .py_1p5()
-                        .text_size(px(fs_xs()))
-                        .text_color(t.text_muted)
-                        .child(empty),
-                )
-            })
-            .children(rows);
-        // The heading sits outside the scrolled list, so the keys' row numbers stay the list's.
-        let card = div()
-            .occlude()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .popover_style(cx)
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.border_strong)
-            .bg(t.bg_elevated)
-            .p_1()
-            .font_weight(FontWeight::NORMAL)
-            .child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_size(px(fs_xs()))
-                    .text_color(t.text_subtle)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .child(list)
-                    .vertical_scrollbar(&self.sigil.scroll),
-            );
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(relative(1.))
-            .pb_1p5()
-            .child(deferred(card).with_priority(1))
-            .into_any_element()
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(relative(1.))
+                .pb_1p5()
+                .child(deferred(rows::card(&list, t, cx)).with_priority(1))
+                .into_any_element(),
+        )
     }
 }
 
@@ -308,7 +151,7 @@ impl Composer {
             return None;
         };
         self.editor.update(cx, |e, _| e.menu_keys = true);
-        self.sigil.open = Some((tk, Vec::new()));
+        self.sigil.open = Some((tk, Rc::from([])));
         let made_for = (query, ids);
         if self.sigil.mentions.as_ref().map(|m| &m.made_for) != Some(&made_for) {
             // The keys stay in the draft, and go back there when the menu closes.

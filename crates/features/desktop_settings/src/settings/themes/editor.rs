@@ -4,7 +4,7 @@
 //! The file is watched, so the app is drawn in the new colors while the scheme is the one
 //! showing. What is hard to read in it is listed under the sliders.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
@@ -18,7 +18,7 @@ use patchwork_themes::{Color, ThemeFile};
 
 use super::slider::{SLIDES, Sliders, color_of, slides_of};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{token_row, radio, warning_alert};
+use crate::settings::controls::{RadioSet, radio, token_row, warning_alert};
 use patchwork_design_theme::{fs_sm, Theme as Colors, radius, radius_sm, theme};
 
 /// A color of a color scheme that the editor changes.
@@ -256,15 +256,12 @@ fn chips(
             cx.notify();
         }))
     });
-    div()
-        .id("edit-tokens")
-        .role(Role::RadioGroup)
-        .aria_label("Color to edit")
+    RadioSet::new("edit-tokens", "Color to edit")
         .py_2()
         .flex()
         .flex_wrap()
         .gap_1()
-        .children(chips)
+        .items(chips)
         .into_any_element()
 }
 

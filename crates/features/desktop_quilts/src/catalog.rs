@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, Entity, EventEmitter, FocusHandle, Pixels, ScrollHandle, Subscription, Window,
-    UniformListScrollHandle, prelude::*,
+    prelude::*,
 };
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::quilts::{Quilt, QuiltKind, QuiltVersion, ChangeRow, quilt_changes};
+use patchwork_client::local::core::quilts::{Quilt, QuiltKind, QuiltVersion, quilt_patch};
+use gpui::component::diff::{DiffFile, DiffState};
 
 use super::thumbs::Thumbs;
 use crate::host::{PickedElement, QuiltPreview, QuiltsHost};
@@ -87,8 +88,9 @@ pub struct QuiltsPage {
     /// The number of the version shown.
     pub(super) shown: Option<u32>,
     pub(super) show: Show,
-    /// What changed in the version shown since the one before it.
-    pub(super) changes: Vec<ChangeRow>,
+    /// What changed in the version shown since the one before it, as gpui-kit's diff viewer
+    /// shows it.
+    pub(super) changes: Entity<DiffState>,
     pub(super) preview: Option<Rc<dyn QuiltPreview>>,
     pub(super) error: Option<String>,
     /// The field in place of the opened quilt's title while it is renamed.
@@ -102,7 +104,6 @@ pub struct QuiltsPage {
     pub(super) focus: FocusHandle,
     pub(super) gallery_scroll: ScrollHandle,
     pub(super) code_scroll: ScrollHandle,
-    pub(super) changes_scroll: UniformListScrollHandle,
     /// What the mascot is doing, and since when.
     pub(super) patch: Option<(super::patch::Act, std::time::Instant)>,
     /// Where each quilt's card or row was last drawn, so a kind's tile can scroll to it.
@@ -148,7 +149,7 @@ impl QuiltsPage {
             versions: Vec::new(),
             shown: None,
             show: Show::Preview,
-            changes: Vec::new(),
+            changes: cx.new(|cx| DiffState::new([], cx)),
             preview: None,
             error: None,
             renaming: None,
@@ -158,7 +159,6 @@ impl QuiltsPage {
             focus: cx.focus_handle(),
             gallery_scroll: ScrollHandle::new(),
             code_scroll: ScrollHandle::new(),
-            changes_scroll: UniformListScrollHandle::new(),
             patch: None,
             spots: Rc::default(),
             flash: None,
@@ -341,7 +341,7 @@ impl QuiltsPage {
         } else {
             Show::Preview
         };
-        self.changes.clear();
+        self.changes.update(cx, |s, cx| s.set_files([], cx));
         self.load_versions(cx);
         cx.notify();
     }
@@ -449,15 +449,34 @@ impl QuiltsPage {
             .checked_sub(1)
             .map(|i| self.versions[i].content.clone())
             .unwrap_or_default();
+        let Some(quilt) = self.current() else {
+            return;
+        };
+        let (name, language) = (
+            quilt.title.clone(),
+            super::layout::language(quilt).to_owned(),
+        );
         let asked = (self.selected.clone(), self.shown);
         off_thread(
             cx,
-            move || quilt_changes(&old, &new),
-            move |this, rows, cx| {
-                if (this.selected.clone(), this.shown) == asked {
-                    this.changes = rows;
-                    cx.notify();
+            move || quilt_patch(&name, &old, &new),
+            move |this, patch, cx| {
+                if (this.selected.clone(), this.shown) != asked {
+                    return;
                 }
+                let files: Vec<DiffFile> = DiffFile::parse(&patch)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| {
+                        if language.is_empty() {
+                            f
+                        } else {
+                            f.with_language(language.clone())
+                        }
+                    })
+                    .collect();
+                this.changes.update(cx, |s, cx| s.set_files(files, cx));
+                cx.notify();
             },
         );
     }

@@ -1,28 +1,46 @@
 //! Color schemes read from the theme files other editors use: a base16 scheme, the JSON color
-//! theme many editors share, and a Zed theme family, and code themes read from base16 schemes.
+//! theme many editors share, and a Zed theme family.
+//!
+//! Only the window's colors are read. Code is colored by gpui-kit's syntax theme, so the colors a
+//! file gives code are left out.
 
 // Rust guideline compliant 2026-10-09
 
 use std::collections::HashMap;
 
-use patchwork_themes::{Anchors, CodeThemeFile, Color, Fonts, Overrides, Scheme, Syntax, ThemeFile};
+use patchwork_themes::{Anchors, Color, Fonts, Overrides, Scheme, ThemeFile};
 use serde_json::Value;
 
-/// The color scheme of a base16 scheme, whose code theme is `code` and whose file is `text`.
-pub(super) fn from_base16(text: &str, code: &CodeThemeFile) -> Option<ThemeFile> {
-    let color = |key: &str| {
-        let line = text
-            .lines()
-            .find(|line| line.trim_start().starts_with(key))?;
-        let value = line.split_once(':')?.1.split(" #").next()?;
-        hex(value.trim().trim_matches(['"', '\'']), None)
-    };
+/// The color scheme of a base16 scheme: its YAML file's sixteen colors, of which the window
+/// uses eight.
+///
+/// The window is dark when the scheme's background, `base00`, is. None when `text` is not a
+/// base16 scheme.
+pub(super) fn from_base16(text: &str) -> Option<ThemeFile> {
+    let mut fields: HashMap<&str, &str> = HashMap::new();
+    for line in text.lines() {
+        let line = line.split(" #").next().unwrap_or(line);
+        if let Some((key, value)) = line.split_once(':') {
+            let value = value.trim().trim_matches(['"', '\'']);
+            fields.insert(key.trim(), value);
+        }
+    }
+    let color = |key: &str| hex(fields.get(key)?, None);
+    let surface = color("base00")?;
+    let name = ["name", "scheme"]
+        .iter()
+        .find_map(|key| fields.get(key).filter(|name| !name.is_empty()))
+        .map_or_else(|| "Base16".to_string(), |name| (*name).to_string());
     Some(ThemeFile {
-        name: code.name.clone(),
-        scheme: code.scheme,
+        name,
+        scheme: if is_dark(surface) {
+            Scheme::Dark
+        } else {
+            Scheme::Light
+        },
         backdrop: None,
         colors: Anchors {
-            surface: color("base00")?,
+            surface,
             text: color("base05")?,
             muted: color("base04")?,
             accent: color("base0D")?,
@@ -33,7 +51,6 @@ pub(super) fn from_base16(text: &str, code: &CodeThemeFile) -> Option<ThemeFile>
             danger: color("base08"),
             warning: color("base0A"),
             success: color("base0B"),
-            syntax: Some(code.colors),
             ..Overrides::default()
         },
         fonts: Fonts::default(),
@@ -140,7 +157,7 @@ fn first(colors: &Value, keys: &[&str], under: Option<Color>) -> Option<Color> {
 }
 
 /// The color scheme of an editor's JSON color theme: a `colors` table keyed by the part of the
-/// window, and `tokenColors` for code. None when `json` is not one.
+/// window. None when `json` is not one.
 pub(super) fn from_color_theme(json: &Value, fallback_name: &str) -> Option<ThemeFile> {
     let colors = json.get("colors")?;
     let surface = first(colors, &["editor.background"], None)?;
@@ -181,61 +198,11 @@ pub(super) fn from_color_theme(json: &Value, fallback_name: &str) -> Option<Them
             success: pick(&["terminal.ansiGreen"]),
             danger: pick(&["errorForeground", "editorError.foreground"]),
             warning: pick(&["editorWarning.foreground"]),
-            syntax: json
-                .get("tokenColors")
-                .and_then(Value::as_array)
-                .map(|tokens| token_syntax(tokens, text, muted, over)),
             ..Overrides::default()
         },
         fonts: Fonts::default(),
         radius: None,
     })
-}
-
-/// The colors of code that a `tokenColors` list gives, with `text` where it names none.
-fn token_syntax(tokens: &[Value], text: Color, muted: Color, under: Option<Color>) -> Syntax {
-    // The color of the rule that names `wanted` or the closest scope it is part of.
-    let scoped = |wanted: &str| {
-        let mut best: Option<(usize, Color)> = None;
-        for token in tokens {
-            let Some(color) = token
-                .pointer("/settings/foreground")
-                .and_then(Value::as_str)
-                .and_then(|color| hex(color, under))
-            else {
-                continue;
-            };
-            let scopes: Vec<&str> = match token.get("scope") {
-                Some(Value::String(scopes)) => scopes.split(',').collect(),
-                Some(Value::Array(scopes)) => scopes.iter().filter_map(Value::as_str).collect(),
-                _ => continue,
-            };
-            for scope in scopes.into_iter().map(str::trim) {
-                let part = wanted == scope
-                    || wanted
-                        .strip_prefix(scope)
-                        .is_some_and(|rest| rest.starts_with('.'));
-                if part && best.is_none_or(|(len, _)| scope.len() > len) {
-                    best = Some((scope.len(), color));
-                }
-            }
-        }
-        best.map(|(_, color)| color)
-    };
-    let find = |wanted: &[&str], or: Color| wanted.iter().find_map(|w| scoped(w)).unwrap_or(or);
-    Syntax {
-        keyword: find(&["keyword.control", "storage.type"], text),
-        string: find(&["string.quoted"], text),
-        property: find(
-            &["variable.other.property", "support.type.property-name"],
-            text,
-        ),
-        ty: find(&["entity.name.type", "support.type", "support.class"], text),
-        number: find(&["constant.numeric", "constant.language"], text),
-        comment: find(&["comment.line"], muted),
-        function: find(&["entity.name.function", "support.function"], text),
-        tag: find(&["entity.name.tag"], text),
-    }
 }
 
 /// The color schemes of a Zed theme family: each of its `themes`, with its `style`. Empty when
@@ -252,13 +219,6 @@ pub(super) fn from_zed_family(json: &Value) -> Vec<ThemeFile> {
             let pick = |keys: &[&str]| first(style, keys, over);
             let text = pick(&["text", "editor.foreground"])?;
             let muted = pick(&["text.muted"]).unwrap_or_else(|| halfway(text, surface));
-            let code = |key: &str, or: Color| {
-                let color = style.pointer(&format!("/syntax/{key}/color"));
-                color
-                    .and_then(Value::as_str)
-                    .and_then(|color| hex(color, over))
-                    .unwrap_or(or)
-            };
             let scheme = match theme.get("appearance").and_then(Value::as_str) {
                 Some("light") => Scheme::Light,
                 Some(_) => Scheme::Dark,
@@ -286,16 +246,6 @@ pub(super) fn from_zed_family(json: &Value) -> Vec<ThemeFile> {
                     success: pick(&["success"]),
                     danger: pick(&["error"]),
                     warning: pick(&["warning"]),
-                    syntax: style.get("syntax").map(|_| Syntax {
-                        keyword: code("keyword", text),
-                        string: code("string", text),
-                        property: code("property", text),
-                        ty: code("type", text),
-                        number: code("number", text),
-                        comment: code("comment", muted),
-                        function: code("function", text),
-                        tag: code("tag", text),
-                    }),
                     ..Overrides::default()
                 },
                 fonts: Fonts::default(),
@@ -305,43 +255,80 @@ pub(super) fn from_zed_family(json: &Value) -> Vec<ThemeFile> {
         .collect()
 }
 
-/// The code theme of a base16 scheme: its YAML file's sixteen colors, of which code uses eight.
-///
-/// The window is dark when the scheme's background, `base00`, is. None when `text` is not a
-/// base16 scheme.
-pub(super) fn code_theme_from_base16(text: &str) -> Option<CodeThemeFile> {
-    let mut fields: HashMap<&str, &str> = HashMap::new();
-    for line in text.lines() {
-        let line = line.split(" #").next().unwrap_or(line);
-        if let Some((key, value)) = line.split_once(':') {
-            let value = value.trim().trim_matches(['"', '\'']);
-            fields.insert(key.trim(), value);
-        }
+#[cfg(test)]
+mod tests {
+    use super::{from_base16, from_color_theme, from_zed_family};
+    use crate::themes::library::THEMES;
+    use patchwork_themes::{Color, Scheme};
+    use serde_json::json;
+
+    #[test]
+    fn a_scheme_with_the_old_code_colors_still_reads() {
+        let text = r##"{
+            "name": "Old",
+            "colors": { "surface": "#000000", "text": "#ffffff", "muted": "#999999", "accent": "#3366ff" },
+            "overrides": {
+                "border": "#222222",
+                "syntax": { "keyword": "#ff0000", "string": "#00ff00", "property": "#0000ff",
+                    "ty": "#ffff00", "number": "#00ffff", "comment": "#888888",
+                    "function": "#ff00ff", "tag": "#ffffff" }
+            }
+        }"##;
+        let theme = THEMES.parse(text).expect("an old file still reads");
+        assert_eq!(theme.overrides.border, Some(Color(0x22_2222)));
+        let written = serde_json::to_string(&theme).expect("it writes");
+        assert!(!written.contains("syntax"), "{written}");
     }
-    let color = |key: &str| {
-        let digits = fields.get(key)?.trim_start_matches('#');
-        let value = u32::from_str_radix(digits, 16).ok()?;
-        (digits.len() == 6).then_some(Color(value))
-    };
-    let surface = color("base00")?.0;
-    let [r, g, b] = [surface >> 16, surface >> 8, surface].map(|c| c & 0xff);
-    let dark = r * 299 + g * 587 + b * 114 < 128_000;
-    let name = ["name", "scheme"]
-        .iter()
-        .find_map(|key| fields.get(key).filter(|name| !name.is_empty()))
-        .map_or_else(|| "Base16".to_string(), |name| (*name).to_string());
-    Some(CodeThemeFile {
-        name,
-        scheme: if dark { Scheme::Dark } else { Scheme::Light },
-        colors: Syntax {
-            keyword: color("base0E")?,
-            string: color("base0B")?,
-            property: color("base0C")?,
-            ty: color("base0A")?,
-            number: color("base09")?,
-            comment: color("base03")?,
-            function: color("base0D")?,
-            tag: color("base08")?,
-        },
-    })
+
+    #[test]
+    fn an_unknown_override_is_still_refused() {
+        let text = r##"{
+            "name": "Typo",
+            "colors": { "surface": "#000000", "text": "#ffffff", "muted": "#999999", "accent": "#3366ff" },
+            "overrides": { "bordr": "#222222" }
+        }"##;
+        let error = THEMES.parse(text).unwrap_err();
+        assert!(error.contains("bordr"), "{error}");
+    }
+
+    #[test]
+    fn a_base16_scheme_reads_as_a_color_scheme() {
+        let text = "scheme: \"Paper\"\nbase00: \"f8f8f8\"\nbase01: \"eeeeee\"\nbase04: \"777777\"\n\
+                    base05: \"222222\"\nbase0D: \"3366cc\"\n";
+        let theme = from_base16(text).expect("a base16 scheme");
+        assert_eq!(theme.name, "Paper");
+        assert_eq!(theme.scheme, Scheme::Light);
+        assert_eq!(theme.colors.surface, Color(0xf8_f8f8));
+        assert_eq!(theme.overrides.bg_panel, Some(Color(0xee_eeee)));
+    }
+
+    #[test]
+    fn a_color_theme_with_token_colors_reads_without_them() {
+        let json = json!({
+            "name": "Ink",
+            "type": "dark",
+            "colors": { "editor.background": "#101010", "editor.foreground": "#eeeeee" },
+            "tokenColors": [{ "scope": "keyword", "settings": { "foreground": "#ff0000" } }]
+        });
+        let theme = from_color_theme(&json, "fallback").expect("a color theme");
+        assert_eq!(theme.colors.text, Color(0xee_eeee));
+    }
+
+    #[test]
+    fn a_zed_family_with_syntax_reads_without_it() {
+        let json = json!({
+            "themes": [{
+                "name": "Zed Ink",
+                "appearance": "dark",
+                "style": {
+                    "background": "#101010",
+                    "text": "#eeeeee",
+                    "syntax": { "keyword": { "color": "#ff0000" } }
+                }
+            }]
+        });
+        let themes = from_zed_family(&json);
+        assert_eq!(themes.len(), 1);
+        assert_eq!(themes[0].scheme, Scheme::Dark);
+    }
 }
