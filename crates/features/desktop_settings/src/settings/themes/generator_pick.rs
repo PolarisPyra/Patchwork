@@ -6,7 +6,7 @@
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*};
 use patchwork_client::local::core::chats::AgentPick;
@@ -222,12 +222,7 @@ pub(super) fn generator_row(
             .items_center()
             .h_7()
             .px_1p5()
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(14.))
-                    .color(t.text_muted),
-            );
+            .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted));
         let chips = agent.then(|| chip(d, Part::Agent, agent_label(pick.agent).to_string(), cx));
         return row.children(chips).child(loading).into_any_element();
     };

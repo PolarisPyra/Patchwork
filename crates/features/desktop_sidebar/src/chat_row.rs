@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{
     AnyElement, ClickEvent, DragMoveEvent, Div, Hsla, Role, SharedString, Stateful, div,
     prelude::*, px,
@@ -183,7 +183,6 @@ pub(crate) fn chat_row(
                 .into_any_element()
         } else {
             Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(12.))
                 .color(t.accent_text)
                 .into_any_element()

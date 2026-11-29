@@ -5,7 +5,7 @@
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -366,12 +366,7 @@ impl Render for BackgroundPicker {
                                 .rounded(px(radius_sm()))
                                 .border_1()
                                 .border_color(t.border)
-                                .child(
-                                    Spinner::new()
-                                        .icon(gpui::component::IconName::LoaderCircle)
-                                        .with_size(gpui::px(18.))
-                                        .color(muted),
-                                ),
+                                .child(Spinner::new().with_size(gpui::px(18.)).color(muted)),
                         )
                     })
                     .child(

@@ -6,7 +6,7 @@
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, hsla, prelude::*, px};
@@ -66,7 +66,6 @@ fn mark(standing: Standing) -> AnyElement {
     };
     match standing {
         Standing::Working => Spinner::new()
-            .icon(gpui::component::IconName::LoaderCircle)
             .with_size(gpui::px(14.))
             .color(ink(0.8))
             .into_any_element(),
@@ -162,7 +161,6 @@ impl Orchestrator {
                     .child(line(
                         Some(
                             Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
                                 .with_size(gpui::px(14.))
                                 .color(ink(0.8))
                                 .into_any_element(),

@@ -8,7 +8,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::description_list::{DescriptionItem, DescriptionList};
 use gpui::component::kbd::Kbd;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use gpui::{AnyElement, Keystroke, PromptLevel, Role, SharedString, Window, div, prelude::*, px};
@@ -311,12 +311,7 @@ impl AgentPage {
                 .role(Role::Status)
                 .aria_label("Loading")
                 .p_2()
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(16.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                 .into_any_element(),
             Some(Err(e)) => div()
                 .id("agent-brief-error")

@@ -10,7 +10,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::progress::Progress;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use gpui::{AnyElement, FontWeight, Role, ScrollHandle, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::android::SystemImage;
@@ -316,12 +316,7 @@ impl AndroidPanel {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(14.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                     .child(
                         div()
                             .flex_1()
@@ -356,12 +351,7 @@ fn working(what: &'static str, t: &Theme) -> AnyElement {
         .gap_2()
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
-        .child(
-            Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
-                .with_size(gpui::px(14.))
-                .color(t.text_muted),
-        )
+        .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
         .child(what)
         .into_any_element()
 }

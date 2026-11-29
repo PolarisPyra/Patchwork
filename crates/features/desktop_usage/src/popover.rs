@@ -12,7 +12,7 @@ use gpui::component::popover::Popover;
 use gpui::component::progress::Progress;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::skeleton::Skeleton;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{
     Anchor, AnyElement, FontWeight, Role, SharedString, StyleRefinement, Window, div, prelude::*,
     px,
@@ -221,12 +221,7 @@ fn agent_section(
             .text_color(t.text_subtle)
             .map(|b| {
                 if state.busy {
-                    b.child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(12.))
-                            .color(t.text_subtle),
-                    )
+                    b.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_subtle))
                 } else {
                     b.child(icon(IconName::ArrowsClockwise, 13.))
                 }

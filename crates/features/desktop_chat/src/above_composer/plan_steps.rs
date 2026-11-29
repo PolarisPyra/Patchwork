@@ -5,7 +5,7 @@
 use gpui::component::collapsible::Collapsible;
 use gpui::component::progress::Progress;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::prelude::*;
 use std::time::Duration;
 
@@ -114,12 +114,7 @@ fn step_icon(status: StepStatus, t: &Theme) -> gpui::AnyElement {
             .child(icon(IconName::Check, 14.).text_color(t.accent_text))
             .into_any_element(),
         StepStatus::Running => slot
-            .child(
-                Spinner::new()
-                    .icon(gpui::component::IconName::LoaderCircle)
-                    .with_size(gpui::px(14.))
-                    .color(t.accent_text),
-            )
+            .child(Spinner::new().with_size(gpui::px(14.)).color(t.accent_text))
             .into_any_element(),
         StepStatus::Error => slot
             .child(icon(IconName::XCircle, 14.).text_color(t.danger))

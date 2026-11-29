@@ -7,7 +7,7 @@ use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use patchwork_client::AppState;
 use gpui::{Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*, px};
 use patchwork_client::local::core::agents::STARTING_POINTS;
@@ -381,12 +381,7 @@ impl AgentPage {
                 .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(14.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
                 .child("Starting")
         });
         div()

@@ -9,7 +9,7 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::status_bar::StatusBar;
 use gpui::component::tag::Tag;
 use gpui::component::toolbar::Toolbar;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
@@ -138,7 +138,6 @@ impl Workspace {
         let mark = match picked.as_ref().map(|(_, kind)| *kind) {
             Some(Some(kind)) => icon(kind_icon(kind), 20.).into_any_element(),
             _ => Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(16.))
                 .color(t.text_muted)
                 .into_any_element(),

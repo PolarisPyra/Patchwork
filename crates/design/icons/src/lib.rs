@@ -12,8 +12,10 @@
 // Rust guideline compliant 2026-10-09
 
 mod icon;
+mod spinner;
 
 pub use icon::{Icon, icon, icon_by_name, mono_svg};
+pub use spinner::Spinner;
 
 /// gpui-component's buttons take the icon by name: `Button::new(id).icon(IconName::X)`.
 impl gpui::component::IconNamed for IconName {

@@ -9,7 +9,7 @@
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::{AnyElement, Div, Role, Stateful, div, prelude::*, px};
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::provider::api::{self, servers};
@@ -124,12 +124,7 @@ impl Composer {
                 .accessibility_label("Find server")
                 .map(|b| {
                     if finding {
-                        b.child(
-                            Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
-                                .with_size(gpui::px(13.))
-                                .color(t.text_muted),
-                        )
+                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
                     } else {
                         b.child(icon(IconName::MagnifyingGlass, 13.))
                     }

@@ -4,7 +4,7 @@
 
 use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::prelude::*;
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
@@ -150,7 +150,6 @@ pub(super) fn entry_row<W: ChatWindow>(
     let mark = match entry {
         _ if active => Some(
             Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(15.))
                 .color(t.accent_text)
                 .into_any_element(),

@@ -6,7 +6,7 @@ use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::sync::Arc;
 
 use gpui::{Div, Role, Window, div, prelude::*, px};
@@ -224,12 +224,7 @@ impl SettingsDialog {
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(12.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                     .child("Starting Antigravity ACP Google sign-in…")
                     .child(
                         Button::new("agy-auth-cancel")
@@ -288,12 +283,7 @@ impl SettingsDialog {
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(12.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                     .child("Verifying Google sign-in with Antigravity…"),
             ),
             AntigravityAuth::SigningOut => panel.child(
@@ -305,12 +295,7 @@ impl SettingsDialog {
                     .role(Role::Status)
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(
-                        Spinner::new()
-                            .icon(gpui::component::IconName::LoaderCircle)
-                            .with_size(gpui::px(12.))
-                            .color(t.text_muted),
-                    )
+                    .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                     .child("Signing out of Antigravity…"),
             ),
             AntigravityAuth::Failed(message) => panel

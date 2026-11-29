@@ -5,7 +5,7 @@
 
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use gpui::component::collapsible::Collapsible;
 use crate::prelude::*;
 use patchwork_views_logos::agent_label;
@@ -21,7 +21,6 @@ fn status_icon(status: ReviewStatus, t: &Theme) -> AnyElement {
     let (name, color) = match status {
         ReviewStatus::Running => {
             return Spinner::new()
-                .icon(gpui::component::IconName::LoaderCircle)
                 .with_size(gpui::px(14.))
                 .color(t.text_muted)
                 .into_any_element();

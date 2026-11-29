@@ -20,7 +20,7 @@ use patchwork_design_icons::icon;
 
 use crate::settings::SettingsDialog;
 use patchwork_views_logos::{agent_label, agent_logo};
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use crate::settings::controls::{FieldKind, alert, detail_header, empty, tildify};
 
 /// The field the rows are searched with.
@@ -214,12 +214,7 @@ pub fn render(
                     .gap_2()
                     .text_color(t.text_muted)
                     .when(details.error.is_none(), |r| {
-                        r.child(
-                            Spinner::new()
-                                .icon(gpui::component::IconName::LoaderCircle)
-                                .with_size(px(14.))
-                                .color(t.text_muted),
-                        )
+                        r.child(Spinner::new().with_size(px(14.)).color(t.text_muted))
                     })
                     .child(details.error.clone().unwrap_or_else(|| "Reading…".into()))
                     .when(details.error.is_some(), |r| {

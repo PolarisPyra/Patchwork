@@ -7,7 +7,7 @@
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
-use gpui::component::spinner::Spinner;
+use patchwork_design_icons::Spinner;
 use std::sync::Arc;
 
 use gpui::{
@@ -237,12 +237,7 @@ impl DeviceScreen {
                 .id("screen-waiting")
                 .role(Role::Status)
                 .aria_label("Connecting to the screen")
-                .child(
-                    Spinner::new()
-                        .icon(gpui::component::IconName::LoaderCircle)
-                        .with_size(gpui::px(16.))
-                        .color(t.text_muted),
-                )
+                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                 .into_any_element(),
         }
     }
