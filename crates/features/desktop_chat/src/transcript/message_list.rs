@@ -440,6 +440,9 @@ fn jump_to_latest<W: ChatWindow>(list: &ListState, cx: &mut Context<W>) -> Optio
 /// transcript's top until it scrolls under them.
 const TOP_GAP: f32 = 64.;
 
+/// The widest an agent's reply runs, from the chat's start edge.
+pub(crate) const REPLY_MAX_W: f32 = 820.;
+
 /// Row `i` of the open chat's transcript, drawn once the list scrolls it into reach.
 fn transcript_row<W: ChatWindow>(
     w: &W,
@@ -529,7 +532,7 @@ fn transcript_row<W: ChatWindow>(
                 .flex_col()
                 .when(last, gpui::Styled::pb_5)
                 .when(top, |d| d.pt(px(TOP_GAP)))
-                .when(m.role != MessageRole::User, |d| d.max_w(px(820.)))
+                .when(m.role != MessageRole::User, |d| d.max_w(px(REPLY_MAX_W)))
                 .child(body),
         )
         .into_any_element()
