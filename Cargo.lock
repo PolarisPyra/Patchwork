@@ -5914,6 +5914,7 @@ version = "26.11.168"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "patchwork-design-icons",
  "patchwork-design-theme",
  "pulldown-cmark",
  "syntect",
