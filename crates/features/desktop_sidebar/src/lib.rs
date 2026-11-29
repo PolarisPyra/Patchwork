@@ -11,7 +11,7 @@
     reason = "a view acts through its `Context<Self>`, so some of its methods never read the view itself"
 )]
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 mod agents_section;
 mod archived_list;
@@ -112,6 +112,8 @@ impl Sidebar {
             move |this, done, cx| {
                 if let Err(e) = done {
                     log::warn!(what, error:% = e; "could not {{what}}: {{error}}");
+                    // Said where the app says its other errors, or the change looks taken.
+                    AppState::set_error(cx, Some(format!("Couldn't {what}. {e}")));
                 }
                 // A project's name is in the settings.
                 AppState::update(cx, AppState::reload_settings);

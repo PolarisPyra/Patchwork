@@ -19,5 +19,5 @@ pub use palette::{
 #[doc(inline)]
 pub use sizes::{
     ACTIVITY_BAR_W, FONT_MONO, FONT_UI, STATUSBAR_H, TOOLBAR_H, font_mono, font_ui, fs, fs_lg,
-    fs_md, fs_sm, fs_xl, fs_xs, fs_xxl, radius, radius_lg, radius_sm, roomy,
+    fs_md, fs_sm, fs_xl, fs_xs, fs_xxl, radius, radius_lg, radius_sm, roomy, tabular_figures,
 };

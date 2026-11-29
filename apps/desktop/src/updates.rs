@@ -1,7 +1,7 @@
 //! The update notification, the restart into an installed update, and the
 //! desktop notice of a newer agent CLI.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -40,7 +40,8 @@ pub(crate) fn restart_to_update(core: &Arc<Core>, window: &mut Window, cx: &mut 
                 format!("{running} tasks are")
             };
             let answer = window.prompt(
-                PromptLevel::Warning,
+                // Not red: a restart deletes nothing; the detail says what it interrupts.
+                PromptLevel::Info,
                 "Restart to update",
                 Some(&format!(
                     "{tasks} still running. Restarting interrupts them, and Settings is set not to resume them."

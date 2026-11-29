@@ -4,7 +4,7 @@
 //! The file is watched, so the app is drawn in the new colors while the scheme is the one
 //! showing. What is hard to read in it is listed under the sliders.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::Sizable as _;
@@ -224,7 +224,7 @@ fn chips(
             checked,
         )
         .flex_none()
-        .h(px(26.))
+        .h_6()
         .px_2()
         .flex()
         .items_center()

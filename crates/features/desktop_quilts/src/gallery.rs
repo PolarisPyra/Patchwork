@@ -2,7 +2,7 @@
 //! where it was made, searched, and grouped with the pinned first, then by project, with tiles
 //! that start a chat making a new one.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -28,7 +28,7 @@ use super::patch::{Act, patch};
 use super::layout::kind_icon;
 use super::catalog::{QuiltsPage, Place};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, fs_xxl, radius, radius_sm};
+use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, fs_xxl, radius, radius_sm, tabular_figures};
 use patchwork_design_text::format_relative;
 use patchwork_design_icons::icon;
 
@@ -66,7 +66,7 @@ impl QuiltsPage {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(fs_xxl() * 1.3))
+                    .text_size(px(fs_xxl()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Quilts"),
             )
@@ -323,7 +323,7 @@ impl QuiltsPage {
                                     .rounded(px(radius()))
                                     .map(|d| {
                                         if lit {
-                                            d.border_2().border_color(accent)
+                                            d.border_1().border_color(accent)
                                         } else {
                                             d.border_1()
                                                 .border_color(border)
@@ -334,7 +334,7 @@ impl QuiltsPage {
                                     }),
                             )
                             .when(quilt.pinned, |d| {
-                                d.child(pin_marker(t).absolute().top(px(6.)).right(px(6.)))
+                                d.child(pin_marker(t).absolute().top_2().right_2())
                             }),
                     )
                     .child(
@@ -353,6 +353,7 @@ impl QuiltsPage {
                                     .truncate()
                                     .text_size(px(fs_md()))
                                     .text_color(t.text_muted)
+                                    .font_features(tabular_figures())
                                     .child(format!(
                                         "{} · {}",
                                         quilt.kind.label(),
@@ -618,7 +619,7 @@ fn spot(spots: &Rc<RefCell<HashMap<String, Bounds<Pixels>>>>, id: &str) -> impl 
 fn pin_marker(t: &Theme) -> Div {
     div()
         .flex_none()
-        .p(px(3.))
+        .p_1()
         .rounded(px(radius_sm()))
         .bg(t.bg_panel)
         .text_color(t.text_muted)

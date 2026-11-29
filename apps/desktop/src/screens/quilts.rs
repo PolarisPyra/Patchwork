@@ -2,7 +2,7 @@
 //! chat a quilt came from in a card floating over it, so the quilt stays in sight while
 //! the agent is asked to change it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -206,7 +206,7 @@ impl Workspace {
         // window stays where it was for the back button.
         self.page = Page::Quilts;
         if self.chat.as_ref().is_none_or(|t| t.id != id) {
-            AppState::set_error(cx, Some("That chat is gone".to_owned()));
+            AppState::set_error(cx, Some("That chat was deleted or archived.".to_owned()));
             cx.notify();
             return;
         }

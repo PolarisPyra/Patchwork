@@ -2,7 +2,7 @@
 //! stands and the action that moves it on, how often to look for a new version, and the notes of
 //! the newest releases.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::accordion::Accordion;
 use gpui::component::clipboard::Clipboard;
@@ -10,6 +10,7 @@ use gpui::component::description_list::DescriptionList;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
+use gpui::component::tooltip::Tooltip;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
@@ -19,7 +20,7 @@ use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateS
 use patchwork_design_text::markdown::markdown;
 use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
-use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, theme};
+use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, tabular_figures, theme};
 
 /// The releases opened, by version; None until the pane first draws, which opens the newest.
 #[derive(Default)]
@@ -214,16 +215,13 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 status.state,
                 UpdateState::Checking | UpdateState::Downloading { .. }
             );
-            let label = if status.state == UpdateState::Checking {
-                "Checking…"
-            } else {
-                "Check for updates"
-            };
+            // The label stays put while checking, so the button keeps its width; the spinner
+            // says it's working.
             Button::new("update-action")
                 .small()
                 .loading(status.state == UpdateState::Checking)
                 .disabled(working)
-                .label(label)
+                .label("Check for updates")
                 .when(!working, |b| {
                     b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
                 })
@@ -277,7 +275,16 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().min_w_0().flex_1().child(mono(data)))
+                    .child({
+                        // The path is cut to fit; the whole of it shows on hover.
+                        let full = data.clone();
+                        div()
+                            .id("about-data-path")
+                            .min_w_0()
+                            .flex_1()
+                            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                            .child(mono(data))
+                    })
                     .child(
                         Clipboard::new("about-copy-data")
                             .small()
@@ -319,29 +326,17 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                                         patchwork_platform::VERSION
                                     )),
                                 )
-                                .when(
-                                    !matches!(
-                                        status.state,
-                                        UpdateState::Idle | UpdateState::UpToDate
-                                    ),
-                                    |col| {
-                                        col.child(
-                                            div()
-                                                .id("update-status")
-                                                .role(if failed {
-                                                    Role::Alert
-                                                } else {
-                                                    Role::Status
-                                                })
-                                                .text_size(px(fs_sm()))
-                                                .text_color(if failed {
-                                                    t.danger
-                                                } else {
-                                                    t.text_muted
-                                                })
-                                                .child(status_text(&status)),
-                                        )
-                                    },
+                                // Always there, so the row keeps its height as checking starts
+                                // and ends, and "Up to date" shows once it has.
+                                .child(
+                                    div()
+                                        .id("update-status")
+                                        .role(if failed { Role::Alert } else { Role::Status })
+                                        .text_size(px(fs_sm()))
+                                        .text_color(if failed { t.danger } else { t.text_muted })
+                                        // The download's percentage ticks in place.
+                                        .font_features(tabular_figures())
+                                        .child(status_text(&status)),
                                 ),
                         )
                         .child(action),

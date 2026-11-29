@@ -4,6 +4,7 @@
 // Rust guideline compliant 2026-11-28
 
 use crate::prelude::*;
+use patchwork_client::AppState;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::{App, Div, Hsla, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
@@ -96,9 +97,18 @@ pub fn header<W: ChatWindow>(
         .map(|root| {
             open_in_editor_button(t, cx).on_click(cx.listener(move |_, _, _, cx| {
                 let root = root.clone();
-                cx.background_spawn(async move {
-                    if let Err(e) = patchwork_platform::open_in_editor(&root, "", None) {
+                cx.spawn(async move |_, cx| {
+                    let opened = cx
+                        .background_spawn(async move {
+                            patchwork_platform::open_in_editor(&root, "", None)
+                        })
+                        .await;
+                    if let Err(e) = opened {
                         log::warn!(error:% = e; "could not open the editor: {{error}}");
+                        // Said where the person looks, not only in the log.
+                        cx.update(|cx| {
+                            AppState::set_error(cx, Some(format!("Couldn't open the editor. {e}")));
+                        });
                     }
                 })
                 .detach();
@@ -113,9 +123,17 @@ pub fn header<W: ChatWindow>(
             open_in_editor_button(t, cx).on_click(cx.listener(move |w, _, _, cx| {
                 let (core, id, project) =
                     (std::sync::Arc::clone(&w.core), id.clone(), project.clone());
-                cx.background_spawn(async move {
-                    if let Err(e) = core.open_agent_in_editor(&id, project.as_deref()) {
+                cx.spawn(async move |_, cx| {
+                    let opened = cx
+                        .background_spawn(async move {
+                            core.open_agent_in_editor(&id, project.as_deref())
+                        })
+                        .await;
+                    if let Err(e) = opened {
                         log::warn!(error:% = e; "could not open the editor: {{error}}");
+                        cx.update(|cx| {
+                            AppState::set_error(cx, Some(format!("Couldn't open the editor. {e}")));
+                        });
                     }
                 })
                 .detach();

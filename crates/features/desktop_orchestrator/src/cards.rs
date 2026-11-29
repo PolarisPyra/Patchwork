@@ -2,21 +2,22 @@
 //! stands, and the line its agent last wrote. A request split across projects has a row for each
 //! of its chats.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::tooltip::Tooltip;
 use patchwork_design_icons::Spinner;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, hsla, prelude::*, px};
+use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::projects::Project;
 use patchwork_model::chats::{Standing, Chat};
 
-use super::layout::{glass, ink, warm};
+use super::layout::{alarm, glass, ink, warm};
 use super::requests::{Orchestrator, Outcome, Request};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, fs_xs, radius_lg};
+use patchwork_design_theme::{fs_sm, fs_xs, radius, radius_lg};
 use patchwork_design_text::display_title;
 use patchwork_design_icons::icon;
 
@@ -71,7 +72,7 @@ fn mark(standing: Standing) -> AnyElement {
             .into_any_element(),
         Standing::Waiting => glyph(IconName::CircleFill, warm()),
         Standing::Done => glyph(IconName::Check, ink(0.5)),
-        Standing::Failed => glyph(IconName::Warning, ink(0.5)),
+        Standing::Failed => glyph(IconName::Warning, alarm()),
     }
 }
 
@@ -85,7 +86,7 @@ fn together(chats: &[Row]) -> Standing {
 
 /// The look every card shares.
 fn plate<E: Styled>(card: E) -> E {
-    card.min_h(px(34.))
+    card.min_h_9()
         .flex_none()
         .flex()
         .flex_col()
@@ -137,7 +138,7 @@ fn latest(text: Option<String>, held: bool) -> Option<Div> {
             .min_w_0()
             .truncate()
             .text_size(px(fs_xs()))
-            .text_color(ink(0.5))
+            .text_color(ink(0.65))
             .child(text)
     })
 }
@@ -171,8 +172,11 @@ impl Orchestrator {
                     .into_any_element();
             }
             Outcome::Failed(error) => {
-                let note = (error.clone(), hsla(0.0, 0.85, 0.72, 1.));
+                let note = (error.clone(), alarm());
+                // The note is cut to fit the card; the whole error reads on hover.
+                let full = error.clone();
                 return plate(div().id(row_id))
+                    .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                     .role(Role::Alert)
                     .aria_label(format!("Failed, {error}: {text}"))
                     .child(line(Some(mark(Standing::Failed)), text, Some(note)))
@@ -189,7 +193,18 @@ impl Orchestrator {
             [] => plate(div().id(row_id))
                 .role(Role::ListItem)
                 .aria_label(format!("Chat deleted: {text}"))
-                .child(line(Some(mark(Standing::Done)), text, None))
+                // Not Done's check: the chat is gone, not finished.
+                .child(line(
+                    Some(
+                        div()
+                            .flex_none()
+                            .text_color(ink(0.5))
+                            .child(icon(IconName::Trash, 14.))
+                            .into_any_element(),
+                    ),
+                    text,
+                    None,
+                ))
                 .into_any_element(),
             [chat] => {
                 let state = word(chat.standing);
@@ -256,7 +271,7 @@ impl Orchestrator {
                         .pl_6()
                         .pr_0()
                         .py_0p5()
-                        .rounded(px(6.))
+                        .rounded(px(radius()))
                         .text_color(ink(0.75))
                         .child(
                             line(Some(mark(chat.standing)), chat.name.clone().into(), said)

@@ -6,7 +6,7 @@ use gpui::{Div, div, prelude::*, px};
 use patchwork_model::chats::Chat;
 use patchwork_design_text::format_tokens;
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_xs};
+use patchwork_design_theme::{Theme, fs_xs, tabular_figures};
 
 /// The chat's token use: totals over its replies, context from the last.
 #[must_use]
@@ -19,7 +19,9 @@ pub fn usage_line(chat: &Chat, warn_above: u64, t: &Theme) -> Div {
         .justify_end()
         .gap_x_3()
         .text_size(px(fs_xs()))
-        .line_height(px(16.));
+        .line_height(px(16.))
+        // The totals grow while the reply streams; equal-width digits keep the line still.
+        .font_features(tabular_figures());
     let Some(last) = chat.messages.iter().rev().find_map(|m| m.usage.as_ref()) else {
         return line.invisible().child("Context");
     };

@@ -1,6 +1,6 @@
 //! The list of a Patchwork's chats. A tap opens one.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -17,7 +17,7 @@ use patchwork_protocol::chats::ChatStatus;
 
 use patchwork_design_theme::{fs_sm, theme};
 
-use crate::top_bar;
+use crate::{empty_state, top_bar};
 
 /// What the list asks the app for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +99,9 @@ impl Render for ChatsScreen {
                             ),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatsEvent::Open(id.clone()))))
-            });
+            })
+            .collect::<Vec<_>>();
+        let empty = rows.is_empty().then(|| empty_state("No chats yet", &t));
         let head = top_bar(None, "Chats", &t)
             .justify_between()
             .children(approvals);
@@ -110,6 +112,7 @@ impl Render for ChatsScreen {
             .flex_col()
             .overflow_y_scrollbar()
             .child(head)
+            .children(empty)
             .children(rows)
     }
 }

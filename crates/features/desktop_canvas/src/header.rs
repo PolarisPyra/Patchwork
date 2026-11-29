@@ -1,6 +1,6 @@
 //! The canvas's header and tabs.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -12,7 +12,7 @@ use gpui::{FontWeight, div, prelude::*, px};
 use patchwork_model::chats::Message;
 use patchwork_design_text::highlight::file_label;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_lg, fs_sm};
+use patchwork_design_theme::{Theme, fs_lg, fs_sm, radius_lg, tabular_figures};
 use patchwork_design_text::{base_name, dir_name};
 use patchwork_design_icons::icon;
 use super::diff::Review;
@@ -56,7 +56,7 @@ impl Canvas {
                     .justify_center()
                     .flex_none()
                     .size_9()
-                    .rounded(px(8.))
+                    .rounded(px(radius_lg()))
                     .bg(t.bg_accent_soft)
                     .text_color(t.accent_text)
                     .child(icon(IconName::Code, 18.)),
@@ -78,6 +78,7 @@ impl Canvas {
                             .truncate()
                             .text_size(px(fs_sm()))
                             .text_color(t.text_muted)
+                            .font_features(tabular_figures())
                             .child(s)
                     })),
             )

@@ -101,10 +101,9 @@ pub fn in_terminal<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Opti
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(t.border_strong)
+            .border_color(t.border)
             .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .shadow_sm()
             .child(
                 div()
                     .id("in-terminal")

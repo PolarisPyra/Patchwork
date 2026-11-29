@@ -1,6 +1,6 @@
 //! Notes left on a diff's lines, and the message that sends them to the agent.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use super::parse::Kind;
 use super::parse::Row;
@@ -32,6 +32,9 @@ pub struct ReviewNote {
 pub struct Review {
     pub(super) notes: HashMap<String, Vec<ReviewNote>>,
     pub(super) next: usize,
+    /// The note last deleted in each project and where it stood in the list, kept so Undo can put
+    /// it back until another delete replaces it.
+    pub(super) deleted: HashMap<String, (usize, ReviewNote)>,
 }
 
 impl Global for Review {}
@@ -46,6 +49,31 @@ impl Review {
 
     pub fn clear(&mut self, project: &str) {
         self.notes.remove(project);
+        self.deleted.remove(project);
+    }
+
+    /// Deletes note `id` from `project`, keeping it for [`Review::undo_delete`]. False when there
+    /// is no such note.
+    pub(super) fn delete(&mut self, project: &str, id: usize) -> bool {
+        let Some(list) = self.notes.get_mut(project) else {
+            return false;
+        };
+        let Some(at) = list.iter().position(|n| n.id == id) else {
+            return false;
+        };
+        let note = list.remove(at);
+        self.deleted.insert(project.to_string(), (at, note));
+        true
+    }
+
+    /// Puts the note last deleted in `project` back where it was. False when there is none.
+    pub(super) fn undo_delete(&mut self, project: &str) -> bool {
+        let Some((at, note)) = self.deleted.remove(project) else {
+            return false;
+        };
+        let list = self.notes.entry(project.to_string()).or_default();
+        list.insert(at.min(list.len()), note);
+        true
     }
 }
 
@@ -162,5 +190,65 @@ pub(super) fn anchored_at(note: &ReviewNote, row: &Row) -> bool {
         row.kind == Kind::Del && row.old_no == Some(note.anchor.line)
     } else {
         row.kind != Kind::Del && row.kind != Kind::Hunk && row.new_no == Some(note.anchor.line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: usize, text: &str) -> ReviewNote {
+        ReviewNote {
+            id,
+            path: "src/lib.rs".into(),
+            place: format!("line {id}"),
+            anchor: Anchor {
+                old: false,
+                line: u32::try_from(id).unwrap(),
+            },
+            excerpt: vec![format!("+line {id}")],
+            text: text.into(),
+        }
+    }
+
+    fn ids(review: &Review) -> Vec<usize> {
+        review.notes("p").iter().map(|n| n.id).collect()
+    }
+
+    #[test]
+    fn undo_puts_a_deleted_note_back_where_it_was() {
+        let mut review = Review::default();
+        review
+            .notes
+            .insert("p".into(), vec![note(1, "a"), note(2, "b"), note(3, "c")]);
+        assert!(review.delete("p", 2));
+        assert_eq!(ids(&review), [1, 3]);
+        assert!(review.undo_delete("p"));
+        assert_eq!(ids(&review), [1, 2, 3]);
+        assert_eq!(review.notes("p")[1].text, "b");
+        // Undo is spent once used.
+        assert!(!review.undo_delete("p"));
+    }
+
+    #[test]
+    fn a_second_delete_replaces_the_one_undo_restores() {
+        let mut review = Review::default();
+        review
+            .notes
+            .insert("p".into(), vec![note(1, "a"), note(2, "b")]);
+        assert!(review.delete("p", 1));
+        assert!(review.delete("p", 2));
+        assert!(review.undo_delete("p"));
+        assert_eq!(ids(&review), [2]);
+        assert!(!review.delete("p", 9));
+    }
+
+    #[test]
+    fn clearing_a_project_forgets_its_deleted_note() {
+        let mut review = Review::default();
+        review.notes.insert("p".into(), vec![note(1, "a")]);
+        assert!(review.delete("p", 1));
+        review.clear("p");
+        assert!(!review.undo_delete("p"));
     }
 }

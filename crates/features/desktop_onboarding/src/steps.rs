@@ -1,6 +1,6 @@
 //! First-run setup's state: its steps, and what each step found or chose.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -118,6 +118,8 @@ pub struct Onboarding {
     /// Providers to import from; defaults to every one with something new.
     pub(super) import_kinds: Option<Vec<ImportSource>>,
     pub(super) import_error: Option<String>,
+    /// Why the last setup choice wasn't saved, shown under the step until a save succeeds.
+    pub(super) save_error: Option<String>,
     pub(super) importing: Option<ImportProgress>,
     /// Chats imported so far, and the project count before the first import, so a retry after
     /// a failure still counts everything.
@@ -172,6 +174,7 @@ impl Onboarding {
             scan_run: 0,
             import_kinds: None,
             import_error: None,
+            save_error: None,
             importing: None,
             tally: None,
             imported: None,
@@ -209,9 +212,13 @@ impl Onboarding {
 
     /// Saves a change to the settings, and tells the window.
     pub(super) fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        if let Err(e) = self.core.update_settings(change) {
-            log::warn!(error:% = e; "could not save the setup's settings: {{error}}");
-        }
+        self.save_error = match self.core.update_settings(change) {
+            Ok(()) => None,
+            Err(e) => {
+                log::warn!(error:% = e; "could not save the setup's settings: {{error}}");
+                Some(format!("Couldn't save that choice: {e}"))
+            }
+        };
         self.settings = self.core.settings();
         cx.emit(OnboardingEvent::Changed);
         cx.notify();

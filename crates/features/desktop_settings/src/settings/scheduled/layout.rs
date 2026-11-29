@@ -1,6 +1,6 @@
 //! The scheduled tasks pane drawn: each task as a card, and the list of them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::scheduled::Task;
 
-use crate::settings::controls::{Section, alert, empty_icon, switch};
+use crate::settings::controls::{Section, alert, empty_icon, loading_row, switch};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, theme};
@@ -254,7 +254,11 @@ pub fn render(
                 .accessibility_label("Refresh")
                 .px_2p5()
                 .gap_1p5()
-                .child(icon(IconName::ArrowsClockwise, 13.))
+                // The kit's spinner takes the icon's place while the list is read again.
+                .loading(d.scheduled.refreshing)
+                .when(!d.scheduled.refreshing, |b| {
+                    b.child(icon(IconName::ArrowsClockwise, 13.))
+                })
                 .child("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| d.list_scheduled(cx))),
         )
@@ -284,6 +288,9 @@ pub fn render(
             Section::new("Scheduled tasks")
                 .action(actions)
                 .bare()
+                .when(tasks.is_none(), |s| {
+                    s.child(loading_row("Reading scheduled tasks…", &t))
+                })
                 .child(div().flex().flex_col().gap_2().children(cards))
                 .when(none, |s| s.child(empty_state)),
         )

@@ -1,6 +1,6 @@
 //! The dialog drawn: the path field over the list of folders.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -112,9 +112,20 @@ impl Render for AddProject {
                                 )
                                 .child(
                                     div()
+                                        .id(SharedString::from(format!(
+                                            "folder-name-{}",
+                                            entry.name
+                                        )))
                                         .min_w_0()
                                         .flex_1()
                                         .truncate()
+                                        .tooltip({
+                                            let full: SharedString = entry.path.clone().into();
+                                            move |window, cx| {
+                                                gpui::component::tooltip::Tooltip::new(full.clone())
+                                                    .build(window, cx)
+                                            }
+                                        })
                                         .child(entry.name.clone()),
                                 ),
                         )
@@ -169,10 +180,18 @@ impl Render for AddProject {
                         )
                         .children(self.host.clone().map(|host| {
                             div()
+                                .id("browse-host")
                                 .ml_1()
                                 .flex_none()
                                 .max_w_40()
                                 .truncate()
+                                .tooltip({
+                                    let full: SharedString = host.clone().into();
+                                    move |window, cx| {
+                                        gpui::component::tooltip::Tooltip::new(full.clone())
+                                            .build(window, cx)
+                                    }
+                                })
                                 .font_family(font_mono())
                                 .text_size(px(fs_md()))
                                 .text_color(t.text_muted)
@@ -242,14 +261,8 @@ impl Render for AddProject {
                                 .disabled(disabled)
                                 .accessibility_label("Add project")
                                 .ml_auto()
-                                .when(self.adding, |b| {
-                                    b.child(
-                                        Spinner::new()
-                                            .with_size(gpui::px(13.))
-                                            .color(t.text_on_accent),
-                                    )
-                                })
-                                .child("Add project")
+                                .loading(self.adding)
+                                .label("Add project")
                                 .when(!disabled, |b| {
                                     b.on_click(cx.listener(|this, _, _, cx| this.add(cx)))
                                 }),
@@ -299,7 +312,22 @@ impl Render for AddProject {
                                                 .child(icon(IconName::Desktop, 16.)),
                                         )
                                         .child(
-                                            div().min_w_0().flex_1().truncate().child(local_name),
+                                            div()
+                                                .id("machine-local-name")
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .tooltip({
+                                                    let full: SharedString =
+                                                        local_name.clone().into();
+                                                    move |window, cx| {
+                                                        gpui::component::tooltip::Tooltip::new(
+                                                            full.clone(),
+                                                        )
+                                                        .build(window, cx)
+                                                    }
+                                                })
+                                                .child(local_name),
                                         )
                                         .child(
                                             div()
@@ -347,16 +375,44 @@ impl Render for AddProject {
                                                 .child(icon(IconName::HardDrives, 16.)),
                                         )
                                         .child(
-                                            div().min_w_0().flex_1().truncate().child(name.clone()),
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "machine-name-{name}"
+                                                )))
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .tooltip({
+                                                    let full: SharedString = name.clone().into();
+                                                    move |window, cx| {
+                                                        gpui::component::tooltip::Tooltip::new(
+                                                            full.clone(),
+                                                        )
+                                                        .build(window, cx)
+                                                    }
+                                                })
+                                                .child(name.clone()),
                                         )
                                         .children(hostname.clone().map(|h| {
                                             div()
+                                                .id(SharedString::from(format!(
+                                                    "machine-host-{name}"
+                                                )))
+                                                .tooltip({
+                                                    let full: SharedString = h.clone().into();
+                                                    move |window, cx| {
+                                                        gpui::component::tooltip::Tooltip::new(
+                                                            full.clone(),
+                                                        )
+                                                        .build(window, cx)
+                                                    }
+                                                })
                                                 .flex_none()
                                                 .max_w(px(220.))
                                                 .truncate()
                                                 .font_family(font_mono())
                                                 .text_size(px(fs_xs()))
-                                                .text_color(t.text_subtle)
+                                                .text_color(t.text_muted)
                                                 .child(h)
                                         })),
                                 )

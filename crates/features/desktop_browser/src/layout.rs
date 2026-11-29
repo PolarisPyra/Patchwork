@@ -1,7 +1,7 @@
 //! The browser view drawn: back, forward, reload and the address over the page, the page's
 //! picture taking the pointer and keys, and the prompt to install a browser when none is.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -133,15 +133,27 @@ impl BrowserView {
     }
 
     /// What is shown while there is no picture: the error, or that it is loading.
-    fn waiting(&self, t: &Theme) -> AnyElement {
+    fn waiting(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match &self.error {
+            // The toolbar's Reload can be hidden, so the error carries its own.
             Some(e) => div()
                 .id("browser-error")
                 .role(Role::Alert)
                 .p_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .child(e.clone())
+                .child(
+                    Button::new("browser-error-reload")
+                        .label("Reload")
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| this.reload_or_stop(cx))),
+                )
                 .into_any_element(),
             None => div()
                 .id("browser-waiting")
@@ -200,7 +212,7 @@ impl BrowserView {
                             .h(px(size.height.0 as f32 / scale)),
                     )
                 }
-                None => page.bg(t.bg_editor).child(self.waiting(t)),
+                None => page.bg(t.bg_editor).child(self.waiting(t, cx)),
             })
             .when(self.picking, gpui::Styled::cursor_crosshair)
             .on_mouse_down(

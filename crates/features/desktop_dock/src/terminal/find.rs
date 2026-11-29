@@ -2,12 +2,12 @@
 //! the matches in the active shell's screen and the lines it keeps, marks them, and steps through
 //! them with Enter, Shift+Enter or its arrows, scrolling the current one into view. Esc closes it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_xs, radius_sm, theme};
+use patchwork_design_theme::{Theme, fs_xs, radius_sm, tabular_figures, theme};
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use patchwork_design_icons::icon;
@@ -297,23 +297,29 @@ impl Dock {
                         .text_right()
                         .text_size(px(fs_xs()))
                         .text_color(t.text_muted)
+                        .font_features(tabular_figures())
                         .child(status),
                 )
                 .child(
                     small_button(
                         "terminal-find-previous",
-                        "Previous match",
+                        "Previous match (Shift+Enter)",
                         IconName::CaretUp,
                         &t,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))),
                 )
                 .child(
-                    small_button("terminal-find-next", "Next match", IconName::CaretDown, &t)
-                        .on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))),
+                    small_button(
+                        "terminal-find-next",
+                        "Next match (Enter)",
+                        IconName::CaretDown,
+                        &t,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))),
                 )
                 .child(
-                    small_button("terminal-find-close", "Close find", IconName::X, &t)
+                    small_button("terminal-find-close", "Close find (Esc)", IconName::X, &t)
                         .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
                 )
                 .into_any_element(),
@@ -326,6 +332,7 @@ fn small_button(id: &'static str, label: &'static str, name: IconName, t: &Theme
     Button::new(id)
         .ghost()
         .accessibility_label(label)
+        .tooltip(label)
         .size_5()
         .p_0()
         .rounded(px(radius_sm()))

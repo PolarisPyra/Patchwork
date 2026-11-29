@@ -2,7 +2,7 @@
 //! dialog offers as machines. Test logs in with keys only, so it shows whether Patchwork could
 //! reach a host unattended. Add Device appends a host to the config, which ssh then reads.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -15,7 +15,7 @@ use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_platform::ssh::config::{self as ssh, Host, Test};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, Section, alert, empty, labeled};
+use crate::settings::controls::{FieldKind, Section, alert, empty, labeled, loading_row};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, fs_xs, radius_sm, theme};
 
@@ -221,7 +221,8 @@ fn add_device(
                         .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
-                        .child(if busy { "Saving…" } else { "Save" })
+                        .loading(busy)
+                        .label("Save")
                         .when(can_save, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.save_device(cx)))
                         }),
@@ -253,9 +254,11 @@ pub fn render(
         let result = state.tests.get(&h.name);
         let busy = state.testing.contains(&h.name);
         // Only a failed test's error shows under the name.
-        let error = result
-            .filter(|r| !r.ok)
-            .map(|r| r.error.clone().unwrap_or_else(|| "Failed".into()));
+        let error = result.filter(|r| !r.ok).map(|r| {
+            r.error
+                .clone()
+                .unwrap_or_else(|| "Couldn't connect. Check the host in ~/.ssh/config.".into())
+        });
         let name = h.name.clone();
         div()
             .flex()
@@ -282,7 +285,7 @@ pub fn render(
                         div()
                             .id(SharedString::from(format!("ssh-line-{}", h.name)))
                             .role(gpui::Role::Alert)
-                            .truncate()
+                            // Wraps, so the whole diagnostic can be read.
                             .text_size(px(fs_sm()))
                             .text_color(t.danger)
                             .child(e)
@@ -336,17 +339,7 @@ pub fn render(
     let hosts = Section::new("SSH hosts")
         .when_some(button, Section::action)
         .when(loading, |col| {
-            col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2p5()
-                    .text_color(t.text_muted)
-                    .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
-                    .child("Reading ~/.ssh/config…"),
-            )
+            col.child(loading_row("Reading ~/.ssh/config…", &t))
         })
         .when(none, |col| {
             col.child(empty("No hosts in ~/.ssh/config", &t))

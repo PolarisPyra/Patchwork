@@ -406,6 +406,10 @@ fn no_worktree(error: &str, t: &Theme) -> Stateful<gpui::Div> {
         .items_center()
         .gap_1p5()
         .text_color(t.danger)
+        .tooltip({
+            let text = text.clone();
+            move |window, cx| gpui::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+        })
         .child(icon(IconName::Warning, 13.).flex_none())
         .child(div().min_w_0().truncate().child(text))
 }
@@ -547,6 +551,12 @@ pub fn worktree_strip<W: ChatWindow>(
             .min_w_0()
             .truncate()
             .text_color(if failed { t.danger } else { t.text_muted })
+            .tooltip({
+                let shown = shown.clone();
+                move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(shown.clone()).build(window, cx)
+                }
+            })
             .child(shown)
     });
     let status = div()
@@ -616,7 +626,7 @@ pub fn worktree_strip<W: ChatWindow>(
                     .w_full()
                     .h_auto()
                     .px_2p5()
-                    .py(px(3.))
+                    .py_1()
                     .rounded(px(0.))
                     .child(
                         div()
@@ -671,10 +681,9 @@ pub fn worktree_strip<W: ChatWindow>(
             .mb_1p5()
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(t.border_strong)
+            .border_color(t.border)
             .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .shadow_sm()
             .children(list)
             .children(actions)
     });

@@ -1,7 +1,7 @@
 //! An agent's details beside its conversation: its look and name, then the Details, Library and
 //! Computer tabs.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::avatar::Avatar;
 use gpui::component::button::ButtonVariants as _;
@@ -18,7 +18,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xl, radius_sm, theme};
+use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xl, radius_sm, tabular_figures, theme};
 use patchwork_design_text::{display_title, format_relative, format_tokens};
 use patchwork_design_icons::icon;
 use patchwork_model::permissions::PermissionKind;
@@ -233,7 +233,7 @@ impl AgentPage {
             Button::new(id)
                 .ghost()
                 .accessibility_label(label)
-                .h(px(30.))
+                .h_8()
                 .px_2()
                 // Its icon lines up with the first letter of the section's heading.
                 .mx_neg_2()
@@ -304,6 +304,7 @@ impl AgentPage {
                             .flex_none()
                             .text_size(px(fs_sm()))
                             .text_color(t.text_muted)
+                            .font_features(tabular_figures())
                             .child(format!(
                                 "{} · {}",
                                 format_tokens(tokens),
@@ -347,7 +348,7 @@ impl AgentPage {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h_8()
                     .px_2()
                     .rounded(px(radius_sm()))
                     .hover(|s| s.bg(t.bg_hover))
@@ -363,6 +364,7 @@ impl AgentPage {
                         div()
                             .text_size(px(fs_sm()))
                             .text_color(t.text_muted)
+                            .font_features(tabular_figures())
                             .child(format_size(file.size)),
                     )
                     .child(

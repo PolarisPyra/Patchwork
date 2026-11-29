@@ -1,6 +1,6 @@
 //! Agents in the window: making one, opening its page in place of the chat, renaming and deleting.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
@@ -102,7 +102,7 @@ impl Workspace {
                     this.open_agent_page(&agent.id, cx);
                 }
                 Err(e) => {
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(cx, Some(format!("Couldn't make the agent. {e}")));
                     cx.notify();
                 }
             },
@@ -295,7 +295,9 @@ impl Workspace {
                             page.update(cx, |page, cx| page.show_saved(agent, cx));
                         }
                     }
-                    Err(e) => AppState::set_error(cx, Some(e.to_string())),
+                    Err(e) => {
+                        AppState::set_error(cx, Some(format!("Couldn't rename the agent. {e}")));
+                    }
                 }
                 this.reload_agents(cx);
             },
@@ -311,7 +313,10 @@ impl Workspace {
             move |this, done, cx| {
                 if let Err(e) = done {
                     log::warn!(error:% = e; "could not archive or restore the agent: {{error}}");
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't archive or restore the agent. {e}")),
+                    );
                 }
                 this.reload_agents(cx);
             },
@@ -363,7 +368,10 @@ impl Workspace {
                     }
                     Err(e) => {
                         log::warn!(error:% = e; "could not start the agent's run: {{error}}");
-                        AppState::set_error(cx, Some(e.to_string()));
+                        AppState::set_error(
+                            cx,
+                            Some(format!("Couldn't start the agent's run. {e}")),
+                        );
                         let (text, attachments) = kept;
                         this.composer
                             .update(cx, |c, cx| c.put_back(&text, attachments, cx));
@@ -414,7 +422,7 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = removed {
                     log::warn!(error:% = e; "could not delete the agent: {{error}}");
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(cx, Some(format!("Couldn't delete the agent. {e}")));
                 }
                 // Drops its page, and lists its conversations with the chats.
                 this.reload_agents(cx);

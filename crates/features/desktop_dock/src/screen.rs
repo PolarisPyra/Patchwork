@@ -1,12 +1,13 @@
 //! The Screen tab under the chat: the screen as an agent with computer use sees it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
 use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui::component::tooltip::Tooltip;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -121,6 +122,10 @@ impl Dock {
                     .min_w_0()
                     .truncate()
                     .text_color(t.danger)
+                    .tooltip({
+                        let e = gpui::SharedString::from(e.clone());
+                        move |window, cx| Tooltip::new(e.clone()).build(window, cx)
+                    })
                     .child(e.clone()),
             ),
             (None, Some((_, w, h))) => {
@@ -161,11 +166,11 @@ impl Dock {
                             .accessibility_label("Capture")
                             .child(if busy {
                                 Spinner::new()
-                                    .with_size(gpui::px(13.))
+                                    .with_size(gpui::px(12.))
                                     .color(t.text_muted)
                                     .into_any_element()
                             } else {
-                                icon(IconName::Camera, 13.).into_any_element()
+                                icon(IconName::Camera, 12.).into_any_element()
                             })
                             .child("Capture")
                             .when(!busy, |b| {
@@ -231,7 +236,20 @@ impl Dock {
                             .rounded(px(radius_sm()))
                             .border_1()
                             .border_color(t.border)
-                    })),
+                    }))
+                    // Nothing taken yet: say how to get the first picture.
+                    .when(self.screen.shot.is_none() && !busy, |d| {
+                        d.child(
+                            Empty::new().header(
+                                EmptyHeader::new()
+                                    .title(EmptyTitle::new().child("No capture yet"))
+                                    .description(
+                                        EmptyDescription::new()
+                                            .child("Press Capture to see the screen"),
+                                    ),
+                            ),
+                        )
+                    }),
             )
             .into_any_element()
     }

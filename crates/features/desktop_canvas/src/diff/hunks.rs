@@ -1,7 +1,7 @@
 //! The diff drawn with gpui-kit's viewer: its notes as the viewer's annotations, and each
 //! change's actions in a menu on the change's first line.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use super::parse::{Kind, Parsed, Row};
 use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
@@ -12,17 +12,19 @@ use gpui::component::diff::{
     Diff, DiffAnnotation, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffSide,
 };
 use gpui::component::input::Textarea;
+use gpui::component::WindowExt as _;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::notification::Notification;
 use std::rc::Rc;
 
 use crate::Canvas;
 use gpui::{
-    AnyElement, App, ElementId, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*,
-    px, relative,
+    AnyElement, App, ElementId, Focusable, FontWeight, Role, SharedString, WeakEntity, Window, div,
+    prelude::*, px, relative,
 };
 use patchwork_client::local::core::source_control::HunkAction;
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{Theme, font_ui, fs_sm, radius_sm, theme};
+use patchwork_design_theme::{Theme, border_focus, font_ui, fs_sm, radius_sm, theme};
 
 /// What an annotation on the diff holds.
 #[derive(Clone)]
@@ -294,7 +296,7 @@ impl Canvas {
                     .min_h(px(60.))
                     .rounded(px(radius_sm()))
                     .border_1()
-                    .border_color(if focused { t.accent } else { t.border })
+                    .border_color(if focused { border_focus() } else { t.border })
                     .bg(t.bg_input)
                     .px_2()
                     .py_1()
@@ -402,15 +404,39 @@ impl Canvas {
                     format!("Delete note on {}", note.place),
                     IconName::Trash,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    if let Some(list) = cx.default_global::<Review>().notes.get_mut(&project) {
-                        list.retain(|n| n.id != id);
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    if cx.default_global::<Review>().delete(&project, id) {
+                        undo_toast(project.clone(), cx.entity().downgrade(), window, cx);
                     }
                     cx.notify();
                 })),
             )
             .into_any_element()
     }
+}
+
+/// Marks the toast offering to undo a deleted note, so a newer one replaces it.
+struct NoteDeleted;
+
+/// Tells the user the note is gone, with an Undo that puts it back.
+fn undo_toast(project: String, canvas: WeakEntity<Canvas>, window: &mut Window, cx: &mut App) {
+    let note = Notification::new()
+        .id::<NoteDeleted>()
+        .message("Note deleted")
+        .action(move |_, _, _| {
+            let (project, canvas) = (project.clone(), canvas.clone());
+            Button::new("undo-note-delete")
+                .small()
+                .label("Undo")
+                .on_click(move |_, window, cx| {
+                    cx.default_global::<Review>().undo_delete(&project);
+                    let _ = canvas.update(cx, |_, cx| cx.notify());
+                    window.remove_notification::<NoteDeleted>(cx);
+                })
+        })
+        // An action keeps a toast up; this one is a passing offer.
+        .autohide(true);
+    window.push_notification(note, cx);
 }
 
 /// The button on a change's first line, with a menu to note, discard, stage or unstage it.

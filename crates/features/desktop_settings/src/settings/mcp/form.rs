@@ -1,7 +1,7 @@
 //! The form that adds one of Patchwork's MCP servers or changes it: a name, a
 //! command line or URL, and its environment or headers. Pasted JSON imports every server in it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -415,13 +415,8 @@ pub fn render(
                         .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
-                        .child(if busy {
-                            "Saving…"
-                        } else if is_json {
-                            "Import"
-                        } else {
-                            "Save"
-                        })
+                        .loading(busy)
+                        .label(if is_json { "Import" } else { "Save" })
                         .when(can_save, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.save_mcp_form(cx)))
                         }),

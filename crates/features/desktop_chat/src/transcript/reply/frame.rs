@@ -13,6 +13,7 @@ use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px}
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, fs_xs, radius, Theme};
+use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::{format_clock, full_elapsed};
 use patchwork_design_icons::icon;
@@ -95,9 +96,38 @@ pub(super) fn foot<W: ChatWindow>(
                 .bg(t.danger_soft)
                 .px_3()
                 .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
                 .text_size(px(fs_sm()))
                 .text_color(t.danger)
-                .child(error.clone())
+                .child(div().flex_1().min_w_0().child(error.clone()))
+                // A reply that failed before writing anything has no action row, so its Retry
+                // sits with the error.
+                .children(
+                    previous
+                        .filter(|p| {
+                            p.role == MessageRole::User
+                                && actions
+                                && !m.is_streaming()
+                                && m.text.trim().is_empty()
+                        })
+                        .map(|p| {
+                            let retry_id = p.id.clone();
+                            Button::new(SharedString::from(format!("error-retry-{}", m.id)))
+                                .label("Retry")
+                                .small()
+                                .outline()
+                                .flex_none()
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    if let Some(p) = w.message(&retry_id) {
+                                        let (text, attachments) =
+                                            (p.text.clone(), p.attachments.clone());
+                                        w.send(text, attachments, None, None, cx);
+                                    }
+                                }))
+                        }),
+                )
                 .into_any_element(),
         );
     }

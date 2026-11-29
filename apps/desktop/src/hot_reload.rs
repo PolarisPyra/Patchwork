@@ -6,7 +6,7 @@
 //! `scripts/dx-serve.py` runs dx and reports what it is doing over the Unix socket it names in
 //! `PATCHWORK_DX_CONTROL`; the shortcuts go back over the same socket, and it types them into dx.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -275,9 +275,10 @@ fn ghost(id: &'static str, label: &'static str, name: IconName, lit: bool, t: &T
     Button::new(id)
         .ghost()
         .accessibility_label(label)
+        .tooltip(label)
         .size(px(BUTTON))
         .p_0()
         .rounded(px(radius() - 2.))
-        .text_color(if lit { t.warning } else { t.text_subtle })
+        .text_color(if lit { t.warning } else { t.text_muted })
         .child(icon(name, 14.))
 }

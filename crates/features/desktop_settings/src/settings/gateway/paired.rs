@@ -1,6 +1,6 @@
 //! The pairing code sent to a bot, and the pairings it has made.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -12,7 +12,7 @@ use patchwork_platform::now_ms;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{list_box, token_row};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_sm, roomy, theme};
+use patchwork_design_theme::{font_mono, fs_sm, roomy, tabular_figures, theme};
 
 use patchwork_design_icons::icon;
 
@@ -51,6 +51,7 @@ pub(super) fn pairing_row(
                 div()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
+                    .font_features(tabular_figures())
                     .child(format!("{minutes} min")),
             )
     });

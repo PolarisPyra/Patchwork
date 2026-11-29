@@ -1,27 +1,30 @@
 //! The Graph pane: the commit history of the checked-out branch and its upstream, drawn as lanes. A
 //! commit not pushed yet is a hollow dot, and the lines down from it are dashed.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_views_logos::agent_logo;
 use std::sync::Arc;
 use std::collections::HashMap;
 
 use gpui::component::Colorize as _;
+use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::{
-    AnyElement, Bounds, Div, FontWeight, Hsla, MouseButton, MouseDownEvent, PathBuilder, Pixels,
-    Point, Role, SharedString, Window, canvas, div, point, prelude::*, px,
+    Anchor, AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
+    SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 use patchwork_model::chats::Chat;
 use patchwork_client::local::core::source_control::GitCommit;
 
+use super::commit_details::commit_items;
 use super::git_status::ChangesView;
 use crate::host::SourceControlEvent;
 use super::header_menu::Danger as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::menu::PopupMenuItem;
-use patchwork_design_icons::IconName;
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::component::tooltip::Tooltip;
+use patchwork_design_icons::{IconName, Spinner};
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme};
 
 /// Row height, lane width, and the radius of the bends where a lane shifts over.
@@ -295,8 +298,11 @@ fn shorten(text: &str) -> String {
 }
 
 /// The undo menu's rows: one per reply the commit took in.
-fn undo_items(view: &Context<ChangesView>, commit: &GitCommit, chat: &str) -> Vec<PopupMenuItem> {
-    let entity = view.entity().downgrade();
+fn undo_items(
+    entity: &WeakEntity<ChangesView>,
+    commit: &GitCommit,
+    chat: &str,
+) -> Vec<PopupMenuItem> {
     commit
         .replies
         .iter()
@@ -321,6 +327,37 @@ fn undo_items(view: &Context<ChangesView>, commit: &GitCommit, chat: &str) -> Ve
         .collect()
 }
 
+/// Keeps a row's menu button shown while the menu `key` opened from it is open.
+fn open_change(
+    view: &WeakEntity<ChangesView>,
+    key: String,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |open, _, cx| {
+        let _ = view.update(cx, |v, cx| v.set_menu_open(&key, *open, cx));
+    }
+}
+
+/// What the Graph pane shows for the history read so far.
+#[derive(Debug, PartialEq, Eq)]
+enum LogShown {
+    Error,
+    /// Nothing read yet for this folder.
+    Loading,
+    Empty,
+    /// The commits, kept while they are read again.
+    Rows,
+}
+
+fn log_shown(error: bool, loaded: bool, empty: bool) -> LogShown {
+    match (error, loaded, empty) {
+        (true, _, _) => LogShown::Error,
+        (false, _, false) => LogShown::Rows,
+        (false, false, true) => LogShown::Loading,
+        (false, true, true) => LogShown::Empty,
+    }
+}
+
 pub fn section(
     view: &ChangesView,
     live: &[Arc<Chat>],
@@ -329,16 +366,48 @@ pub fn section(
     cx: &mut Context<ChangesView>,
 ) -> AnyElement {
     if let Some(e) = &view.log_error {
+        // What failed in words first, git's own reason under it, and a way to try again.
         return div()
             .id("graph-error")
             .role(Role::Alert)
             .px_2()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
             .text_size(px(fs_md()))
-            .text_color(t.danger)
-            .child(e.clone())
+            .child(div().text_color(t.text).child("Couldn't read the history."))
+            .child(
+                div()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.danger)
+                    .child(e.clone()),
+            )
+            .child(
+                Button::new("graph-retry")
+                    .small()
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.load_log(cx))),
+            )
             .into_any_element();
     }
     let rows = layout(&view.commits, t);
+    if log_shown(false, view.log_loaded, rows.is_empty()) == LogShown::Loading {
+        return div()
+            .id("graph-loading")
+            .role(Role::Status)
+            .aria_label("Loading the history")
+            .h(px(ROW))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_size(px(fs_md()))
+            .text_color(t.text_muted)
+            .child(Spinner::new().with_size(px(12.)).color(t.text_muted))
+            .child("Loading history…")
+            .into_any_element();
+    }
     if rows.is_empty() {
         return Empty::new()
             .p_4()
@@ -368,6 +437,7 @@ pub fn section(
         .aria_label("Commit history")
         .flex()
         .flex_col();
+    let weak = cx.entity().downgrade();
     for row in &rows {
         let commit = row.commit;
         let head = commit.refs.iter().find(|r| r.kind == "head");
@@ -419,6 +489,7 @@ pub fn section(
                     .id(SharedString::from(format!("from:{}", commit.hash)))
                     .role(Role::Image)
                     .aria_label(label.clone())
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .flex()
                     .flex_none()
                     .child(logo)
@@ -446,36 +517,36 @@ pub fn section(
                         .focus(|s| s.opacity(1.))
                 })
                 .child(patchwork_design_icons::icon(IconName::ArrowUUpLeft, 12.))
-                .on_click(cx.listener(move |v, e: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if v.just_dismissed(e) {
-                        return;
+                .dropdown_menu_with_anchor(Anchor::TopRight, {
+                    let weak = weak.clone();
+                    move |m, _, _| {
+                        undo_items(&weak, &replies, &chat)
+                            .into_iter()
+                            .fold(m, PopupMenu::item)
                     }
-                    let items = undo_items(cx, &replies, &chat);
-                    let at = e.position() + point(px(-8.), px(12.));
-                    v.open_menu("Undo a reply", items, at, Some(hash.clone()), window, cx);
-                }))
+                })
+                .on_open_change(open_change(&weak, hash))
         });
         let more_key = format!("more:{}", commit.hash);
         let more_open = view.menu_for(&more_key);
         let detail_open = view.detail_open(&commit.hash);
         // A commit's menu, with the replies it can undo under a line.
-        let items = {
+        let menu = {
             let (commit, chat) = (commit.clone(), chat_id.clone().unwrap_or_default());
-            move |v: &ChangesView, cx: &mut Context<ChangesView>| {
-                let mut items = v.commit_items(&commit, cx);
+            let weak = weak.clone();
+            move |m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let mut items = commit_items(&weak, &commit);
                 if undoable {
-                    let undo = undo_items(cx, &commit, &chat);
+                    let undo = undo_items(&weak, &commit, &chat);
                     if !undo.is_empty() {
                         items.push(PopupMenuItem::separator());
                     }
                     items.extend(undo);
                 }
-                items
+                items.into_iter().fold(m, PopupMenu::item)
             }
         };
         let more = {
-            let (items, key) = (items.clone(), more_key.clone());
             Button::new(SharedString::from(format!("more:{}", commit.hash)))
                 .ghost()
                 .accessibility_label("Commit actions")
@@ -493,29 +564,33 @@ pub fn section(
                         .focus(|s| s.opacity(1.))
                 })
                 .child(patchwork_design_icons::icon(IconName::DotsThree, 12.))
-                .on_click(cx.listener(move |v, e: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if v.just_dismissed(e) {
-                        return;
-                    }
-                    let items = items(v, cx);
-                    let at = e.position() + point(px(-8.), px(12.));
-                    v.open_menu("Commit actions", items, at, Some(key.clone()), window, cx);
-                }))
+                .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
+                .on_open_change(open_change(&weak, more_key))
         };
         let detail_hash = commit.hash.clone();
         let refs = (head.is_some() || !remotes.is_empty()).then(|| {
+            let ref_names: SharedString = match head {
+                Some(h) => h.name.clone().into(),
+                None => remotes.join(", ").into(),
+            };
+            // Capped to keep the subject in view; the whole name shows on hover.
             div()
+                .id(SharedString::from(format!("refs-{}", commit.hash)))
+                .tooltip({
+                    let ref_names = ref_names.clone();
+                    move |window, cx| Tooltip::new(ref_names.clone()).build(window, cx)
+                })
                 .max_w(px(120.))
                 .flex_none()
                 .truncate()
                 .text_size(px(fs_sm()))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if head.is_some() { t.accent } else { row.color })
-                .child(match head {
-                    Some(h) => h.name.clone(),
-                    None => remotes.join(", "),
+                .text_color(if head.is_some() {
+                    t.accent_text
+                } else {
+                    row.color
                 })
+                .child(ref_names.clone())
         });
         list = list.child(
             div()
@@ -560,20 +635,13 @@ pub fn section(
                         .min_w_0()
                         .truncate()
                         .text_size(px(fs_sm()))
-                        .text_color(t.text_subtle)
+                        .text_color(t.text_muted)
                         .child(commit.author.clone()),
                 )
                 .children(undo)
                 .child(more)
                 .children(refs)
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |v, e: &MouseDownEvent, window, cx| {
-                        let items = items(v, cx);
-                        let key = Some(more_key.clone());
-                        v.open_menu("Commit actions", items, e.position, key, window, cx);
-                    }),
-                ),
+                .context_menu(menu),
         );
         list = list.children(view.detail_view(&commit.hash, t));
     }
@@ -603,4 +671,27 @@ pub fn section(
         .children(error.map(|e| e.id("undo-error").role(Role::Alert)))
         .child(list)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_history_says_no_commits_only_once_read() {
+        assert_eq!(log_shown(false, false, true), LogShown::Loading);
+        assert_eq!(log_shown(false, true, true), LogShown::Empty);
+    }
+
+    #[test]
+    fn rows_stay_while_the_history_is_read_again() {
+        assert_eq!(log_shown(false, false, false), LogShown::Rows);
+        assert_eq!(log_shown(false, true, false), LogShown::Rows);
+    }
+
+    #[test]
+    fn a_failed_read_shows_its_error() {
+        assert_eq!(log_shown(true, true, true), LogShown::Error);
+        assert_eq!(log_shown(true, false, false), LogShown::Error);
+    }
 }

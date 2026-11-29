@@ -1,7 +1,7 @@
 //! Settings → Shortcuts → Sigils: the character that opens each of
 //! the composer's menus. Clicking one takes the next symbol typed as its new one.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{AnyElement, KeyDownEvent, SharedString, div, prelude::*, px};
 
@@ -24,9 +24,9 @@ impl SettingsDialog {
     }
 
     pub fn save_sigils(&mut self, sigils: Sigils, cx: &mut Context<Self>) {
-        if let Err(e) = self.core.set_state(STATE_KEY, &to_saved(&sigils)) {
-            log::warn!(error:% = e; "could not save the sigils: {{error}}");
-        }
+        // The page's alert says when the save failed, as it does for the other settings; the
+        // menus still take the new sigil for this run.
+        self.error = sigil_save_error(self.core.set_state(STATE_KEY, &to_saved(&sigils)));
         cx.set_global(sigils);
         cx.notify();
     }
@@ -173,4 +173,29 @@ pub fn rows(
                 .into_any_element()
         })
         .collect()
+}
+
+/// The page alert's text for a sigil save, or `None` when it saved.
+fn sigil_save_error<E: std::fmt::Display>(saved: Result<(), E>) -> Option<String> {
+    saved.err().map(|e| {
+        log::warn!(error:% = e; "could not save the sigils: {{error}}");
+        format!("Couldn't save the sigils. They apply until Patchwork restarts. {e}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sigil_save_error;
+
+    #[test]
+    fn a_failed_sigil_save_reads_as_an_error() {
+        let shown = sigil_save_error(Err("disk full")).unwrap();
+        assert!(shown.starts_with("Couldn't save the sigils."));
+        assert!(shown.ends_with("disk full"));
+    }
+
+    #[test]
+    fn a_saved_sigil_clears_the_error() {
+        assert_eq!(sigil_save_error::<&str>(Ok(())), None);
+    }
 }

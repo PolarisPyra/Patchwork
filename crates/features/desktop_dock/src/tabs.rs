@@ -70,7 +70,8 @@ impl Dock {
                                 .gap_1p5()
                                 .text_size(px(fs_md()))
                                 .child(icon(IconName::TerminalWindow, 14.))
-                                .child(div().max_w(px(140.)).truncate().child(name))
+                                // Wide enough for "Starting…" and "Terminal" alike, so the swap holds still.
+                                .child(div().min_w_16().max_w(px(140.)).truncate().child(name))
                                 .child(icon(IconName::CaretDown, 11.)),
                         )
                         .dropdown_menu_with_anchor(
@@ -182,6 +183,10 @@ impl Dock {
                                 Ok(logs) => cx.open_with_system(&logs),
                                 Err(e) => {
                                     log::warn!(error:% = e; "could not open the logs folder: {{error}}");
+                                    patchwork_client::AppState::set_error(
+                                        cx,
+                                        Some(format!("Couldn't open the logs folder. {e}")),
+                                    );
                                 }
                             }
                         })

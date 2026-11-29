@@ -1,7 +1,7 @@
 //! "Export to…" in the task tree's menu: asks where to save a chat,
 //! then writes its transcript there as Markdown.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
 use patchwork_views_logos::agent_label;
@@ -92,7 +92,10 @@ impl Workspace {
                 Ok(Err(e)) => {
                     log::warn!(error:% = e; "could not open the save dialog: {{error}}");
                     let _ = this.update(cx, |_, cx| {
-                        AppState::set_error(cx, Some(e.to_string()));
+                        AppState::set_error(
+                            cx,
+                            Some(format!("Couldn't open the save dialog. {e}")),
+                        );
                         cx.notify();
                     });
                     return;
@@ -105,7 +108,10 @@ impl Workspace {
             if let Err(e) = saved {
                 log::warn!(error:% = e; "could not export the chat: {{error}}");
                 let _ = this.update(cx, |_, cx| {
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't save the chat. Try another folder. {e}")),
+                    );
                     cx.notify();
                 });
             }

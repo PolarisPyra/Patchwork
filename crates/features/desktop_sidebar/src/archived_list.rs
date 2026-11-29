@@ -1,7 +1,7 @@
 //! `ArchivedView`: agents, chats and tasks moved out of the task list, under the project and
 //! folder each came from, in their task-list order. Restoring one puts it back where it was.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::sync::Arc;
 
@@ -329,6 +329,7 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
             .role(Role::TreeItem)
             .aria_level(2)
             .aria_label(agent.name.clone())
+            .tab_index(0)
             .h(px(patchwork_design_theme::roomy(28.)))
             .flex_none()
             .flex()

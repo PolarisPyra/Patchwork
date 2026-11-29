@@ -7,7 +7,7 @@
     reason = "a view acts through its `Context<Self>`, so some of its methods never read the view itself"
 )]
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 mod bars;
 mod dialogs;
@@ -291,9 +291,8 @@ fn main() {
             cx.spawn(async move |cx| {
                 let waiting = waiting.await;
                 if waiting > 0 {
-                    let _ = with_workspace(window, cx, |workspace, _, cx| {
-                        let card = workspace.dialogs.read(cx).interrupted.clone();
-                        card.update(cx, |card, cx| card.set(waiting, cx));
+                    let _ = with_workspace(window, cx, |workspace, window, cx| {
+                        workspace.ask_to_resume(waiting, window, cx);
                     });
                 }
             })

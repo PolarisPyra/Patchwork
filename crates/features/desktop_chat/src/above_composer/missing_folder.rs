@@ -123,10 +123,9 @@ pub fn missing_folder<W: ChatWindow>(w: &mut W, t: &Theme, cx: &mut Context<W>) 
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(t.border_strong)
+            .border_color(t.border)
             .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .shadow_sm()
             .child(
                 div()
                     .flex()
@@ -156,7 +155,14 @@ pub fn missing_folder<W: ChatWindow>(w: &mut W, t: &Theme, cx: &mut Context<W>) 
                             .min_w_0()
                             .truncate()
                             .text_size(px(fs_xs()))
-                            .text_color(t.text_subtle)
+                            .text_color(t.text_muted)
+                            .tooltip({
+                                let path: gpui::SharedString = path.clone().into();
+                                move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(path.clone())
+                                        .build(window, cx)
+                                }
+                            })
                             .child(path),
                     )
                     .child(

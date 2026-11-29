@@ -322,6 +322,12 @@ pub fn turn_rail<W: ChatWindow>(
                     .aria_min_numeric_value(1.)
                     .aria_max_numeric_value(count as f64)
                     .track_focus(&w.transcript.rail.focus)
+                    .rounded(px(patchwork_design_theme::radius_sm()))
+                    // A hairline ring so the keyboard can see where it is.
+                    .focus_visible(|s| {
+                        s.border_1()
+                            .border_color(patchwork_design_theme::border_focus())
+                    })
                     .on_mouse_move(cx.listener(move |w, e: &gpui::MouseMoveEvent, _, cx| {
                         let index = turn_at(down(e.position.y));
                         if w.transcript.rail.hover != Some(index) {

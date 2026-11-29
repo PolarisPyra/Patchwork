@@ -1,87 +1,62 @@
-//! The card that asks before resuming the replies the last session cut off, shown when Settings
-//! says a launch asks first. It sits in the window's corner, under the update card's place.
+//! The notice that asks before resuming the replies the last session cut off.
+//!
+//! Shown when Settings says a launch asks first, as a gpui-kit notification in the window's
+//! corner: Resume carries the replies on; its close button, or Escape in the window, leaves them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use std::rc::Rc;
+
 use gpui::component::Sizable as _;
-use gpui::{EventEmitter, FontWeight, Role, Window, div, prelude::*, px};
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::notification::Notification;
+use gpui::{App, Window};
 
-use patchwork_design_icons::IconName;
-use gpui::component::ThemeStyled as _;
+/// The id the notice goes by, so the window can take it down and a second one replaces the first.
+#[derive(Debug)]
+pub struct InterruptedNotice;
 
-/// The user asked to resume the interrupted replies.
-#[derive(Debug, Clone, Copy)]
-pub struct Resume;
-
-/// How many replies wait to be resumed; the card shows while there are any.
-#[derive(Debug, Default)]
-pub struct InterruptedCard {
+/// The notice for `waiting` interrupted replies. `resume` carries them on; `closed` runs once it
+/// is gone, whether resumed or dismissed.
+pub fn notice(
     waiting: usize,
+    resume: impl Fn(&mut Window, &mut App) + 'static,
+    closed: impl Fn(&mut Window, &mut App) + 'static,
+) -> Notification {
+    let resume = Rc::new(resume);
+    Notification::new()
+        .id::<InterruptedNotice>()
+        .message(label(waiting))
+        .action(move |_, _, cx| {
+            let resume = Rc::clone(&resume);
+            Button::new("resume-interrupted")
+                .primary()
+                .small()
+                .label("Resume")
+                .accessibility_label("Resume the interrupted replies")
+                .on_click(cx.listener(move |note, _, window, cx| {
+                    resume(window, cx);
+                    note.dismiss(window, cx);
+                }))
+        })
+        .on_close(closed)
 }
 
-impl EventEmitter<Resume> for InterruptedCard {}
-
-impl InterruptedCard {
-    /// Whether the card shows.
-    #[must_use]
-    pub fn is_open(&self) -> bool {
-        self.waiting > 0
-    }
-
-    /// Says how many replies wait to be resumed, which shows the card, or with 0 hides it.
-    pub fn set(&mut self, waiting: usize, cx: &mut Context<Self>) {
-        self.waiting = waiting;
-        cx.notify();
+/// What the notice says.
+fn label(waiting: usize) -> String {
+    match waiting {
+        1 => "1 reply was interrupted".to_string(),
+        n => format!("{n} replies were interrupted"),
     }
 }
 
-impl Render for InterruptedCard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = match self.waiting {
-            0 => return div().into_any_element(),
-            1 => "1 reply was interrupted".to_string(),
-            n => format!("{n} replies were interrupted"),
-        };
-        div()
-            .id("interrupted-card")
-            .role(Role::Status)
-            .aria_label(label.clone())
-            .absolute()
-            .top(px(104.))
-            .right(px(12.))
-            .flex()
-            .items_center()
-            .gap_2()
-            .popover_style(cx)
-            .p_2p5()
-            .child(
-                div()
-                    .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label),
-            )
-            .child(
-                Button::new("resume-interrupted")
-                    .primary()
-                    .small()
-                    .accessibility_label("Resume the interrupted replies")
-                    .child("Resume")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set(0, cx);
-                        cx.emit(Resume);
-                    })),
-            )
-            .child(
-                Button::new("dismiss-interrupted")
-                    .ghost()
-                    .small()
-                    .icon(IconName::X)
-                    .accessibility_label("Dismiss")
-                    .tooltip("Dismiss")
-                    .on_click(cx.listener(|this, _, _, cx| this.set(0, cx))),
-            )
-            .into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::label;
+
+    #[test]
+    fn one_reply_is_counted_in_the_singular() {
+        assert_eq!(label(1), "1 reply was interrupted");
+        assert_eq!(label(3), "3 replies were interrupted");
     }
 }

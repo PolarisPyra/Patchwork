@@ -1,13 +1,14 @@
 //! The open file's past: who last changed each line, beside the code, and the list of commits
 //! that changed the file, each opening what it changed.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::list::ListItem;
 use gpui::component::skeleton::Skeleton;
+use gpui::component::tooltip::Tooltip;
 use std::rc::Rc;
 
 use gpui::{AnyElement, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
@@ -161,6 +162,8 @@ impl Canvas {
             path: self.path.clone().unwrap_or_default(),
         };
         let (fg, last) = (t.text, range.start + range.lines);
+        // The cell is cut to its column; the commit reads in full on hover.
+        let tip: SharedString = format!("{} · {}, {date}", range.subject, range.author).into();
         Some(
             cell.role(Role::Button)
                 .aria_label(format!(
@@ -170,6 +173,7 @@ impl Canvas {
                     range.author
                 ))
                 .tab_index(0)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .hover(move |s| s.text_color(fg))
                 .focus(move |s| s.text_color(fg))
                 .child(format!("{} · {day}", range.author))
@@ -208,13 +212,19 @@ impl Canvas {
                         .text_color(t.text_muted)
                         .child(short(&revision.hash).to_string()),
                 )
-                .child(
+                .child({
+                    let subject: SharedString = revision.subject.clone().into();
                     div()
+                        .id("canvas-revision-subject")
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(revision.subject.clone()),
-                )
+                        .tooltip({
+                            let subject = subject.clone();
+                            move |window, cx| Tooltip::new(subject.clone()).build(window, cx)
+                        })
+                        .child(subject)
+                })
                 .child(
                     Button::new("close-revision")
                         .ghost()
@@ -256,8 +266,19 @@ impl Canvas {
                 return centered(div())
                     .id("canvas-history-error")
                     .role(Role::Alert)
-                    .text_color(t.text_muted)
-                    .child(e.clone())
+                    .flex_col()
+                    .gap_3()
+                    .max_w(px(420.))
+                    .text_center()
+                    .child("Couldn't read this file's history.")
+                    .child(div().text_color(t.text_muted).child(e.clone()))
+                    .child(
+                        Button::new("canvas-history-retry")
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.load_history(false, cx))),
+                    )
                     .into_any_element();
             }
             Some(Ok(revisions)) if revisions.is_empty() => {
@@ -290,24 +311,40 @@ impl Canvas {
                 .text_size(px(fs_md()))
                 .text_color(t.text)
                 .focus(move |s| s.bg(hover))
-                .child(
+                .child({
+                    let subject: SharedString = revision.subject.clone().into();
                     div()
+                        .id(SharedString::from(format!(
+                            "revision-subject-{}",
+                            revision.hash
+                        )))
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(revision.subject.clone()),
-                )
-                .child(
+                        // The subject is cut to the pane; it reads in full on hover.
+                        .tooltip({
+                            let subject = subject.clone();
+                            move |window, cx| Tooltip::new(subject.clone()).build(window, cx)
+                        })
+                        .child(subject)
+                })
+                .child({
+                    let byline: SharedString =
+                        format!("{} · {} · {date}", short(&revision.hash), revision.author).into();
                     div()
+                        .id(SharedString::from(format!(
+                            "revision-byline-{}",
+                            revision.hash
+                        )))
                         .mt_0p5()
                         .truncate()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
-                        .child(format!(
-                            "{} · {} · {date}",
-                            short(&revision.hash),
-                            revision.author
-                        )),
-                )
+                        .tooltip({
+                            let byline = byline.clone();
+                            move |window, cx| Tooltip::new(byline.clone()).build(window, cx)
+                        })
+                        .child(byline)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.show_revision(open.clone(), cx);
                 }))

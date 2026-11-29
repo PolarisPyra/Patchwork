@@ -1,7 +1,7 @@
 //! The picker drawn: its cards in a wrapping grid, the card that adds a picture, and the line
 //! that takes a removed picture back.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -144,7 +144,7 @@ fn swatch(
         )
         .child(
             div()
-                .h(px(22.))
+                .h_6()
                 .flex()
                 .items_center()
                 .text_size(px(fs_sm()))

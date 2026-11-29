@@ -1,7 +1,7 @@
 //! The bars around the window's content: the toolbar with the machine dropdown, the activity bar
 //! that picks the sidebar's view, and the status bar.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::Selectable as _;
@@ -300,6 +300,7 @@ impl Workspace {
                             .text_size(px(9.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_height(px(14.))
+                            .font_features(patchwork_design_theme::tabular_figures())
                             .child(compact_count(shown)),
                     )
                 })
@@ -431,7 +432,7 @@ impl Workspace {
                             .when(project.is_none(), |s| s.text_color(t.text_subtle)),
                     )
                     .when_some(GitModel::read(cx).branch.clone(), |row, branch| {
-                        row.child(segment(IconName::GitBranch, branch).text_color(t.text_subtle))
+                        row.child(segment(IconName::GitBranch, branch).text_color(t.text_muted))
                     }),
             )
             .right(

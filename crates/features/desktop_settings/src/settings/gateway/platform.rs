@@ -1,6 +1,6 @@
 //! A chat app's own page: how to set it up, its switch, status and credentials.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -60,7 +60,8 @@ fn platform(
         .aria_label(format!("{label}: {line}"))
         .min_w_0()
         .max_w(px(320.))
-        .truncate()
+        // A failure wraps, so its reason can be read; a status fits one line.
+        .when(!failed, gpui::Styled::truncate)
         .text_size(px(fs_sm()))
         .text_color(if failed { t.danger } else { t.text_muted })
         .child(line);

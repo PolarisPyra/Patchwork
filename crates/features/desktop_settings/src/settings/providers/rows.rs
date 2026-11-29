@@ -1,6 +1,6 @@
 //! The rows for the agent CLIs and the API providers.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
@@ -15,7 +15,7 @@ use patchwork_model::provider::api::{ApiProvider, ProviderView};
 use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::switch;
-use patchwork_design_theme::{fs, fs_sm, fs_xs, Theme, theme};
+use patchwork_design_theme::{fs, fs_sm, fs_xs, radius_sm, Theme, theme};
 
 use patchwork_views_logos::provider_logo;
 use super::AntigravityAuth;
@@ -32,7 +32,7 @@ const TITLE_MIN_W: f32 = 120.;
 fn default_badge(t: &Theme) -> Div {
     div()
         .flex_none()
-        .rounded(px(3.))
+        .rounded(px(radius_sm()))
         .bg(t.bg_accent_soft)
         .px_1p5()
         .text_size(px(fs_xs()))

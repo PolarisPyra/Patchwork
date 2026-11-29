@@ -2,7 +2,7 @@
 //! streams, taps and drags, the wheel and the keyboard sent back to it, its power and volume
 //! keys on the frame's side, and Back, Home and Overview under it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
@@ -50,6 +50,9 @@ const GLASS: u32 = 0x00_00_00;
 pub struct DeviceScreen {
     /// The emulator's serial, which the panel compares to the device picked.
     pub serial: String,
+    core: Arc<Core>,
+    /// The Android SDK the stream is opened with.
+    root: std::path::PathBuf,
     name: String,
     sender: Option<ScreenSender>,
     /// The screen's size in pixels as the emulator was made, before the first frame arrives.
@@ -65,7 +68,8 @@ pub struct DeviceScreen {
     fit: Option<(u32, u32)>,
     pressed: bool,
     pub(super) focus: FocusHandle,
-    _stream: Option<Task<()>>,
+    /// The task reading the stream; dropping it closes the stream.
+    stream: Option<Task<()>>,
 }
 
 impl DeviceScreen {
@@ -76,8 +80,36 @@ impl DeviceScreen {
         name: String,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut screen = Self {
+            serial,
+            core,
+            root,
+            name,
+            sender: None,
+            display: (1080, 2400),
+            image: None,
+            frame_size: None,
+            error: None,
+            area: None,
+            glass: None,
+            fit: None,
+            pressed: false,
+            focus: cx.focus_handle(),
+            stream: None,
+        };
+        screen.connect(cx);
+        screen
+    }
+
+    /// Opens the emulator's screen stream, in place of any open before, and shows its frames as
+    /// they arrive.
+    fn connect(&mut self, cx: &mut Context<Self>) {
         let opening = cx.background_spawn({
-            let serial = serial.clone();
+            let (core, root, serial) = (
+                Arc::clone(&self.core),
+                self.root.clone(),
+                self.serial.clone(),
+            );
             async move { core.android().screen(&root, &serial) }
         });
         let stream = cx.spawn(async move |this, cx| {
@@ -106,21 +138,21 @@ impl DeviceScreen {
                 }
             }
         });
-        Self {
-            serial,
-            name,
-            sender: None,
-            display: (1080, 2400),
-            image: None,
-            frame_size: None,
-            error: None,
-            area: None,
-            glass: None,
-            fit: None,
-            pressed: false,
-            focus: cx.focus_handle(),
-            _stream: Some(stream),
+        self.stream = Some(stream);
+    }
+
+    /// Drops the failed stream and opens the screen again, showing the spinner meanwhile.
+    fn reconnect(&mut self, cx: &mut Context<Self>) {
+        // Close the failed stream before the new one opens.
+        drop(self.stream.take());
+        self.error = None;
+        self.sender = None;
+        if let Some(old) = self.image.take() {
+            cx.drop_image(old, None);
         }
+        self.frame_size = None;
+        self.connect(cx);
+        cx.notify();
     }
 
     /// Takes the newest frame in place of the one shown, or the reason there are no more.
@@ -210,6 +242,7 @@ impl DeviceScreen {
         Button::new(id)
             .custom(ButtonCustomVariant::new(cx).hover(pressed).active(pressed))
             .accessibility_label(label)
+            .tooltip(label)
             .absolute()
             .right(px(-KEY_OUT))
             .top(px(top))
@@ -223,15 +256,27 @@ impl DeviceScreen {
     }
 
     /// The text shown on the dark glass while there is no picture.
-    fn waiting(&self, t: &patchwork_design_theme::Theme) -> AnyElement {
+    fn waiting(&self, t: &patchwork_design_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
         match &self.error {
             Some(e) => div()
                 .id("screen-error")
                 .role(Role::Alert)
                 .p_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
                 .text_size(px(fs_sm()))
+                // The glass is black in every theme, so the text keeps the device's light grey.
                 .text_color(rgb(0xd0_d0_d6))
-                .child(e.to_string())
+                .child(format!("Couldn't show the screen. {e}"))
+                .child(
+                    Button::new("screen-retry")
+                        .small()
+                        .outline()
+                        .label("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| this.reconnect(cx))),
+                )
                 .into_any_element(),
             None => div()
                 .id("screen-waiting")
@@ -325,10 +370,13 @@ impl Render for DeviceScreen {
                 .absolute()
                 .size_full(),
             )
-            .map(|screen| match &self.image {
+            .map(|screen| match (&self.error, &self.image) {
                 // Clipping is square, so the picture rounds its own corners to stay inside the frame.
-                Some(image) => screen.child(img(Arc::clone(image)).size_full().rounded(px(radius))),
-                None => screen.child(self.waiting(&t)),
+                (None, Some(image)) => {
+                    screen.child(img(Arc::clone(image)).size_full().rounded(px(radius)))
+                }
+                // A stream that fails after its first frame says so too, rather than freezing.
+                _ => screen.child(self.waiting(&t, cx)),
             })
             // The camera, in the screen's top centre.
             .child(

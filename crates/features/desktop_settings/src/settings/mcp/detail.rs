@@ -1,7 +1,7 @@
 //! A server's page: who runs it and from which file, its status, its
 //! environment's names, and its tools, which Patchwork's own copy can leave out of API turns.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -43,15 +43,15 @@ fn use_row(
     let muted = t.text_muted;
     let status = u.status;
     let line = match &u.error {
+        // Wraps, so the whole reason can be read.
         Some(e) => div()
-            .truncate()
+            .min_w_0()
             .text_size(px(fs_sm()))
             .text_color(t.danger)
             .child(
                 div()
                     .id("mcp-error")
                     .role(gpui::Role::Alert)
-                    .truncate()
                     .child(e.clone()),
             ),
         None => div()
@@ -427,9 +427,12 @@ pub fn render(
                             if is_on {
                                 b.border_color(faded).hover(move |s| s.border_color(accent))
                             } else {
+                                // Muted text rather than a faded tile, so an off tool's name
+                                // stays readable.
+                                let strong = t.border_strong;
                                 b.border_color(t.border)
-                                    .opacity(0.5)
-                                    .hover(|s| s.opacity(0.8))
+                                    .text_color(t.text_muted)
+                                    .hover(move |s| s.border_color(strong))
                             }
                         })
                         .on_click(cx.listener(move |d, _, _, cx| {

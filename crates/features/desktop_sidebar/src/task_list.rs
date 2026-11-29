@@ -1,6 +1,6 @@
 //! The sidebar's tasks view: the projects and their chats.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -123,7 +123,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         &t,
     ));
     if here.is_empty() {
-        tree = tree.child(empty_row("No projects yet", &t));
+        tree = tree.child(empty_row("No projects yet. Open a folder to add one.", &t));
     }
 
     let mut projects = div().mx(px(-8.)).flex_none();

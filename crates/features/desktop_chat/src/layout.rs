@@ -109,6 +109,9 @@ pub fn focused_chat<W: ChatWindow>(
         .id("chat")
         .role(Role::Main)
         .aria_label("Chat")
+        // Timers, counts and diff columns throughout the chat change in place; equal-width
+        // digits keep them from jittering. Letters are unaffected.
+        .font_features(patchwork_design_theme::tabular_figures())
         .relative()
         .flex()
         .flex_col()

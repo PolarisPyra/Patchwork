@@ -1,18 +1,19 @@
 //! The repository's own actions, from the header's menu: fetching and syncing, and its branches,
 //! stashes, tags and remotes, with the field that takes a name for one.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
+
+use std::rc::Rc;
 
 use gpui::{
-    Div, Entity, Focusable, KeyDownEvent, Pixels, Point, Role, Stateful, WeakEntity, Window, div,
-    prelude::*, px,
+    Div, Entity, Focusable, KeyDownEvent, Role, Stateful, WeakEntity, Window, div, prelude::*, px,
 };
 use patchwork_client::local::core::source_control::{CommitOptions, RepoAction};
 
-use super::ref_pickers::{Pick, StashPick};
 use super::git_status::{ChangesView, GitAction};
+use super::ref_pickers::{Pending, Pick, Picker, StashPick, load_pickers, picker};
 use gpui::component::ActiveTheme as _;
-use gpui::component::menu::PopupMenuItem;
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, radius_sm};
@@ -20,8 +21,217 @@ use gpui::component::button::{Button, ButtonVariants as _};
 
 use patchwork_design_icons::icon;
 
-/// What marks the repository's menus among the view's menus.
+/// What marks the repository's menu among the view's menus.
 pub(super) const REPO_MENU: &str = "repository";
+
+/// The repository's menu: fetching and syncing, then its branches, stashes, tags and remotes,
+/// each a submenu. The lists they pick from are read once each time it opens.
+pub(super) fn repo_menu(
+    view: &WeakEntity<ChangesView>,
+    m: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let (root, remotes) = view.upgrade().map_or((None, Vec::new()), |v| {
+        let v = v.read(cx);
+        let remotes = v.sync.as_ref().map_or_else(Vec::new, |s| s.remotes.clone());
+        (v.root.clone(), remotes)
+    });
+    let pending = Pending::default();
+    let m = m
+        .min_w(px(180.))
+        .item(
+            item(view, "Fetch", |this, _, cx| {
+                this.act("Fetching…", RepoAction::Fetch { all: false }, cx);
+            })
+            .icon(IconName::ArrowDown),
+        )
+        .item(item(view, "Fetch all remotes", |this, _, cx| {
+            this.act("Fetching…", RepoAction::Fetch { all: true }, cx);
+        }))
+        .item(item(view, "Pull", |this, _, cx| {
+            this.run(GitAction::Pull, None, CommitOptions::default(), cx);
+        }))
+        .item(
+            item(view, "Push", |this, window, cx| {
+                this.start(GitAction::Push, window, cx);
+            })
+            .icon(IconName::ArrowUp),
+        )
+        .item(
+            item(view, "Sync", |this, _, cx| {
+                this.act("Syncing…", RepoAction::Sync, cx);
+            })
+            .icon(IconName::ArrowsClockwise),
+        )
+        .item(
+            item(view, "Force push…", |this, window, cx| {
+                this.confirm(
+                    "Force push",
+                    "Replace the remote branch with yours? Commits it has that you don't are \
+                 lost, unless someone pushed since you last fetched.",
+                    "Force push",
+                    |this, cx| {
+                        let action = RepoAction::Push {
+                            remote: None,
+                            force: true,
+                        };
+                        this.act("Pushing…", action, cx);
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .danger(),
+        )
+        .separator();
+    let m = m.submenu_with_icon(Some(IconName::GitBranch.into()), "Branch", window, cx, {
+        let (view, pending) = (view.clone(), Rc::clone(&pending));
+        move |m, window, cx| branch_menu(&view, &pending, m, window, cx)
+    });
+    let m = m.submenu("Stash", window, cx, {
+        let (view, pending) = (view.clone(), Rc::clone(&pending));
+        move |m, window, cx| stash_menu(&view, &pending, m, window, cx)
+    });
+    let m = m.submenu("Tag", window, cx, {
+        let (view, pending) = (view.clone(), Rc::clone(&pending));
+        move |m, window, cx| tag_menu(&view, &pending, m, window, cx)
+    });
+    let m = m.submenu("Remote", window, cx, {
+        let view = view.clone();
+        move |m, _, _| remote_menu(&view, &remotes, m)
+    });
+    if let Some(root) = root {
+        load_pickers(view.clone(), root, pending, window, cx);
+    }
+    m
+}
+
+/// A submenu that lists what `which` picks from.
+fn pick_submenu(
+    m: PopupMenu,
+    label: &str,
+    which: Picker,
+    pending: &Pending,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let pending = Rc::clone(pending);
+    m.submenu(label.to_string(), window, cx, move |m, _, cx| {
+        picker(m, which, &pending, cx)
+    })
+}
+
+fn branch_menu(
+    view: &WeakEntity<ChangesView>,
+    pending: &Pending,
+    m: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let mut pick = |m, label, p| pick_submenu(m, label, Picker::Ref(p), pending, window, cx);
+    let m = m.min_w(px(180.)).item(
+        item(view, "New branch…", |this, window, cx| {
+            this.ask(Ask::NewBranch { from: None }, window, cx);
+        })
+        .icon(IconName::Plus),
+    );
+    let m = pick(m, "Check out", Pick::Checkout);
+    let m = m.item(item(view, "Rename branch…", |this, window, cx| {
+        this.ask(Ask::RenameBranch, window, cx);
+    }));
+    let m = pick(m, "Delete branch", Pick::Delete).separator();
+    let m = pick(m, "Set upstream", Pick::Upstream);
+    let m = pick(m, "Merge into Current", Pick::Merge);
+    pick(m, "Rebase current onto", Pick::Rebase)
+}
+
+fn stash_menu(
+    view: &WeakEntity<ChangesView>,
+    pending: &Pending,
+    m: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let save = |label: &str, untracked: bool, staged_only: bool| {
+        item(view, label, move |this, window, cx| {
+            let what = Ask::Stash {
+                untracked,
+                staged_only,
+            };
+            this.ask(what, window, cx);
+        })
+    };
+    let m = m
+        .min_w(px(180.))
+        .item(save("Stash changes…", false, false))
+        .item(save("Stash including new files…", true, false))
+        .item(save("Stash staged…", false, true))
+        .separator();
+    let mut pick = |m, label, p| pick_submenu(m, label, Picker::Stash(p), pending, window, cx);
+    let m = pick(m, "Apply stash", StashPick::Apply);
+    let m = pick(m, "Pop stash", StashPick::Pop);
+    pick(m, "Drop stash", StashPick::Drop)
+}
+
+fn tag_menu(
+    view: &WeakEntity<ChangesView>,
+    pending: &Pending,
+    m: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let m = m.min_w(px(180.)).item(
+        item(view, "New tag…", |this, window, cx| {
+            this.ask(Ask::Tag { at: None }, window, cx);
+        })
+        .icon(IconName::Plus),
+    );
+    pick_submenu(
+        m,
+        "Delete tag",
+        Picker::Ref(Pick::DeleteTag),
+        pending,
+        window,
+        cx,
+    )
+    .separator()
+    .item(item(view, "Push tags", |this, _, cx| {
+        this.act("Pushing tags…", RepoAction::PushTags, cx);
+    }))
+}
+
+fn remote_menu(view: &WeakEntity<ChangesView>, remotes: &[String], m: PopupMenu) -> PopupMenu {
+    let m = m.min_w(px(180.)).item(
+        item(view, "Add remote…", |this, window, cx| {
+            this.ask(Ask::RemoteName, window, cx);
+        })
+        .icon(IconName::Plus),
+    );
+    let m = if remotes.is_empty() { m } else { m.separator() };
+    remotes.iter().cloned().fold(m, |m, name| {
+        m.item(
+            item(
+                view,
+                format!("Remove {name}…"),
+                move |this, window, cx| {
+                    let name = name.clone();
+                    this.confirm(
+                        "Remove remote",
+                        &format!("Remove the remote {name}, with the branches fetched from it?"),
+                        "Remove",
+                        move |this, cx| {
+                            this.act("Removing…", RepoAction::RemoveRemote { name }, cx);
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            )
+            .danger(),
+        )
+    })
+}
 
 /// What a typed name or message is for.
 pub(super) enum Ask {
@@ -146,190 +356,6 @@ impl ChangesView {
         .detach();
     }
 
-    /// Opens the repository's menu at `at`.
-    pub(super) fn open_repo_menu(
-        &mut self,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let view = cx.entity().downgrade();
-        let items = vec![
-            item(&view, "Fetch", |this, _, cx| {
-                this.act("Fetching…", RepoAction::Fetch { all: false }, cx);
-            })
-            .icon(IconName::ArrowDown),
-            item(&view, "Fetch all remotes", |this, _, cx| {
-                this.act("Fetching…", RepoAction::Fetch { all: true }, cx);
-            }),
-            item(&view, "Pull", |this, _, cx| {
-                this.run(GitAction::Pull, None, CommitOptions::default(), cx);
-            }),
-            item(&view, "Push", move |this, window, cx| {
-                this.start(GitAction::Push, at, window, cx);
-            })
-            .icon(IconName::ArrowUp),
-            item(&view, "Sync", |this, _, cx| {
-                this.act("Syncing…", RepoAction::Sync, cx);
-            })
-            .icon(IconName::ArrowsClockwise),
-            item(&view, "Force push…", |this, window, cx| {
-                this.confirm(
-                    "Force push",
-                    "Replace the remote branch with yours? Commits it has that you don't are \
-                     lost, unless someone pushed since you last fetched.",
-                    "Force push",
-                    |this, cx| {
-                        let action = RepoAction::Push {
-                            remote: None,
-                            force: true,
-                        };
-                        this.act("Pushing…", action, cx);
-                    },
-                    window,
-                    cx,
-                );
-            })
-            .danger(),
-            PopupMenuItem::separator(),
-            item(&view, "Branch…", move |this, window, cx| {
-                this.open_branch_menu(at, window, cx);
-            })
-            .icon(IconName::GitBranch),
-            item(&view, "Stash…", move |this, window, cx| {
-                this.open_stash_menu(at, window, cx);
-            }),
-            item(&view, "Tag…", move |this, window, cx| {
-                this.open_tag_menu(at, window, cx);
-            }),
-            item(&view, "Remote…", move |this, window, cx| {
-                this.open_remote_menu(at, window, cx);
-            }),
-        ];
-        self.open_repo(items, "Repository actions", at, window, cx);
-    }
-
-    pub(super) fn open_repo(
-        &mut self,
-        items: Vec<PopupMenuItem>,
-        label: &str,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_menu(label, items, at, Some(REPO_MENU.into()), window, cx);
-    }
-
-    fn open_branch_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        let pick = |label: &str, pick: Pick| {
-            item(&view, label, move |this, window, cx| {
-                this.pick_ref(pick, at, window, cx);
-            })
-        };
-        let items = vec![
-            item(&view, "New branch…", |this, window, cx| {
-                this.ask(Ask::NewBranch { from: None }, window, cx);
-            })
-            .icon(IconName::Plus),
-            pick("Check out…", Pick::Checkout),
-            item(&view, "Rename branch…", |this, window, cx| {
-                this.ask(Ask::RenameBranch, window, cx);
-            }),
-            pick("Delete branch…", Pick::Delete).danger(),
-            PopupMenuItem::separator(),
-            pick("Set upstream…", Pick::Upstream),
-            pick("Merge into Current…", Pick::Merge),
-            pick("Rebase current onto…", Pick::Rebase),
-        ];
-        self.open_repo(items, "Branch", at, window, cx);
-    }
-
-    fn open_stash_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        let save = |label: &str, untracked: bool, staged_only: bool| {
-            item(&view, label, move |this, window, cx| {
-                let what = Ask::Stash {
-                    untracked,
-                    staged_only,
-                };
-                this.ask(what, window, cx);
-            })
-        };
-        let pick = |label: &str, pick: StashPick| {
-            item(&view, label, move |this, window, cx| {
-                this.pick_stash(pick, at, window, cx);
-            })
-        };
-        let items = vec![
-            save("Stash changes…", false, false),
-            save("Stash including new files…", true, false),
-            save("Stash staged…", false, true),
-            PopupMenuItem::separator(),
-            pick("Apply stash…", StashPick::Apply),
-            pick("Pop stash…", StashPick::Pop),
-            pick("Drop stash…", StashPick::Drop).danger(),
-        ];
-        self.open_repo(items, "Stash", at, window, cx);
-    }
-
-    fn open_tag_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        let items = vec![
-            item(&view, "New tag…", |this, window, cx| {
-                this.ask(Ask::Tag { at: None }, window, cx);
-            })
-            .icon(IconName::Plus),
-            item(&view, "Delete tag…", move |this, window, cx| {
-                this.pick_ref(Pick::DeleteTag, at, window, cx);
-            })
-            .danger(),
-            PopupMenuItem::separator(),
-            item(&view, "Push tags", |this, _, cx| {
-                this.act("Pushing tags…", RepoAction::PushTags, cx);
-            }),
-        ];
-        self.open_repo(items, "Tag", at, window, cx);
-    }
-
-    fn open_remote_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        let remotes = self
-            .sync
-            .as_ref()
-            .map_or_else(Vec::new, |s| s.remotes.clone());
-        let mut items = vec![
-            item(&view, "Add remote…", |this, window, cx| {
-                this.ask(Ask::RemoteName, window, cx);
-            })
-            .icon(IconName::Plus),
-        ];
-        if !remotes.is_empty() {
-            items.push(PopupMenuItem::separator());
-        }
-        items.extend(remotes.into_iter().map(|name| {
-            item(
-                &view,
-                format!("Remove {name}…"),
-                move |this, window, cx| {
-                    let name = name.clone();
-                    this.confirm(
-                        "Remove remote",
-                        &format!("Remove the remote {name}, with the branches fetched from it?"),
-                        "Remove",
-                        move |this, cx| {
-                            this.act("Removing…", RepoAction::RemoveRemote { name }, cx);
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            )
-            .danger()
-        }));
-        self.open_repo(items, "Remote", at, window, cx);
-    }
-
     /// Shows a field for the name or message `what` needs, and moves focus into it.
     pub(super) fn ask(&mut self, what: Ask, window: &mut Window, cx: &mut Context<Self>) {
         let label = what.label();
@@ -449,6 +475,7 @@ impl ChangesView {
                     Button::new("repository-ask-cancel")
                         .ghost()
                         .accessibility_label("Cancel")
+                        .tooltip("Cancel")
                         .size_5()
                         .p_0()
                         .rounded(px(radius_sm()))

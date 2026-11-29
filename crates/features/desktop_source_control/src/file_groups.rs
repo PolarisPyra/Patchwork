@@ -1,12 +1,13 @@
 //! The rows of the changed-files list, and the groups they sit in.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAction};
 
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme};
+use gpui::component::tooltip::Tooltip;
+use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, tabular_figures};
 use patchwork_design_text::{base_name, dir_name};
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -64,7 +65,7 @@ pub(super) fn group_button(
         .rounded(px(radius_sm()))
         .px_1p5()
         .py_0p5()
-        .text_color(t.text_subtle)
+        .text_color(t.text_muted)
         .child(lead)
         .child(div().text_size(px(fs_sm())).child(label))
 }
@@ -83,7 +84,7 @@ pub(super) fn group_header(
             .group(name)
             .role(Role::Group)
             .aria_label(title)
-            .h(px(22.))
+            .h_6()
             .flex()
             .items_center()
             .gap_1()
@@ -93,14 +94,15 @@ pub(super) fn group_header(
             .children(actions)
             .child(
                 div()
-                    .min_w(px(18.))
+                    .min_w_5()
                     .rounded_full()
                     .bg(t.bg_selected_muted)
                     .px_1p5()
                     .flex()
                     .justify_center()
                     .text_size(px(fs_sm()))
-                    .line_height(px(18.))
+                    .line_height(px(20.))
+                    .font_features(tabular_figures())
                     .child(count.to_string()),
             ),
     )
@@ -216,7 +218,7 @@ impl ChangesView {
         div()
             .id(group.clone())
             .group(group)
-            .h(px(22.))
+            .h_6()
             .flex()
             .items_center()
             .gap_1p5()
@@ -278,6 +280,7 @@ impl ChangesView {
                     .flex_none()
                     .gap_1()
                     .text_size(px(fs_sm()))
+                    .font_features(tabular_figures())
                     .child(
                         div()
                             .min_w_7()
@@ -299,7 +302,8 @@ impl ChangesView {
                 div()
                     .id("status")
                     .role(Role::Image)
-                    .aria_label(label)
+                    .aria_label(label.clone())
+                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                     .w_3()
                     .flex_none()
                     .flex()

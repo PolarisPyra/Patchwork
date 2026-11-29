@@ -1,7 +1,7 @@
 //! The Quilts page drawn: the gallery, or the quilt opened, drawn live or as its source,
 //! with its versions.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::{Button, ButtonCustomVariant};
@@ -10,6 +10,7 @@ use gpui::component::Disableable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::input::Input;
+use gpui::component::tooltip::Tooltip;
 use gpui::component::clipboard::Clipboard;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::{
@@ -19,8 +20,8 @@ use gpui::{
 use patchwork_client::local::core::quilts::{Quilt, QuiltKind, ChangeRow};
 
 use super::catalog::{QuiltsPage, Show};
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm, theme};
+use patchwork_design_icons::{IconName, Spinner};
+use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm, tabular_figures, theme};
 use patchwork_design_text::format_relative;
 
 /// The height of a line of the changes.
@@ -145,6 +146,7 @@ impl QuiltsPage {
                     .rounded(px(radius_sm()))
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
+                    .font_features(tabular_figures())
                     .child(format!("Version {} of {} · {when}", at + 1, numbers.len()))
                     .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                         let by = match e.keystroke.key.as_str() {
@@ -169,7 +171,7 @@ impl QuiltsPage {
                 d.child(
                     Button::new("quilt-restore")
                         .small()
-                        .accessibility_label("Restore")
+                        .label("Restore")
                         .ml_1p5()
                         .on_click(cx.listener(|this, _, _, cx| this.restore(cx))),
                 )
@@ -362,6 +364,8 @@ impl QuiltsPage {
         let errors = self.page_errors(cx);
         let first = errors.first()?.clone();
         let more = errors.len() - 1;
+        // The line is cut to fit; every error reads in full on hover.
+        let all: SharedString = errors.join("\n").into();
         let (hover, fg) = (t.bg_hover, t.text);
         Some(
             div()
@@ -380,6 +384,7 @@ impl QuiltsPage {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx))
                         .child(if more == 0 {
                             first
                         } else {
@@ -509,7 +514,15 @@ impl QuiltsPage {
                     .min_h_0()
                     .child(view.view())
                     .into_any_element(),
-                None => div().flex_1().bg(t.bg_editor).into_any_element(),
+                // The preview is still starting; hold its place with a spinner.
+                None => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(t.bg_editor)
+                    .child(Spinner::new().with_size(px(18.)).color(t.text_muted))
+                    .into_any_element(),
             },
         };
         div()

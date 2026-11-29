@@ -1,6 +1,6 @@
 //! One chat: its messages, and a box that sends to it or stops its turn.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -15,7 +15,7 @@ use patchwork_client::Session;
 use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::{Message, Part, Role};
 use patchwork_design_text::markdown::markdown;
-use patchwork_design_theme::{Theme, fs_sm, theme};
+use patchwork_design_theme::{Theme, fs_sm, radius_lg, theme};
 use patchwork_views_chat::image_markdown::without_image_markdown;
 
 use crate::{back_button, top_bar};
@@ -217,7 +217,7 @@ fn message(message: &Message, t: &Theme) -> impl IntoElement + use<> {
         .gap_1p5()
         .px_3()
         .py_2()
-        .rounded(px(10.0))
+        .rounded(px(radius_lg()))
         .children(lines);
     match message.role {
         Role::User => bubble.bg(t.bubble).ml_12(),

@@ -1,7 +1,7 @@
 //! An agent's home drawn: the agent's name over a conversation that starts with its greeting, the
 //! starting points while it has no instructions, the message field, and its details beside.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
@@ -150,15 +150,15 @@ impl AgentPage {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .h(px(34.))
+                    .h_9()
                     .pl_1p5()
-                    .pr_3p5()
+                    .pr_4()
                     .rounded_full()
                     .bg(t.bg_hover)
                     .child(
                         Avatar::new()
                             .name(self.agent.name.clone())
-                            .with_size(px(22.)),
+                            .with_size(px(24.)),
                     )
                     .child(
                         div()
@@ -223,9 +223,18 @@ impl AgentPage {
                     this.agent.id.clone(),
                     this.run_place(),
                 );
-                cx.background_spawn(async move {
-                    if let Err(e) = core.open_agent_in_editor(&id, place.as_deref()) {
+                cx.spawn(async move |_, cx| {
+                    let opened = cx
+                        .background_spawn(async move {
+                            core.open_agent_in_editor(&id, place.as_deref())
+                        })
+                        .await;
+                    if let Err(e) = opened {
                         log::warn!(error:% = e; "could not open the editor: {{error}}");
+                        // Said where the person looks, not only in the log.
+                        cx.update(|cx| {
+                            AppState::set_error(cx, Some(format!("Couldn't open the editor. {e}")));
+                        });
                     }
                 })
                 .detach();

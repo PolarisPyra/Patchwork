@@ -1,6 +1,6 @@
 //! The controls every settings pane is drawn with: rows, headings, switches, segmented choices, steppers, alerts and chips.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -22,7 +22,7 @@ use crate::settings::SettingsDialog;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, radius, radius_sm, theme, Theme};
 use super::found::anchored;
-use patchwork_design_icons::icon;
+use patchwork_design_icons::{Spinner, icon};
 use patchwork_model::chats::AccessMode;
 
 /// The access modes a chat can start with, and their names.
@@ -60,7 +60,14 @@ pub fn letter_badge(name: &str, size: f32, t: &Theme) -> Div {
         .rounded_lg()
         .bg(ink.opacity(0.18))
         .text_color(ink)
-        .text_size(px(size * 0.45))
+        // The type scale's size nearest the badge's own.
+        .text_size(px(if size >= 28. {
+            fs_md()
+        } else if size >= 22. {
+            fs_sm()
+        } else {
+            fs_xs()
+        }))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
 }
@@ -178,6 +185,20 @@ pub fn search_box(field: Div, t: &Theme) -> Div {
 /// What a list shows when nothing is in it: gpui-kit's [`Empty`] with the reason as its title.
 pub fn empty(text: impl Into<SharedString>, t: &Theme) -> Div {
     empty_header(EmptyHeader::new().title(empty_title(text, t)))
+}
+
+/// A list's placeholder while it is read: a spinner and what is being read, at a row's height so
+/// the rows that replace it don't shift the pane.
+pub fn loading_row(text: impl Into<SharedString>, t: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .py_2p5()
+        .text_color(t.text_muted)
+        .child(Spinner::new().with_size(px(14.)).color(t.text_muted))
+        .child(text.into())
 }
 
 /// An [`empty`] list's placeholder with what to do about it under the reason.

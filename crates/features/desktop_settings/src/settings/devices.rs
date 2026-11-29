@@ -4,7 +4,7 @@
 //! Every call to the server's API may touch disk, so each runs off the UI thread through
 //! [`SettingsDialog::run`], and the page draws what came back.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariant;
@@ -19,7 +19,7 @@ use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px}
 use patchwork_client::local::server::{CoreServer, Device, PairCode, ServerInfo, qr_modules};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, alert, empty_described, switch, token_row};
-use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, theme};
+use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, tabular_figures, theme};
 
 /// A device row while the devices are read: a bar for the name and one for the Revoke button.
 fn device_skeleton(at: usize) -> AnyElement {
@@ -279,7 +279,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let token_row_el = token_row("Token", &t)
         .child(code_text(
             if info.token.is_empty() {
-                "…".to_string()
+                // Once read, an empty token means the server isn't running, as the address says.
+                if reading { "…" } else { "Not running" }.to_string()
             } else {
                 info.token.clone()
             },
@@ -358,9 +359,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .disabled(pairing)
         .accessibility_label("Make a pairing code")
         .flex_none()
-        .child(if pairing {
-            "Making a code…"
-        } else if code.is_some() {
+        .loading(pairing)
+        .label(if code.is_some() {
             "Make a new code"
         } else {
             "Make a pairing code"
@@ -392,6 +392,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 div()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_subtle)
+                    // The countdown ticks in place.
+                    .font_features(tabular_figures())
                     .child(format!("expires in {}", time_left(c.expires_at_ms))),
             )
     });
@@ -453,7 +455,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                             .small()
                             .accessibility_label(format!("Revoke {}", device.name))
                             .danger()
-                            .child(if sure { "Cut it off?" } else { "Revoke" })
+                            // Wide enough for either label, so asking doesn't shift the row.
+                            .min_w(px(72.))
+                            .label(if sure { "Revoke?" } else { "Revoke" })
                             .on_click(cx.listener(move |d, _, _, cx| {
                                 if sure {
                                     d.revoke(id.clone(), cx);

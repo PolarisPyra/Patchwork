@@ -1,11 +1,11 @@
 //! The fonts, corner radii and text sizes in use, and the fixed sizes of the bars.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use gpui::SharedString;
+use gpui::{FontFeatures, SharedString};
 
 /// The font families and the corner radius in use: the app's own, or the color scheme's.
 ///
@@ -109,4 +109,13 @@ pub fn fs_xl() -> f32 {
 #[must_use]
 pub fn fs_xxl() -> f32 {
     fs(28.)
+}
+
+/// Digits of equal width (OpenType `tnum`), as gpui-kit's time field uses.
+///
+/// For numbers that change in place, such as timers, counts, costs and token totals, so they keep
+/// their width instead of shifting with each digit.
+#[must_use]
+pub fn tabular_figures() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
