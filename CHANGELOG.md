@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.168] - 2026-11-29
+
+## What's Changed
+* perf(chat): open long chats without stalling the UI by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/398
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.167...26.11.168
+
 ## [26.11.167] - 2026-11-29
 
 ## What's Changed
