@@ -239,10 +239,9 @@ pub fn background_tasks<W: ChatWindow>(
             .id("background-tasks")
             .role(Role::Region)
             .aria_label("Background tasks")
-            // As wide as the composer it sits on, not the whole chat.
+            // In line with the agent's replies, whose commands they are.
             .w_full()
-            .max_w(px(crate::composer::layout::MAX_W))
-            .mx_auto()
+            .max_w(px(crate::transcript::message_list::REPLY_MAX_W))
             .mb_1p5()
             .flex()
             .flex_col()

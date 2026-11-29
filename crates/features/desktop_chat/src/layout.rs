@@ -95,6 +95,13 @@ pub fn focused_chat<W: ChatWindow>(
     let prompt = w
         .prompt(cx)
         .map(|p| agent_questions::choice_panel(w, p, &t, window, cx));
+    // What sits over the composer is as wide as it and centred with it.
+    let centred = || {
+        div()
+            .w_full()
+            .max_w(px(crate::composer::layout::MAX_W))
+            .mx_auto()
+    };
     let mut queued = queued_messages::queued_strip(w, &t, cx);
     let queued_first = if background.is_some() {
         queued.take()
@@ -130,25 +137,26 @@ pub fn focused_chat<W: ChatWindow>(
         .when_some(parent, gpui::ParentElement::child)
         .when(w.composer_shown(), |c| {
             c.child(
-                div().w_full().flex_none().px_6().pb_4().child(
-                    // Everything over the composer is as wide as it and centred with it.
-                    div()
-                        .w_full()
-                        .max_w(px(crate::composer::layout::MAX_W))
-                        .mx_auto()
-                        // Queued messages sit above any background commands, else on the
-                        // composer.
-                        .children(queued_first)
-                        .children(background)
-                        .children(plan)
-                        .children(banner)
-                        .children(missing)
-                        .children(away)
-                        .children(prompt)
-                        .children(queued)
-                        .children(goal)
-                        .child(w.composer.clone()),
-                ),
+                div()
+                    .w_full()
+                    .flex_none()
+                    .px_6()
+                    .pb_4()
+                    // Queued messages sit above any background commands, else on the composer.
+                    .children(queued_first.map(|q| centred().child(q)))
+                    // Commands line up with the agent's replies, not the composer.
+                    .children(background)
+                    .child(
+                        centred()
+                            .children(plan)
+                            .children(banner)
+                            .children(missing)
+                            .children(away)
+                            .children(prompt)
+                            .children(queued)
+                            .children(goal)
+                            .child(w.composer.clone()),
+                    ),
             )
         });
     let chat = match tabs::tab_strip(w, pane, &t, cx) {
