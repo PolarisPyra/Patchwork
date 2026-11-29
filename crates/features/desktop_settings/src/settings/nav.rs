@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, Entity, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*, px};
@@ -204,7 +203,7 @@ impl SettingsDialog {
             )
             .when(typed, |d| {
                 d.child(
-                    Button::new("settings-search-clear")
+                    patchwork_design_theme::button("settings-search-clear")
                         .ghost()
                         .small()
                         .icon(IconName::X)
@@ -249,7 +248,7 @@ impl SettingsDialog {
                 Some(setting) => (setting, hit.page.label),
                 None => (hit.page.label, hit.page.group),
             };
-            Button::new(SharedString::from(format!("hit-{at}")))
+            patchwork_design_theme::button(SharedString::from(format!("hit-{at}")))
                 .ghost()
                 .accessibility_label(SharedString::from(format!("{name}, {under}")))
                 .role(Role::ListBoxOption)
@@ -338,7 +337,7 @@ impl SettingsDialog {
                 .or_insert_with(|| cx.focus_handle())
                 .clone();
             rows.push(
-                Button::new(SharedString::from(format!("page-{id}")))
+                patchwork_design_theme::button(SharedString::from(format!("page-{id}")))
                     .ghost()
                     .accessibility_label(page.label)
                     .track_focus(&focus)

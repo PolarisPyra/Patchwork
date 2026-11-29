@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, div, prelude::*, px};
 use patchwork_client::local::core::notifications::{ChatAppsWhen, Kind, Notices};
@@ -137,7 +136,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let unmute = (muted > 0).then(|| {
         let label = format!("Unmute all ({muted})");
         token_row("Muted", &t).child(
-            Button::new("notify-unmute")
+            patchwork_design_theme::button("notify-unmute")
                 .small()
                 .accessibility_label(label.clone())
                 .child(label)

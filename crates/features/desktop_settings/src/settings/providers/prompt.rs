@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -178,7 +177,7 @@ impl SettingsDialog {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("prompt-clear")
+                        patchwork_design_theme::button("prompt-clear")
                             .small()
                             .disabled(busy || empty)
                             .label("Clear")
@@ -193,7 +192,7 @@ impl SettingsDialog {
                             }),
                     )
                     .child(
-                        Button::new("prompt-cancel")
+                        patchwork_design_theme::button("prompt-cancel")
                             .small()
                             .disabled(busy)
                             .label("Cancel")
@@ -206,7 +205,7 @@ impl SettingsDialog {
                             }),
                     )
                     .child(
-                        Button::new("prompt-save")
+                        patchwork_design_theme::button("prompt-save")
                             .primary()
                             .small()
                             .disabled(busy || unchanged)

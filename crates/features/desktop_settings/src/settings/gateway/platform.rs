@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_views_logos::platform_logo;
@@ -186,7 +185,7 @@ fn credential_actions(
         .pt_3()
         .children(done)
         .child(
-            Button::new(SharedString::from(format!("gw-{id}-{key}-clear")))
+            patchwork_design_theme::button(SharedString::from(format!("gw-{id}-{key}-clear")))
                 .small()
                 .accessibility_label(format!("Clear {name}"))
                 .child("Clear")
@@ -200,7 +199,7 @@ fn credential_actions(
                 })),
         )
         .child(
-            Button::new(SharedString::from(format!("gw-{id}-{key}-save")))
+            patchwork_design_theme::button(SharedString::from(format!("gw-{id}-{key}-save")))
                 .primary()
                 .small()
                 .accessibility_label(format!("Save {name}"))

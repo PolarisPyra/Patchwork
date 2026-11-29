@@ -32,7 +32,7 @@ fn header_button(id: &'static str, label: &'static str, rest: Hsla, t: &Theme, c
         .foreground(t.text)
         .hover(t.bg_hover)
         .active(t.bg_hover);
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(look)
         .accessibility_label(label)
         .h_7()

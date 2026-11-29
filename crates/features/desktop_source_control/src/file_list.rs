@@ -5,7 +5,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 
 use patchwork_design_icons::Spinner;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -165,7 +165,7 @@ impl ChangesView {
             Group::Branch(base) => {
                 let open = self.compare_open;
                 vec![
-                    Button::new("branch-compare")
+                    patchwork_design_theme::button("branch-compare")
                         .ghost()
                         .small()
                         .accessibility_label(format!("Changes since {base}"))
@@ -283,7 +283,7 @@ impl ChangesView {
         };
         let open = path.to_string();
         let view = cx.weak_entity();
-        Button::new(SharedString::from(format!("reply-file:{path}")))
+        patchwork_design_theme::button(SharedString::from(format!("reply-file:{path}")))
             .ghost()
             .accessibility_label(path.to_string())
             .h_6()

@@ -5,7 +5,7 @@
 
 use gpui::component::avatar::Avatar;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::button::{Button, ButtonCustomVariant, Toggle, ToggleGroup, ToggleVariants as _};
+use gpui::component::button::{ButtonCustomVariant, Toggle, ToggleGroup, ToggleVariants as _};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::input::Input;
@@ -105,7 +105,7 @@ impl AgentPage {
                     .px_2()
                     .pt_2()
                     .child(
-                        Button::new("agent-background")
+                        patchwork_design_theme::button("agent-background")
                             .ghost()
                             .small()
                             .icon(IconName::Image)
@@ -116,7 +116,7 @@ impl AgentPage {
                             })),
                     )
                     .child(
-                        Button::new("agent-details-close")
+                        patchwork_design_theme::button("agent-details-close")
                             .ghost()
                             .small()
                             .icon(IconName::X)
@@ -173,7 +173,7 @@ impl AgentPage {
                 .child(Input::new(&self.name).xsmall().aria_label("Name"))
                 .into_any_element();
         }
-        Button::new("agent-name")
+        patchwork_design_theme::button("agent-name")
             .custom(
                 ButtonCustomVariant::new(cx)
                     .hover(t.bg_hover)
@@ -230,7 +230,7 @@ impl AgentPage {
     /// New conversation, then each of the agent's runs, newest first.
     fn conversations(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let row = |id: SharedString, label: String, children: Vec<AnyElement>| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .ghost()
                 .accessibility_label(label)
                 .h_8()
@@ -368,7 +368,7 @@ impl AgentPage {
                             .child(format_size(file.size)),
                     )
                     .child(
-                        Button::new(SharedString::from(format!(
+                        patchwork_design_theme::button(SharedString::from(format!(
                             "agent-file-remove-{}",
                             file.name
                         )))
@@ -386,7 +386,7 @@ impl AgentPage {
             .flex_col()
             .child(
                 div().pt_4().pb_2().child(
-                    Button::new("agent-add-files")
+                    patchwork_design_theme::button("agent-add-files")
                         .small()
                         .label("Add files…")
                         .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),

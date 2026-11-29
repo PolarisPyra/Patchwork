@@ -37,7 +37,7 @@ fn row(
     trailing: Option<AnyElement>,
     t: &Theme,
 ) -> Button {
-    Button::new(id.into())
+    patchwork_design_theme::button(id.into())
         .ghost()
         .accessibility_label(label.to_string())
         .h_8()
@@ -262,7 +262,7 @@ impl AgentPage {
                     .pt_2()
                     .ml_neg_1p5()
                     .child(
-                        Button::new("agent-drill-back")
+                        patchwork_design_theme::button("agent-drill-back")
                             .ghost()
                             .small()
                             .icon(IconName::CaretLeft)
@@ -336,7 +336,7 @@ impl AgentPage {
                 )
                 .child(div().text_color(t.text_muted).child(e.clone()))
                 .child(
-                    Button::new("agent-brief-retry")
+                    patchwork_design_theme::button("agent-brief-retry")
                         .label("Retry")
                         .small()
                         .outline()

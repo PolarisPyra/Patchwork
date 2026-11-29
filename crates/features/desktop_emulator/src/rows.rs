@@ -24,7 +24,7 @@ pub(super) fn radio_row(
     checked: bool,
     t: &Theme,
 ) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         .role(Role::RadioButton)
@@ -101,7 +101,7 @@ impl AndroidPanel {
                 .into_any_element();
         }
         let key = key.to_string();
-        Button::new(id)
+        patchwork_design_theme::button(id)
             .ghost()
             .small()
             .icon(IconName::Play)
@@ -166,7 +166,7 @@ impl AndroidPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let device = device.clone();
-        Button::new(id)
+        patchwork_design_theme::button(id)
             .ghost()
             .small()
             .icon(IconName::DotsThree)
@@ -216,7 +216,7 @@ impl AndroidPanel {
                     controls.push(self.more_button(("avd-tools", i), d, &avd.display_name, cx));
                 }
                 controls.push(
-                    Button::new(("avd-stop", i))
+                    patchwork_design_theme::button(("avd-stop", i))
                         .ghost()
                         .small()
                         .icon(IconName::Stop)
@@ -233,7 +233,7 @@ impl AndroidPanel {
                 let more = name.clone();
                 controls.push(self.run_button(("avd-run", i), &name, &avd.display_name, cx));
                 controls.push(
-                    Button::new(("avd-more", i))
+                    patchwork_design_theme::button(("avd-more", i))
                         .ghost()
                         .small()
                         .icon(IconName::DotsThree)
@@ -309,7 +309,7 @@ impl AndroidPanel {
                     .text_size(px(fs_sm()))
                     .child(div().flex_1().min_w_0().child(question))
                     .child(
-                        Button::new(("avd-wipe-cancel", i))
+                        patchwork_design_theme::button(("avd-wipe-cancel", i))
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -318,7 +318,7 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        Button::new(("avd-wipe-confirm", i))
+                        patchwork_design_theme::button(("avd-wipe-confirm", i))
                             .small()
                             .danger()
                             .accessibility_label(action)
@@ -371,7 +371,7 @@ impl AndroidPanel {
         // An emulator can be asked to close; a phone is unplugged.
         let stop = (device.emulator && !stopping).then(|| {
             let (key, serial) = (key.clone(), device.serial.clone());
-            Button::new(("device-stop", i))
+            patchwork_design_theme::button(("device-stop", i))
                 .ghost()
                 .small()
                 .icon(IconName::Stop)

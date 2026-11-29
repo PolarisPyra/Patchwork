@@ -178,7 +178,7 @@ pub fn select_box(
     current: impl Into<SharedString>,
     t: &Theme,
 ) -> Button {
-    Button::new(id.into())
+    patchwork_design_theme::button(id.into())
         .outline()
         .accessibility_label(label)
         .flex_none()

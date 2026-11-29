@@ -14,7 +14,7 @@ use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, StepStatus};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_md, fs_sm, fs_xs, radius_sm, Theme};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use patchwork_design_text::{markdown::markdown, markdown::markdown_part};
 use patchwork_views_chat::{
@@ -207,7 +207,7 @@ pub(super) fn entry_row<W: ChatWindow>(
         Collapsible::new()
             .open(open)
             .child(
-                Button::new(SharedString::from(format!("step-{key}")))
+                patchwork_design_theme::button(SharedString::from(format!("step-{key}")))
                     .custom(ButtonCustomVariant::new(cx).foreground(fg))
                     .accessibility_label(label.clone())
                     .group(group.clone())

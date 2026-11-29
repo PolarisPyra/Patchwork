@@ -36,7 +36,7 @@ pub(super) fn row_action(
     group: SharedString,
     t: &Theme,
 ) -> Button {
-    Button::new(gpui::ElementId::Name(id.into()))
+    patchwork_design_theme::button(gpui::ElementId::Name(id.into()))
         .ghost()
         .accessibility_label(label.to_string())
         .tooltip(label.to_string())
@@ -57,7 +57,7 @@ pub(super) fn group_button(
     lead: AnyElement,
     t: &Theme,
 ) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .small()
         .accessibility_label(label)
@@ -227,7 +227,7 @@ impl ChangesView {
             .pl_5()
             .hover(move |s| s.bg(hover))
             .child(
-                Button::new(SharedString::from(format!("open:{side}:{path}")))
+                patchwork_design_theme::button(SharedString::from(format!("open:{side}:{path}")))
                     .ghost()
                     .accessibility_label(format!("{path} • {label}"))
                     .h_auto()

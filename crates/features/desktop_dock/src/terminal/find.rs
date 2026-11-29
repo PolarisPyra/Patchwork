@@ -329,7 +329,7 @@ impl Dock {
 
 /// A 20px icon button, as the web terminal's `icon-micro`.
 fn small_button(id: &'static str, label: &'static str, name: IconName, t: &Theme) -> Button {
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         .tooltip(label)

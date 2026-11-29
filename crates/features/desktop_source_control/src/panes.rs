@@ -17,7 +17,7 @@ use super::commit_graph;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme, theme};
 use patchwork_design_icons::icon;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -62,35 +62,39 @@ impl ChangesView {
                     .when(open, Styled::flex_1)
                     .child(
                         div().h_6().flex_none().flex().items_center().pr_2().child(
-                            Button::new(SharedString::from(format!("pane:{title}")))
-                                .ghost()
-                                .accessibility_label(title)
-                                .h_auto()
-                                .flex_1()
-                                .flex_shrink(1.)
-                                .min_w_0()
-                                .px_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.text)
-                                .aria_expanded(open)
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_size(px(fs_sm()))
-                                        .child(icon(caret, 12.))
-                                        .child(title),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            patchwork_design_theme::button(SharedString::from(format!(
+                                "pane:{title}"
+                            )))
+                            .ghost()
+                            .accessibility_label(title)
+                            .h_auto()
+                            .flex_1()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .px_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .aria_expanded(open)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_size(px(fs_sm()))
+                                    .child(icon(caret, 12.))
+                                    .child(title),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     if title == "Graph" {
                                         this.graph_open = !this.graph_open;
                                     } else {
                                         this.changes_open = !this.changes_open;
                                     }
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                     )
                     .content(body),
@@ -339,7 +343,7 @@ impl Render for ChangesView {
                             .flex()
                             .flex_none()
                             .child(
-                                Button::new("refresh-changes")
+                                patchwork_design_theme::button("refresh-changes")
                                     .ghost()
                                     .accessibility_label("Refresh")
                                     .tooltip("Refresh")
@@ -352,7 +356,7 @@ impl Render for ChangesView {
                             )
                             .when(has_project, |d| {
                                 d.child(
-                                    Button::new("repository-actions")
+                                    patchwork_design_theme::button("repository-actions")
                                         .ghost()
                                         .accessibility_label("Repository actions")
                                         .tooltip("Repository actions")

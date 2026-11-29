@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -67,7 +66,7 @@ pub(super) fn rule_row(
     let targets = targets.to_vec();
     let move_scope = scope.clone();
     let move_id = id.clone();
-    let move_button = Button::new(SharedString::from(format!("perm-move-{id}")))
+    let move_button = patchwork_design_theme::button(SharedString::from(format!("perm-move-{id}")))
         .ghost()
         .small()
         .icon(IconName::DotsThree)
@@ -87,7 +86,7 @@ pub(super) fn rule_row(
                 ))
             })
         });
-    let delete = Button::new(SharedString::from(format!("perm-delete-{id}")))
+    let delete = patchwork_design_theme::button(SharedString::from(format!("perm-delete-{id}")))
         .ghost()
         .small()
         .icon(IconName::X)
@@ -172,7 +171,7 @@ pub(super) fn add_rule_row(
         .child(select)
         .child(field.flex_1().font_family(font_mono()))
         .child(
-            Button::new("perm-add-rule")
+            patchwork_design_theme::button("perm-add-rule")
                 .small()
                 .disabled(empty)
                 .label("Add rule")

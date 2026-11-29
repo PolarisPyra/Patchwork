@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::Sizable as _;
 use std::sync::Arc;
 
@@ -199,7 +198,7 @@ pub fn render(
         .child(filter)
         .child(search)
         .child(
-            Button::new("skills-open")
+            patchwork_design_theme::button("skills-open")
                 .small()
                 .accessibility_label("Open folder")
                 .px_2p5()
@@ -231,11 +230,14 @@ pub fn render(
                     ),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("skill-edit-{}", skill.path)))
-                        .small()
-                        .accessibility_label(format!("Edit {}", skill.name))
-                        .child("Edit")
-                        .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "skill-edit-{}",
+                        skill.path
+                    )))
+                    .small()
+                    .accessibility_label(format!("Edit {}", skill.name))
+                    .child("Edit")
+                    .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
                 )
                 .child(
                     switch(
@@ -270,14 +272,14 @@ pub fn render(
     let folder = token_row("Folder", &t)
         .when(custom_dir, |row| {
             row.child(
-                Button::new("skills-default")
+                patchwork_design_theme::button("skills-default")
                     .small()
                     .label("Use default")
                     .on_click(cx.listener(|d, _, _, cx| d.choose_skills_dir(None, cx))),
             )
         })
         .child(
-            Button::new("skills-change")
+            patchwork_design_theme::button("skills-change")
                 .small()
                 .label("Change…")
                 .on_click(cx.listener(|d, _, _, cx| d.pick_skills_dir(cx))),

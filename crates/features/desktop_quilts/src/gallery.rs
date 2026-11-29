@@ -53,7 +53,7 @@ impl QuiltsPage {
             .items_center()
             .gap_4()
             .child(
-                Button::new("quilts-patch")
+                patchwork_design_theme::button("quilts-patch")
                     .text()
                     .accessibility_label("Patch, wave hello")
                     .h_auto()
@@ -77,7 +77,7 @@ impl QuiltsPage {
                     .aria_label("Search quilts"),
             )
             .child(
-                Button::new("quilts-layout")
+                patchwork_design_theme::button("quilts-layout")
                     .ghost()
                     .small()
                     .icon(if grid {
@@ -185,41 +185,44 @@ impl QuiltsPage {
                 1 => format!("{}, 1 quilt", kind.label()),
                 n => format!("{}, {n} quilts", kind.label()),
             };
-            Button::new(SharedString::from(format!("quilts-kind-{}", kind.name())))
-                .ghost()
-                .accessibility_label(label)
-                .flex_1()
-                .flex_shrink(1.)
-                .min_w(px(150.))
-                .h(px(120.))
-                .p_0()
-                .text_color(t.text)
-                .rounded(px(radius()))
-                .border_1()
-                .border_color(border)
-                .bg(t.bg_panel)
-                .when(count == 0, |b| b.opacity(0.5))
-                .child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_color(t.text_muted)
-                                .child(icon(kind_icon(kind), 32.)),
-                        )
-                        .child(div().text_size(px(fs_lg())).child(kind.label())),
-                )
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        this.play(Act::Sew, cx);
-                    }
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.go_to_kind(kind, cx)))
+            patchwork_design_theme::button(SharedString::from(format!(
+                "quilts-kind-{}",
+                kind.name()
+            )))
+            .ghost()
+            .accessibility_label(label)
+            .flex_1()
+            .flex_shrink(1.)
+            .min_w(px(150.))
+            .h(px(120.))
+            .p_0()
+            .text_color(t.text)
+            .rounded(px(radius()))
+            .border_1()
+            .border_color(border)
+            .bg(t.bg_panel)
+            .when(count == 0, |b| b.opacity(0.5))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_color(t.text_muted)
+                            .child(icon(kind_icon(kind), 32.)),
+                    )
+                    .child(div().text_size(px(fs_lg())).child(kind.label())),
+            )
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.play(Act::Sew, cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.go_to_kind(kind, cx)))
         });
         div()
             .flex()
@@ -285,7 +288,7 @@ impl QuiltsPage {
         let (hover, border) = (t.border_strong, t.border);
         let (lit, accent) = (self.lit(quilt), t.accent);
         let id = quilt.id.clone();
-        Button::new(SharedString::from(format!("quilt-{}", quilt.id)))
+        patchwork_design_theme::button(SharedString::from(format!("quilt-{}", quilt.id)))
             .text()
             .accessibility_label(quilt.title.clone())
             .role(Role::ListItem)
@@ -394,7 +397,7 @@ impl QuiltsPage {
                 .text_color(t.text_muted)
                 .child(text)
         };
-        Button::new(SharedString::from(format!("quilt-{}", quilt.id)))
+        patchwork_design_theme::button(SharedString::from(format!("quilt-{}", quilt.id)))
             .ghost()
             .accessibility_label(quilt.title.clone())
             .role(Role::ListItem)

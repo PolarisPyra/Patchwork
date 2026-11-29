@@ -179,7 +179,7 @@ impl Tool {
     fn button(&self, cx: &mut Context<SettingsDialog>) -> AnyElement {
         let act = Rc::clone(&self.act);
         let key = SharedString::from(self.key.clone());
-        Button::new(key)
+        patchwork_design_theme::button(key)
             .ghost()
             .small()
             .icon(self.icon)
@@ -306,7 +306,7 @@ pub(super) fn card(
 /// The card after a grid's last one that adds to the grid, the size of a card's picture.
 pub(super) fn add_card(id: &'static str, label: &'static str, t: &Colors) -> Button {
     let t = *t;
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .ghost()
         .accessibility_label(label)
         // The size and place of a card's picture: inside the card's padding and border.

@@ -17,7 +17,7 @@ use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, radius_sm};
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 
 use patchwork_design_icons::icon;
 
@@ -472,7 +472,7 @@ impl ChangesView {
                     ),
                 )
                 .child(
-                    Button::new("repository-ask-cancel")
+                    patchwork_design_theme::button("repository-ask-cancel")
                         .ghost()
                         .accessibility_label("Cancel")
                         .tooltip("Cancel")

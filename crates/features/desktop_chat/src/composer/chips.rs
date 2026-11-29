@@ -342,7 +342,7 @@ pub(super) fn chip(
 /// The bare button a picker opens from, holding `row`, which it lays out as a row.
 pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &App) -> Button {
     let hover = t.bg_hover;
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .custom(
             ButtonCustomVariant::new(cx)
                 .foreground(t.text)

@@ -4,7 +4,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -195,7 +195,7 @@ impl SettingsDialog {
                 .flex()
                 .gap_2()
                 .child(
-                    Button::new("find-server")
+                    patchwork_design_theme::button("find-server")
                         .small()
                         .disabled(busy)
                         .accessibility_label(format!("Find where {} moved", p.name))
@@ -220,7 +220,7 @@ impl SettingsDialog {
                         }),
                 )
                 .child(
-                    Button::new("change-address")
+                    patchwork_design_theme::button("change-address")
                         .small()
                         .disabled(busy)
                         .label("Change address")
@@ -260,7 +260,7 @@ impl SettingsDialog {
                 .gap_2()
                 .child(field.flex_1())
                 .child(
-                    Button::new("address-save")
+                    patchwork_design_theme::button("address-save")
                         .small()
                         .disabled(busy)
                         .accessibility_label("Save")
@@ -273,7 +273,7 @@ impl SettingsDialog {
                         }),
                 )
                 .child(
-                    Button::new("address-cancel")
+                    patchwork_design_theme::button("address-cancel")
                         .small()
                         .label("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {
@@ -365,7 +365,7 @@ impl SettingsDialog {
                 &t,
             ))
             .child(
-                Button::new(SharedString::from(format!("recheck-{id}")))
+                patchwork_design_theme::button(SharedString::from(format!("recheck-{id}")))
                     .ghost()
                     .accessibility_label(format!("Recheck {}", p.name))
                     .size_7()

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui::component::ActiveTheme as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::{AnyElement, MouseButton, WeakEntity, div, prelude::*, px};
@@ -37,7 +37,7 @@ impl Dock {
         let t = *theme(cx);
         let this = cx.entity().downgrade();
         let tool = |id: &'static str, label: &'static str, name: IconName| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .ghost()
                 .small()
                 .icon(name)
@@ -56,7 +56,7 @@ impl Dock {
                 };
                 // The terminal chooser: which terminals there are, and which is in view.
                 tools.push(
-                    Button::new("terminal-chooser")
+                    patchwork_design_theme::button("terminal-chooser")
                         .ghost()
                         .accessibility_label("Open terminals")
                         .h(px(TOOL))
@@ -82,7 +82,7 @@ impl Dock {
                 );
                 // New terminal, with its shell beside it, as VS Code's `+ ⌄` is.
                 let mut new = div().flex().items_center().child(
-                    Button::new("terminal-new")
+                    patchwork_design_theme::button("terminal-new")
                         .ghost()
                         .small()
                         .icon(IconName::Plus)
@@ -96,7 +96,7 @@ impl Dock {
                 if self.host.is_none() && self.shell_choices.len() > 1 {
                     let find = this.clone();
                     new = new.child(
-                        Button::new("terminal-shells")
+                        patchwork_design_theme::button("terminal-shells")
                             .ghost()
                             .accessibility_label("Choose a shell")
                             .h(px(TOOL))
@@ -144,7 +144,7 @@ impl Dock {
                 let channel = self.output.channel().cloned();
                 let name = channel.as_ref().map(|c| c.name.clone());
                 let mut tools = vec![
-                    Button::new("output-log")
+                    patchwork_design_theme::button("output-log")
                         .ghost()
                         .small()
                         .accessibility_label(format!("Log: {}", name.as_deref().unwrap_or("none")))
@@ -163,7 +163,7 @@ impl Dock {
                         .find(|(l, _)| *l == level)
                         .map_or("", |(_, label)| label);
                     tools.push(
-                        Button::new("output-level")
+                        patchwork_design_theme::button("output-level")
                             .ghost()
                             .small()
                             .accessibility_label(format!("{} log level: {current}", channel.name))
@@ -211,7 +211,7 @@ impl Dock {
                 let on = active == Some(id);
                 let label = numbered(&mut seen, &shell.name);
                 let exited = shell.exit_code.is_some();
-                let close = Button::new(("shell-kill", id as usize))
+                let close = patchwork_design_theme::button(("shell-kill", id as usize))
                     .ghost()
                     .xsmall()
                     .icon(IconName::X)

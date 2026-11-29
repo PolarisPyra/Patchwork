@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -153,7 +152,7 @@ impl Render for AddProject {
                         .border_color(t.border)
                         .when(!hosts.is_empty(), |bar| {
                             bar.child(
-                                Button::new("add-project-back")
+                                patchwork_design_theme::button("add-project-back")
                                     .ghost()
                                     .small()
                                     .icon(IconName::CaretLeft)
@@ -165,7 +164,7 @@ impl Render for AddProject {
                             )
                         })
                         .child(
-                            Button::new("add-project-up")
+                            patchwork_design_theme::button("add-project-up")
                                 .ghost()
                                 .small()
                                 .icon(IconName::ArrowUp)
@@ -255,7 +254,7 @@ impl Render for AddProject {
                         .child("↵ open")
                         .child("⌫ up")
                         .child(
-                            Button::new("add-project")
+                            patchwork_design_theme::button("add-project")
                                 .primary()
                                 .small()
                                 .disabled(disabled)

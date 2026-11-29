@@ -12,7 +12,7 @@ use patchwork_views_chat::{
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius_sm, Theme};
 use gpui::component::Selectable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 pub const SIGILS_PAGE: &str = "Sigils";
@@ -94,57 +94,62 @@ pub fn rows(
                         .child(div().min_w_0().flex_1().text_color(fg).child(title))
                         .when(changed && !recording, |r| {
                             r.child(
-                                Button::new(SharedString::from(format!("reset-sigil-{key}")))
-                                    .ghost()
-                                    .accessibility_label(format!("Reset sigil for {title}"))
-                                    .size_6()
-                                    .p_0()
-                                    .rounded(px(radius_sm()))
-                                    .text_color(muted)
-                                    .child(icon(IconName::ArrowCounterClockwise, 12.))
-                                    .on_click(cx.listener(move |d, _, _, cx| {
+                                patchwork_design_theme::button(SharedString::from(format!(
+                                    "reset-sigil-{key}"
+                                )))
+                                .ghost()
+                                .accessibility_label(format!("Reset sigil for {title}"))
+                                .size_6()
+                                .p_0()
+                                .rounded(px(radius_sm()))
+                                .text_color(muted)
+                                .child(icon(IconName::ArrowCounterClockwise, 12.))
+                                .on_click(cx.listener(
+                                    move |d, _, _, cx| {
                                         let next = d.sigils(cx).reset(kind);
                                         d.save_sigils(next, cx);
-                                    })),
+                                    },
+                                )),
                             )
                         })
                         .child(
-                            Button::new(SharedString::from(format!("change-sigil-{key}")))
-                                .custom(
-                                    ButtonCustomVariant::new(cx)
-                                        .foreground(fg)
-                                        .hover(hover)
-                                        .active(hover),
-                                )
-                                .accessibility_label(format!("Change sigil for {title}"))
-                                .selected(recording)
-                                .h_auto()
-                                .rounded(px(radius_sm()))
-                                .border_1()
-                                .px_2()
-                                .py_1()
-                                .map(|b| {
-                                    if recording {
-                                        b.border_color(t.accent).bg(t.bg_accent_soft)
-                                    } else {
-                                        b.border_color(gpui::transparent_black())
-                                    }
-                                })
-                                .map(|b| {
-                                    if recording {
-                                        b.child(
-                                            div()
-                                                .text_size(px(fs_sm()))
-                                                .text_color(t.accent_text)
-                                                .child("Type a symbol…"),
-                                        )
-                                    } else {
-                                        b.child(super::shortcuts::kbd(&[sigils
-                                            .of(kind)
-                                            .to_string()]))
-                                    }
-                                })
-                                .on_click(cx.listener(move |d, _, window, cx| {
+                            patchwork_design_theme::button(SharedString::from(format!(
+                                "change-sigil-{key}"
+                            )))
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .foreground(fg)
+                                    .hover(hover)
+                                    .active(hover),
+                            )
+                            .accessibility_label(format!("Change sigil for {title}"))
+                            .selected(recording)
+                            .h_auto()
+                            .rounded(px(radius_sm()))
+                            .border_1()
+                            .px_2()
+                            .py_1()
+                            .map(|b| {
+                                if recording {
+                                    b.border_color(t.accent).bg(t.bg_accent_soft)
+                                } else {
+                                    b.border_color(gpui::transparent_black())
+                                }
+                            })
+                            .map(|b| {
+                                if recording {
+                                    b.child(
+                                        div()
+                                            .text_size(px(fs_sm()))
+                                            .text_color(t.accent_text)
+                                            .child("Type a symbol…"),
+                                    )
+                                } else {
+                                    b.child(super::shortcuts::kbd(&[sigils.of(kind).to_string()]))
+                                }
+                            })
+                            .on_click(cx.listener(
+                                move |d, _, window, cx| {
                                     d.shortcuts.refused = None;
                                     d.shortcuts.recording = None;
                                     d.shortcuts.recording_sigil =
@@ -155,7 +160,8 @@ pub fn rows(
                                         };
                                     window.focus(&d.focus, cx);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 )
                 .when(recording, |r| {

@@ -3,7 +3,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::{KeyDownEvent, Role, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_model::chats::Message;
@@ -83,7 +83,7 @@ impl Canvas {
                         .text_size(px(fs_sm()))
                         .child(div().flex_1().min_w_0().child(e))
                         .child(
-                            Button::new("canvas-action-error-close")
+                            patchwork_design_theme::button("canvas-action-error-close")
                                 .icon(IconName::X)
                                 .ghost()
                                 .xsmall()

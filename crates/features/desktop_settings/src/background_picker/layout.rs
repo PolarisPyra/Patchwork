@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::Spinner;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -290,37 +290,39 @@ impl Render for BackgroundPicker {
                     }),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("remove-picture-{i}")))
-                        .custom(
-                            ButtonCustomVariant::new(cx)
-                                .foreground(muted)
-                                .hover(t.bg_elevated)
-                                .active(t.bg_elevated),
-                        )
-                        .accessibility_label(format!("Remove {name}"))
-                        .group("remove-picture")
-                        .absolute()
-                        // On the corner of the card's picture.
-                        .top(px(2.))
-                        .right(px(2.))
-                        .size_4()
-                        .p_0()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(t.border_strong)
-                        .bg(t.bg_elevated)
-                        .opacity(0.)
-                        .group_hover(group, |s| s.opacity(1.))
-                        .focus(|s| s.opacity(1.))
-                        .child(
-                            div()
-                                .text_color(muted)
-                                .group_hover("remove-picture", move |s| s.text_color(fg))
-                                .child(icon(IconName::X, 9.)),
-                        )
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            p.remove_picture(&remove, removed_name.clone(), cx);
-                        })),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "remove-picture-{i}"
+                    )))
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(muted)
+                            .hover(t.bg_elevated)
+                            .active(t.bg_elevated),
+                    )
+                    .accessibility_label(format!("Remove {name}"))
+                    .group("remove-picture")
+                    .absolute()
+                    // On the corner of the card's picture.
+                    .top(px(2.))
+                    .right(px(2.))
+                    .size_4()
+                    .p_0()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .bg(t.bg_elevated)
+                    .opacity(0.)
+                    .group_hover(group, |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .group_hover("remove-picture", move |s| s.text_color(fg))
+                            .child(icon(IconName::X, 9.)),
+                    )
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.remove_picture(&remove, removed_name.clone(), cx);
+                    })),
                 )
         });
         let importing = self.importing;
@@ -371,7 +373,7 @@ impl Render for BackgroundPicker {
                     })
                     .child(
                         // The same card as the one that adds a background in Settings.
-                        Button::new("choose-picture")
+                        patchwork_design_theme::button("choose-picture")
                             .ghost()
                             .accessibility_label("Add background")
                             .m(px(7.))
@@ -417,7 +419,7 @@ impl Render for BackgroundPicker {
                     .text_color(muted)
                     .child(div().min_w_0().truncate().child(format!("Removed {name}")))
                     .child(
-                        Button::new("undo-remove-picture")
+                        patchwork_design_theme::button("undo-remove-picture")
                             .text()
                             .accessibility_label("Undo")
                             .group("undo-remove-picture")

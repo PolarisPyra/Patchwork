@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::clipboard::Clipboard;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -471,13 +470,13 @@ pub(super) fn editor(
                             .items_center()
                             .gap_1p5()
                             .child(
-                                Button::new("sched-cancel")
+                                patchwork_design_theme::button("sched-cancel")
                                     .small()
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
                             )
                             .child(
-                                Button::new("sched-save")
+                                patchwork_design_theme::button("sched-save")
                                     .primary()
                                     .small()
                                     .disabled(!ready)

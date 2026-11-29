@@ -8,7 +8,7 @@ use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md};
 use gpui::component::Disableable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
 use super::chips::{chip, fill_ring, trigger};
@@ -56,7 +56,7 @@ impl Composer {
         let picks = &s.picks;
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
-            let plus = Button::new("attach")
+            let plus = patchwork_design_theme::button("attach")
                 .custom(
                     ButtonCustomVariant::new(cx)
                         .foreground(fg)
@@ -159,7 +159,7 @@ impl Composer {
                 .foreground(t.text)
                 .hover(hover)
                 .active(hover);
-            Button::new("stop")
+            patchwork_design_theme::button("stop")
                 .custom(look)
                 .accessibility_label(label)
                 .size(px(DISC))
@@ -284,7 +284,7 @@ impl Composer {
             .foreground(glyph)
             .hover(fill.opacity(0.9))
             .active(fill.opacity(0.9));
-        let disc = Button::new("send")
+        let disc = patchwork_design_theme::button("send")
             .custom(look)
             .accessibility_label(label)
             .disabled(blocked)
@@ -324,7 +324,7 @@ impl Composer {
                 .foreground(glyph)
                 .hover(hover)
                 .active(hover);
-            let caret = Button::new("send-mode")
+            let caret = patchwork_design_theme::button("send-mode")
                 .custom(look)
                 .accessibility_label("Choose queue or steer")
                 .tooltip("Choose queue or steer")

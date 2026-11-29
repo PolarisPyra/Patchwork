@@ -97,7 +97,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .items_center()
         .gap_1()
         .child(
-            Button::new("collapse-all")
+            patchwork_design_theme::button("collapse-all")
                 .text()
                 .small()
                 .accessibility_label("Collapse all")
@@ -107,7 +107,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
         )
         .child(
-            Button::new("open-folder")
+            patchwork_design_theme::button("open-folder")
                 .ghost()
                 .small()
                 .icon(IconName::FolderPlus)

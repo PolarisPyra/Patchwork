@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::input::Input;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -160,7 +160,7 @@ impl AndroidPanel {
                     ),
             )
             .child(
-                Button::new("close-android")
+                patchwork_design_theme::button("close-android")
                     .ghost()
                     .small()
                     .icon(IconName::X)
@@ -213,7 +213,7 @@ impl AndroidPanel {
             parts.push(
                 div()
                     .child(
-                        Button::new("android-devices-retry")
+                        patchwork_design_theme::button("android-devices-retry")
                             .label("Retry")
                             .small()
                             .outline()
@@ -235,7 +235,7 @@ impl AndroidPanel {
             section("Virtual devices", t)
                 .when(can_create, |row| {
                     row.child(
-                        Button::new("android-new-device")
+                        patchwork_design_theme::button("android-new-device")
                             .small()
                             .accessibility_label("New device")
                             .child(icon(IconName::Plus, 14.))
@@ -292,7 +292,7 @@ impl AndroidPanel {
         parts.push(
             section("Connected devices", t)
                 .child(
-                    Button::new("android-pair")
+                    patchwork_design_theme::button("android-pair")
                         .small()
                         .accessibility_label("Pair a phone over Wi-Fi")
                         .child(icon(IconName::PlugsConnected, 14.))
@@ -353,7 +353,7 @@ impl AndroidPanel {
                         .child(format!("SDK: {path}")),
                 )
                 .child(
-                    Button::new("android-sdk-change")
+                    patchwork_design_theme::button("android-sdk-change")
                         .custom(ButtonCustomVariant::new(cx).foreground(t.accent_text))
                         .accessibility_label("Change the Android SDK folder")
                         .h_auto()
@@ -393,7 +393,7 @@ impl AndroidPanel {
                     .aria_label("Android SDK folder"),
             )
             .child(
-                Button::new("android-sdk-save")
+                patchwork_design_theme::button("android-sdk-save")
                     .primary()
                     .small()
                     .accessibility_label("Use this SDK folder")
@@ -440,42 +440,46 @@ impl AndroidPanel {
                     .child(div().flex_1().min_w_0().child(error.to_string()))
                     .when_some(dismiss, |row, dismiss| {
                         row.child(
-                            Button::new(SharedString::from(format!("android-dismiss-{id}")))
-                                .ghost()
-                                .small()
-                                .icon(IconName::X)
-                                .accessibility_label("Dismiss")
-                                .tooltip("Dismiss")
-                                .size_5()
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            patchwork_design_theme::button(SharedString::from(format!(
+                                "android-dismiss-{id}"
+                            )))
+                            .ghost()
+                            .small()
+                            .icon(IconName::X)
+                            .accessibility_label("Dismiss")
+                            .tooltip("Dismiss")
+                            .size_5()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     dismiss(this);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                     }),
             )
             .when_some(detail, |alert, detail| {
                 alert
                     .child(
-                        Button::new(SharedString::from(format!("android-detail-{id}")))
-                            .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
-                            .small()
-                            .accessibility_label("Tool output")
-                            .aria_expanded(open)
-                            .h_auto()
-                            .p_0()
-                            .child(icon(
-                                if open {
-                                    IconName::CaretDown
-                                } else {
-                                    IconName::CaretRight
-                                },
-                                12.,
-                            ))
-                            .child(div().text_size(px(fs_sm())).child("Tool output"))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.toggle_detail(&key, cx)),
-                            ),
+                        patchwork_design_theme::button(SharedString::from(format!(
+                            "android-detail-{id}"
+                        )))
+                        .custom(ButtonCustomVariant::new(cx).foreground(t.text_muted))
+                        .small()
+                        .accessibility_label("Tool output")
+                        .aria_expanded(open)
+                        .h_auto()
+                        .p_0()
+                        .child(icon(
+                            if open {
+                                IconName::CaretDown
+                            } else {
+                                IconName::CaretRight
+                            },
+                            12.,
+                        ))
+                        .child(div().text_size(px(fs_sm())).child("Tool output"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_detail(&key, cx))),
                     )
                     .when(open, |alert| {
                         alert.child(

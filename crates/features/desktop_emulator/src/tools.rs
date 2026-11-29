@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -435,7 +434,7 @@ impl AndroidPanel {
                         .justify_end()
                         .gap_2()
                         .child(
-                            Button::new("android-sheet-close")
+                            patchwork_design_theme::button("android-sheet-close")
                                 .small()
                                 .label("Close")
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -443,7 +442,7 @@ impl AndroidPanel {
                                 })),
                         )
                         .child(
-                            Button::new("android-sheet-submit")
+                            patchwork_design_theme::button("android-sheet-submit")
                                 .primary()
                                 .small()
                                 .disabled(busy)
@@ -511,7 +510,7 @@ impl AndroidPanel {
                             .child(SharedString::from(name.clone())),
                     )
                     .child(
-                        Button::new(("android-state-load", i))
+                        patchwork_design_theme::button(("android-state-load", i))
                             .ghost()
                             .small()
                             .icon(IconName::ArrowCounterClockwise)
@@ -525,7 +524,7 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        Button::new(("android-state-delete", i))
+                        patchwork_design_theme::button(("android-state-delete", i))
                             .ghost()
                             .small()
                             .icon(IconName::Trash)
@@ -568,7 +567,7 @@ impl AndroidPanel {
             .children(found.iter().enumerate().map(|(i, phone)| {
                 let does = if phone.pairing { "Use" } else { "Connect" };
                 let picked = phone.clone();
-                Button::new(("android-found-phone", i))
+                patchwork_design_theme::button(("android-found-phone", i))
                     .ghost()
                     .accessibility_label(format!("{does}: {}, {}", phone.name, phone.address))
                     .h_auto()

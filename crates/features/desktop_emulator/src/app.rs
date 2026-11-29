@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -300,7 +299,7 @@ impl AndroidPanel {
             return None;
         }
         let variant = (self.variants.len() > 1).then(|| {
-            Button::new("android-variant")
+            patchwork_design_theme::button("android-variant")
                 .ghost()
                 .small()
                 .accessibility_label(format!("Build variant: {}", self.variant.name()))
@@ -314,7 +313,7 @@ impl AndroidPanel {
         let mut controls: Vec<AnyElement> = Vec::new();
         if self.attached() {
             controls.push(
-                Button::new("android-reload")
+                patchwork_design_theme::button("android-reload")
                     .ghost()
                     .small()
                     .icon(IconName::ArrowClockwise)
@@ -325,7 +324,7 @@ impl AndroidPanel {
             );
             if self.project.framework.restart().is_some() {
                 controls.push(
-                    Button::new("android-restart")
+                    patchwork_design_theme::button("android-restart")
                         .ghost()
                         .small()
                         .icon(IconName::ArrowClockwise)
@@ -336,7 +335,7 @@ impl AndroidPanel {
                 );
             }
             controls.push(
-                Button::new("android-stop-run")
+                patchwork_design_theme::button("android-stop-run")
                     .ghost()
                     .small()
                     .icon(IconName::Stop)
@@ -348,7 +347,7 @@ impl AndroidPanel {
         }
         let log_open = self.log.is_some();
         controls.push(
-            Button::new("android-log")
+            patchwork_design_theme::button("android-log")
                 .ghost()
                 .small()
                 .icon(IconName::ListBullets)
@@ -402,7 +401,7 @@ impl AndroidPanel {
             row("android-notice", done.clone())
                 .child(div().flex_1().min_w_0().truncate().child(done.clone()))
                 .child(
-                    Button::new("android-notice-dismiss")
+                    patchwork_design_theme::button("android-notice-dismiss")
                         .ghost()
                         .small()
                         .icon(IconName::X)

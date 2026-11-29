@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -149,20 +148,22 @@ impl SettingsDialog {
                     .text_size(px(fs_sm()))
                     .child(id.clone())
                     .child(
-                        Button::new(SharedString::from(format!("remove-model-{id}")))
-                            .ghost()
-                            .accessibility_label(format!("Remove {id}"))
-                            .size_5()
-                            .p_0()
-                            .rounded(px(radius_sm()))
-                            .text_color(muted)
-                            .child(icon(IconName::X, 11.))
-                            .on_click(cx.listener(move |d, _, _, cx| {
-                                if let Some(f) = d.form_mut() {
-                                    f.draft.models.retain(|m| m.id != model_id);
-                                }
-                                cx.notify();
-                            })),
+                        patchwork_design_theme::button(SharedString::from(format!(
+                            "remove-model-{id}"
+                        )))
+                        .ghost()
+                        .accessibility_label(format!("Remove {id}"))
+                        .size_5()
+                        .p_0()
+                        .rounded(px(radius_sm()))
+                        .text_color(muted)
+                        .child(icon(IconName::X, 11.))
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            if let Some(f) = d.form_mut() {
+                                f.draft.models.retain(|m| m.id != model_id);
+                            }
+                            cx.notify();
+                        })),
                     )
             })
             .collect();
@@ -249,7 +250,7 @@ impl SettingsDialog {
                     .justify_between()
                     .child(label_text("Models", &t))
                     .child(
-                        Button::new("fetch-models")
+                        patchwork_design_theme::button("fetch-models")
                             .small()
                             .disabled(loading || base_empty)
                             .accessibility_label("Fetch models")
@@ -350,26 +351,28 @@ impl SettingsDialog {
                     .child(name)
                     .child(value)
                     .child(
-                        Button::new(SharedString::from(format!("remove-header-{i}")))
-                            .ghost()
-                            .small()
-                            .icon(IconName::X)
-                            .accessibility_label(format!("Remove header {label}"))
-                            .tooltip(format!("Remove header {label}"))
-                            .on_click(cx.listener(move |d, _, _, cx| {
-                                if let Some(f) = d.form_mut()
-                                    && i < f.draft.headers.len()
-                                {
-                                    f.draft.headers.remove(i);
-                                }
-                                cx.notify();
-                            })),
+                        patchwork_design_theme::button(SharedString::from(format!(
+                            "remove-header-{i}"
+                        )))
+                        .ghost()
+                        .small()
+                        .icon(IconName::X)
+                        .accessibility_label(format!("Remove header {label}"))
+                        .tooltip(format!("Remove header {label}"))
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            if let Some(f) = d.form_mut()
+                                && i < f.draft.headers.len()
+                            {
+                                f.draft.headers.remove(i);
+                            }
+                            cx.notify();
+                        })),
                     ),
             );
         }
         div().flex().flex_col().gap_1p5().children(rows).child(
             div().flex().child(
-                Button::new("add-header")
+                patchwork_design_theme::button("add-header")
                     .small()
                     .accessibility_label("Add header")
                     .child(icon(IconName::Plus, 13.))

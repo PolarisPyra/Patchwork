@@ -102,7 +102,7 @@ struct Release {
 /// The link under notes that leave changes out, to the release's page.
 fn read_more(id: impl Into<ElementId>, url: &str, cx: &App) -> Button {
     let url = url.to_string();
-    Button::new(id)
+    patchwork_design_theme::button(id)
         .text()
         .cursor_pointer()
         .role(Role::Link)
@@ -198,11 +198,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let status = d.core.update_status();
     let failed = matches!(status.state, UpdateState::Failed { .. });
     let action = match &status.state {
-        UpdateState::Ready { .. } => Button::new("update-action")
+        UpdateState::Ready { .. } => patchwork_design_theme::button("update-action")
             .small()
             .label("Restart to update")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
-        UpdateState::Available { .. } => Button::new("update-action")
+        UpdateState::Available { .. } => patchwork_design_theme::button("update-action")
             .small()
             .label("Download")
             .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
@@ -217,7 +217,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             );
             // The label stays put while checking, so the button keeps its width; the spinner
             // says it's working.
-            Button::new("update-action")
+            patchwork_design_theme::button("update-action")
                 .small()
                 .loading(status.state == UpdateState::Checking)
                 .disabled(working)
@@ -293,7 +293,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                             .value(copy_data),
                     )
                     .child(
-                        Button::new("about-open-data")
+                        patchwork_design_theme::button("about-open-data")
                             .small()
                             .accessibility_label("Open the data folder")
                             .child("Open")

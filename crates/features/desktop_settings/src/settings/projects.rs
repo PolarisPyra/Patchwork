@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -157,30 +156,30 @@ pub fn render(
             )
             .when(own.is_some(), |row| {
                 row.child(
-                    Button::new(SharedString::from(format!("checks-follow-{}", p.id)))
-                        .text()
-                        .accessibility_label(format!(
-                            "Use the default checks setting in {}",
-                            p.name
-                        ))
-                        .group("checks-follow")
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_size(px(fs_sm()))
-                                .text_color(accent)
-                                .group_hover("checks-follow", gpui::Styled::underline)
-                                .child("Use the default"),
-                        )
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            let id = follow.clone();
-                            d.update(
-                                |s| {
-                                    s.checks.projects.remove(&id);
-                                },
-                                cx,
-                            );
-                        })),
+                    patchwork_design_theme::button(SharedString::from(format!(
+                        "checks-follow-{}",
+                        p.id
+                    )))
+                    .text()
+                    .accessibility_label(format!("Use the default checks setting in {}", p.name))
+                    .group("checks-follow")
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(fs_sm()))
+                            .text_color(accent)
+                            .group_hover("checks-follow", gpui::Styled::underline)
+                            .child("Use the default"),
+                    )
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        let id = follow.clone();
+                        d.update(
+                            |s| {
+                                s.checks.projects.remove(&id);
+                            },
+                            cx,
+                        );
+                    })),
                 )
             })
             .children(look.take().into_iter().flatten())
@@ -208,13 +207,16 @@ pub fn render(
                 })),
             )
             .child(
-                Button::new(SharedString::from(format!("project-remove-{}", p.id)))
-                    .ghost()
-                    .small()
-                    .icon(IconName::Trash)
-                    .accessibility_label(format!("Remove {}", p.name))
-                    .tooltip(format!("Remove {}", p.name))
-                    .on_click(cx.listener(move |d, _, _, cx| d.remove_project(remove.clone(), cx))),
+                patchwork_design_theme::button(SharedString::from(format!(
+                    "project-remove-{}",
+                    p.id
+                )))
+                .ghost()
+                .small()
+                .icon(IconName::Trash)
+                .accessibility_label(format!("Remove {}", p.name))
+                .tooltip(format!("Remove {}", p.name))
+                .on_click(cx.listener(move |d, _, _, cx| d.remove_project(remove.clone(), cx))),
             )
     });
     let projects: Vec<_> = projects.collect();
@@ -241,7 +243,7 @@ pub fn render(
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label)),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("import-{label}")))
+                    patchwork_design_theme::button(SharedString::from(format!("import-{label}")))
                         .small()
                         .disabled(disabled)
                         .accessibility_label(format!("Import from {label}"))
@@ -255,7 +257,7 @@ pub fn render(
     });
     let imports: Vec<_> = imports.collect();
 
-    let run_setup = Button::new("run-setup")
+    let run_setup = patchwork_design_theme::button("run-setup")
         .small()
         .label("Run setup again")
         .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.onboarded = false, cx)));

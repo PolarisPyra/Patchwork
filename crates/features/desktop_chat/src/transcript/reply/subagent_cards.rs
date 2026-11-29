@@ -16,7 +16,7 @@ use patchwork_views_chat::turn_contents::tool_label;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
 use gpui::component::collapsible::Collapsible;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::full_elapsed;
 use patchwork_design_icons::icon;
 
@@ -172,7 +172,7 @@ fn card<W: ChatWindow>(
     match tool.child_chat_id.clone() {
         Some(child) => {
             let hover = t.bg_hover;
-            Button::new(SharedString::from(format!("subagent-card-{}", tool.id)))
+            patchwork_design_theme::button(SharedString::from(format!("subagent-card-{}", tool.id)))
                 .custom(
                     ButtonCustomVariant::new(cx)
                         .foreground(t.text)
@@ -286,7 +286,7 @@ pub fn subagents<W: ChatWindow>(
             )
         });
     let ink = if open || active { t.text } else { t.text_muted };
-    let row = Button::new(SharedString::from(format!("subagents-{key}")))
+    let row = patchwork_design_theme::button(SharedString::from(format!("subagents-{key}")))
         .custom(
             ButtonCustomVariant::new(cx)
                 .foreground(ink)

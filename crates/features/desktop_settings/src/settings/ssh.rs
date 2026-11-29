@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -128,7 +127,7 @@ fn add_device(
 ) -> AnyElement {
     let t = *theme(cx);
     let Some(draft) = d.ssh.adding.as_ref() else {
-        return Button::new("ssh-add-device")
+        return patchwork_design_theme::button("ssh-add-device")
             .small()
             .accessibility_label("Add a host")
             .gap_1p5()
@@ -216,7 +215,7 @@ fn add_device(
                 .border_color(t.border)
                 .pt_3()
                 .child(
-                    Button::new("ssh-form-save")
+                    patchwork_design_theme::button("ssh-form-save")
                         .primary()
                         .small()
                         .disabled(!can_save)
@@ -228,7 +227,7 @@ fn add_device(
                         }),
                 )
                 .child(
-                    Button::new("ssh-form-cancel")
+                    patchwork_design_theme::button("ssh-form-cancel")
                         .small()
                         .disabled(busy)
                         .label("Cancel")
@@ -310,7 +309,7 @@ pub fn render(
                     .child(if r.ok { "Connected" } else { "Failed" })
             }))
             .child(
-                Button::new(SharedString::from(format!("ssh-test-{}", h.name)))
+                patchwork_design_theme::button(SharedString::from(format!("ssh-test-{}", h.name)))
                     .small()
                     .disabled(busy)
                     .accessibility_label(format!("Test {}", h.name))

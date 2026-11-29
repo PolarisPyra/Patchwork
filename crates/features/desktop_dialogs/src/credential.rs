@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::WindowExt as _;
@@ -157,7 +156,7 @@ impl Render for CredentialDialog {
             ("Cancel", "Continue")
         };
         let field = asked.field.clone();
-        let decline = Button::new("credential-decline")
+        let decline = patchwork_design_theme::button("credential-decline")
             .small()
             .label(no)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -169,7 +168,7 @@ impl Render for CredentialDialog {
                     .map(|_| "no".to_string());
                 this.answer(said, window, cx);
             }));
-        let accept = Button::new("credential-accept")
+        let accept = patchwork_design_theme::button("credential-accept")
             .primary()
             .small()
             .label(yes)

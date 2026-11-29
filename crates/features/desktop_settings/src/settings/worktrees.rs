@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -155,7 +154,7 @@ fn stale_row(t: &Theme, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
                 .child(text)
         }))
         .child(
-            Button::new("worktrees-stale")
+            patchwork_design_theme::button("worktrees-stale")
                 .danger()
                 .small()
                 .disabled(running)

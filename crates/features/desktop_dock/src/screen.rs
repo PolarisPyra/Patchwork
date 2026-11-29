@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -160,7 +159,7 @@ impl Dock {
                     .px_3()
                     .text_size(px(fs_sm()))
                     .child(
-                        Button::new("screen-capture")
+                        patchwork_design_theme::button("screen-capture")
                             .small()
                             .disabled(busy)
                             .accessibility_label("Capture")
@@ -178,7 +177,7 @@ impl Dock {
                             }),
                     )
                     .child(
-                        Button::new("screen-live")
+                        patchwork_design_theme::button("screen-live")
                             .small()
                             .accessibility_label("Live")
                             .toggled(live)

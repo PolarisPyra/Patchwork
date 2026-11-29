@@ -4,7 +4,7 @@
 
 use gpui::component::Sizable as _;
 use gpui::component::Disableable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::Textarea;
 use patchwork_design_icons::Spinner;
 use gpui::{ClickEvent, Div, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px};
@@ -93,7 +93,7 @@ impl ChangesView {
                         )
                     })
                     .child(
-                        Button::new("write-message")
+                        patchwork_design_theme::button("write-message")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Sparkle)
@@ -111,7 +111,7 @@ impl ChangesView {
                     .h_7()
                     .flex()
                     .child(
-                        Button::new("commit")
+                        patchwork_design_theme::button("commit")
                             .primary()
                             .accessibility_label(
                                 self.busy.clone().unwrap_or_else(|| primary_label.clone()),
@@ -153,7 +153,7 @@ impl ChangesView {
                             })),
                     )
                     .child(
-                        Button::new("commit-actions")
+                        patchwork_design_theme::button("commit-actions")
                             .primary()
                             .accessibility_label("More actions")
                             .tooltip("More actions")
@@ -189,7 +189,7 @@ impl ChangesView {
                         .child(div().min_w_0().truncate().child(text))
                         .when_some(pr, |d, pr| {
                             d.child(
-                                Button::new("open-pr")
+                                patchwork_design_theme::button("open-pr")
                                     .custom(open_link)
                                     .accessibility_label("Open")
                                     .h_auto()
@@ -255,7 +255,7 @@ impl ChangesView {
                     .text_color(t.text_muted)
                     .font_features(tabular_figures())
                     .child(
-                        Button::new("pr-link")
+                        patchwork_design_theme::button("pr-link")
                             .custom(ButtonCustomVariant::new(cx).foreground(t.text))
                             .small()
                             .accessibility_label(format!("Pull request #{number}"))

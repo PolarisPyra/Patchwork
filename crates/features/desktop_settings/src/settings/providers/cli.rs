@@ -4,7 +4,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::Disableable as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
@@ -193,7 +192,7 @@ pub fn render(
         .pt_3()
         .pb_4();
     let read_again = |id: &'static str| {
-        Button::new(id)
+        patchwork_design_theme::button(id)
             .small()
             .disabled(busy)
             .label("Read again")
@@ -273,7 +272,7 @@ pub fn render(
         .iter()
         .map(|&(label, title, command)| {
             let title = format!("{} {title}", spec.name);
-            Button::new(SharedString::from(format!("cmd-{label}")))
+            patchwork_design_theme::button(SharedString::from(format!("cmd-{label}")))
                 .small()
                 .disabled(busy)
                 .accessibility_label(label)
@@ -295,7 +294,7 @@ pub fn render(
         .gap_1p5()
         .pb_3()
         .children(spec.filter.map(|label| {
-            Button::new("details-filter")
+            patchwork_design_theme::button("details-filter")
                 .accessibility_label(label)
                 .toggled(filtered)
                 .selected(filtered)
@@ -365,14 +364,17 @@ pub fn render(
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(title)
-                    .child(Button::new("output-close").small().label("Close").on_click(
-                        cx.listener(|d, _, _, cx| {
-                            if let Some(x) = &mut d.providers.details {
-                                x.output = None;
-                            }
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        patchwork_design_theme::button("output-close")
+                            .small()
+                            .label("Close")
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(x) = &mut d.providers.details {
+                                    x.output = None;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 div()

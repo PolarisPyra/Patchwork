@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
 use gpui::{App, Window};
 
@@ -29,7 +29,7 @@ pub fn notice(
         .message(label(waiting))
         .action(move |_, _, cx| {
             let resume = Rc::clone(&resume);
-            Button::new("resume-interrupted")
+            patchwork_design_theme::button("resume-interrupted")
                 .primary()
                 .small()
                 .label("Resume")

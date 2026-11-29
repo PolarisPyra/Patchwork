@@ -134,7 +134,7 @@ pub fn worktree_pick_chip<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) 
         ("Project folder", IconName::Folder)
     };
     // Muted at rest, the full text on hover, with no fill; it keeps the row's text size and line.
-    let chip = Button::new("worktree-pick")
+    let chip = patchwork_design_theme::button("worktree-pick")
         .custom(ButtonCustomVariant::new(cx).foreground(t.text))
         .toggled(on)
         .h_auto()
@@ -226,7 +226,7 @@ pub fn worktree_told_line<W: ChatWindow>(
                 ),
             )
             .child(
-                Button::new("worktree-told-close")
+                patchwork_design_theme::button("worktree-told-close")
                     .ghost()
                     .small()
                     .icon(IconName::X)

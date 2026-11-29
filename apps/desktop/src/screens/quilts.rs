@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_desktop_chat::prelude::*;
@@ -286,7 +285,7 @@ impl Workspace {
                             .child(title),
                     )
                     .child(
-                        Button::new("quilt-chat-close")
+                        patchwork_design_theme::button("quilt-chat-close")
                             .ghost()
                             .small()
                             .icon(IconName::X)

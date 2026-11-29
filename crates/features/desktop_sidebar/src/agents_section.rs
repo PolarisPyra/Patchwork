@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -34,7 +33,7 @@ pub(crate) fn agents_section(
 ) -> Vec<AnyElement> {
     let t = *theme(cx);
     let agent_shown = w.host.agent_shown(cx);
-    let new_agent = Button::new("new-agent")
+    let new_agent = patchwork_design_theme::button("new-agent")
         .ghost()
         .small()
         .icon(IconName::Plus)
@@ -190,10 +189,9 @@ pub(crate) fn agents_section(
                                         .items_center()
                                         .justify_center()
                                         .child(
-                                            Button::new(SharedString::from(format!(
-                                                "archive-agent:{}",
-                                                agent.id
-                                            )))
+                                            patchwork_design_theme::button(SharedString::from(
+                                                format!("archive-agent:{}", agent.id),
+                                            ))
                                             .ghost()
                                             .accessibility_label(format!("Archive {}", agent.name))
                                             .tooltip("Archive")

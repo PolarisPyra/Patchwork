@@ -80,7 +80,7 @@ pub(crate) fn tree_row(
 
 /// A 24px icon button a row shows while hovered.
 pub(crate) fn reveal_button(id: &str, label: String, name: IconName, t: &Theme) -> Button {
-    Button::new(SharedString::from(format!("reveal:{id}")))
+    patchwork_design_theme::button(SharedString::from(format!("reveal:{id}")))
         .ghost()
         .tooltip(label.clone())
         .accessibility_label(label)
@@ -312,23 +312,28 @@ pub(crate) fn chat_row(
                         .items_center()
                         .justify_center()
                         .child(
-                            Button::new(SharedString::from(format!("archive:{}", th.id)))
-                                .ghost()
-                                .accessibility_label(format!("Archive {title}"))
-                                .tooltip_with_action("Archive", &DeleteChat, None)
-                                .flex_none()
-                                .size_5()
-                                .p_0()
-                                .rounded(px(radius_sm()))
-                                .text_color(t.text_muted)
-                                .opacity(0.)
-                                .group_hover(group, |s| s.opacity(1.))
-                                .focus(|s| s.opacity(1.))
-                                .child(icon(IconName::Archive, 15.))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            patchwork_design_theme::button(SharedString::from(format!(
+                                "archive:{}",
+                                th.id
+                            )))
+                            .ghost()
+                            .accessibility_label(format!("Archive {title}"))
+                            .tooltip_with_action("Archive", &DeleteChat, None)
+                            .flex_none()
+                            .size_5()
+                            .p_0()
+                            .rounded(px(radius_sm()))
+                            .text_color(t.text_muted)
+                            .opacity(0.)
+                            .group_hover(group, |s| s.opacity(1.))
+                            .focus(|s| s.opacity(1.))
+                            .child(icon(IconName::Archive, 15.))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.archive(&archive_id, cx);
-                                })),
+                                },
+                            )),
                         ),
                 ),
         )

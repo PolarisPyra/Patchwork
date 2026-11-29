@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, Hsla, Role, ScrollStrategy, SharedString, div, prelude::*, px};
@@ -69,7 +68,7 @@ impl Canvas {
                 .font_family(font_ui())
                 .text_size(px(fs_xs()))
                 .children(choices.into_iter().map(|(id, text, take)| {
-                    Button::new(SharedString::from(format!("conflict-{n}-{id}")))
+                    patchwork_design_theme::button(SharedString::from(format!("conflict-{n}-{id}")))
                         .ghost()
                         .small()
                         .accessibility_label(format!("{text} for conflict {n}"))
@@ -147,7 +146,7 @@ impl Canvas {
                         .child(left),
                 )
                 .child(
-                    Button::new("previous-conflict")
+                    patchwork_design_theme::button("previous-conflict")
                         .ghost()
                         .small()
                         .icon(IconName::CaretUp)
@@ -156,7 +155,7 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_conflict(-1, cx))),
                 )
                 .child(
-                    Button::new("next-conflict")
+                    patchwork_design_theme::button("next-conflict")
                         .ghost()
                         .small()
                         .icon(IconName::CaretDown)

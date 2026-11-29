@@ -4,7 +4,6 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
-use gpui::component::button::Button;
 use patchwork_design_icons::Spinner;
 use gpui::component::tag::Tag;
 use patchwork_views_logos::agent_logo;
@@ -211,7 +210,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
         // A scan that failed can be run again from here, without leaving the step.
         if matches!(scan, Some(None)) && this.importing.is_none() {
             end.push(
-                Button::new(key_id("setup-rescan", kind))
+                patchwork_design_theme::button(key_id("setup-rescan", kind))
                     .small()
                     .outline()
                     .label("Scan again")

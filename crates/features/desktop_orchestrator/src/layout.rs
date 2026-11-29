@@ -20,7 +20,7 @@ use patchwork_themes::{Applied, Scene, Scheme, Shown};
 
 use super::requests::Orchestrator;
 use patchwork_design_backgrounds::{Fallback, butterfly_field, preset_fill, scene_field};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 
 use patchwork_design_icons::IconName;
 use patchwork_design_icons::icon;
@@ -256,7 +256,7 @@ impl Orchestrator {
     /// The place `@` pinned, in the chat box's row, with a button that unpins it.
     pub(super) fn pinned_chip(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let place = self.place(self.pinned.as_ref()?, cx);
-        let unpin = Button::new("orchestrator-unpin")
+        let unpin = patchwork_design_theme::button("orchestrator-unpin")
             .ghost()
             .accessibility_label("Unpin")
             .tooltip("Unpin")
@@ -302,7 +302,7 @@ impl Orchestrator {
                 div()
                     .flex()
                     .child(
-                        Button::new("orchestrator-waiting")
+                        patchwork_design_theme::button("orchestrator-waiting")
                             .custom(ButtonCustomVariant::new(cx))
                             .accessibility_label(format!("{count} waiting. Answer"))
                             .h_auto()
@@ -331,7 +331,7 @@ impl Orchestrator {
             .hover(ink(0.08))
             .active(ink(0.08));
         let action = move |id: &'static str, label: &'static str, strong: bool| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .custom(if strong { strong_face } else { soft_face })
                 .accessibility_label(label)
                 .h_7()
@@ -358,7 +358,7 @@ impl Orchestrator {
             AskKind::Question(_) => Vec::new(),
         };
         let quiet = move |id: &'static str, label: &'static str, glyph: IconName| {
-            Button::new(id)
+            patchwork_design_theme::button(id)
                 .custom(quiet_face)
                 .accessibility_label(label)
                 .tooltip(label)
@@ -479,7 +479,7 @@ impl Orchestrator {
             .when(!cards.is_empty(), |list| {
                 list.child(
                     div().flex().child(
-                        Button::new("orchestrator-clear")
+                        patchwork_design_theme::button("orchestrator-clear")
                             .custom(
                                 ButtonCustomVariant::new(cx)
                                     .foreground(ink(0.6))

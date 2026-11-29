@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonCustomVariant};
+use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -140,7 +140,7 @@ pub fn render(
             .flex_none()
             .child(
                 // The dashed border is drawn inside, as the kit's hover repaints a button's own.
-                Button::new("choose-logo")
+                patchwork_design_theme::button("choose-logo")
                     .custom(ButtonCustomVariant::new(cx).foreground(muted))
                     .accessibility_label(if logo.is_some() {
                         "Change logo"
@@ -178,7 +178,7 @@ pub fn render(
             )
             .when(logo.is_some(), |m| {
                 m.child(
-                    Button::new("remove-logo")
+                    patchwork_design_theme::button("remove-logo")
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .foreground(muted)
@@ -282,7 +282,7 @@ pub fn render(
                             &t,
                         ))
                         .child(
-                            Button::new("key-source")
+                            patchwork_design_theme::button("key-source")
                                 .text()
                                 .group("key-source")
                                 .child(
@@ -317,7 +317,7 @@ pub fn render(
                         .child(key_field)
                         .when(!use_env, |r| {
                             r.child(
-                                Button::new("show-key")
+                                patchwork_design_theme::button("show-key")
                                     .ghost()
                                     .small()
                                     .icon(if show_key {
@@ -334,7 +334,7 @@ pub fn render(
                                 has_key && draft.key_store.is_some() && !typed_key,
                                 |r| {
                                     r.child(
-                                        Button::new("clear-key")
+                                        patchwork_design_theme::button("clear-key")
                                             .ghost()
                                             .small()
                                             .icon(IconName::X)
@@ -356,7 +356,7 @@ pub fn render(
         )
         .child(models)
         .child(
-            Button::new("headers-toggle")
+            patchwork_design_theme::button("headers-toggle")
                 .text()
                 .accessibility_label("Headers")
                 .aria_expanded(advanced)
@@ -391,7 +391,7 @@ pub fn render(
         .child(
             form_footer(&t)
                 .child(
-                    Button::new("form-save")
+                    patchwork_design_theme::button("form-save")
                         .primary()
                         .small()
                         .disabled(!can_save)
@@ -403,7 +403,7 @@ pub fn render(
                         }),
                 )
                 .child(
-                    Button::new("form-cancel")
+                    patchwork_design_theme::button("form-cancel")
                         .small()
                         .disabled(busy)
                         .label("Cancel")

@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -274,7 +273,7 @@ fn chip(
     };
     let key = SharedString::from(format!("generator-{}", name.to_lowercase()));
     let title = format!("{name} that generates themes and backgrounds");
-    Button::new(key)
+    patchwork_design_theme::button(key)
         .ghost()
         .small()
         .accessibility_label(format!("{title}: {current}"))

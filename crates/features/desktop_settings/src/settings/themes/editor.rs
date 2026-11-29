@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::Button;
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use std::sync::Arc;
@@ -303,7 +302,7 @@ pub(super) fn editor(
     }
     controls.sliders.show(slides, window, cx);
     let mixed = (!entry.anchor && named.is_some()).then(|| {
-        Button::new("edit-mixed")
+        patchwork_design_theme::button("edit-mixed")
             .small()
             .ghost()
             .label("Use the mixed color")
@@ -330,7 +329,7 @@ pub(super) fn editor(
             token_row(name, &t).child(controls.sliders.slider(n, name, slides[n], &t))
         })
         .collect();
-    let done = Button::new("edit-done")
+    let done = patchwork_design_theme::button("edit-done")
         .small()
         .ghost()
         .accessibility_label("Done editing")

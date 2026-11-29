@@ -3,7 +3,7 @@
 
 // Rust guideline compliant 2026-11-28
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -186,7 +186,7 @@ fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
 pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> AnyElement {
     let checking = this.checking();
     let accent = t.accent_text;
-    let recheck = Button::new("setup-recheck")
+    let recheck = patchwork_design_theme::button("setup-recheck")
         .text()
         .disabled(checking)
         .accessibility_label("Check again")
@@ -293,7 +293,7 @@ fn download_button(
 ) -> AnyElement {
     let installing = this.installing.contains(&kind);
     let name = agent_label(kind);
-    Button::new(key_id("setup-download", kind))
+    patchwork_design_theme::button(key_id("setup-download", kind))
         .small()
         .disabled(installing)
         .accessibility_label(if installing {
