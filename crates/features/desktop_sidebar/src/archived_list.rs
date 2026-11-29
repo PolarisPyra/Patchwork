@@ -293,6 +293,7 @@ fn group(
 }
 
 /// The archived agents' header, which opens and closes them, and each agent with its restore button.
+/// The header's menu deletes every archived agent.
 fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Div {
     let t = *theme(cx);
     let open = !w.archived_collapsed.contains("agents");
@@ -320,6 +321,8 @@ fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Di
         }
         cx.notify();
     }));
+    let ids = agents.iter().map(|a| a.id.clone()).collect();
+    let header = w.with_menu(header, Row::ArchivedAgents(ids), false, cx);
     let row_hover = t.tree_hover;
     let rows = agents.iter().map(|agent| {
         let restore = agent.id.clone();

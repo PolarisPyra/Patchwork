@@ -19,6 +19,8 @@ pub enum Target {
     Agent(String),
     /// An archived view header: the archived chats or tasks under it.
     Archived(Vec<String>),
+    /// The archived view's Agents header: the archived agents under it.
+    ArchivedAgents(Vec<String>),
     /// Rows picked together with Ctrl or Shift.
     Many(Vec<Target>),
     /// The chat tabs' add button, for the project (or none) whose tabs show.
@@ -173,6 +175,7 @@ impl From<Row> for Target {
             Row::Folder(id) => Self::Folder(id),
             Row::Agent(id) => Self::Agent(id),
             Row::Archived(ids) => Self::Archived(ids),
+            Row::ArchivedAgents(ids) => Self::ArchivedAgents(ids),
             Row::Many(rows) => Self::Many(rows.into_iter().map(Self::from).collect()),
         }
     }
@@ -187,6 +190,7 @@ impl Target {
             Self::Folder(id) => Row::Folder(id.clone()),
             Self::Agent(id) => Row::Agent(id.clone()),
             Self::Archived(ids) => Row::Archived(ids.clone()),
+            Self::ArchivedAgents(ids) => Row::ArchivedAgents(ids.clone()),
             Self::Many(targets) => Row::Many(targets.iter().filter_map(Self::row).collect()),
             Self::Tabs(_) | Self::Layouts | Self::Pane(_) => return None,
         })

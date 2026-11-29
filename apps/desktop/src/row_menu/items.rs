@@ -39,7 +39,7 @@ impl Workspace {
         let restore = || item("Restore", IconName::ArrowCounterClockwise, Act::Restore);
         let state = AppState::get(cx);
         match target {
-            Target::Archived(_) => vec![delete()],
+            Target::Archived(_) | Target::ArchivedAgents(_) => vec![delete()],
             Target::Many(targets) => self.many_items(targets, cx),
             Target::Tabs(project) => self.tab_items(project.as_deref(), cx),
             Target::Layouts => {
@@ -663,7 +663,12 @@ impl Workspace {
             (Target::Project(_) | Target::Folder(_), Act::Remove) => {
                 return self.remove_targets(&[target], window, cx);
             }
-            (Target::Agent(id), Act::Remove) => return self.delete_agent(id, window, cx),
+            (Target::Agent(id), Act::Remove) => {
+                return self.delete_agents(vec![id.clone()], window, cx);
+            }
+            (Target::ArchivedAgents(ids), Act::Remove) => {
+                return self.delete_agents(ids.clone(), window, cx);
+            }
             (Target::Many(targets), Act::Remove) => {
                 return self.remove_targets(targets, window, cx);
             }
