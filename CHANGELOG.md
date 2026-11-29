@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.169] - 2026-11-29
+
+## What's Changed
+* fix(settings): release notes no longer slide under their accordion title by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/399
+* feat(chat): draw trees in replies as gpui-kit's tree by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/400
+* fix(ui): bring back Patchwork's ring spinner as a gpui-kit-style component by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/401
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.168...26.11.169
+
 ## [26.11.168] - 2026-11-29
 
 ## What's Changed
