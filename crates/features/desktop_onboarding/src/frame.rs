@@ -1,7 +1,7 @@
 //! Around every setup step: the header with the logo, the steps and the theme,
 //! the step's title, and the footer that moves between steps.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -175,7 +175,17 @@ impl Render for Onboarding {
                             .text_color(t.text_muted)
                             .child(current.subtitle),
                     )
-                    .child(section),
+                    .child(section)
+                    .when_some(self.save_error.clone(), |col, e| {
+                        col.child(
+                            div()
+                                .id("setup-save-error")
+                                .role(Role::Alert)
+                                .mt_4()
+                                .text_color(t.danger)
+                                .child(e),
+                        )
+                    }),
             );
 
         let step = self.step;

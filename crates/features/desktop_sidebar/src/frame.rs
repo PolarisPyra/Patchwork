@@ -1,6 +1,6 @@
 //! The sidebar drawn: its sections and their labels.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{
     AnyElement, Axis, Div, ExternalPaths, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
@@ -48,7 +48,7 @@ pub(crate) fn render(
         .border_r_1()
         .border_color(t.border)
         .bg(t.bg_panel)
-        .text_size(px(patchwork_design_theme::fs(13.)))
+        .text_size(px(patchwork_design_theme::fs_md()))
         // Folders held over the project list light it up; dropped, each becomes a project. A
         // drag holding any file is turned away.
         .when(view == View::Tasks, |s| {

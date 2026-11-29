@@ -1,6 +1,6 @@
 //! A Markdown text drawn by gpui-kit's text view, in Patchwork's look.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -134,7 +134,7 @@ fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
             StyleRefinement::default()
                 .rounded(px(radius()))
                 // Room above the code for its language and copy button.
-                .pt(px(30.))
+                .pt_8()
                 .px_3()
                 .pb_2p5()
                 .text_size(px(fs_sm()))

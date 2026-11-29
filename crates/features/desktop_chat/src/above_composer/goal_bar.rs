@@ -24,7 +24,7 @@ pub struct GoalClear {
 
 /// The tallest the objective grows before it scrolls: about five lines, so a long goal leaves the
 /// chat above it in view.
-const OBJECTIVE_MAX_HEIGHT: f32 = 100.;
+const OBJECTIVE_MAX_HEIGHT: f32 = 96.;
 
 fn label(goal: &Goal, working: bool) -> &'static str {
     match goal.status {
@@ -239,10 +239,9 @@ pub fn goal_banner<W: ChatWindow>(
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(t.border_strong)
+            .border_color(t.border)
             .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .shadow_sm()
             .child(
                 Collapsible::new()
                     .open(open)

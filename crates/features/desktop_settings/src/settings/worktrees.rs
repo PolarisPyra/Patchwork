@@ -2,7 +2,7 @@
 //! gets one of its own, what cleaning up keeps, and the button that deletes stale task worktrees
 //! now.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -160,7 +160,8 @@ fn stale_row(t: &Theme, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
                 .small()
                 .disabled(running)
                 .accessibility_label(title)
-                .child(if running { "Deleting…" } else { "Delete" })
+                .loading(running)
+                .label("Delete")
                 .when(!running, |b| {
                     b.on_click(cx.listener(|d, _, _, cx| d.delete_stale_worktrees(cx)))
                 }),

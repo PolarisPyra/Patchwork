@@ -4,7 +4,7 @@
 //!
 //! Checked when the model changes, when a reply ends, and after Find server.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
@@ -175,7 +175,7 @@ impl Composer {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .px_3p5()
+            .px_3()
             .py_1p5()
             .text_size(px(fs_sm()))
             .child(
@@ -184,10 +184,11 @@ impl Composer {
                     .text_color(t.warning),
             )
             .child(
+                // The notice says why the model can't be used, so it wraps rather than cuts.
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .whitespace_normal()
                     .text_color(t.text)
                     .child(text),
             )

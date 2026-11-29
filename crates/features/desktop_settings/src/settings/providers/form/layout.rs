@@ -1,6 +1,6 @@
 //! The API provider form drawn.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
@@ -396,7 +396,8 @@ pub fn render(
                         .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
-                        .child(if busy { "Saving…" } else { "Save" })
+                        .loading(busy)
+                        .label("Save")
                         .when(can_save, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.save_form(cx)))
                         }),

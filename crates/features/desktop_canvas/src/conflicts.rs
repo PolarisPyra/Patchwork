@@ -1,7 +1,7 @@
 //! A file in conflict: its two sides marked in the code, and each conflict settled by taking one
 //! side or both.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -79,7 +79,6 @@ impl Canvas {
                         .px_1p5()
                         .py_0p5()
                         .text_color(t.text_muted)
-                        .when(busy, |b| b.opacity(0.5))
                         .child(div().text_size(px(fs_xs())).child(text))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.settle_conflict(index, take, cx);

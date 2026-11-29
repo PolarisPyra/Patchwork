@@ -1,7 +1,7 @@
 //! Settings → Projects: the projects Patchwork knows, whether checks run after every task in each,
 //! and the conversations other agents saved that can be imported.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -245,11 +245,8 @@ pub fn render(
                         .small()
                         .disabled(disabled)
                         .accessibility_label(format!("Import from {label}"))
-                        .child(if busy == Some(source) {
-                            "Importing…"
-                        } else {
-                            "Import"
-                        })
+                        .loading(busy == Some(source))
+                        .label("Import")
                         .when(!disabled, |b| {
                             b.on_click(cx.listener(move |d, _, _, cx| d.import_from(source, cx)))
                         }),

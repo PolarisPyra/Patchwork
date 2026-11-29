@@ -1,6 +1,6 @@
 //! The overview's left side: the range's cost or tokens in full, then each provider's share.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_views_logos::agent_label;
 use gpui::component::Sizable as _;
@@ -81,7 +81,7 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(34.))
+                            .w_9()
                             .text_right()
                             .text_color(t.text_subtle)
                             .child(format!("{:.0}%", share * 100.)),

@@ -1,6 +1,6 @@
 //! Scheduled tasks as Settings holds them: how a schedule reads, and saving, running and removing one.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::sync::Arc;
 
@@ -75,6 +75,8 @@ pub struct ScheduledState {
     /// Every agent, for naming the one a routine runs as.
     pub(super) agents: Vec<Agent>,
     pub(super) asked: bool,
+    /// The list is being read again, so Refresh shows it is busy.
+    pub(super) refreshing: bool,
     /// The task being edited, or a new one with an empty id.
     pub(super) editing: Option<Task>,
     pub(super) error: Option<String>,
@@ -199,9 +201,12 @@ pub(super) fn labelled(label: &'static str, control: impl IntoElement, t: &Theme
 impl SettingsDialog {
     pub(super) fn list_scheduled(&mut self, cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
+        self.scheduled.refreshing = true;
+        cx.notify();
         self.run(
             move || (core.scheduled_tasks(), core.agents(), core.webhook_url("")),
             |d, (tasks, agents, base), _| {
+                d.scheduled.refreshing = false;
                 d.scheduled.tasks = Some(tasks);
                 d.scheduled.agents = agents;
                 d.scheduled.webhook_base = base;

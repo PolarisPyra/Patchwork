@@ -1,8 +1,11 @@
 //! The canvas drawn.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::{KeyDownEvent, Role, Window, div, prelude::*, px};
+use patchwork_design_icons::IconName;
 use patchwork_model::chats::Message;
 use patchwork_design_theme::{fs_sm, theme};
 use super::open_file::{Canvas, CanvasTab};
@@ -68,13 +71,28 @@ impl Canvas {
                         .id("canvas-action-error")
                         .role(Role::Alert)
                         .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .py_2()
-                        .px_5()
+                        .pl_5()
+                        .pr_3()
                         .border_t_1()
                         .border_color(t.border)
                         .text_color(t.danger)
                         .text_size(px(fs_sm()))
-                        .child(e),
+                        .child(div().flex_1().min_w_0().child(e))
+                        .child(
+                            Button::new("canvas-action-error-close")
+                                .icon(IconName::X)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Dismiss")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_error = None;
+                                    cx.notify();
+                                })),
+                        ),
                 )
             })
             .children(footer)

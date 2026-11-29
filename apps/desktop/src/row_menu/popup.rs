@@ -1,6 +1,6 @@
 //! The folder pickers and worktrees the menu's items open.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
@@ -26,7 +26,7 @@ impl Workspace {
                     this.new_chat_in(Some(project.id), None, window, cx);
                 }
                 Err(e) => {
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(cx, Some(format!("Couldn't make the worktree. {e}")));
                     cx.notify();
                 }
             });
@@ -51,7 +51,10 @@ impl Workspace {
 
                 match this.core.relocate_project(&project_id, &path) {
                     Ok(()) => AppState::update(cx, AppState::reload_settings),
-                    Err(e) => AppState::set_error(cx, Some(e.to_string())),
+                    Err(e) => AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't move the project there. {e}")),
+                    ),
                 }
                 this.reload(cx);
             },

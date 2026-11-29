@@ -11,7 +11,7 @@ use gpui::{
 use gpui::component::menu::ContextMenuExt as _;
 use patchwork_design_editor::{Paste, TextArea};
 use gpui::component::scroll::ScrollableElement as _;
-use patchwork_design_theme::{fs, fs_xs, theme};
+use patchwork_design_theme::{fs_lg, fs_xs, theme};
 use patchwork_design_text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
@@ -227,7 +227,7 @@ impl Composer {
                             .px_3()
                             .pt_2p5()
                             .pb_0p5()
-                            .text_size(px(fs(15.)))
+                            .text_size(px(fs_lg()))
                             .line_height(px(LINE))
                             // The field is only as tall as its text; a right-click on the box around it
                             // opens the field's Edit menu too.

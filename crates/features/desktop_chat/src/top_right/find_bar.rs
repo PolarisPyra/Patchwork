@@ -373,7 +373,7 @@ pub fn find_field<W: ChatWindow>(v: &ChatView<W>, t: &Theme, cx: &mut Context<W>
                 .min_w_0()
                 .items_center()
                 .gap_0p5()
-                .pr(px(3.))
+                .pr_1()
                 .child(
                     div().flex_1().min_w_0().text_size(px(fs_sm())).child(
                         Input::new(&field)
@@ -389,7 +389,7 @@ pub fn find_field<W: ChatWindow>(v: &ChatView<W>, t: &Theme, cx: &mut Context<W>
                         .flex_none()
                         .px_1()
                         .text_size(px(fs_xs()))
-                        .text_color(t.text_subtle)
+                        .text_color(t.text_muted)
                         .child(status),
                 )
                 .child({

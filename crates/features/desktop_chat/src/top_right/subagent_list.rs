@@ -286,6 +286,8 @@ fn subagent_row<W: ChatWindow>(
         .px_1p5()
         .py_1()
         .hover(move |s| s.bg(hover))
+        // The keyboard lands on the row as the pointer does.
+        .focus_visible(move |s| s.bg(hover))
         .on_hover(cx.listener(move |w, hovered: &bool, _, cx| {
             w.hover_subagent(hover_id.clone(), *hovered, cx);
         }))
@@ -310,7 +312,7 @@ fn subagent_row<W: ChatWindow>(
                         .absolute()
                         .right_0()
                         .bottom_0()
-                        .size(px(9.))
+                        .size_2()
                         .rounded_full()
                         .border_2()
                         .border_color(t.bg_panel)

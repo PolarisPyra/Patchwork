@@ -1,6 +1,6 @@
 //! Settings → Logs: how much each log records, and the folder that holds them.
 
-// Rust guideline compliant 2026-11-23
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::Disableable as _;
@@ -106,24 +106,29 @@ pub fn render(
                 "Log folder",&t,
             )
             .child(
-                Button::new("export-logs").small().disabled(exporting).accessibility_label("Export…")
-                    .child(if exporting {
-                        "Exporting…"
-                    } else {
-                        "Export…"
-                    })
+                // The label stays while exporting, so the row doesn't shift; the spinner says it's
+                // working.
+                Button::new("export-logs").small().loading(exporting).disabled(exporting).label("Export…")
                     .when(!exporting, |b| {
                         b.on_click(cx.listener(|d, _, _, cx| d.export_logs(cx)))
                     }),
             )
             .child(
                 Button::new("open-logs").small().label("Open")
-                    .on_click(|_, _, cx| match patchwork_client::local::core::logging::logs_folder() {
-                        Ok(folder) => cx.open_with_system(&folder),
-                        Err(e) => {
-                            log::warn!(error:% = e; "could not open the logs folder: {{error}}");
+                    .on_click(cx.listener(|d, _, _, cx| {
+                        match patchwork_client::local::core::logging::logs_folder() {
+                            Ok(folder) => {
+                                d.logs.error = None;
+                                cx.open_with_system(&folder);
+                            }
+                            Err(e) => {
+                                log::warn!(error:% = e; "could not open the logs folder: {{error}}");
+                                // Said where the user can see it, not only in the log.
+                                d.logs.error = Some(format!("Couldn't open the log folder: {e}"));
+                            }
                         }
-                    }),
+                        cx.notify();
+                    })),
             ),
         );
     div()

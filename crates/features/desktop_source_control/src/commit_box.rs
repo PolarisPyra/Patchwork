@@ -1,6 +1,6 @@
 //! The commit box with its button and menu, and the pull request bar under it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::Disableable as _;
@@ -12,7 +12,7 @@ use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, 
 
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme};
+use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, tabular_figures};
 
 use patchwork_design_icons::icon;
 use super::file_groups::group_button;
@@ -117,7 +117,6 @@ impl ChangesView {
                                 self.busy.clone().unwrap_or_else(|| primary_label.clone()),
                             )
                             .disabled(!primary_enabled)
-                            .when(!primary_enabled, |b| b.opacity(0.5))
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -147,9 +146,9 @@ impl ChangesView {
                                             .child(self.busy.clone().unwrap_or(primary_label)),
                                     ),
                             )
-                            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 if let Some(action) = primary.filter(|_| primary_enabled) {
-                                    this.start(action, e.position(), window, cx);
+                                    this.start(action, window, cx);
                                 }
                             })),
                     )
@@ -159,14 +158,13 @@ impl ChangesView {
                             .accessibility_label("More actions")
                             .tooltip("More actions")
                             .disabled(!menu_enabled)
-                            .when(!menu_enabled, |b| b.opacity(0.5))
                             .h_7()
                             .w_6()
                             .p_0()
                             .rounded(px(0.))
                             .rounded_r(px(radius_sm()))
                             .border_l_1()
-                            .border_color(gpui::black().opacity(0.2))
+                            .border_color(t.border)
                             .bg(t.accent)
                             .text_color(t.text_on_accent)
                             .child(icon(IconName::CaretDown, 12.))
@@ -255,6 +253,7 @@ impl ChangesView {
                     .gap_1p5()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
+                    .font_features(tabular_figures())
                     .child(
                         Button::new("pr-link")
                             .custom(ButtonCustomVariant::new(cx).foreground(t.text))
@@ -343,9 +342,7 @@ fn commit_action_items(
             let label = action_label(action, pr_number, operation);
             let entity = entity.clone();
             PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                // A menu the action opens in turn opens where this one was picked.
-                let at = window.mouse_position();
-                let _ = entity.update(cx, |this, cx| this.start(action, at, window, cx));
+                let _ = entity.update(cx, |this, cx| this.start(action, window, cx));
             })
         })
         .collect();

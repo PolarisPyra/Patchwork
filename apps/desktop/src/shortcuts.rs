@@ -1,6 +1,6 @@
 //! What the window's shortcuts and menus do: search, settings, rules, and the theme.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
@@ -8,9 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use gpui::{Window, prelude::*};
+use gpui::component::WindowExt as _;
+use gpui::{Focusable as _, Window, prelude::*, px};
 use patchwork_core::permissions::PermissionScope;
-use patchwork_desktop_search::{Action, Closed, Palette};
+use patchwork_desktop_search::{Action, Palette, Picked};
 use patchwork_design_theme::theme;
 use crate::window::Workspace;
 
@@ -23,16 +24,41 @@ impl Workspace {
     /// Opens search, or closes it when it is open.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialogs.read(cx).palette.is_some() {
+            window.close_dialog(cx);
             return self.close_palette(None, window, cx);
         }
-        let focused = window.focused(cx);
-        self.dialogs_mut(cx, |d| d.palette_return = focused);
+        // The dialog gives focus back to what had it, so the window has it when nothing did.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
         let items = crate::screens::search::items(self, cx);
         let palette = cx.new(|cx| Palette::new(items, window, cx));
-        cx.subscribe_in(&palette, window, |this, _, closed: &Closed, window, cx| {
-            this.close_palette(closed.0.clone(), window, cx);
+        cx.subscribe_in(&palette, window, |this, _, picked: &Picked, window, cx| {
+            window.close_dialog(cx);
+            this.close_palette(Some(picked.0.clone()), window, cx);
         })
         .detach();
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * 0.15;
+        let body = palette.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let (back, closed) = (body.clone(), workspace.clone());
+            dialog
+                .w(px(patchwork_desktop_search::WIDTH))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                // Escape with nothing typed, or a press outside: naming a layout goes back to
+                // searching, and searching closes.
+                .on_cancel(move |_, window, cx| back.update(cx, |p, cx| p.back_out(window, cx)))
+                .on_close(move |_, window, cx| {
+                    let _ = closed.update(cx, |this, cx| this.close_palette(None, window, cx));
+                })
+        });
+        window.focus(&palette.focus_handle(cx), cx);
         self.dialogs_mut(cx, |d| d.palette = Some(palette));
         cx.notify();
     }
@@ -110,11 +136,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The dialog has closed and given focus back to what had it.
         self.dialogs_mut(cx, |d| d.palette = None);
-        match self.dialogs_mut(cx, |d| d.palette_return.take()) {
-            Some(focus) => window.focus(&focus, cx),
-            None => window.focus(&self.focus, cx),
-        }
         match action {
             Some(Action::NewChat) => self.new_chat_in(None, None, window, cx),
             Some(Action::NewTask(id)) => self.new_chat_in(Some(id), None, window, cx),

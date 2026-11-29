@@ -1,7 +1,7 @@
 //! The machines projects can live on: this computer and the SSH hosts, each with the kind of
 //! machine it is.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -192,7 +192,13 @@ impl Render for DevicesView {
                                 .px_3()
                                 .role(Role::Status)
                                 .aria_label("Loading devices")
-                                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted)),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(fs_md()))
+                                .text_color(t.text_muted)
+                                .child(Spinner::new().with_size(gpui::px(14.)).color(t.text_muted))
+                                .child("Looking for devices…"),
                         )
                     })
                     .children(rows)
@@ -212,7 +218,6 @@ impl Render for DevicesView {
                                 .gap_1p5()
                                 .text_size(px(fs_md()))
                                 .text_color(t.text_muted)
-                                .opacity(0.6)
                                 .child(
                                     div()
                                         .w_4()

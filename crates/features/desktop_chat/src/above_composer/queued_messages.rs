@@ -506,10 +506,9 @@ pub fn queued_strip<W: ChatWindow>(
             .overflow_hidden()
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(t.border_strong)
+            .border_color(t.border)
             .bg(t.bg_panel)
             .text_size(px(fs_sm()))
-            .shadow_sm()
             .child(
                 Collapsible::new()
                     .open(open)

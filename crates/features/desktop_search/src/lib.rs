@@ -1,19 +1,20 @@
 //! Search: actions, then every chat and task by project, then the projects, filtered by what is
-//! typed. gpui-kit's command palette draws it: Up and Down move through the rows, Enter runs one,
-//! Escape clears what is typed and then closes it, and a press outside closes it.
+//! typed. gpui-kit's command palette draws it inside a gpui-kit dialog, which the window opens:
+//! Up and Down move through the rows, Enter runs one, Escape clears what is typed and then closes
+//! it, and a press outside closes it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::IndexPath;
 use gpui::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::kbd::Kbd;
 use gpui::{
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Keystroke, MouseButton, Role,
-    WeakEntity, Window, div, prelude::*, px,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Keystroke, WeakEntity, Window, div,
+    prelude::*, px,
 };
 
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_xs, radius_lg, theme};
+use patchwork_design_theme::{Theme, font_mono, fs_md, fs_xs, theme};
 
 /// What a row does when run.
 #[derive(Debug, Clone)]
@@ -54,9 +55,12 @@ pub struct Item {
     pub action: Action,
 }
 
-/// The palette closed: with the row picked, or with none.
+/// A row was run. The window closes the palette and does what the row does.
 #[derive(Debug)]
-pub struct Closed(pub Option<Action>);
+pub struct Picked(pub Action);
+
+/// The palette's width.
+pub const WIDTH: f32 = 600.;
 
 /// The search field over the rows it filters.
 pub struct Palette {
@@ -77,13 +81,13 @@ impl std::fmt::Debug for Palette {
     }
 }
 
-impl EventEmitter<Closed> for Palette {}
+impl EventEmitter<Picked> for Palette {}
 
 impl Palette {
+    /// The palette over `items`. The window focuses it once its dialog is open, so the dialog
+    /// keeps what had focus before to give back.
     pub fn new(items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
-        let field = state.focus_handle(cx);
-        window.focus(&field, cx);
         Self {
             groups: group_rows(&items),
             items,
@@ -100,7 +104,7 @@ impl Palette {
         };
         match &self.items[i].action {
             Action::SaveLayout(_) => self.set_naming_layout(true, window, cx),
-            action => cx.emit(Closed(Some(action.clone()))),
+            action => cx.emit(Picked(action.clone())),
         }
     }
 
@@ -118,17 +122,18 @@ impl Palette {
     fn submit_layout_name(&self, cx: &mut Context<Self>) {
         let name = self.typed(cx);
         if !name.is_empty() {
-            cx.emit(Closed(Some(Action::SaveLayout(name))));
+            cx.emit(Picked(Action::SaveLayout(name)));
         }
     }
 
-    /// Escape with nothing typed: back to searching from naming a layout, else closed.
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape with nothing typed, or a press outside: from naming a layout it goes back to
+    /// searching and the palette stays. Returns whether the palette closes.
+    pub fn back_out(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.naming_layout {
             self.set_naming_layout(false, window, cx);
-        } else {
-            cx.emit(Closed(None));
+            return false;
         }
+        true
     }
 
     /// What is typed in the search field, trimmed.
@@ -146,10 +151,10 @@ impl Palette {
                     .items(rows.iter().map(|&i| {
                         let item = &self.items[i];
                         let (label, hint) = (item.label.clone(), item.hint.clone());
-                        let subtle = t.text_subtle;
+                        let muted = t.text_muted;
                         CommandItem::new()
                             .label(label.clone())
-                            .child(move |_, _| row(label.clone(), hint.clone(), subtle))
+                            .child(move |_, _| row(label.clone(), hint.clone(), muted))
                     }))
             })
             .collect()
@@ -246,9 +251,6 @@ impl Render for Palette {
         };
         let viewport = window.viewport_size();
         let command = command
-            .on_cancel(move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.cancel(window, cx));
-            })
             .bordered(false)
             // The field and the footer take about this much of the palette's height.
             .max_h(viewport.height * 0.6 - px(96.))
@@ -264,7 +266,7 @@ impl Render for Palette {
                     .border_t_1()
                     .border_color(t.border)
                     .text_size(px(fs_xs()))
-                    .text_color(t.text_subtle)
+                    .text_color(t.text_muted)
                     .map(|bar| {
                         if naming {
                             bar.child(key_hint("enter", "Save"))
@@ -278,36 +280,9 @@ impl Render for Palette {
                     })
             });
         div()
-            .id("palette-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_start()
-            .justify_center()
-            .pt(viewport.height * 0.15)
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(Closed(None))),
-            )
-            .child(
-                div()
-                    .id("palette")
-                    .role(Role::Dialog)
-                    .aria_label("Command palette")
-                    .w(px(600.))
-                    .max_w(viewport.width - px(32.))
-                    .overflow_hidden()
-                    .rounded(px(radius_lg()))
-                    .border_1()
-                    .border_color(t.border_strong)
-                    .bg(t.bg_elevated)
-                    .shadow_lg()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(command),
-            )
+            .id("palette")
+            .aria_label("Command palette")
+            .child(command)
     }
 }
 

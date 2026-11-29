@@ -1,6 +1,6 @@
 //! The rows of the sidebar's tree: a chat's row and its indent guides.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -19,7 +19,8 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_text::{display_title, format_relative};
 use patchwork_views_logos::{agent_label, agent_logo};
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_sm, radius_sm, theme};
+use gpui::component::tooltip::Tooltip;
+use patchwork_design_theme::{Theme, fs_sm, radius_sm, tabular_figures, theme};
 
 use patchwork_views_actions::DeleteChat;
 
@@ -103,6 +104,7 @@ fn worktree_mark(mark: WorktreeMark, t: &Theme) -> Option<(AnyElement, &'static 
         .id("worktree-mark")
         .role(Role::Image)
         .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         .flex_none()
         .flex()
         .items_center()
@@ -201,6 +203,7 @@ pub(crate) fn chat_row(
         div()
             .text_size(px(fs_sm()))
             .text_color(color)
+            .font_features(tabular_figures())
             .child(format_relative(at))
             .into_any_element()
     };
@@ -422,7 +425,8 @@ pub(crate) fn phone_mark(
     div()
         .id(id)
         .role(Role::Image)
-        .aria_label(label)
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .size_4()
         .flex_none()
         .flex()

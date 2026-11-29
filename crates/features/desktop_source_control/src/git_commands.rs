@@ -1,16 +1,13 @@
 //! Source Control's actions: committing, pushing, staging, discarding, and handing work to an agent.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
 use std::sync::Arc;
 
-use gpui::{
-    ClickEvent, DismissEvent, Focusable as _, Pixels, Point, PromptLevel, Window, prelude::*, px,
-};
+use gpui::{PromptLevel, Window, prelude::*};
 use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, RepoAction};
 
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use patchwork_design_text::base_name;
 use crate::host::SourceControlEvent;
 use super::git_status::{ChangesView, GitAction, PANE_MIN};
@@ -18,13 +15,7 @@ use super::git_status::{ChangesView, GitAction, PANE_MIN};
 impl ChangesView {
     /// Starts one of the Commit button's actions, after asking what it needs first: which remote
     /// a branch is published to, or whether to give an operation up.
-    pub(super) fn start(
-        &mut self,
-        action: GitAction,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn start(&mut self, action: GitAction, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.sync.as_ref();
         match action {
             GitAction::Sync => self.act("Syncing…", RepoAction::Sync, cx),
@@ -53,20 +44,25 @@ impl ChangesView {
                 if remotes.is_empty() {
                     return self.run(action, None, CommitOptions::default(), cx);
                 }
-                let entity = cx.entity().downgrade();
-                let items = remotes
-                    .into_iter()
-                    .map(|remote| {
-                        let entity = entity.clone();
-                        PopupMenuItem::new(remote.clone()).on_click(move |_, _, cx| {
-                            let remote = Some(remote.clone());
-                            let _ = entity.update(cx, |this, cx| {
-                                this.run(action, remote, CommitOptions::default(), cx);
-                            });
-                        })
-                    })
-                    .collect();
-                self.open_menu("Publish to", items, at, None, window, cx);
+                let mut answers: Vec<&str> = remotes.iter().map(String::as_str).collect();
+                answers.push("Cancel");
+                let answer = window.prompt(
+                    PromptLevel::Info,
+                    "Publish to",
+                    Some("This branch isn't on a remote yet. Which one should it go to?"),
+                    &answers,
+                    cx,
+                );
+                cx.spawn(async move |this, cx| {
+                    let Some(remote) = answer.await.ok().and_then(|i| remotes.get(i).cloned())
+                    else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.run(action, Some(remote), CommitOptions::default(), cx);
+                    });
+                })
+                .detach();
             }
             _ => self.run(action, None, CommitOptions::default(), cx),
         }
@@ -352,7 +348,7 @@ impl ChangesView {
                 };
                 let Ok(answer) = this.update_in(cx, |_, window, cx| {
                     window.prompt(
-                        PromptLevel::Warning,
+                        PromptLevel::Info,
                         "Stage",
                         Some(&format!("{what} conflict markers. Stage anyway?")),
                         &["Stage", "Cancel"],
@@ -543,47 +539,20 @@ impl ChangesView {
         .detach();
     }
 
-    /// Opens a menu at `at`; `commit` names the commit an undo menu is for.
-    pub fn open_menu(
-        &mut self,
-        _label: &str,
-        items: Vec<PopupMenuItem>,
-        at: Point<Pixels>,
-        commit: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let menu = PopupMenu::build(window, cx, |menu, _, _| {
-            items.into_iter().fold(
-                menu.min_w(px(180.)).max_h(px(420.)).scrollable(true),
-                PopupMenu::item,
-            )
-        });
-        window.focus(&menu.focus_handle(cx), cx);
-        cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
-            // The press that closed it, so the trigger under it does not open it again.
-            this.dismissed = Some(window.mouse_position());
-            // A row of this menu may have opened another in its place by now.
-            if this.menu.as_ref().is_some_and(|(open, ..)| open == menu) {
-                this.menu = None;
-            }
-            cx.notify();
-        })
-        .detach();
-        self.menu = Some((menu, at, commit));
-        cx.notify();
-    }
-
-    /// Whether a click on a trigger is the same press that just closed its menu.
-    pub fn just_dismissed(&mut self, e: &ClickEvent) -> bool {
-        matches!(e, ClickEvent::Mouse(click) if self.dismissed.take() == Some(click.down.position))
-    }
-
+    /// Whether the menu `key` names is open, so its trigger stays in view while it is.
     #[must_use]
-    pub fn menu_for(&self, commit: &str) -> bool {
-        self.menu
-            .as_ref()
-            .is_some_and(|(_, _, c)| c.as_deref() == Some(commit))
+    pub fn menu_for(&self, key: &str) -> bool {
+        self.menu_open.as_deref() == Some(key)
+    }
+
+    /// Notes that the menu `key` names opened or closed.
+    pub(super) fn set_menu_open(&mut self, key: &str, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.menu_open = Some(key.to_string());
+        } else if self.menu_for(key) {
+            self.menu_open = None;
+        }
+        cx.notify();
     }
 
     pub(super) fn set_graph_height(&mut self, height: f32, total: f32) {

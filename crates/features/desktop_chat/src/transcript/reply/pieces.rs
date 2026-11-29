@@ -167,6 +167,7 @@ pub(super) fn goal_cleared<W: ChatWindow>(
                 .text_color(t.text_muted)
                 .child(
                     div()
+                        // Drops the 14px check onto the first 20px line of text.
                         .pt(px(3.))
                         .child(icon(IconName::Check, 14.).text_color(t.text_subtle)),
                 )

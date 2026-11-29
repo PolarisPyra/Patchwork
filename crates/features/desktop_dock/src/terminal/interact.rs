@@ -1,6 +1,6 @@
 //! Typing, the mouse, the clipboard and scrolling in the active shell.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::time::Instant;
 
@@ -120,7 +120,7 @@ impl Dock {
         }
         let lines = text.lines().count();
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &format!("Paste {lines} lines into the shell?"),
             None,
             &["Paste", "Paste as one line", "Cancel"],

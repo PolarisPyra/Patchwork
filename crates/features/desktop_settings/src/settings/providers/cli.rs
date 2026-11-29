@@ -1,7 +1,7 @@
 //! A CLI's Details: its version and path, its flags or settings, its
 //! models, and its own read-only diagnostics. It takes the pane while it is open.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -382,8 +382,8 @@ pub fn render(
                     .px_3()
                     .py_2()
                     .font_family(font_mono())
-                    .text_size(px(patchwork_design_theme::fs(12.)))
-                    .line_height(px(18.))
+                    .text_size(px(patchwork_design_theme::fs_sm()))
+                    .line_height(gpui::relative(1.5))
                     .child(text),
             )
     });
@@ -407,7 +407,7 @@ pub fn render(
                         .min_w_0()
                         .truncate()
                         .font_family(font_mono())
-                        .text_size(px(patchwork_design_theme::fs(12.)))
+                        .text_size(px(patchwork_design_theme::fs_sm()))
                         .child(f.name.clone()),
                 )
                 .child(

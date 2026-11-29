@@ -1,6 +1,6 @@
 //! The workspace's state: the open chat, the views around it, and the window's regions.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
@@ -163,23 +163,7 @@ impl Workspace {
         )
         .detach();
         cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
-        let interrupted =
-            cx.new(|_| patchwork_desktop_dialogs::interrupted::InterruptedCard::default());
-        cx.subscribe(
-            &interrupted,
-            |this, _, _: &patchwork_desktop_dialogs::interrupted::Resume, cx| {
-                let core = Arc::clone(&this.core);
-                let task = cx.background_spawn(async move { core.resume_interrupted() });
-                cx.spawn(async move |this, cx| {
-                    task.await;
-                    this.update(cx, Workspace::reload)
-                })
-                .detach();
-            },
-        )
-        .detach();
-        cx.observe(&interrupted, |_, _, cx| cx.notify()).detach();
-        let dialogs = cx.new(|_| crate::dialogs::Dialogs::new(credentials, interrupted));
+        let dialogs = cx.new(|_| crate::dialogs::Dialogs::new(credentials));
         let chat_panel = crate::panels::ChatPanel::new(
             backdrop_region.clone().into(),
             chat_view.clone().into(),

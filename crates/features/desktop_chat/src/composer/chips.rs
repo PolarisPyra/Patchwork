@@ -12,7 +12,7 @@ use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs};
+use patchwork_design_theme::{Theme, fs_md};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 use super::choices::{self, Choice};
@@ -363,7 +363,7 @@ pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .text_size(px(fs(14.))),
+                .text_size(px(fs_md())),
         )
 }
 

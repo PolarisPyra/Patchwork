@@ -1,7 +1,7 @@
 //! Git's sign-in questions: a dialog over the window that takes a user name, a password drawn as
 //! dots, or a yes or no, and hands the answer to the git command waiting on it. Escape declines.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -188,9 +188,8 @@ impl Render for CredentialDialog {
             .gap_3()
             .text_size(px(fs_md()))
             .child(
-                div()
-                    .text_color(t.text_muted)
-                    .child(asked.request.prompt.clone()),
+                // The host and fingerprint to check, so primary text.
+                div().text_color(t.text).child(asked.request.prompt.clone()),
             )
             .when(!confirm, |card| {
                 card.child(

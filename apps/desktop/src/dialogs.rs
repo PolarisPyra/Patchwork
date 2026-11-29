@@ -1,13 +1,17 @@
 //! The dialogs and menus drawn over the window: what is open, and drawing them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
-use gpui::{App, Entity, FocusHandle, StyleRefinement, Window, deferred, div, prelude::*};
+use std::sync::Arc;
+
+use gpui::component::WindowExt as _;
+use gpui::{App, Entity, StyleRefinement, Window, deferred, div, prelude::*};
+use patchwork_desktop_chat::prelude::*;
+use patchwork_desktop_dialogs::interrupted;
 use patchwork_desktop_dialogs::add_project::AddProject;
 use patchwork_desktop_settings::background::BackgroundDialog;
 use patchwork_desktop_dialogs::credential::CredentialDialog;
 use patchwork_desktop_dialogs::granular::GranularDialog;
-use patchwork_desktop_dialogs::interrupted::InterruptedCard;
 use patchwork_desktop_search::Palette;
 use patchwork_desktop_settings::settings::SettingsDialog;
 
@@ -18,9 +22,8 @@ use crate::screens::background::Owner;
 /// The workspace opens and closes them, since what each does when it closes reaches into the
 /// rest of the window; this view keeps them and draws them over everything.
 pub(crate) struct Dialogs {
-    /// Search, and what had focus before it opened.
+    /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
-    pub(crate) palette_return: Option<FocusHandle>,
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
     /// A chat's or an agent's background picker, with whose background it picks.
@@ -28,27 +31,23 @@ pub(crate) struct Dialogs {
     pub(crate) granular: Option<Entity<GranularDialog>>,
     /// Git's sign-in questions, shown while a command waits on one.
     pub(crate) credentials: Entity<CredentialDialog>,
-    /// How many replies the last session cut off wait to be resumed, with Settings set to ask.
-    pub(crate) interrupted: Entity<InterruptedCard>,
+    /// Whether the notice asking to resume the replies the last session cut off shows.
+    pub(crate) interrupted: bool,
     /// Whether the toolbar's machine menu is open.
     pub(crate) machine_menu_open: bool,
 }
 
 impl Dialogs {
     /// None open, with the dialogs that live as long as the window.
-    pub(crate) fn new(
-        credentials: Entity<CredentialDialog>,
-        interrupted: Entity<InterruptedCard>,
-    ) -> Self {
+    pub(crate) fn new(credentials: Entity<CredentialDialog>) -> Self {
         Self {
             palette: None,
-            palette_return: None,
             settings: None,
             add_project: None,
             background: None,
             granular: None,
             credentials,
-            interrupted,
+            interrupted: false,
             machine_menu_open: false,
         }
     }
@@ -75,11 +74,6 @@ impl Render for Dialogs {
             .size_full()
             // Cached, so a moving chat backdrop under them does not draw them again each frame.
             .children(
-                self.palette
-                    .clone()
-                    .map(|p| deferred(p.cached(overlay())).with_priority(2)),
-            )
-            .children(
                 self.settings
                     .clone()
                     .map(|d| deferred(d.cached(overlay())).with_priority(2)),
@@ -102,6 +96,48 @@ fn overlay() -> StyleRefinement {
 }
 
 impl crate::window::Workspace {
+    /// Asks, in a notice in the window's corner, whether to resume the `waiting` replies the last
+    /// session cut off.
+    pub(crate) fn ask_to_resume(
+        &mut self,
+        waiting: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resuming = cx.entity().downgrade();
+        let closed = resuming.clone();
+        let notice = interrupted::notice(
+            waiting,
+            move |_, cx| {
+                let _ = resuming.update(cx, |this, cx| {
+                    let core = Arc::clone(&this.core);
+                    let task = cx.background_spawn(async move { core.resume_interrupted() });
+                    cx.spawn(async move |this, cx| {
+                        task.await;
+                        this.update(cx, Self::reload)
+                    })
+                    .detach();
+                });
+            },
+            move |_, cx| {
+                let _ = closed.update(cx, |this, cx| {
+                    this.dialogs_mut(cx, |d| d.interrupted = false);
+                });
+            },
+        );
+        self.dialogs_mut(cx, |d| d.interrupted = true);
+        window.push_notification(notice, cx);
+    }
+
+    /// Takes down the notice asking to resume interrupted replies. Returns whether it showed.
+    pub(crate) fn dismiss_resume(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.dialogs.read(cx).interrupted {
+            return false;
+        }
+        window.remove_notification::<interrupted::InterruptedNotice>(cx);
+        true
+    }
+
     /// Settings, while open.
     pub(crate) fn settings_dialog(&self, cx: &App) -> Option<Entity<SettingsDialog>> {
         self.dialogs.read(cx).settings.clone()

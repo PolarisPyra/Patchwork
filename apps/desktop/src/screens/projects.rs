@@ -1,7 +1,7 @@
 //! The open project: its git state, revealing a chat in the task tree, and adding projects from
 //! a folder picked or dropped.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::WindowExt as _;
 use patchwork_desktop_chat::prelude::*;
@@ -72,12 +72,18 @@ impl Workspace {
                 let (root, watched, branch, changes) = match read {
                     Ok(read) => read,
                     Err(e) => {
-                        AppState::set_error(cx, Some(e.to_string()));
+                        AppState::set_error(
+                            cx,
+                            Some(format!("Couldn't read the project's changes. {e}")),
+                        );
                         return cx.notify();
                     }
                 };
                 if let Err(e) = watched {
-                    AppState::set_error(cx, Some(e.to_string()));
+                    AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't watch the project for changes. {e}")),
+                    );
                 }
                 let moved = GitModel::update(cx, |git, _| {
                     let moved = git.git_root.as_ref() != Some(&root);
@@ -298,7 +304,9 @@ impl Workspace {
                 for result in added {
                     match result {
                         Ok(project) => this.project_added(&project, cx),
-                        Err(e) => AppState::set_error(cx, Some(e.to_string())),
+                        Err(e) => {
+                            AppState::set_error(cx, Some(format!("Couldn't add the project. {e}")));
+                        }
                     }
                 }
                 cx.notify();

@@ -1,6 +1,6 @@
 //! The canvas's body: the diff, the code, or the plan, and its footer.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Colorize as _;
 use gpui::component::button::Button;
@@ -9,6 +9,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::tooltip::Tooltip;
 use patchwork_design_icons::Spinner;
 use std::path::PathBuf;
 use gpui::{
@@ -17,7 +18,7 @@ use gpui::{
 };
 use patchwork_model::chats::{Message, StepStatus};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_md, fs_sm, Theme, theme};
+use patchwork_design_theme::{font_mono, fs_md, fs_sm, Theme, tabular_figures, theme};
 use patchwork_design_text::base_name;
 use patchwork_design_icons::icon;
 use super::open_file::{Canvas, CanvasTab};
@@ -25,7 +26,7 @@ use super::open_file::{Canvas, CanvasTab};
 impl Canvas {
     /// A PDF's pages one under another, or why they could not be drawn, with a way to open it
     /// elsewhere.
-    fn pdf_view(&self, path: &str, t: &Theme) -> AnyElement {
+    fn pdf_view(&self, path: &str, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let name = base_name(path).to_string();
         let open = self
             .media
@@ -48,16 +49,37 @@ impl Canvas {
             Some(Err(e)) => centered(div())
                 .flex_col()
                 .gap_3()
-                .text_color(t.text_muted)
                 .child(
                     div()
                         .id("pdf-error")
                         .role(Role::Alert)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
                         .max_w(px(420.))
                         .text_center()
-                        .child(e.clone()),
+                        .child(
+                            div()
+                                .text_color(t.danger)
+                                .child(format!("Couldn't draw the pages of {name}.")),
+                        )
+                        .child(div().text_color(t.text_muted).child(e.clone())),
                 )
-                .children(open)
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Button::new("pdf-retry").small().label("Retry").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                // The spinner holds the place while the pages are drawn again.
+                                this.pdf = None;
+                                this.load_now(cx);
+                                cx.notify();
+                            }),
+                        ))
+                        .children(open),
+                )
                 .into_any_element(),
             Some(Ok(pages)) => {
                 let count = pages.len();
@@ -105,7 +127,10 @@ impl Canvas {
         match active {
             CanvasTab::Image => {
                 let Some(media) = &self.media else {
-                    return centered(div()).into_any_element();
+                    // The file's kind is still being read; hold its place.
+                    return centered(div())
+                        .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_muted))
+                        .into_any_element();
                 };
                 return div()
                     .size_full()
@@ -126,7 +151,10 @@ impl Canvas {
             }
             CanvasTab::Video => {
                 let Some(media) = &self.media else {
-                    return centered(div()).into_any_element();
+                    // The file's kind is still being read; hold its place.
+                    return centered(div())
+                        .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_muted))
+                        .into_any_element();
                 };
                 let file = PathBuf::from(&media.absolute);
                 return centered(div())
@@ -145,7 +173,7 @@ impl Canvas {
                     )
                     .into_any_element();
             }
-            CanvasTab::Pdf => return self.pdf_view(&path, &t),
+            CanvasTab::Pdf => return self.pdf_view(&path, &t, cx),
             CanvasTab::History => return self.history_view(&t, cx),
             _ => {}
         }
@@ -159,14 +187,27 @@ impl Canvas {
                 .text_color(t.text_subtle)
                 .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_subtle))
                 .into_any_element(),
-            Some(Err(_)) => centered(div())
+            Some(Err(e)) => centered(div())
                 .id("canvas-error")
-                .text_color(t.text_muted)
+                .role(Role::Alert)
+                .flex_col()
+                .gap_3()
+                .max_w(px(420.))
+                .text_center()
+                .text_color(t.text)
                 .child(if active == CanvasTab::Code {
                     "This file can't be displayed. It may have been deleted or is binary."
                 } else {
-                    "The diff for this file could not be loaded."
+                    "The diff for this file couldn't be loaded."
                 })
+                .child(div().text_color(t.text_muted).child(e.clone()))
+                .child(
+                    Button::new("canvas-retry")
+                        .label("Retry")
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| this.load_now(cx))),
+                )
                 .into_any_element(),
             Some(Ok(text)) if active == CanvasTab::Code => {
                 if text.is_empty() {
@@ -285,10 +326,13 @@ impl Canvas {
                         .child("Changes applied"),
                 )
         } else {
-            div().text_color(t.text_muted).child(format!(
-                "Unstaged changes · +{} −{}",
-                change.additions, change.deletions
-            ))
+            div()
+                .text_color(t.text_muted)
+                .font_features(tabular_figures())
+                .child(format!(
+                    "Unstaged changes · +{} −{}",
+                    change.additions, change.deletions
+                ))
         };
         Some(
             div()
@@ -416,7 +460,7 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
                     .mb_2()
                     .text_size(px(patchwork_design_theme::fs_xs()))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_subtle)
+                    .text_color(t.text_muted)
                     .child("Files changed"),
             )
             .child(
@@ -432,6 +476,10 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
                             .font_family(font_mono())
                             .text_size(px(fs_sm()))
                             .truncate()
+                            .tooltip({
+                                let path: SharedString = file.clone().into();
+                                move |window, cx| Tooltip::new(path.clone()).build(window, cx)
+                            })
                             .child(file.clone())
                     })),
             )

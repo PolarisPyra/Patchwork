@@ -1,6 +1,6 @@
 //! The cards of Settings → Themes: a color scheme or a backdrop as a picture over its name.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -185,7 +185,6 @@ impl Tool {
             .icon(self.icon)
             .accessibility_label(self.label.clone())
             .tooltip(self.label.clone())
-            .size(px(22.))
             .flex_none()
             .on_click(cx.listener(move |d, _, _, cx| {
                 cx.stop_propagation();
@@ -288,7 +287,7 @@ pub(super) fn card(
         )
         .child(
             div()
-                .h(px(22.))
+                .h_6()
                 .flex()
                 .items_center()
                 .gap_1()

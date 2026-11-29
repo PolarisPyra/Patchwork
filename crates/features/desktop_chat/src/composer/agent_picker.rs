@@ -1,9 +1,10 @@
 //! The custom-agent menu: no agent, then the project's agents, the active one checked, and a
 //! menu of them to open one's file, in the app's context-menu look.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{AppContext, Context};
+use patchwork_client::AppState;
 use patchwork_client::local::core::extensions::agents::Agent;
 use crate::composer::choices::Choice;
 use patchwork_design_icons::IconName;
@@ -67,9 +68,16 @@ fn open_agent(agent: &Agent, cx: &gpui::App) {
         dir.to_string_lossy().into_owned(),
         name.to_string_lossy().into_owned(),
     );
-    cx.background_spawn(async move {
-        if let Err(e) = patchwork_platform::open_in_editor(&dir, &name, None) {
+    cx.spawn(async move |cx| {
+        let opened = cx
+            .background_spawn(async move { patchwork_platform::open_in_editor(&dir, &name, None) })
+            .await;
+        if let Err(e) = opened {
             log::warn!(error:% = e; "could not open the agent: {{error}}");
+            // Said where the person looks, not only in the log.
+            cx.update(|cx| {
+                AppState::set_error(cx, Some(format!("Couldn't open the agent's file. {e}")));
+            });
         }
     })
     .detach();

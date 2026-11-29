@@ -270,6 +270,7 @@ impl Render for GranularDialog {
                     .primary()
                     .small()
                     .disabled(dialog.saving)
+                    .loading(dialog.saving)
                     .label(save)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.save(window, cx);

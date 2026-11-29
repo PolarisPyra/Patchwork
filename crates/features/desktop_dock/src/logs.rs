@@ -1,6 +1,6 @@
 //! The Output tab under the chat: one of this launch's logs, followed as it grows, and its level.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Role, SharedString, StyledText, Task,
     UniformListScrollHandle, WeakEntity, Window, div, font, prelude::*, px, uniform_list,
 };
+use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::menu::PopupMenuItem;
 use patchwork_model::logging::{LogLevel, LoggingSettings};
 use patchwork_design_theme::{font_mono, fs_sm, Theme, theme};
@@ -268,6 +269,7 @@ impl Dock {
             .advance(text.resolve_font(&font(font_mono())), px(fs_sm()), 'm')
             .map_or(fs_sm() * 0.6, |a| f32::from(a.width));
         let char_w = self.output.char_w;
+        let empty = self.output.lines.is_empty();
         let selection = self.output.selection.map(ordered).filter(|(a, b)| a != b);
         let list = uniform_list(
             "output-lines",
@@ -337,7 +339,17 @@ impl Dock {
                     }
                 }),
             )
-            .child(list)
+            .map(|d| {
+                if empty {
+                    d.child(
+                        Empty::new().size_full().header(
+                            EmptyHeader::new().title(EmptyTitle::new().child("No output yet")),
+                        ),
+                    )
+                } else {
+                    d.child(list)
+                }
+            })
             .font_family(font_mono())
             .text_size(px(fs_sm()))
             .line_height(px(line_h()))

@@ -3,15 +3,16 @@
 //! Every connected agent is listed at once, each limit a slim bar with how much is used and when
 //! it starts over, so one glance answers "how close am I" for all of them without switching tabs.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::empty::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
 use gpui::component::popover::Popover;
 use gpui::component::progress::Progress;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::skeleton::Skeleton;
+use gpui::component::tooltip::Tooltip;
 use patchwork_design_icons::Spinner;
 use gpui::{
     Anchor, AnyElement, FontWeight, Role, SharedString, StyleRefinement, Window, div, prelude::*,
@@ -20,7 +21,9 @@ use gpui::{
 use patchwork_client::AppState;
 use patchwork_client::local::core::usage::UsageWindow;
 use patchwork_design_icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs, fs_sm, radius_sm, theme};
+use patchwork_design_theme::{
+    Theme, fs_sm, fs_xs, radius, radius_lg, radius_sm, tabular_figures, theme,
+};
 use patchwork_model::provider::AgentKind;
 use patchwork_platform::now_ms;
 use patchwork_views_logos::{agent_label, agent_logo};
@@ -34,8 +37,10 @@ use super::limits::Usage;
 const MIN_W: f32 = 300.;
 /// The padding around each agent's section.
 const PAD: f32 = 12.;
-/// The height of an agent's name line.
-const NAME_LINE: f32 = 17.;
+/// The height of an agent's name line, which grows with the text size.
+fn name_line() -> f32 {
+    (fs_sm() * 1.4).round()
+}
 /// The popover's greatest height; more agents than fit scroll inside it.
 const MAX_H: f32 = 520.;
 /// The height of the button in the footer.
@@ -123,17 +128,32 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
     let body: Vec<AnyElement> = if agents.is_empty() {
         let connected_api =
             w.api_usable && AppState::get(cx).settings.agents.contains(&AgentKind::Api);
-        let title = if !shown.is_empty() || connected_api {
+        let failed = !shown.is_empty() || connected_api;
+        let title = if failed {
             "Unable to get usage stats"
         } else {
             "No agents connected"
         };
+        let retry = failed.then(|| {
+            let kinds = shown.clone();
+            EmptyContent::new().child(
+                Button::new("usage-retry")
+                    .small()
+                    .outline()
+                    .label("Retry")
+                    .on_click(cx.listener(move |w, _, _, cx| w.load(true, &kinds, cx))),
+            )
+        });
+        let empty = Empty::new()
+            .border_0()
+            .p_3()
+            .header(EmptyHeader::new().title(EmptyTitle::new().child(title)));
         vec![
-            Empty::new()
-                .border_0()
-                .p_3()
-                .header(EmptyHeader::new().title(EmptyTitle::new().child(title)))
-                .into_any_element(),
+            match retry {
+                Some(retry) => empty.content(retry),
+                None => empty,
+            }
+            .into_any_element(),
         ]
     } else {
         agents
@@ -154,6 +174,9 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
         .flex()
         .flex_col()
         .max_h(px(MAX_H))
+        // Percentages, reset times and the rate limit's countdown change in place; equal-width
+        // digits keep them from jittering.
+        .font_features(tabular_figures())
         .overflow_y_scrollbar()
         .children(body)
         .into_any_element()
@@ -217,7 +240,7 @@ fn agent_section(
             // Pulled into the padding, so the icon sits near the right edge.
             .mr_neg_2()
             .flex_none()
-            .rounded(px(6.))
+            .rounded(px(radius()))
             .text_color(t.text_subtle)
             .map(|b| {
                 if state.busy {
@@ -239,11 +262,11 @@ fn agent_section(
         .child(
             div()
                 .flex_none()
-                .size(px(30.))
+                .size_8()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(radius_lg()))
                 .bg(t.bg_tint())
                 .child(agent_logo(kind, None, 16.)),
         )
@@ -259,7 +282,7 @@ fn agent_section(
                 .child(
                     div()
                         .flex()
-                        .h(px(NAME_LINE))
+                        .h(px(name_line()))
                         .items_center()
                         .gap_2()
                         .child(
@@ -268,7 +291,7 @@ fn agent_section(
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(fs_sm()))
-                                .line_height(px(NAME_LINE))
+                                .line_height(px(name_line()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(name),
                         )
@@ -279,8 +302,8 @@ fn agent_section(
                         .id(SharedString::from(format!("usage-status-{name}")))
                         .role(Role::Status)
                         .truncate()
-                        .text_size(px(fs(11.)))
-                        .line_height(px(14.))
+                        .text_size(px(fs_xs()))
+                        .line_height(gpui::relative(1.3))
                         .text_color(colour)
                         .child(text)
                 })),
@@ -296,7 +319,7 @@ fn agent_section(
                 div()
                     .truncate()
                     .when(family.is_some(), gpui::Styled::pt_1)
-                    .text_size(px(fs(11.)))
+                    .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
                     .child(group.to_string())
                     .into_any_element(),
@@ -320,10 +343,14 @@ fn agent_section(
         .children(note(entry).map(|(note, why)| {
             div()
                 .id(SharedString::from(format!("usage-note-{name}")))
-                .truncate()
-                .text_size(px(fs(11.5)))
+                .text_size(px(fs_xs()))
                 .text_color(t.text_muted)
-                .when_some(why, |row, why| row.aria_label(format!("{note}: {why}")))
+                // The reason, such as how to install or sign in, shows in full on hover.
+                .when_some(why, |row, why| {
+                    let tip = format!("{note}: {why}");
+                    row.aria_label(tip.clone())
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
                 .child(note)
         }))
         // Not read yet: a limit's shape stands in for it.
@@ -412,14 +439,14 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                 .flex()
                 .items_baseline()
                 .gap_2()
-                .text_size(px(fs(12.)))
-                .line_height(px(16.))
+                .text_size(px(fs_sm()))
+                .line_height(gpui::relative(1.33))
                 .child(div().min_w_0().truncate().child(window.label.clone()))
                 .children(resets.map(|resets| {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(fs(11.)))
+                        .text_size(px(fs_xs()))
                         .text_color(t.text_subtle)
                         .child(format!("resets in {resets}"))
                 }))

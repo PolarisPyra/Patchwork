@@ -1,6 +1,6 @@
 //! A provider's system prompt, and its editor.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -211,7 +211,8 @@ impl SettingsDialog {
                             .small()
                             .disabled(busy || unchanged)
                             .accessibility_label("Save")
-                            .child(if busy { "Saving…" } else { "Save" })
+                            .loading(busy)
+                            .label("Save")
                             .when(!busy && !unchanged, |b| {
                                 b.on_click(cx.listener(|d, _, _, cx| d.save_prompt(cx)))
                             }),

@@ -1,6 +1,6 @@
 //! Setup's last step: what was chosen, and where tasks run.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_views_logos::agent_label;
 use gpui::component::Sizable as _;
@@ -10,7 +10,7 @@ use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 use super::{ImportResult, Onboarding};
 use super::rows::{heading, picked};
 use patchwork_design_theme::{fs_lg, radius, Theme};
-use patchwork_design_icons::icon;
+use patchwork_design_icons::{Spinner, icon};
 
 fn describe_import(imported: Option<ImportResult>) -> String {
     let Some(imported) = imported.filter(|i| i.chats > 0) else {
@@ -160,11 +160,21 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
             }
         })
         .collect::<Vec<_>>();
+    // While ~/.ssh/config is read, the row says so, rather than "none" before the hosts arrive.
+    let reading = this.hosts.is_none();
     let none = hosts.is_empty().then(|| {
-        option(1, "No remote devices available", false)
+        let text = if reading {
+            "Looking for remote devices…"
+        } else {
+            "No remote devices available"
+        };
+        option(1, text, false)
             .border_color(t.border)
             .child(tile(patchwork_design_icons::IconName::HardDrives).opacity(0.6))
-            .child(label("No remote devices available").text_color(t.text_muted))
+            .child(label(text).text_color(t.text_muted))
+            .when(reading, |row| {
+                row.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+            })
     });
     div()
         .mt_2()

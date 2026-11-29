@@ -1,7 +1,7 @@
 //! The window's own keys and actions: Tab and Escape, Space for the sidebar, back and forward,
 //! copying, search, panes and tabs, and the pages the activity bar shows.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_desktop_chat::prelude::*;
 use gpui::{MouseButton, MouseDownEvent, NavigationDirection, Stateful, prelude::*};
@@ -48,6 +48,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             // Escape from the chat's card, once its message box has let it go, closes it.
             if e.keystroke.key == "escape" && this.quilt_chat && !this.covered(cx) {
                 this.close_quilt_chat(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            // The notice asking to resume interrupted replies leaves them.
+            if e.keystroke.key == "escape" && !this.covered(cx) && this.dismiss_resume(window, cx) {
                 cx.stop_propagation();
                 return;
             }

@@ -1,6 +1,6 @@
 //! The panel's rows: a virtual device with its status and controls, and a connected device.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -252,9 +252,17 @@ impl AndroidPanel {
             .child(icon(IconName::DeviceMobile, 16.).text_color(t.text_muted))
             .child(
                 div()
+                    .id(("avd-text", i))
                     .flex_1()
                     .min_w_0()
                     .py_1()
+                    // The name and facts are cut to fit; hovering shows them whole.
+                    .tooltip({
+                        let full: SharedString = format!("{}\n{facts}", avd.display_name).into();
+                        move |window, cx| {
+                            gpui::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                        }
+                    })
                     .child(div().truncate().child(avd.display_name.clone()))
                     .child(
                         div()
@@ -383,9 +391,16 @@ impl AndroidPanel {
             .child(icon(glyph, 16.).text_color(t.text_muted))
             .child(
                 div()
+                    .id(("device-text", i))
                     .flex_1()
                     .min_w_0()
                     .py_1()
+                    .tooltip({
+                        let full: SharedString = format!("{name}\n{}", device.serial).into();
+                        move |window, cx| {
+                            gpui::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                        }
+                    })
                     .child(div().truncate().child(name))
                     .child(
                         div()

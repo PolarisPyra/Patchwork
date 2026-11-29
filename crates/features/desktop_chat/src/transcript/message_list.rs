@@ -261,7 +261,9 @@ pub(crate) fn compaction_marker(
 ) -> Marker {
     let text = match state {
         Compaction::Compacting => "Compacting context".to_string(),
-        Compaction::Stopped => "Compaction stopped".to_string(),
+        Compaction::Stopped => {
+            "Compaction stopped · context unchanged, send /compact to try again".to_string()
+        }
         Compaction::Compacted => match before {
             Some(was) => format!("Context compacted · was {} tokens", format_tokens(was)),
             None => "Context compacted".to_string(),
@@ -273,7 +275,7 @@ pub(crate) fn compaction_marker(
         .with_variant(MarkerVariant::Separator)
         .loading(state == Compaction::Compacting)
         .text_size(px(fs_xs()))
-        .text_color(t.text_subtle)
+        .text_color(t.text_muted)
         .content(MarkerContent::new().text(text))
 }
 

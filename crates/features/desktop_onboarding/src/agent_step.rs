@@ -1,7 +1,7 @@
 //! Setup's first step: which agent CLIs are installed and signed in, which to
 //! connect, and which one new tasks start with.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
@@ -190,7 +190,6 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
         .text()
         .disabled(checking)
         .accessibility_label("Check again")
-        .when(checking, |b| b.opacity(0.5))
         .child(
             div()
                 .flex()

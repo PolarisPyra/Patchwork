@@ -2,7 +2,7 @@
 //! keys, to change, add, take off or reset, and what else shares them; a fixed key; or every
 //! command on one key.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
@@ -75,7 +75,7 @@ fn command_card(
         Button::new(SharedString::from(format!("{name}-{at}")))
             .ghost()
             .accessibility_label(label)
-            .size(px(22.))
+            .size_6()
             .p_0()
             .flex_none()
             .rounded(px(radius_sm()))
@@ -103,6 +103,8 @@ fn command_card(
                     div()
                         .id(("binding-keys", at))
                         .flex_1()
+                        .rounded(px(radius_sm()))
+                        .hover(|s| s.bg(t.bg_hover))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             if let Some(Some(chord)) = d.shortcuts.overrides.as_ref().map(|o| {
                                 keys_for(o, id).get(at).and_then(|k| Chord::from_stored(k))

@@ -1,7 +1,7 @@
 //! The Android panel drawn: its header, what is wrong, the devices, and the
 //! SDK it found.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::{Button, ButtonCustomVariant};
@@ -9,7 +9,8 @@ use gpui::component::input::Input;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui::component::tooltip::Tooltip;
 use gpui::{
     AnyElement, ExternalPaths, FontWeight, KeyDownEvent, Role, SharedString, Window, div,
     prelude::*, px, relative,
@@ -19,7 +20,7 @@ use patchwork_client::local::core::android::{self as android, Sdk};
 
 use super::devices::AndroidPanel;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_lg, fs_sm, fs_xs, radius, Theme, theme};
+use patchwork_design_theme::{font_mono, fs_lg, fs_sm, fs_xs, radius, radius_lg, Theme, theme};
 
 use patchwork_design_icons::icon;
 
@@ -98,7 +99,7 @@ impl Render for AndroidPanel {
                             .flex()
                             .flex_col()
                             .gap_3()
-                            .py_3p5()
+                            .py_4()
                             .px_5()
                             .children(body),
                     )
@@ -117,7 +118,7 @@ impl AndroidPanel {
             .items_center()
             .gap_3()
             .flex_none()
-            .py_3p5()
+            .py_4()
             .px_5()
             .border_b_1()
             .border_color(t.border)
@@ -128,7 +129,7 @@ impl AndroidPanel {
                     .justify_center()
                     .flex_none()
                     .size_9()
-                    .rounded(px(8.))
+                    .rounded(px(radius_lg()))
                     .bg(t.bg_accent_soft)
                     .text_color(t.accent_text)
                     .child(icon(IconName::DeviceMobile, 18.)),
@@ -209,6 +210,17 @@ impl AndroidPanel {
         }
         if let Err(e) = &snapshot.devices {
             parts.push(self.alert("devices-error", e, None, t, cx));
+            parts.push(
+                div()
+                    .child(
+                        Button::new("android-devices-retry")
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    )
+                    .into_any_element(),
+            );
         }
         if let Some(create) = self.create_view(t, cx) {
             parts.push(create);
@@ -239,10 +251,18 @@ impl AndroidPanel {
             parts.push(
                 Empty::new()
                     .p_4()
-                    .header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child(no_avds_title(can_create))),
-                    )
+                    .header({
+                        let header = EmptyHeader::new()
+                            .title(EmptyTitle::new().child(no_avds_title(can_create)));
+                        // The empty list says how to fill it.
+                        if can_create {
+                            header.description(
+                                EmptyDescription::new().child("Choose New device… to make one."),
+                            )
+                        } else {
+                            header
+                        }
+                    })
                     .into_any_element(),
             );
         } else {
@@ -281,7 +301,20 @@ impl AndroidPanel {
                 )
                 .into_any_element(),
         );
-        if !connected.is_empty() {
+        if connected.is_empty() {
+            parts.push(
+                Empty::new()
+                    .p_4()
+                    .header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child("No phones connected"))
+                            .description(EmptyDescription::new().child(
+                                "Plug in a phone with USB debugging on, or pair one over Wi-Fi.",
+                            )),
+                    )
+                    .into_any_element(),
+            );
+        } else {
             parts.push(
                 list("android-connected", "Connected devices")
                     .children(
@@ -313,6 +346,10 @@ impl AndroidPanel {
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .tooltip({
+                            let full: SharedString = path.clone().into();
+                            move |window, cx| Tooltip::new(full.clone()).build(window, cx)
+                        })
                         .child(format!("SDK: {path}")),
                 )
                 .child(

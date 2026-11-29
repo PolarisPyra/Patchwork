@@ -2,7 +2,7 @@
 //! and the apps they ask for. A bundle is a folder with a `hooks.json`, or a `plugin.json` when it
 //! carries more.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Sizable as _;
@@ -17,7 +17,7 @@ use patchwork_design_theme::{font_mono, fs_xs, radius, radius_sm, Theme, theme};
 
 use patchwork_design_icons::icon;
 
-use crate::settings::controls::empty_described;
+use crate::settings::controls::{empty_described, loading_row};
 use crate::settings::extensions::{example, list_box};
 
 /// How a bundle is laid out: a folder with a `hooks.json`, whose commands get the event as JSON on
@@ -411,7 +411,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             "Drop a folder with a hooks.json in the hooks folder",
             &t,
         ),
-        None => div(),
+        None => loading_row("Reading hooks…", &t),
     };
     div()
         .flex()

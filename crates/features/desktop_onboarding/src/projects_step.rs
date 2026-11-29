@@ -1,13 +1,14 @@
 //! Setup's third step: open a folder as a project, or make a new one, and
 //! pick the one to start in.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::input::Input;
+use gpui::component::tooltip::Tooltip;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Focusable, FontWeight, Role, SharedString, div, prelude::*, px};
@@ -285,13 +286,19 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
                     )
                     .child(
                         div()
-                            .flex_none()
+                            .min_w_0()
+                            .max_w_1_2()
+                            .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text)
                             .child(p.name.clone()),
                     )
-                    .child(
+                    .child({
+                        // The path is cut to fit; the whole of it shows on hover.
+                        let full = p.path.clone();
                         div()
+                            .id(SharedString::from(format!("setup-project-path-{}", p.id)))
+                            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -299,8 +306,8 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
                             .font_family(font_mono())
                             .text_size(px(fs_sm()))
                             .text_color(t.text_muted)
-                            .child(p.path.clone()),
-                    ),
+                            .child(p.path.clone())
+                    }),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.set_active(id.clone(), cx)));
         div()

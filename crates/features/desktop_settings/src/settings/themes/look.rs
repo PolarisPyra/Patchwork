@@ -3,7 +3,7 @@
 //! Interface. A project's own color scheme and accent are picked here too, from Settings →
 //! Projects.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px, rgb};
 use patchwork_client::local::core::themes::{Follow, ProjectLook, clock_minutes, clock_text};
@@ -71,7 +71,8 @@ pub(super) fn accent_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -
             } else {
                 gpui::transparent_black()
             })
-            .p(px(3.))
+            .when(!checked, |s| s.hover(|s| s.border_color(t.border_strong)))
+            .p_1()
             .child(match accent {
                 Some(Color(code)) => div().size_full().rounded_full().bg(rgb(code)),
                 None => div()

@@ -6,7 +6,7 @@
 use patchwork_views_logos::agent_logo;
 use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs};
+use patchwork_design_theme::{Theme, fs_md};
 use gpui::component::Disableable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
@@ -342,7 +342,7 @@ impl Composer {
                 .flex()
                 .flex_none()
                 .items_center()
-                .text_size(px(fs(14.)))
+                .text_size(px(fs_md()))
                 .child(disc)
                 .children(mode)
                 .into_any_element(),

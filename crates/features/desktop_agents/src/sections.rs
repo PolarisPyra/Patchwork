@@ -1,7 +1,7 @@
 //! The agent details' This conversation and Routines sections, and the Activity and Inspector
 //! pages they open in place of the tab.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -15,7 +15,7 @@ use gpui::{AnyElement, Keystroke, PromptLevel, Role, SharedString, Window, div, 
 use patchwork_model::chats::TokenUsage;
 use patchwork_client::local::core::agents::AgentUsage;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm};
+use patchwork_design_theme::{Theme, font_mono, fs_md, fs_sm, radius_sm, tabular_figures};
 use patchwork_design_text::{display_title, format_relative, format_tokens};
 use patchwork_design_icons::icon;
 use super::details::heading;
@@ -40,7 +40,7 @@ fn row(
     Button::new(id.into())
         .ghost()
         .accessibility_label(label.to_string())
-        .h(px(30.))
+        .h_8()
         .px_2()
         // Its icon lines up with the first letter of the section's heading.
         .mx_neg_2()
@@ -248,8 +248,8 @@ impl AgentPage {
             Drill::Inspector => "Inspector",
         };
         let body = match to {
-            Drill::Activity => self.activity(),
-            Drill::Inspector => self.inspector(t),
+            Drill::Activity => self.activity(t),
+            Drill::Inspector => self.inspector(t, cx),
         };
         div()
             .flex()
@@ -280,15 +280,22 @@ impl AgentPage {
     }
 
     /// What the newest conversation and all of the agent's conversations used.
-    fn activity(&self) -> AnyElement {
+    fn activity(&self, t: &Theme) -> AnyElement {
         let Some(usage) = &self.usage else {
-            return div().into_any_element();
+            return div()
+                .id("agent-activity-loading")
+                .role(Role::Status)
+                .aria_label("Loading")
+                .p_2()
+                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
+                .into_any_element();
         };
         let facts = activity_facts(usage, self.agent.chat_app.is_some());
         div()
             .id("agent-activity-facts")
             .aria_label("Activity")
             .pt_2()
+            .font_features(tabular_figures())
             .child(
                 DescriptionList::new()
                     .columns(1)
@@ -304,7 +311,7 @@ impl AgentPage {
     }
 
     /// What the agent is told at the start of each conversation.
-    fn inspector(&self, t: &Theme) -> AnyElement {
+    fn inspector(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match &self.brief {
             None => div()
                 .id("agent-brief-loading")
@@ -317,9 +324,24 @@ impl AgentPage {
                 .id("agent-brief-error")
                 .role(Role::Alert)
                 .pt_2()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
                 .text_size(px(fs_sm()))
-                .text_color(t.danger)
-                .child(e.clone())
+                .child(
+                    div()
+                        .text_color(t.text)
+                        .child("Couldn't read what the agent is told."),
+                )
+                .child(div().text_color(t.text_muted).child(e.clone()))
+                .child(
+                    Button::new("agent-brief-retry")
+                        .label("Retry")
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| this.drill(Drill::Inspector, cx))),
+                )
                 .into_any_element(),
             Some(Ok(brief)) => div()
                 .id("agent-brief")

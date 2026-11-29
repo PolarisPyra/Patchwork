@@ -4,6 +4,9 @@
 // Rust guideline compliant 2026-11-28
 
 use gpui::{AnyElement, Role, Window, div, prelude::*, px};
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, radius_sm, theme};
 
 use super::open_tabs::{Dock, DockTab};
@@ -83,9 +86,24 @@ impl Dock {
                     .py_1()
                     .rounded(px(radius_sm()))
                     .bg(t.danger_soft)
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_size(px(fs_sm()))
                     .text_color(t.danger)
-                    .child(e)
+                    .child(div().flex_1().min_w_0().child(e))
+                    .child(
+                        Button::new("panel-error-dismiss")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .accessibility_label("Dismiss")
+                            .tooltip("Dismiss")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.error = None;
+                                cx.notify();
+                            })),
+                    )
             }))
             .into_any_element()
     }

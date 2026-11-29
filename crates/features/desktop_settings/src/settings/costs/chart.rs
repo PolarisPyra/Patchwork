@@ -2,21 +2,22 @@
 //! provider over a scale. A bar picked by the pointer or the arrow keys shows its figures in a
 //! card beside it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_views_logos::agent_label;
 use gpui::component::Sizable as _;
+use gpui::component::ThemeStyled as _;
 use gpui::component::description_list::DescriptionList;
 use gpui::component::separator::Separator;
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role, SharedString, Stateful, div,
-    prelude::*, px, relative,
+    AnyElement, App, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role, SharedString, Stateful,
+    div, prelude::*, px, relative,
 };
 use patchwork_client::local::core::costs::{Bucket, CostReport};
 
 use super::rows::{amount, series, value};
 use crate::settings::SettingsDialog;
-use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius};
+use patchwork_design_theme::{Theme, fs_sm, fs_xs};
 
 /// The plot's height, without its labels.
 const PLOT: f32 = 132.;
@@ -53,7 +54,7 @@ pub(super) fn swatch(name: impl Into<SharedString>, color: Hsla) -> Div {
         .items_center()
         .gap_1p5()
         .min_w_0()
-        .child(div().flex_none().size(px(7.)).rounded_full().bg(color))
+        .child(div().flex_none().size_2().rounded_full().bg(color))
         .child(div().min_w_0().truncate().child(name.into()))
 }
 
@@ -163,7 +164,14 @@ fn spoken(report: &CostReport, b: &Bucket, by_cost: bool) -> String {
 }
 
 /// The picked bar's card: its period, each provider's part, and the total.
-fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) -> Stateful<Div> {
+fn card(
+    report: &CostReport,
+    ix: usize,
+    b: &Bucket,
+    by_cost: bool,
+    t: &Theme,
+    cx: &App,
+) -> Stateful<Div> {
     let n = report.buckets.len().max(1);
     // The card sits right of a bar in the left half, and left of one in the right half.
     let at = (ix as f32 + 0.5) / n as f32;
@@ -194,11 +202,8 @@ fn card(report: &CostReport, ix: usize, b: &Bucket, by_cost: bool, t: &Theme) ->
         .flex_col()
         .gap_1()
         .p_2p5()
-        .rounded(px(radius()))
-        .border_1()
-        .border_color(t.border_strong)
-        .bg(t.bg_elevated)
-        .shadow_md()
+        // Drawn as the app's other floating cards are.
+        .popover_style(cx)
         .text_size(px(fs_xs()))
         .text_color(t.text_muted)
         .child(
@@ -289,7 +294,7 @@ pub(super) fn chart(
     let title = format!("{per} {what}");
     let shown = picked
         .and_then(|ix| report.buckets.get(ix).map(|b| (ix, b)))
-        .map(|(ix, b)| card(report, ix, b, by_cost, t));
+        .map(|(ix, b)| card(report, ix, b, by_cost, t, cx));
     let plot = div()
         .id("costs-bars")
         .role(Role::List)

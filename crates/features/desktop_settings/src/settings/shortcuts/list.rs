@@ -4,7 +4,7 @@
 //! The inspector shows one thing at a time, the spot: a command, a fixed key, or a chord. Clicking
 //! a row picks it; clicking one of a command's keys shows everything else on that key.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -766,7 +766,7 @@ fn row(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(5.))
+                    .gap_1()
                     .text_color(if fixed { t.text_muted } else { t.text })
                     .child(div().truncate().child(item.title()))
                     .when(fixed, |r| {

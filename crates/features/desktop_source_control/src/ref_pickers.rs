@@ -1,14 +1,17 @@
 //! The lists a repository action picks from: branches, tags and stash entries, and what is done
 //! with the one picked.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
-use gpui::{Pixels, Point, PromptLevel, Window, prelude::*};
-use patchwork_client::local::core::source_control::{GitBranch, RepoAction};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use super::header_menu::item;
+use gpui::{PromptLevel, WeakEntity, Window, prelude::*, px};
+use patchwork_client::local::core::source_control::{GitBranch, GitStash, RepoAction};
+
 use super::git_status::ChangesView;
-use gpui::component::menu::PopupMenuItem;
+use super::header_menu::item;
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 
 /// What a branch or tag picked from a list is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,17 +25,6 @@ pub(super) enum Pick {
 }
 
 impl Pick {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Checkout => "Check out",
-            Self::Delete => "Delete branch",
-            Self::Upstream => "Set upstream",
-            Self::Merge => "Merge into the current branch",
-            Self::Rebase => "Rebase the current branch onto",
-            Self::DeleteTag => "Delete tag",
-        }
-    }
-
     fn offers(self, r: &GitBranch) -> bool {
         match self {
             Self::Checkout | Self::Merge | Self::Rebase => !r.current,
@@ -60,70 +52,134 @@ pub(super) enum StashPick {
     Drop,
 }
 
-impl ChangesView {
-    /// Opens a list to pick one of.
-    fn open_picker(
-        &mut self,
-        items: Vec<PopupMenuItem>,
-        label: &str,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_repo(items, label, at, window, cx);
-    }
+/// A list in the repository's menu, filled once the branches and stashes are read.
+#[derive(Clone, Copy)]
+pub(super) enum Picker {
+    Ref(Pick),
+    Stash(StashPick),
+}
 
-    /// Lists the branches and tags `pick` can take, each kind under a line, and acts on the one
-    /// picked.
-    pub(super) fn pick_ref(
-        &mut self,
-        pick: Pick,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let read = cx.background_spawn(async move {
-            patchwork_client::local::core::source_control::git_branches(&root)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let refs = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let refs: Vec<GitBranch> = match refs {
-                    Ok(refs) => refs.into_iter().filter(|r| pick.offers(r)).collect(),
-                    Err(e) => {
-                        this.error = Some(e.to_string());
-                        return cx.notify();
-                    }
-                };
-                if refs.is_empty() {
-                    return this.set_result(Some((pick.none().into(), None)), cx);
-                }
-                let view = cx.entity().downgrade();
-                let mut kind = refs.first().map(|r| r.kind.clone()).unwrap_or_default();
-                let items = refs
-                    .into_iter()
-                    .flat_map(|r| {
-                        let name = r.name.clone();
-                        let row = item(&view, r.name, move |this, window, cx| {
-                            this.picked(pick, name.clone(), window, cx);
-                        });
-                        if r.kind == kind {
-                            vec![row]
-                        } else {
-                            kind = r.kind;
-                            vec![PopupMenuItem::separator(), row]
-                        }
-                    })
-                    .collect();
-                this.open_picker(items, pick.title(), at, window, cx);
+/// The lists one opening of the repository's menu waits to fill.
+pub(super) type Pending = Rc<RefCell<Vec<(WeakEntity<PopupMenu>, Picker)>>>;
+
+/// A list shows this many rows before it scrolls.
+const PICKER_MAX_H: f32 = 320.;
+
+/// A list to pick from, saying it is loading until [`load_pickers`] fills it.
+pub(super) fn picker(
+    m: PopupMenu,
+    picker: Picker,
+    pending: &Pending,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    pending.borrow_mut().push((cx.weak_entity(), picker));
+    m.min_w(px(180.))
+        .max_h(px(PICKER_MAX_H))
+        .scrollable(true)
+        .item(PopupMenuItem::new("Loading…").disabled(true))
+}
+
+/// Reads the branches, tags and stash of `root` once, off the main thread, and fills every list
+/// in `pending` from them.
+pub(super) fn load_pickers(
+    view: WeakEntity<ChangesView>,
+    root: String,
+    pending: Pending,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) {
+    let read = cx.background_spawn(async move {
+        use patchwork_client::local::core::source_control::{git_branches, git_stashes};
+        let refs = git_branches(&root).map_err(|e| e.to_string());
+        let stashes = git_stashes(&root).map_err(|e| e.to_string());
+        (refs, stashes)
+    });
+    cx.spawn_in(window, async move |_, cx| {
+        let (refs, stashes) = read.await;
+        for (menu, picker) in pending.take() {
+            let _ = menu.update_in(cx, |menu, window, cx| {
+                menu.rebuild(window, cx, |m, _, _| {
+                    let rows = match picker {
+                        Picker::Ref(pick) => ref_rows(&view, pick, &refs),
+                        Picker::Stash(pick) => stash_rows(&view, pick, &stashes),
+                    };
+                    rows.into_iter().fold(m, PopupMenu::item)
+                });
             });
-        })
-        .detach();
-    }
+        }
+    })
+    .detach();
+}
 
+/// A row that says why there is nothing to pick.
+fn note(text: impl Into<String>) -> PopupMenuItem {
+    PopupMenuItem::new(text.into()).disabled(true)
+}
+
+/// The branches and tags `pick` can take, each kind under a line.
+fn ref_rows(
+    view: &WeakEntity<ChangesView>,
+    pick: Pick,
+    refs: &Result<Vec<GitBranch>, String>,
+) -> Vec<PopupMenuItem> {
+    let refs = match refs {
+        Ok(refs) => refs,
+        Err(e) => return vec![note(format!("Couldn't read branches: {e}"))],
+    };
+    let names = grouped(pick, refs);
+    if names.is_empty() {
+        return vec![note(pick.none())];
+    }
+    names
+        .into_iter()
+        .map(|name| match name {
+            None => PopupMenuItem::separator(),
+            Some(name) => item(view, name.clone(), move |this, window, cx| {
+                this.picked(pick, name.clone(), window, cx);
+            }),
+        })
+        .collect()
+}
+
+/// The names `pick` offers from `refs`, in order, with `None` where the kind changes.
+fn grouped(pick: Pick, refs: &[GitBranch]) -> Vec<Option<String>> {
+    let mut kind: Option<&str> = None;
+    let mut rows = Vec::new();
+    for r in refs.iter().filter(|r| pick.offers(r)) {
+        if kind.is_some_and(|k| k != r.kind) {
+            rows.push(None);
+        }
+        kind = Some(&r.kind);
+        rows.push(Some(r.name.clone()));
+    }
+    rows
+}
+
+/// The stash's entries, to apply, pop or drop.
+fn stash_rows(
+    view: &WeakEntity<ChangesView>,
+    pick: StashPick,
+    stashes: &Result<Vec<GitStash>, String>,
+) -> Vec<PopupMenuItem> {
+    let stashes = match stashes {
+        Ok(stashes) => stashes,
+        Err(e) => return vec![note(format!("Couldn't read the stash: {e}"))],
+    };
+    if stashes.is_empty() {
+        return vec![note("Nothing is stashed")];
+    }
+    stashes
+        .iter()
+        .map(|entry| {
+            let (index, message) = (entry.index, entry.message.clone());
+            item(view, entry.message.clone(), move |this, window, cx| {
+                this.picked_stash(pick, index, &message, window, cx);
+            })
+        })
+        .collect()
+}
+
+impl ChangesView {
     fn picked(&mut self, pick: Pick, name: String, window: &mut Window, cx: &mut Context<Self>) {
         match pick {
             Pick::Checkout => {
@@ -174,54 +230,6 @@ impl ChangesView {
                 .detach();
             }
         }
-    }
-
-    /// Lists the stash's entries, and applies, pops or drops the one picked.
-    pub(super) fn pick_stash(
-        &mut self,
-        pick: StashPick,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let read = cx.background_spawn(async move {
-            patchwork_client::local::core::source_control::git_stashes(&root)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let stashes = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let stashes = match stashes {
-                    Ok(stashes) => stashes,
-                    Err(e) => {
-                        this.error = Some(e.to_string());
-                        return cx.notify();
-                    }
-                };
-                if stashes.is_empty() {
-                    return this.set_result(Some(("Nothing is stashed".into(), None)), cx);
-                }
-                let view = cx.entity().downgrade();
-                let items = stashes
-                    .into_iter()
-                    .map(|entry| {
-                        let (index, message) = (entry.index, entry.message.clone());
-                        item(&view, entry.message, move |this, window, cx| {
-                            this.picked_stash(pick, index, &message, window, cx);
-                        })
-                    })
-                    .collect();
-                let label = match pick {
-                    StashPick::Apply => "Apply stash",
-                    StashPick::Pop => "Pop stash",
-                    StashPick::Drop => "Drop stash",
-                };
-                this.open_picker(items, label, at, window, cx);
-            });
-        })
-        .detach();
     }
 
     fn picked_stash(

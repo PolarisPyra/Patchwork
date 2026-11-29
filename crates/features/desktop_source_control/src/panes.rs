@@ -1,6 +1,6 @@
 //! Source Control drawn: its panes, with the commit box and the changed files in them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
 use gpui::component::collapsible::Collapsible;
@@ -18,9 +18,12 @@ use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_md, fs_sm, radius_sm, Theme, theme};
 use patchwork_design_icons::icon;
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::Disableable as _;
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 
 use super::file_list::{Entry, Group};
-use super::header_menu::REPO_MENU;
+use super::header_menu::{REPO_MENU, repo_menu};
 use super::git_status::{ChangesView, PANE_MIN};
 
 impl ChangesView {
@@ -58,43 +61,37 @@ impl ChangesView {
                     .min_h_0()
                     .when(open, Styled::flex_1)
                     .child(
-                        div()
-                            .h(px(22.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .pr_2()
-                            .child(
-                                Button::new(SharedString::from(format!("pane:{title}")))
-                                    .ghost()
-                                    .accessibility_label(title)
-                                    .h_auto()
-                                    .flex_1()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .px_1()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text)
-                                    .aria_expanded(open)
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_size(px(fs_sm()))
-                                            .child(icon(caret, 12.))
-                                            .child(title),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if title == "Graph" {
-                                            this.graph_open = !this.graph_open;
-                                        } else {
-                                            this.changes_open = !this.changes_open;
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
+                        div().h_6().flex_none().flex().items_center().pr_2().child(
+                            Button::new(SharedString::from(format!("pane:{title}")))
+                                .ghost()
+                                .accessibility_label(title)
+                                .h_auto()
+                                .flex_1()
+                                .flex_shrink(1.)
+                                .min_w_0()
+                                .px_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text)
+                                .aria_expanded(open)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .text_size(px(fs_sm()))
+                                        .child(icon(caret, 12.))
+                                        .child(title),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if title == "Graph" {
+                                        this.graph_open = !this.graph_open;
+                                    } else {
+                                        this.changes_open = !this.changes_open;
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
                     )
                     .content(body),
             )
@@ -268,8 +265,21 @@ impl Render for ChangesView {
                     .id("graph-scroll")
                     .size_full()
                     .pb_1()
-                    .when(has_project, |d| {
-                        d.child(commit_graph::section(self, &live, &archived, &t, cx))
+                    .map(|d| {
+                        if has_project {
+                            d.child(commit_graph::section(self, &live, &archived, &t, cx))
+                        } else {
+                            d.child(
+                                Empty::new().p_4().header(
+                                    EmptyHeader::new()
+                                        .title(EmptyTitle::new().child("No project open"))
+                                        .description(
+                                            EmptyDescription::new()
+                                                .child("Open a project to see its history"),
+                                        ),
+                                ),
+                            )
+                        }
                     })
                     .overflow_y_scrollbar(),
             )
@@ -304,16 +314,9 @@ impl Render for ChangesView {
                 }))
         });
 
-        let menu = self.menu.as_ref().map(|(m, at, _)| {
-            gpui::deferred(
-                gpui::anchored()
-                    .position(*at)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(m.clone()),
-            )
-            .with_priority(gpui::base::POPUP_PRIORITY)
-        });
         let repo_open = self.menu_for(REPO_MENU);
+        let view = cx.entity().downgrade();
+        let on_open = view.clone();
         div()
             .flex_1()
             .min_h_0()
@@ -358,17 +361,17 @@ impl Render for ChangesView {
                                         .rounded(px(radius_sm()))
                                         .text_color(t.text_muted)
                                         .aria_expanded(repo_open)
+                                        .disabled(self.busy.is_some())
                                         .child(icon(IconName::DotsThree, 18.))
-                                        .on_click(cx.listener(
-                                            |this, e: &gpui::ClickEvent, window, cx| {
-                                                if this.busy.is_some() || this.just_dismissed(e) {
-                                                    return;
-                                                }
-                                                let at =
-                                                    e.position() + gpui::point(px(-160.), px(14.));
-                                                this.open_repo_menu(at, window, cx);
-                                            },
-                                        )),
+                                        .dropdown_menu_with_anchor(
+                                            gpui::Anchor::TopRight,
+                                            move |m, window, cx| repo_menu(&view, m, window, cx),
+                                        )
+                                        .on_open_change(move |open, _, cx| {
+                                            let _ = on_open.update(cx, |this, cx| {
+                                                this.set_menu_open(REPO_MENU, *open, cx);
+                                            });
+                                        }),
                                 )
                             }),
                     ),
@@ -408,7 +411,6 @@ impl Render for ChangesView {
                             .children(divider),
                     ),
             )
-            .children(menu)
             .into_any_element()
     }
 }

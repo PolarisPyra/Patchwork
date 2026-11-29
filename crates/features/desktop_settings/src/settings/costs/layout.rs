@@ -1,6 +1,6 @@
 //! The Costs pane drawn.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -16,7 +16,7 @@ use super::report::CostMetric;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{empty, list_box, section_heading, segmented};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_sm, radius_lg, radius_sm, theme};
+use patchwork_design_theme::{fs_sm, radius_lg, radius_sm, tabular_figures, theme};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_text::format_tokens;
 use patchwork_design_icons::icon;
@@ -60,7 +60,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let export = Button::new("costs-export")
         .accessibility_label("Export CSV")
         .flex_none()
-        .h(px(26.))
+        .h_6()
         .px_2p5()
         .rounded(px(radius_sm()))
         .bg(gpui::transparent_black())
@@ -95,7 +95,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .accessibility_label(format!("Clear filter: {name}"))
             .flex_none()
             .min_w_0()
-            .h(px(26.))
+            .h_6()
             .px_2p5()
             .rounded(px(radius_sm()))
             .bg(t.bg_selected)
@@ -244,6 +244,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .flex()
         .flex_col()
         .gap_2()
+        // Costs and token counts line up in columns and change with the range picked.
+        .font_features(tabular_figures())
         .child(header)
         .child(overview)
         .child(summary)

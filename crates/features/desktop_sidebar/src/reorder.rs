@@ -2,7 +2,7 @@
 //! task's folder or at its project's top level, and one dropped on a folder goes last in it.
 //! Pinned and favorite tasks keep their own places and neither move nor take a drop.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::Context;
 use patchwork_model::chats::Chat;
@@ -95,7 +95,8 @@ impl Sidebar {
     fn save_task_order(&mut self, ids: &[String], folder: Option<&str>, cx: &mut Context<Self>) {
         if let Err(e) = self.core.reorder_chats(ids, folder) {
             log::warn!(error:% = e; "could not reorder the tasks: {{error}}");
-            AppState::set_error(cx, Some(e.to_string()));
+            // The tree goes back to the order that was saved.
+            AppState::set_error(cx, Some(format!("Couldn't save the new order. {e}")));
         }
         self.reload(cx);
     }

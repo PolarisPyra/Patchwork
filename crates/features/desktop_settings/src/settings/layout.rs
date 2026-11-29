@@ -10,7 +10,7 @@ use gpui::base::Dialog;
 use gpui::component::{ActiveTheme as _, ThemeStyled as _};
 use gpui::{AnyElement, FontWeight, Role, Window, div, prelude::*, px};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_lg, fs_xs, radius_lg, theme};
+use patchwork_design_theme::{fs_xl, fs_xs, radius_lg, theme};
 use super::dialog::{SettingsDialog, SettingsEvent};
 use super::pages::{PAGES, page};
 use super::chat;
@@ -166,7 +166,10 @@ impl Render for SettingsDialog {
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scrollbar()
-                                    .px_2p5()
+                                    // The scrollbar draws over the list's right edge, so the
+                                    // rows end before it.
+                                    .pl_2p5()
+                                    .pr_4()
                                     .pt_1()
                                     .pb_3()
                                     .children(list),
@@ -204,7 +207,7 @@ impl Render for SettingsDialog {
                                                     .id("settings-title")
                                                     .role(Role::Heading)
                                                     .mt_0p5()
-                                                    .text_size(px(fs_lg() * 1.2))
+                                                    .text_size(px(fs_xl()))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(t.text)
                                                     .child(title),

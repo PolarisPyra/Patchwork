@@ -141,7 +141,7 @@ fn card<W: ChatWindow>(
                                     d.child(
                                         div()
                                             .flex_none()
-                                            .text_size(px(patchwork_design_theme::fs(10.)))
+                                            .text_size(px(patchwork_design_theme::fs_xs()))
                                             .text_color(if tool.status == StepStatus::Error {
                                                 t.danger
                                             } else {
@@ -156,7 +156,7 @@ fn card<W: ChatWindow>(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(patchwork_design_theme::fs(11.)))
+                            .text_size(px(patchwork_design_theme::fs_xs()))
                             .text_color(t.text_muted)
                             .child(detail.clone().unwrap_or_else(|| label.to_string())),
                     ),
@@ -279,7 +279,7 @@ pub fn subagents<W: ChatWindow>(
                             .justify_center()
                             .rounded_full()
                             .bg(t.bg_panel)
-                            .text_size(px(patchwork_design_theme::fs(10.)))
+                            .text_size(px(patchwork_design_theme::fs_xs()))
                             .text_color(t.text_muted)
                             .child(format!("+{}", count - 3)),
                     ),
@@ -302,7 +302,6 @@ pub fn subagents<W: ChatWindow>(
         .px_2()
         .py_1p5()
         .text_color(ink)
-        .when(!(open || active), |d| d.opacity(0.55))
         .child(
             div()
                 .w_full()

@@ -1,7 +1,7 @@
 //! The orchestrator page drawn: the chat box over the backdrop, the question an agent is waiting
 //! on above it, and under it a card for each request sent.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_client::AppState;
@@ -25,7 +25,9 @@ use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::IconName;
 use patchwork_design_icons::icon;
 use patchwork_design_text::display_title;
-use patchwork_design_theme::{Theme, applied, font_ui, fs_sm, glass_over, ink_over, radius_lg, theme};
+use patchwork_design_theme::{
+    Theme, applied, font_ui, fs_sm, glass_over, ink_over, radius_lg, tabular_figures, theme,
+};
 
 /// The chat box: as wide as it grows, about as tall as it is empty, the room kept at its sides,
 /// and the room under it, as a chat keeps them.
@@ -57,6 +59,15 @@ pub(super) fn warm() -> Hsla {
         hsla(0.07, 0.90, 0.40, 1.)
     } else {
         hsla(0.09, 0.95, 0.66, 1.)
+    }
+}
+
+/// The color of something that failed: a red that reads on the page's glass, as `warm` does.
+pub(super) fn alarm() -> Hsla {
+    if light() {
+        hsla(0.0, 0.72, 0.45, 1.)
+    } else {
+        hsla(0.0, 0.85, 0.72, 1.)
     }
 }
 
@@ -144,7 +155,7 @@ fn chip(label: impl Into<SharedString>) -> gpui::Div {
 /// The shape the page's chips share.
 fn chip_frame() -> gpui::Div {
     div()
-        .h(px(26.))
+        .h_7()
         .max_w(px(220.))
         .flex_none()
         .flex()
@@ -391,7 +402,8 @@ impl Orchestrator {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    // The question is what the person answers; two lines before it is cut.
+                    .line_clamp(2)
                     .child(waiting.question()),
             )
             .when(several, |strip| {
@@ -400,6 +412,7 @@ impl Orchestrator {
                         div()
                             .flex_none()
                             .text_color(ink(0.6))
+                            .font_features(tabular_figures())
                             .child(format!("{} of {count}", index + 1)),
                     )
                     .child(

@@ -3,7 +3,7 @@
 //! `panels.chat` with `panels.details` beside the chat and `panels.dock` under it, and the status
 //! bar, the error notification and the dialogs over them all.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 mod chat;
 pub(crate) use chat::ChatPanel;
@@ -14,8 +14,8 @@ mod home;
 mod keys;
 
 use gpui::{
-    MouseButton, MouseMoveEvent, MouseUpEvent, StyleRefinement, Window, deferred, div, prelude::*,
-    px, relative,
+    MouseButton, MouseMoveEvent, MouseUpEvent, StyleRefinement, Window, div, prelude::*, px,
+    relative,
 };
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::notification::Notification;
@@ -117,13 +117,6 @@ impl Workspace {
                     .children(agent_page)
                     .children(chat_shown.then(|| self.chat_panel())),
             )
-            .children({
-                let interrupted = self.dialogs.read(cx).interrupted.clone();
-                interrupted
-                    .read(cx)
-                    .is_open()
-                    .then(|| deferred(interrupted).with_priority(1))
-            })
             .child(
                 self.status_region.clone().cached(
                     StyleRefinement::default()
@@ -228,7 +221,10 @@ impl Workspace {
                 .await;
             if let Err(e) = saved {
                 let _ = this.update(cx, |_, cx| {
-                    AppState::set_error(cx, Some(format!("Could not save the logs: {e}")));
+                    AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't save the logs. Try another folder. {e}")),
+                    );
                     cx.notify();
                 });
             }

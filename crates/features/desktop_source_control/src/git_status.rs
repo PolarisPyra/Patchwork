@@ -1,12 +1,12 @@
 //! What Source Control holds, and reading it: the changed files, the branch and its history.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-28
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Entity, SharedString, Pixels, Point, Window, prelude::*};
+use gpui::{App, Entity, SharedString, Window, prelude::*};
 use patchwork_client::AppState;
 use std::rc::Rc;
 use patchwork_client::local::core::worktree::BranchCompare;
@@ -15,7 +15,6 @@ use patchwork_client::local::core::source_control::{
 };
 
 use gpui::component::input::{InputEvent, TextareaState};
-use gpui::component::menu::PopupMenu;
 use crate::host::{SourceControlEvent, SourceControlHost};
 use super::header_menu::Asking;
 
@@ -175,6 +174,9 @@ pub struct ChangesView {
     pages: usize,
     pub more: bool,
     pub log_error: Option<String>,
+    /// Whether the history of the folder shown has been read once, so an empty one means no
+    /// commits rather than none read yet.
+    pub(super) log_loaded: bool,
     pub(super) changes_open: bool,
     pub(super) graph_open: bool,
     pub(super) graph_height: f32,
@@ -198,9 +200,8 @@ pub struct ChangesView {
     pub undo_error: Option<String>,
     /// The reply files that no longer exist.
     pub(super) missing: HashSet<String>,
-    /// The commit actions menu, or a commit's undo menu with its commit, and where it opened.
-    pub(super) menu: Option<(Entity<PopupMenu>, Point<Pixels>, Option<String>)>,
-    pub(super) dismissed: Option<Point<Pixels>>,
+    /// The menu that is open, by its key: the repository's, or a commit's actions or undo.
+    pub(super) menu_open: Option<String>,
     /// The changed files, as the list that draws the ones in view, the entries it draws, and
     /// what their heights last depended on.
     pub(super) list: gpui::ListState,
@@ -282,6 +283,7 @@ impl ChangesView {
             pages: 1,
             more: false,
             log_error: None,
+            log_loaded: false,
             changes_open: true,
             graph_open: true,
             graph_height: GRAPH_HEIGHT,
@@ -299,8 +301,7 @@ impl ChangesView {
             pr_error: None,
             undo_error: None,
             missing: HashSet::new(),
-            menu: None,
-            dismissed: None,
+            menu_open: None,
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(200.)),
             entries: std::rc::Rc::new(Vec::new()),
             list_shape: 0,
@@ -345,6 +346,7 @@ impl ChangesView {
             self.commits.clear();
             self.more = false;
             self.log_error = None;
+            self.log_loaded = false;
             self.error = None;
             self.result = None;
             self.busy = None;
@@ -434,6 +436,8 @@ impl ChangesView {
         let (Some(core), Some(id), Some(root)) =
             (self.core(cx), self.project_id.clone(), self.root.clone())
         else {
+            // Nothing to read, so nothing is on its way.
+            self.log_loaded = true;
             return;
         };
         let limit = PAGE * self.pages;
@@ -457,6 +461,7 @@ impl ChangesView {
                     }
                     Err(e) => this.log_error = Some(e.to_string()),
                 }
+                this.log_loaded = true;
                 cx.notify();
             })
         })
