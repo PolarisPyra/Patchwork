@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.176] - 2026-11-29
+
+## What's Changed
+* refactor(ui): move the remaining custom UI onto gpui-kit by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/419
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.175...26.11.176
+
 ## [26.11.175] - 2026-11-29
 
 ## What's Changed
