@@ -21,6 +21,8 @@ pub enum Row {
     Agent(String),
     /// An archived view header: the archived chats or tasks under it.
     Archived(Vec<String>),
+    /// The archived view's Agents header: the archived agents under it.
+    ArchivedAgents(Vec<String>),
     /// Rows picked together with Ctrl or Shift.
     Many(Vec<Row>),
 }

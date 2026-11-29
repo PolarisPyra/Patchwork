@@ -41,7 +41,7 @@ impl Sidebar {
                 .iter()
                 .find(|b| &b.id == id)
                 .map(|b| b.name.clone()),
-            Row::Archived(_) | Row::Many(_) => None,
+            Row::Archived(_) | Row::ArchivedAgents(_) | Row::Many(_) => None,
         };
         let Some(current) = current else {
             return;
@@ -94,7 +94,7 @@ impl Sidebar {
                 Row::Chat(id) => core.chats().rename(id, &name),
                 Row::Project(id) => core.rename_project(id, &name),
                 Row::Folder(id) => core.rename_folder(id, &name),
-                Row::Archived(_) | Row::Many(_) | Row::Agent(_) => Ok(()),
+                Row::Archived(_) | Row::ArchivedAgents(_) | Row::Many(_) | Row::Agent(_) => Ok(()),
             };
             self.change("rename it", rename, cx);
         }

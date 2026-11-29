@@ -399,25 +399,51 @@ impl Workspace {
 
     /// Asks, then deletes agent `id`. Its conversations stay, as chats.
     pub fn delete_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let name = AppState::get(cx)
-            .agents
-            .iter()
-            .find(|b| b.id == id)
-            .map_or_else(|| "this agent".to_string(), |b| b.name.clone());
+        self.delete_agents(vec![id.to_string()], window, cx);
+    }
+
+    /// Asks once, then deletes the agents `ids`. Their conversations stay, as chats.
+    pub fn delete_agents(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, message) = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let name = AppState::get(cx)
+                    .agents
+                    .iter()
+                    .find(|b| &b.id == id)
+                    .map_or_else(|| "this agent".to_string(), |b| b.name.clone());
+                (
+                    "Delete agent".to_string(),
+                    format!("Delete {name}? Its conversations stay as chats."),
+                )
+            }
+            _ => (
+                format!("Delete {} agents", ids.len()),
+                format!(
+                    "Delete all {} agents? Their conversations stay as chats.",
+                    ids.len()
+                ),
+            ),
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
-            "Delete agent",
-            Some(&format!("Delete {name}? Its conversations stay as chats.")),
+            &title,
+            Some(&message),
             &["Delete", "Cancel"],
             cx,
         );
-        let (core, id) = (Arc::clone(&self.core), id.to_string());
+        let core = Arc::clone(&self.core);
         cx.spawn(async move |this, cx| {
             if answer.await != Ok(0) {
                 return;
             }
+            // Deletes each it can; the first failure is the one shown.
             let removed = cx
-                .background_spawn(async move { core.remove_agent(&id) })
+                .background_spawn(async move {
+                    ids.iter()
+                        .map(|id| core.remove_agent(id))
+                        .fold(Ok(()), Result::and)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = removed {
