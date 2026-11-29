@@ -358,11 +358,11 @@ impl AndroidPanel {
                 )
                 .child(
                     patchwork_design_theme::button("android-sdk-change")
-                        .custom(ButtonCustomVariant::new(cx).foreground(t.accent_text))
+                        // An in-app command, so a quiet Button rather than accent link text.
+                        .ghost()
+                        .small()
                         .accessibility_label("Change the Android SDK folder")
-                        .h_auto()
-                        .p_0()
-                        .child(div().text_size(px(fs_sm())).child("Change…"))
+                        .label("Change…")
                         .on_click(cx.listener(|this, _, window, cx| this.edit_sdk(window, cx))),
                 )
                 .into_any_element()

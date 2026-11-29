@@ -1,6 +1,6 @@
 //! A server's row, with its client's logo.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::agent_logo;
 use gpui::component::button::ButtonVariants as _;
@@ -10,7 +10,7 @@ use patchwork_client::local::core::provider::mcp::ToolInfo;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::letter_badge;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius_sm, Theme};
+use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius_lg, radius_sm, Theme};
 use patchwork_design_icons::icon;
 use super::servers::{Card, Client, dot};
 
@@ -54,7 +54,9 @@ pub(super) fn logo_disc(
 }
 
 /// One server in the list: its name, status, command or matching tools, clients and tool count.
+/// `(ix, rows)` is its place in a list of `rows` rows.
 pub(super) fn server_row(
+    (ix, rows): (usize, usize),
     card: &Card,
     matches: &[&ToolInfo],
     over: bool,
@@ -112,6 +114,10 @@ pub(super) fn server_row(
         .px_3()
         .py_2()
         .rounded_none()
+        // The list's box clips to a rectangle, so the end rows round their own outer corners
+        // to its, for the fill a hovered row paints.
+        .when(ix == 0, |b| b.rounded_t(px(radius_lg())))
+        .when(ix + 1 == rows, |b| b.rounded_b(px(radius_lg())))
         .text_color(t.text)
         .when(card.status == "off" || card.status == "unapproved", |b| {
             b.opacity(0.55)

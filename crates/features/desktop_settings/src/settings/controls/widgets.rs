@@ -12,7 +12,7 @@ use gpui::component::tag::Tag;
 use gpui::component::alert::{Alert, AlertVariant};
 use gpui::component::button::ButtonGroup;
 use gpui::component::empty::{
-    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use std::rc::Rc;
 use gpui::{
@@ -185,7 +185,12 @@ pub fn search_box(field: Div, t: &Theme) -> Div {
 
 /// What a list shows when nothing is in it: gpui-kit's [`Empty`] with the reason as its title.
 pub fn empty(text: impl Into<SharedString>, t: &Theme) -> Div {
-    empty_header(EmptyHeader::new().title(empty_title(text, t)))
+    empty_frame(plain_header(text, t), None)
+}
+
+/// An [`empty`] list's placeholder with a button under the reason that adds the first item.
+pub fn empty_action(text: impl Into<SharedString>, action: impl IntoElement, t: &Theme) -> Div {
+    empty_frame(plain_header(text, t), Some(action.into_any_element()))
 }
 
 /// A list's placeholder while it is read: a spinner and what is being read, at a row's height so
@@ -208,27 +213,58 @@ pub fn empty_described(
     description: impl Into<SharedString>,
     t: &Theme,
 ) -> Div {
-    empty_header(
-        EmptyHeader::new().title(empty_title(text, t)).description(
-            EmptyDescription::new()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_subtle)
-                .child(description.into()),
-        ),
+    empty_frame(described_header(text, description, t), None)
+}
+
+/// An [`empty_described`] placeholder with a button under the description that does it.
+pub fn empty_described_action(
+    text: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    action: impl IntoElement,
+    t: &Theme,
+) -> Div {
+    empty_frame(
+        described_header(text, description, t),
+        Some(action.into_any_element()),
     )
 }
 
-/// An [`empty`] list's placeholder with `glyph` in the kit's icon frame over the reason.
-pub fn empty_icon(glyph: IconName, text: impl Into<SharedString>, t: &Theme) -> Div {
-    empty_header(
-        EmptyHeader::new()
-            .media(
-                EmptyMedia::new()
-                    .with_variant(EmptyMediaVariant::Icon)
-                    .child(icon(glyph, 16.)),
-            )
-            .title(empty_title(text, t)),
+/// An [`empty`] list's placeholder with `glyph` in the kit's icon frame over the reason, and
+/// a button under it that adds the first item.
+pub fn empty_icon_action(
+    glyph: IconName,
+    text: impl Into<SharedString>,
+    action: impl IntoElement,
+    t: &Theme,
+) -> Div {
+    empty_frame(icon_header(glyph, text, t), Some(action.into_any_element()))
+}
+
+fn plain_header(text: impl Into<SharedString>, t: &Theme) -> EmptyHeader {
+    EmptyHeader::new().title(empty_title(text, t))
+}
+
+fn described_header(
+    text: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    t: &Theme,
+) -> EmptyHeader {
+    EmptyHeader::new().title(empty_title(text, t)).description(
+        EmptyDescription::new()
+            .text_size(px(fs_sm()))
+            .text_color(t.text_subtle)
+            .child(description.into()),
     )
+}
+
+fn icon_header(glyph: IconName, text: impl Into<SharedString>, t: &Theme) -> EmptyHeader {
+    EmptyHeader::new()
+        .media(
+            EmptyMedia::new()
+                .with_variant(EmptyMediaVariant::Icon)
+                .child(icon(glyph, 16.)),
+        )
+        .title(empty_title(text, t))
 }
 
 fn empty_title(text: impl Into<SharedString>, t: &Theme) -> EmptyTitle {
@@ -239,12 +275,13 @@ fn empty_title(text: impl Into<SharedString>, t: &Theme) -> EmptyTitle {
         .child(text.into())
 }
 
-fn empty_header(header: EmptyHeader) -> Div {
-    div()
-        .py_2()
-        .flex()
-        .justify_center()
-        .child(Empty::new().header(header))
+/// The kit's [`Empty`] centered in the list, with `action` in its content slot under the header.
+fn empty_frame(header: EmptyHeader, action: Option<AnyElement>) -> Div {
+    div().py_2().flex().justify_center().child(
+        Empty::new().header(header).when_some(action, |e, action| {
+            e.content(EmptyContent::new().child(action))
+        }),
+    )
 }
 
 /// The row of buttons under a form, set off by a rule.
@@ -496,12 +533,16 @@ pub fn minutes_stepper(
         .rounded(px(radius_sm()))
         .border_1()
         .border_color(t.border_strong)
-        .child(step(
-            "less-often",
-            "Less often",
-            IconName::Minus,
-            at.checked_sub(1),
-        ))
+        // The stepper clips to a rectangle, so its end buttons round their own outer corners.
+        .child(
+            step(
+                "less-often",
+                "Less often",
+                IconName::Minus,
+                at.checked_sub(1),
+            )
+            .rounded_l(px(radius_sm())),
+        )
         .child(
             div()
                 .w(px(56.))
@@ -511,12 +552,15 @@ pub fn minutes_stepper(
                 .text_size(px(fs_sm()))
                 .child(shown),
         )
-        .child(step(
-            "more-often",
-            "More often",
-            IconName::Plus,
-            (at + 1 < CHECK_MINUTES.len()).then_some(at + 1),
-        ))
+        .child(
+            step(
+                "more-often",
+                "More often",
+                IconName::Plus,
+                (at + 1 < CHECK_MINUTES.len()).then_some(at + 1),
+            )
+            .rounded_r(px(radius_sm())),
+        )
 }
 
 /// What failed, under the thing that failed: gpui-kit's error [`Alert`] (`role="alert"`).
@@ -659,4 +703,55 @@ pub fn example(text: &'static str, t: &Theme) -> Div {
                         .map(|line| div().whitespace_nowrap().child(line.to_string())),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::test::TestWindowExt as _;
+    use gpui::{TestAppContext, Window, div, prelude::*, px};
+    use patchwork_design_theme::Theme;
+
+    use super::empty_icon_action;
+    use patchwork_design_icons::IconName;
+
+    /// An empty list whose placeholder offers a button, with how often the button ran.
+    struct EmptyList {
+        runs: usize,
+    }
+
+    impl Render for EmptyList {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = Theme::dark();
+            div().w(px(400.)).child(empty_icon_action(
+                IconName::Clock,
+                "No scheduled tasks yet",
+                patchwork_design_theme::button("new-task")
+                    .label("New task")
+                    .on_click(cx.listener(|list, _, _, cx| {
+                        list.runs += 1;
+                        cx.notify();
+                    })),
+                &t,
+            ))
+        }
+    }
+
+    #[gpui::test]
+    fn the_empty_placeholder_button_runs_on_a_click_and_on_enter(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        cx.update(|cx| cx.set_global(gpui::component::Theme::default()));
+        let (view, cx) = cx.add_window_view(|_, _| EmptyList { runs: 0 });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("new-task").bounds().size.width > px(0.));
+            window.click("new-task", cx);
+            window.render_frame(cx);
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("new-task").focused(), Some(true));
+            window.press("enter", cx);
+            window.render_frame(cx);
+        });
+        assert_eq!(view.read_with(cx, |list, _| list.runs), 2);
+    }
 }

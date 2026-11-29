@@ -6,7 +6,7 @@
 //!
 //! Sending a message brings it back as well.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use patchwork_client::AppState;
@@ -113,6 +113,9 @@ pub fn in_terminal<W: ChatWindow>(w: &W, t: &Theme, cx: &mut Context<W>) -> Opti
                     .min_w_0()
                     .items_center()
                     .gap_2()
+                    // The strip's `overflow_hidden` clips to a rectangle, so the row rounds its
+                    // own corners to match the strip's.
+                    .rounded(px(radius_sm()))
                     .bg(t.bg_app)
                     .px_2p5()
                     .child(

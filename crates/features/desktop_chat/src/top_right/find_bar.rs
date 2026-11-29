@@ -4,7 +4,7 @@
 //! through them with Enter, Shift+Enter or its arrows; the texts mark them and scroll to the
 //! current one. Ctrl+F opens it, and Esc closes it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -319,7 +319,15 @@ pub fn find_field<W: ChatWindow>(v: &ChatView<W>, t: &Theme, cx: &mut Context<W>
         .h_full()
         .w(px(26.))
         .px_0()
-        .rounded(px(0.))
+        // The frame's `overflow_hidden` clips to a rectangle, so the button's hover fill rounds
+        // its own outer corners to match the frame's: all four while it is the whole frame.
+        .map(|b| {
+            if open {
+                b.rounded_l(px(radius()))
+            } else {
+                b.rounded(px(radius()))
+            }
+        })
         .text_color(t.text_muted)
         .child(icon(IconName::MagnifyingGlass, 14.))
         .on_click(cx.listener(|w, _, window, cx| w.open_find(window, cx)));

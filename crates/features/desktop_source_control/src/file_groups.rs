@@ -1,8 +1,8 @@
 //! The rows of the changed-files list, and the groups they sit in.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAction};
 
 use patchwork_design_icons::IconName;
@@ -12,9 +12,12 @@ use patchwork_design_text::{base_name, dir_name};
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 
+use gpui::component::menu::{ContextMenuExt as _, PopupMenu};
+
 use patchwork_design_icons::icon;
 use crate::host::SourceControlEvent;
 use super::git_status::ChangesView;
+use super::header_menu::{Danger as _, item};
 
 /// The status letter, its name, and its colour.
 fn status_of(status: &str, t: &Theme) -> (&'static str, &'static str, gpui::Hsla) {
@@ -28,7 +31,62 @@ fn status_of(status: &str, t: &Theme) -> (&'static str, &'static str, gpui::Hsla
     }
 }
 
-/// A small icon button for a row or group, shown on hover.
+/// A command on a changed file's row, from its right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowCommand {
+    Open,
+    Stage,
+    Unstage,
+    Ignore,
+    Discard,
+}
+
+impl RowCommand {
+    /// The command's name, the same as its button on the row.
+    fn label(self) -> &'static str {
+        match self {
+            RowCommand::Open => "Open changes",
+            RowCommand::Stage => "Stage changes",
+            RowCommand::Unstage => "Unstage changes",
+            RowCommand::Ignore => "Add to .gitignore",
+            RowCommand::Discard => "Discard changes",
+        }
+    }
+
+    /// The command's icon, the same as its button on the row.
+    fn icon(self) -> Option<IconName> {
+        match self {
+            RowCommand::Open => None,
+            RowCommand::Stage => Some(IconName::Plus),
+            RowCommand::Unstage => Some(IconName::Minus),
+            RowCommand::Ignore => Some(IconName::EyeSlash),
+            RowCommand::Discard => Some(IconName::Trash),
+        }
+    }
+}
+
+/// The rows of a changed file's right-click menu, `None` for a separator: opening its diff and,
+/// when the row offers them, the commands its hover buttons run, with discarding last.
+fn row_commands(staged: bool, untracked: bool, actions: bool) -> Vec<Option<RowCommand>> {
+    let mut rows = vec![Some(RowCommand::Open)];
+    if actions {
+        rows.push(None);
+        rows.push(Some(if staged {
+            RowCommand::Unstage
+        } else {
+            RowCommand::Stage
+        }));
+        if untracked {
+            rows.push(Some(RowCommand::Ignore));
+        }
+        rows.push(None);
+        rows.push(Some(RowCommand::Discard));
+    }
+    rows
+}
+
+/// A small icon button for a row or group, shown on hover. A file row's commands are in its
+/// right-click menu as well.
 pub(super) fn row_action(
     id: impl Into<SharedString>,
     label: &str,
@@ -215,6 +273,53 @@ impl ChangesView {
                     }))
                 })
         });
+        // The hover buttons' commands, for a pointer that rests elsewhere on the row.
+        let menu = {
+            let view = cx.weak_entity();
+            let rows = row_commands(c.staged, untracked, !full_access);
+            let (path, since) = (path.clone(), since.clone());
+            move |m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                rows.iter().fold(m, |m, row| {
+                    let Some(command) = *row else {
+                        return m.separator();
+                    };
+                    let (path, since) = (path.clone(), since.clone());
+                    let entry = item(&view, command.label(), move |this, window, cx| {
+                        let files = vec![path.clone()];
+                        match command {
+                            RowCommand::Open => {
+                                let path = path.clone();
+                                cx.emit(match since.clone() {
+                                    Some(since) => {
+                                        SourceControlEvent::OpenChangeSince { path, since }
+                                    }
+                                    None => SourceControlEvent::OpenChange {
+                                        path,
+                                        side: Some(shown),
+                                    },
+                                });
+                            }
+                            RowCommand::Stage => this.stage(files, window, cx),
+                            RowCommand::Unstage => this.unstage(files, cx),
+                            RowCommand::Ignore => {
+                                let path = path.clone();
+                                this.act("Ignoring…", RepoAction::Ignore { path }, cx);
+                            }
+                            RowCommand::Discard => this.discard(files, undo, window, cx),
+                        }
+                    });
+                    let entry = match command.icon() {
+                        Some(name) => entry.icon(name),
+                        None => entry,
+                    };
+                    m.item(if command == RowCommand::Discard {
+                        entry.danger()
+                    } else {
+                        entry
+                    })
+                })
+            }
+        };
         div()
             .id(group.clone())
             .group(group)
@@ -313,6 +418,56 @@ impl ChangesView {
                     .text_color(color)
                     .child(letter),
             )
+            .context_menu(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RowCommand, row_commands};
+
+    #[test]
+    fn a_row_without_actions_only_opens() {
+        assert_eq!(
+            row_commands(false, false, false),
+            vec![Some(RowCommand::Open)]
+        );
+    }
+
+    #[test]
+    fn a_change_not_staged_stages_and_discards_last() {
+        assert_eq!(
+            row_commands(false, false, true),
+            vec![
+                Some(RowCommand::Open),
+                None,
+                Some(RowCommand::Stage),
+                None,
+                Some(RowCommand::Discard),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_staged_file_unstages() {
+        let rows = row_commands(true, false, true);
+        assert!(rows.contains(&Some(RowCommand::Unstage)));
+        assert!(!rows.contains(&Some(RowCommand::Stage)));
+    }
+
+    #[test]
+    fn an_untracked_file_can_be_ignored() {
+        let rows = row_commands(false, true, true);
+        assert!(rows.contains(&Some(RowCommand::Ignore)));
+        assert_eq!(rows.last(), Some(&Some(RowCommand::Discard)));
+    }
+
+    #[test]
+    fn menu_rows_match_the_hover_buttons() {
+        assert_eq!(RowCommand::Discard.label(), "Discard changes");
+        assert_eq!(RowCommand::Stage.label(), "Stage changes");
+        assert_eq!(RowCommand::Unstage.label(), "Unstage changes");
+        assert_eq!(RowCommand::Ignore.label(), "Add to .gitignore");
     }
 }

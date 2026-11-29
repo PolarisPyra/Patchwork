@@ -4,7 +4,7 @@
 //! yet, so each can be taken back to edit or dropped, steer the running turn, or be sent on.
 //! Also what is written and attached in the composer, kept apart for each chat.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use patchwork_client::AppState;
@@ -519,6 +519,16 @@ pub fn queued_strip<W: ChatWindow>(
                             .min_w_0()
                             .items_center()
                             .gap_2()
+                            // The strip's `overflow_hidden` clips to a rectangle, so the row
+                            // rounds its own corners to match the strip's: only the top two
+                            // while the queue is open under it.
+                            .map(|d| {
+                                if open {
+                                    d.rounded_t(px(radius_sm()))
+                                } else {
+                                    d.rounded(px(radius_sm()))
+                                }
+                            })
                             .bg(t.bg_app)
                             .px_2p5()
                             .child(toggle)

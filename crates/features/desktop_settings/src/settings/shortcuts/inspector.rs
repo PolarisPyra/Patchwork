@@ -2,7 +2,7 @@
 //! keys, to change, add, take off or reset, and what else shares them; a fixed key; or every
 //! command on one key.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -100,11 +100,15 @@ fn command_card(
                 })
                 .when(replacing, |r| r.bg(t.bg_accent_soft))
                 .child(
-                    div()
-                        .id(("binding-keys", at))
+                    // A button, so the keys are reached with Tab and shown with Enter or Space.
+                    patchwork_design_theme::button(("binding-keys", at))
+                        .ghost()
+                        .accessibility_label(format!("Show what runs on {}", p.join(" + ")))
                         .flex_1()
+                        .h_auto()
+                        .p_0()
+                        .justify_start()
                         .rounded(px(radius_sm()))
-                        .hover(|s| s.bg(t.bg_hover))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             if let Some(Some(chord)) = d.shortcuts.overrides.as_ref().map(|o| {
                                 keys_for(o, id).get(at).and_then(|k| Chord::from_stored(k))
@@ -112,13 +116,14 @@ fn command_card(
                                 d.show_spot(Spot::Chord(chord), cx);
                             }
                         }))
-                        .map(|r| {
+                        // Grows to the button's width, so the keys start at its left edge.
+                        .child(div().flex_1().flex().map(|r| {
                             if replacing {
                                 r.child(note("Press the new keys…", t.accent_text))
                             } else {
                                 r.child(kbd(p))
                             }
-                        }),
+                        })),
                 )
                 .when(!c.fixed, |r| {
                     r.child(
@@ -345,17 +350,17 @@ fn on_chord(
 ) -> AnyElement {
     let name = chord.parts().join(" + ");
     let mut rows: Vec<AnyElement> = Vec::new();
-    let hover = t.bg_hover;
+    // Each row is a button, so it is reached with Tab and opened with Enter or Space.
     let pick = |spot: Spot, at: usize, text: String| {
-        div()
-            .id(("on-chord", at))
-            .flex()
-            .items_center()
-            .gap_2()
+        patchwork_design_theme::button(("on-chord", at))
+            .ghost()
+            .accessibility_label(text.clone())
+            .w_full()
+            .h_auto()
+            .justify_start()
             .px_1p5()
             .py_1()
             .rounded(px(radius_sm()))
-            .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |d, _, _, cx| d.show_spot(spot, cx)))
             .child(
                 div()

@@ -1,13 +1,15 @@
 //! Settings → MCP drawn.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Sizable as _;
 use std::collections::BTreeMap;
 use gpui::{AnyElement, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::ToolInfo;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, Section, alert, empty, list_box, search_box, warning_alert};
+use crate::settings::controls::{
+    FieldKind, Section, alert, empty, empty_action, list_box, search_box, warning_alert,
+};
 use crate::settings::extensions::filter_select;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::theme;
@@ -161,17 +163,26 @@ pub fn render(
     });
     let rows: Vec<AnyElement> = shown
         .iter()
-        .map(|(c, m)| server_row(c, &m.iter().collect::<Vec<_>>(), over, &app_icon, &t, cx))
+        .enumerate()
+        .map(|(ix, (c, m))| {
+            let m: Vec<_> = m.iter().collect();
+            server_row((ix, shown.len()), c, &m, over, &app_icon, &t, cx)
+        })
         .collect();
-    let list = if rows.is_empty() {
-        empty(
-            if query.is_empty() {
-                "No servers".to_string()
-            } else {
-                format!("Nothing matches “{}”", typed.trim())
-            },
+    let list = if rows.is_empty() && query.is_empty() {
+        // The empty list offers the header's Add server again, as the step that fills it.
+        empty_action(
+            "No servers",
+            patchwork_design_theme::button("mcp-add-empty")
+                .small()
+                .label("Add server")
+                .on_click(
+                    cx.listener(|d, _, window, cx| d.open_mcp_form(Draft::default(), window, cx)),
+                ),
             &t,
         )
+    } else if rows.is_empty() {
+        empty(format!("Nothing matches “{}”", typed.trim()), &t)
     } else {
         list_box(rows, &t)
     };

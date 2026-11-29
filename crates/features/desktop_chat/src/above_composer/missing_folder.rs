@@ -1,7 +1,7 @@
 //! The project's folder going missing: once it has been moved or deleted, a strip above the composer
 //! says so and offers to point the project elsewhere, and nothing is sent until it is.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use patchwork_client::AppState;
@@ -133,6 +133,9 @@ pub fn missing_folder<W: ChatWindow>(w: &mut W, t: &Theme, cx: &mut Context<W>) 
                     .min_w_0()
                     .items_center()
                     .gap_2()
+                    // The strip's `overflow_hidden` clips to a rectangle, so the row rounds its
+                    // own corners to match the strip's.
+                    .rounded(px(radius_sm()))
                     .bg(t.bg_app)
                     .px_2p5()
                     .child(

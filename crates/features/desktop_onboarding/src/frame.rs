@@ -1,7 +1,7 @@
 //! Around every setup step: the header with the logo, the steps and the theme,
 //! the step's title, and the footer that moves between steps.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -120,9 +120,8 @@ impl Render for Onboarding {
                     .child(
                         patchwork_design_theme::button("setup-skip")
                             .small()
+                            .ghost()
                             .accessibility_label("Skip setup")
-                            .bg(gpui::transparent_black())
-                            .border_color(gpui::transparent_black())
                             .text_color(t.text_muted)
                             .child("Skip setup")
                             .on_click(cx.listener(|this, _, _, cx| this.complete(cx))),

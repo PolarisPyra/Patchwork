@@ -1,6 +1,6 @@
 //! The Costs pane drawn.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Sizable as _;
 use patchwork_design_icons::Spinner;
@@ -189,14 +189,14 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .chats
         .iter()
         .enumerate()
-        .map(|(ix, c)| chat_row(ix, c, range, &t, cx))
+        .map(|(ix, c)| chat_row((ix, report.chats.len()), c, range, &t, cx))
         .collect();
     let on = d.costs.filter.as_ref();
     let providers: Vec<AnyElement> = report
         .providers
         .iter()
         .enumerate()
-        .map(|(ix, p)| provider_row(ix, p, range, on, &t, cx))
+        .map(|(ix, p)| provider_row((ix, report.providers.len()), p, range, on, &t, cx))
         .collect();
     let models: Vec<AnyElement> = report
         .models
@@ -205,7 +205,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .map(|(ix, m)| {
             let model = m.model.as_deref().unwrap_or("Default model");
             pick_row(
-                ix,
+                (ix, report.models.len()),
                 format!("{model} · {}", agent_label(m.agent)),
                 &m.tally,
                 range,
@@ -222,7 +222,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .map(|(ix, p)| {
             let name = p.name.clone().unwrap_or_else(|| "No project".into());
             pick_row(
-                ix,
+                (ix, report.projects.len()),
                 name,
                 &p.tally,
                 range,

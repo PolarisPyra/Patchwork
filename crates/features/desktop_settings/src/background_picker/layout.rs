@@ -281,9 +281,9 @@ impl Render for BackgroundPicker {
                         let (picker, file, name) =
                             (picker.clone(), file.clone(), menu_name.clone());
                         let delete = PopupMenuItem::element(|_, cx| {
-                            div().text_color(cx.theme().danger).child("Delete")
+                            div().text_color(cx.theme().danger).child("Remove")
                         })
-                        .icon(IconName::Trash)
+                        .icon(IconName::X)
                         .on_click(move |_, _, cx| {
                             let _ = picker
                                 .update(cx, |p, cx| p.remove_picture(&file, name.clone(), cx));
