@@ -64,13 +64,6 @@ impl Composer {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
-        // Nothing is sent while a command the agent left running still runs; the draft stays.
-        if host
-            .chat(cx)
-            .is_some_and(patchwork_client::local::core::chats::Chat::running_command)
-        {
-            return;
-        }
         let picks = self.picks(cx);
         let new = NewChat {
             id: None,

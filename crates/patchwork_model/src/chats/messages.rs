@@ -201,14 +201,6 @@ pub struct BackgroundTask {
     pub cut_off: bool,
 }
 
-impl BackgroundTask {
-    /// Whether it is a command, from Claude (`local_bash`) or Codex (`command`), that still runs.
-    #[must_use]
-    pub fn is_running_command(&self) -> bool {
-        self.status.is_live() && matches!(self.kind.as_str(), "command" | "local_bash")
-    }
-}
-
 /// A subagent an agent started, e.g. with Claude Code's Task tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -583,29 +575,4 @@ pub struct CheckFailure {
     /// The line or two that says why, when the output gave one.
     #[serde(default)]
     pub detail: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{BackgroundTask, TaskStatus};
-
-    fn task(kind: &str, status: TaskStatus) -> BackgroundTask {
-        BackgroundTask {
-            kind: kind.to_string(),
-            status,
-            ..BackgroundTask::default()
-        }
-    }
-
-    #[test]
-    fn a_live_command_is_a_running_command() {
-        assert!(task("local_bash", TaskStatus::Running).is_running_command());
-        assert!(task("command", TaskStatus::Waiting).is_running_command());
-    }
-
-    #[test]
-    fn an_ended_command_or_other_task_is_not() {
-        assert!(!task("local_bash", TaskStatus::Done).is_running_command());
-        assert!(!task("local_agent", TaskStatus::Running).is_running_command());
-    }
 }
