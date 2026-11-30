@@ -347,7 +347,7 @@ impl SettingsDialog {
             .px_4()
             .py_2p5()
             .child(provider_logo(&p.preset, p.logo.as_deref(), 20.))
-            .child(provider_title(view, "local-", cx))
+            .child(provider_title(view))
             .child(status_badge(
                 if checking {
                     "Checking…"
