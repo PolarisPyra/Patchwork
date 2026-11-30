@@ -107,6 +107,8 @@ pub(in crate::orchestration) struct Turn {
     pub(in crate::orchestration) hooks: Vec<crate::extensions::hooks::AgentHook>,
     /// What `spec` passes as `TurnSpec::dispatcher`.
     pub(in crate::orchestration) dispatcher: bool,
+    /// The variables from the CLI's Details page the agent was started with.
+    pub(in crate::orchestration) user_env: Vec<(String, String)>,
 }
 
 impl Turn {
@@ -180,6 +182,7 @@ impl Turn {
             stale: AtomicBool::new(false),
             root: self.root.clone(),
             attribution: Arc::clone(&self.attribution),
+            user_env: self.user_env.clone(),
         }
     }
 

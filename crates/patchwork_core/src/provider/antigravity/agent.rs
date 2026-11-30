@@ -99,6 +99,7 @@ impl AgentProvider for Antigravity {
             rows: None,
             filter: None,
             empty: "Nothing matches.",
+            env: None,
         })
     }
 

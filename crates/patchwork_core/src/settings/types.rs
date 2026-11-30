@@ -55,6 +55,9 @@ pub struct Settings {
     /// What each agent CLI is told at launch after Patchwork's own instructions. API providers
     /// keep theirs with the provider.
     pub system_prompts: HashMap<AgentKind, String>,
+    /// The variables each agent CLI is started with, set on its Details page. Its values are
+    /// kept in the vault while it is open, as the terminal's are.
+    pub agent_env: HashMap<AgentKind, Vec<AgentVar>>,
     pub integrations: Integrations,
     pub projects: Vec<Project>,
     /// Where the window was left. Flattened, so it is saved among the other settings' keys.
@@ -176,6 +179,7 @@ impl Default for Settings {
             agents: Vec::new(),
             agent_paths: HashMap::new(),
             system_prompts: HashMap::new(),
+            agent_env: HashMap::new(),
             integrations: Integrations::default(),
             projects: Vec::new(),
             window: WindowState::default(),
@@ -230,6 +234,32 @@ impl Default for Settings {
             gateway: crate::gateway::GatewaySettings::default(),
             vault: crate::vault::VaultSettings::default(),
         }
+    }
+}
+
+/// A variable an agent CLI is started with, as its Details page sets it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentVar {
+    pub name: String,
+    pub value: String,
+    /// Whether the CLI is started with it. Off keeps it listed with its value.
+    pub on: bool,
+}
+
+impl Settings {
+    /// The variables `kind`'s CLI is started with: those switched on, with a name and a value.
+    ///
+    /// An empty value is left out, since the vault empties the values while it is locked.
+    #[must_use]
+    pub fn agent_vars(&self, kind: AgentKind) -> Vec<(String, String)> {
+        self.agent_env
+            .get(&kind)
+            .into_iter()
+            .flatten()
+            .filter(|v| v.on && !v.name.trim().is_empty() && !v.value.is_empty())
+            .map(|v| (v.name.trim().to_string(), v.value.clone()))
+            .collect()
     }
 }
 

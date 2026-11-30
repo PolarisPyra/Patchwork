@@ -5,6 +5,7 @@
 // Rust guideline compliant 2026-10-09
 
 mod chat_run;
+pub mod cli_env;
 pub(in crate::orchestration) mod end;
 pub(in crate::orchestration) mod instructions;
 pub(in crate::orchestration) mod limit;

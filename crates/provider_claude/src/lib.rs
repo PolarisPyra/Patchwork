@@ -3,6 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 pub mod cli;
+pub mod env;
 mod config;
 
 #[doc(inline)]

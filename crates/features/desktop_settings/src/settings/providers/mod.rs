@@ -6,6 +6,7 @@
 
 mod auth;
 mod cli;
+mod env;
 mod form;
 mod local;
 mod pickers;

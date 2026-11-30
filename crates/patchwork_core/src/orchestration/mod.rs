@@ -34,4 +34,6 @@ pub(crate) use turn::instructions::{agent_instructions, system_prompt};
 #[doc(inline)]
 pub use turn::runner::{Delivery, Runner};
 #[doc(inline)]
+pub use turn::cli_env::{EnvCheck, Restarted};
+#[doc(inline)]
 pub use turn::start::TurnRequest;

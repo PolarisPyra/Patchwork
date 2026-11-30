@@ -78,6 +78,8 @@ pub(in crate::orchestration) struct RunningTurn {
     pub(in crate::orchestration) root: String,
     /// Shared with the project's watcher, which adds files to the reply as they change.
     pub(in crate::orchestration) attribution: SharedAttribution,
+    /// The variables from the CLI's Details page the agent was started with.
+    pub(in crate::orchestration) user_env: Vec<(String, String)>,
 }
 
 /// The model and effort the chat wants, and what the agent last said it runs with. Antigravity
