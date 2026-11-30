@@ -212,38 +212,52 @@ pub fn shell_env_file() -> Option<PathBuf> {
 pub const PERMISSION_TOOLS: &str =
     "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|LS|WebFetch|mcp__.*)$";
 
-/// Builds the `--settings` argument that installs Patchwork's permission hook.
+/// Builds the `--settings` argument: Patchwork's permission hook, and Code Mode when it is on.
 ///
-/// `--settings` with Patchwork's permission hook, which asks the app before every call a rule can
-/// answer. Installed on every turn, whether or not a rule guards anything yet, so a rule saved
-/// while the turn runs decides the calls after it: the hook asks at each call, and the app reads
-/// its rules then. This is also the only way to gate a call in full access, which auto-approves
-/// every tool before asking anything (`--permission-prompt-tool` is never consulted). Empty when
-/// there is no relay for the hook to ask.
+/// The permission hook asks the app before every call a rule can answer. It is installed on every
+/// turn, whether or not a rule guards anything yet, so a rule saved while the turn runs decides
+/// the calls after it: the hook asks at each call, and the app reads its rules then. This is also
+/// the only way to gate a call in full access, which auto-approves every tool before asking
+/// anything (`--permission-prompt-tool` is never consulted). It is left out when there is no relay
+/// for the hook to ask.
+///
+/// `code_mode` opts the run into Code Mode, which a run without a terminal takes only through
+/// `--settings`; see [`patchwork_provider_claude::env::code_mode`]. Empty when there is neither.
 #[must_use]
-pub fn permission_args() -> Vec<String> {
-    if crate::provider::mcp::relay_endpoint().is_none() {
-        return Vec::new();
-    }
-    let Some(command) = crate::provider::hooks::patchwork_command(
-        AgentKind::Claude,
-        &[crate::permissions::hook::HOOK_ARG, "claude"],
-    ) else {
-        return Vec::new();
-    };
-    vec![
-        "--settings".into(),
-        permission_settings(&command).to_string(),
-    ]
+pub fn settings_args(code_mode: bool) -> Vec<String> {
+    let hook = crate::provider::mcp::relay_endpoint().and_then(|_| {
+        crate::provider::hooks::patchwork_command(
+            AgentKind::Claude,
+            &[crate::permissions::hook::HOOK_ARG, "claude"],
+        )
+    });
+    launch_settings(hook.as_deref(), code_mode)
+        .map(|settings| vec!["--settings".into(), settings.to_string()])
+        .unwrap_or_default()
 }
 
-/// The `--settings` document that runs `command` as Claude's permission hook.
-fn permission_settings(command: &str) -> serde_json::Value {
-    // The user may take a while to answer a request the hook holds.
-    serde_json::json!({ "hooks": { "PreToolUse": [{
-        "matcher": PERMISSION_TOOLS,
-        "hooks": [{ "type": "command", "command": command, "timeout": 86400 }],
-    }] } })
+/// The `--settings` document that runs `hook` as Claude's permission hook and turns on Code
+/// Mode when `code_mode` is set. None when it would set nothing.
+///
+/// Claude Code takes one `--settings`, so both go in the same document.
+fn launch_settings(hook: Option<&str>, code_mode: bool) -> Option<serde_json::Value> {
+    use patchwork_provider_claude::env::CODE_MODE;
+
+    let mut settings = serde_json::Map::new();
+    if let Some(command) = hook {
+        // The user may take a while to answer a request the hook holds.
+        settings.insert(
+            "hooks".into(),
+            serde_json::json!({ "PreToolUse": [{
+                "matcher": PERMISSION_TOOLS,
+                "hooks": [{ "type": "command", "command": command, "timeout": 86400 }],
+            }] }),
+        );
+    }
+    if code_mode {
+        settings.insert("env".into(), serde_json::json!({ CODE_MODE: "1" }));
+    }
+    (!settings.is_empty()).then_some(serde_json::Value::Object(settings))
 }
 
 /// Longest the one-off `/goal clear` may take: it is answered without the model.
@@ -323,4 +337,39 @@ fn holds_goal(session_id: &str) -> bool {
                 .then(|| status["met"] == false && status["failed"].as_bool() != Some(true))
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_provider_claude::env::CODE_MODE;
+
+    use super::{PERMISSION_TOOLS, launch_settings};
+
+    #[test]
+    fn the_settings_carry_the_hook_and_code_mode_together() {
+        let settings = launch_settings(Some("patchwork hook"), true).unwrap();
+        let group = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(group["matcher"], PERMISSION_TOOLS);
+        assert_eq!(group["hooks"][0]["command"], "patchwork hook");
+        assert_eq!(settings["env"][CODE_MODE], "1");
+    }
+
+    #[test]
+    fn code_mode_off_leaves_the_env_out() {
+        let settings = launch_settings(Some("patchwork hook"), false).unwrap();
+        assert!(settings.get("env").is_none());
+        assert!(settings.get("hooks").is_some());
+    }
+
+    #[test]
+    fn code_mode_is_passed_without_a_hook() {
+        let settings = launch_settings(None, true).unwrap();
+        assert!(settings.get("hooks").is_none());
+        assert_eq!(settings["env"][CODE_MODE], "1");
+    }
+
+    #[test]
+    fn nothing_to_set_is_no_settings() {
+        assert_eq!(launch_settings(None, false), None);
+    }
 }

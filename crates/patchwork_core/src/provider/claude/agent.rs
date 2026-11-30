@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 
+use patchwork_provider_claude::env::{CODE_MODE_ENTRYPOINT, code_mode};
 use serde_json::Value;
 
 use crate::events::ChatEvent;
@@ -76,7 +77,9 @@ impl AgentProvider for Claude {
                     launch.hooks,
                     crate::orchestration::agent_instructions(launch.settings, AgentKind::Claude),
                 ),
-                super::launch::permission_args(),
+                super::launch::settings_args(code_mode(
+                    &launch.settings.agent_vars(AgentKind::Claude),
+                )),
                 super::launch::agents_args(launch.agents, launch.root),
                 launch.core.agent_claude_args(launch.chat_id),
             ]
@@ -89,8 +92,19 @@ impl AgentProvider for Claude {
         args
     }
 
-    fn launch_env(&self, spec: &TurnSpec, shell: Option<&str>) -> Vec<(&'static str, OsString)> {
+    fn launch_env(
+        &self,
+        spec: &TurnSpec,
+        shell: Option<&str>,
+        vars: &[(String, String)],
+    ) -> Vec<(&'static str, OsString)> {
         let mut env = Vec::new();
+        // Code Mode needs an SDK entrypoint as well as its opt-in in `--settings`, and this,
+        // set after the Details page's variables and the command's own, replaces `patchwork`.
+        // A dispatcher has no built-in tools, so it keeps Patchwork's entrypoint.
+        if !spec.dispatcher && code_mode(vars) {
+            env.push(("CLAUDE_CODE_ENTRYPOINT", CODE_MODE_ENTRYPOINT.into()));
+        }
         // Claude Code on Windows runs its commands in Git Bash, and refuses to start when it
         // cannot find it on PATH.
         if let Some(shell) = shell

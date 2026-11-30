@@ -58,8 +58,15 @@ pub trait AgentProvider: Send + Sync + Debug {
         Vec::new()
     }
 
-    /// Environment the launch adds; `shell` is the shell that runs the agent's commands.
-    fn launch_env(&self, _spec: &TurnSpec, _shell: Option<&str>) -> Vec<(&'static str, OsString)> {
+    /// Environment the launch adds, set after `vars`, the variables from the CLI's Details page.
+    ///
+    /// `shell` is the shell that runs the agent's commands. What this returns wins over `vars`.
+    fn launch_env(
+        &self,
+        _spec: &TurnSpec,
+        _shell: Option<&str>,
+        _vars: &[(String, String)],
+    ) -> Vec<(&'static str, OsString)> {
         Vec::new()
     }
 
