@@ -1,12 +1,14 @@
 //! The methods the app answers, each tying its name to its params and answer.
 //!
 //! Pairing, devices and the event log are answered by the server itself; see [`crate::devices`].
+//! [`ListDevices`] and [`RevokeDevice`] are here so a client can call them as it calls the rest.
 
 // Rust guideline compliant 2026-10-09
 
 use crate::{Method, NoParams};
 use crate::app::{AgentInfo, ProjectInfo, ServerInfo, Settings};
 use crate::chats::{Chat, ChatParams, NewChatParams};
+use crate::devices::{Device, DeviceParams};
 use crate::messages::Message;
 use crate::turns::{AnswerParams, SendParams, Sent};
 
@@ -64,6 +66,14 @@ method!(
 method!(
     /// `agents.list`: the agents the user turned on.
     ListAgents, "agents.list", NoParams, Vec<AgentInfo>
+);
+method!(
+    /// `auth.devices`: the paired devices, newest first.
+    ListDevices, "auth.devices", NoParams, Vec<Device>
+);
+method!(
+    /// `auth.devices.revoke`: unpairs a device, which is cut off at once.
+    RevokeDevice, "auth.devices.revoke", DeviceParams, ()
 );
 method!(
     /// `providers.list`: API providers; the app lists none to clients yet.

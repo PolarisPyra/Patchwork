@@ -15,8 +15,10 @@ use gpui::component::clipboard::Clipboard;
 use gpui::component::skeleton::Skeleton;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
-use patchwork_client::local::server::{CoreServer, Device, PairCode, ServerInfo, qr_modules};
+use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, img, prelude::*, px};
+use patchwork_client::local::server::{
+    CoreServer, Device, PairCode, ServerInfo, qr_logo_space, qr_modules,
+};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, alert, empty_described, switch, token_row};
 use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, tabular_figures, theme};
@@ -39,12 +41,14 @@ fn device_skeleton(at: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// How big one square of the QR code is drawn. Small enough that a version-10 code (57 squares)
-/// stays inside 200px, as on the web, large enough for a phone camera to read off a screen.
+/// The smallest one square of the QR code is drawn, which a phone camera still reads off a screen.
 const QR_MODULE: f32 = 3.;
 
-/// How wide the QR code's box is when there is no code to draw, matching the web's 200px.
+/// How wide the QR code's box is, matching the web's 200px. The squares grow to fill it.
 const QR_BOX: f32 = 200.;
+
+/// How many squares wide the blank border around a QR code is, as the standard asks.
+const QR_QUIET: usize = 4;
 
 /// Every how many seconds the devices are read again while a pairing code is shown.
 const RELOAD_EVERY: u32 = 3;
@@ -218,22 +222,58 @@ fn code_text(text: impl Into<SharedString>, t: &Theme) -> Div {
         .child(text.into())
 }
 
-/// The QR code's squares, ink on paper so any camera reads it in either theme.
+/// How big one square of a QR code `size` squares wide is drawn: whole pixels, as large as fits
+/// the box with its border.
+fn qr_module(size: usize) -> f32 {
+    let across = u16::try_from(size + 2 * QR_QUIET).unwrap_or(u16::MAX);
+    (QR_BOX / f32::from(across)).floor().max(QR_MODULE)
+}
+
+/// The QR code's squares, ink on paper so any camera reads it in either theme, with the
+/// Patchwork logo over its middle as Discord puts its own on its login code. The code corrects
+/// for what the logo covers.
 fn qr_code(modules: &[Vec<bool>], t: &Theme) -> Div {
     let ink = t.paper_text();
+    let size = modules.len();
+    let module = qr_module(size);
+    let pad = module * 4.;
+    let hole = qr_logo_space(size);
+    let covered = |x: usize, y: usize| {
+        hole.as_ref()
+            .is_some_and(|h| h.contains(&x) && h.contains(&y))
+    };
+    let logo = hole.as_ref().map(|h| {
+        let at = |n: usize| f32::from(u16::try_from(n).unwrap_or(0)) * module;
+        // Half a square of paper between the logo and the nearest ink.
+        div()
+            .absolute()
+            .left(px(pad + at(h.start) + module / 2.))
+            .top(px(pad + at(h.start) + module / 2.))
+            .size(px(at(h.len()) - module))
+            .child(
+                img(patchwork_design_theme::asset("logos/logo.svg"))
+                    .size_full()
+                    .flex_none(),
+            )
+    });
     div()
+        .relative()
         .flex_none()
         .flex()
         .flex_col()
-        .p(px(QR_MODULE * 4.))
+        .p(px(pad))
         .rounded(px(radius()))
         .bg(t.paper())
-        .children(modules.iter().map(|row| {
-            div().flex().children(
-                row.iter()
-                    .map(|&on| div().size(px(QR_MODULE)).when(on, |d| d.bg(ink))),
-            )
+        .children(modules.iter().enumerate().map(|(y, row)| {
+            div()
+                .flex()
+                .children(row.iter().enumerate().map(|(x, &on)| {
+                    div()
+                        .size(px(module))
+                        .when(on && !covered(x, y), |d| d.bg(ink))
+                }))
         }))
+        .children(logo)
 }
 
 /// The box that stands in for the QR code, saying why there is none.
@@ -333,6 +373,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let code = d.devices.code.clone();
     let qr = match (&code, &d.devices.qr) {
         _ if !network => qr_placeholder("Turn on network access to pair a device.", &t),
+        // The server still listens only on this computer, so a phone could not reach the code.
+        _ if info.restart_needed => qr_placeholder(
+            "Restart Patchwork so devices on your network can reach it.",
+            &t,
+        ),
         (Some(_), Some(modules)) => qr_code(modules, &t),
         (Some(_), None) => qr_placeholder("The link is too long to draw. Copy it instead.", &t),
         (None, _) => qr_placeholder("Make a pairing code to show its QR code.", &t),

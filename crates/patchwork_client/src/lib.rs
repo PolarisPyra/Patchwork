@@ -21,7 +21,10 @@ pub mod transport;
 pub mod local;
 
 pub use session::Session;
-pub use stores::{ApprovalsStore, ChatsStore, ConnectionState, MessagesStore, Pairing, PendingApproval};
+pub use stores::{
+    ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
+    PendingApproval, RemoteProjectsStore,
+};
 pub use transport::{ClientError, RemoteTransport, Transport};
 
 #[cfg(feature = "local")]

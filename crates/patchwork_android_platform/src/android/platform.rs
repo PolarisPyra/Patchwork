@@ -24,12 +24,9 @@ use ndk::configuration::UiModeNight;
 
 use super::dispatcher::{self, AndroidDispatcher};
 use super::queue::{self, Receiver};
-use super::display::AndroidDisplay;
+use super::display::{self, AndroidDisplay};
 use super::window::{AndroidWindow, WindowState};
 use super::{CallbackSlot, app, input};
-
-/// How long the loop waits between frames when nothing else wakes it: one 60 Hz frame.
-const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
 /// The most main-thread tasks run between two looper polls, so input and frames keep flowing.
 const MAX_TASKS_PER_TURN: usize = 256;
@@ -228,8 +225,9 @@ impl State {
             InputEvent::KeyEvent(key) if key.key_code() == Keycode::Back => {
                 // Answer the press and act on the release, as Android's own views do.
                 match key.action() {
-                    KeyAction::Up => window.handle_back(),
-                    _ => true,
+                    KeyAction::Down => window.press_back(),
+                    KeyAction::Up => window.release_back(),
+                    _ => false,
                 }
             }
             InputEvent::KeyEvent(key) => {
@@ -282,9 +280,12 @@ impl Platform for AndroidPlatform {
         let state = &self.0;
         let mut launch = Some(on_finish_launching);
         let mut last_frame = Instant::now();
+        display::follow_refresh_rate();
         loop {
+            // One frame per refresh of the panel, so motion is as smooth as the panel allows.
+            let frame_interval = display::frame_interval();
             let timeout = if state.main_receiver.is_empty() {
-                FRAME_INTERVAL.saturating_sub(last_frame.elapsed())
+                frame_interval.saturating_sub(last_frame.elapsed())
             } else {
                 Duration::ZERO
             };
@@ -299,7 +300,7 @@ impl Platform for AndroidPlatform {
             }
             state.handle_input();
             state.run_main_tasks();
-            if last_frame.elapsed() >= FRAME_INTERVAL {
+            if last_frame.elapsed() >= frame_interval {
                 last_frame = Instant::now();
                 if let Some(window) = state.window() {
                     window.request_frame();

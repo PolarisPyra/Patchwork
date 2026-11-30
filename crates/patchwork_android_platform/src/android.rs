@@ -4,7 +4,9 @@
 
 mod dispatcher;
 mod display;
+mod frames;
 mod input;
+mod insets;
 mod platform;
 mod queue;
 mod window;
@@ -14,6 +16,9 @@ use std::rc::Rc;
 
 use android_activity::AndroidApp;
 
+pub use display::refresh_rate;
+pub use window::finger;
+pub use frames::{Patchwork_onCreate, presented};
 pub use platform::AndroidPlatform;
 
 thread_local! {

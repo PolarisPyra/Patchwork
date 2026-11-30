@@ -21,8 +21,10 @@ anyhow = { workspace = true, default-features = true }
 futures = { workspace = true, default-features = true }
 gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
 gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.14" }
+jni = "0.21"
 log = { workspace = true, default-features = true }
 ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
+ndk-sys = { version = "0.6" }
 raw-window-handle = { version = "0.6" }
 uuid = { workspace = true }
 

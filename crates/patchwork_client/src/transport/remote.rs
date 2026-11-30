@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -48,6 +49,8 @@ struct Call {
 pub struct RemoteTransport {
     calls: Mutex<Sender<Call>>,
     sinks: Sinks,
+    /// Set by the socket's thread when it ends.
+    closed: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for RemoteTransport {
@@ -74,12 +77,18 @@ impl RemoteTransport {
         let (calls, received) = mpsc::channel();
         let sinks: Sinks = Arc::default();
         let pushes = Arc::clone(&sinks);
+        let closed = Arc::new(AtomicBool::new(false));
+        let ended = Arc::clone(&closed);
         std::thread::Builder::new()
             .name("patchwork-remote".into())
-            .spawn(move || run(socket, &received, &pushes))?;
+            .spawn(move || {
+                run(socket, &received, &pushes);
+                ended.store(true, Ordering::Release);
+            })?;
         Ok(Self {
             calls: Mutex::new(calls),
             sinks,
+            closed,
         })
     }
 
@@ -152,6 +161,10 @@ impl Transport for RemoteTransport {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(sink);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
     }
 }
 

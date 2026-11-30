@@ -26,6 +26,18 @@ patchwork-themes.workspace = true
 android_logger = "0.15"
 patchwork-android-platform.workspace = true
 log = { workspace = true, default-features = true }
+# Builds the fonts into debug builds too. Without it a debug build reads `assets/` from the
+# computer it was built on, which the phone doesn't have, and the first code span panics.
+rust-embed = { workspace = true, features = ["debug-embed"] }
+# Asks for the camera, which only Java can do.
+jni = "0.21"
+ndk-context = "0.1"
+# The NDK's camera and image reader, which the pairing scanner reads pictures through.
+ndk-sys = { version = "0.6", features = ["media"] }
+
+[dev-dependencies]
+# Opens the app's root view in a test window.
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
 
 [lints]
 workspace = true
