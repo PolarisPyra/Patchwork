@@ -1,6 +1,6 @@
 //! A rule drawn as a row, and the row that adds one.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -171,8 +171,7 @@ pub(super) fn add_rule_row(
         .child(select)
         .child(field.flex_1().font_family(font_mono()))
         .child(
-            patchwork_design_theme::button("perm-add-rule")
-                .small()
+            patchwork_design_theme::action_button("perm-add-rule")
                 .disabled(empty)
                 .label("Add rule")
                 .when(!empty, |b| {

@@ -199,7 +199,6 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
         if scan.is_none() {
             end.push(
                 Tag::secondary()
-                    .small()
                     .child("")
                     .gap_1()
                     .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
@@ -210,8 +209,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
         // A scan that failed can be run again from here, without leaving the step.
         if matches!(scan, Some(None)) && this.importing.is_none() {
             end.push(
-                patchwork_design_theme::button(key_id("setup-rescan", kind))
-                    .small()
+                patchwork_design_theme::action_button(key_id("setup-rescan", kind))
                     .outline()
                     .label("Scan again")
                     .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))

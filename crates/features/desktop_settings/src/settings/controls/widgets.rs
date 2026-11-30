@@ -130,7 +130,6 @@ pub fn switch(
 /// A small mark on the one row of a list that is picked, in the accent color: gpui-kit's [`Tag`].
 pub fn accent_tag(text: impl Into<SharedString>, t: &Theme) -> Tag {
     Tag::custom(t.bg_accent_soft, t.accent_text, t.bg_accent_soft)
-        .small()
         .flex_none()
         .child(text.into())
 }
@@ -296,8 +295,7 @@ pub fn remove_button(
     cx: &mut Context<SettingsDialog>,
 ) -> Button {
     let label = if confirm { sure } else { "Remove" };
-    patchwork_design_theme::button(id)
-        .small()
+    patchwork_design_theme::action_button(id)
         .disabled(busy)
         .accessibility_label(label)
         .when(confirm, gpui::component::button::ButtonVariants::danger)

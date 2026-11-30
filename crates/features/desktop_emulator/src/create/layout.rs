@@ -1,6 +1,6 @@
 //! The create flow drawn: the hardware step, the image step, and a download with its licence.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::checkbox::Checkbox;
@@ -113,8 +113,7 @@ impl AndroidPanel {
             .child(
                 buttons()
                     .child(
-                        patchwork_design_theme::button("create-cancel")
-                            .small()
+                        patchwork_design_theme::action_button("create-cancel")
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.create = None;
@@ -122,9 +121,8 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        patchwork_design_theme::button("create-next")
+                        patchwork_design_theme::action_button("create-next")
                             .primary()
-                            .small()
                             .disabled(!ready)
                             .label("Next")
                             .when(ready, |b| {
@@ -182,7 +180,7 @@ impl AndroidPanel {
                                 .text_color(t.text_muted)
                                 .child(format!("{} · {}", image.variant(), image.abi)),
                         )
-                        .child(Tag::secondary().small().child(if image.installed {
+                        .child(Tag::secondary().child(if image.installed {
                             "Installed"
                         } else {
                             "Download"
@@ -233,8 +231,7 @@ impl AndroidPanel {
             .child(
                 buttons()
                     .child(
-                        patchwork_design_theme::button("create-back")
-                            .small()
+                        patchwork_design_theme::action_button("create-back")
                             .label("Back")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(create) = &mut this.create {
@@ -244,9 +241,8 @@ impl AndroidPanel {
                             })),
                     )
                     .child(
-                        patchwork_design_theme::button("create-submit")
+                        patchwork_design_theme::action_button("create-submit")
                             .primary()
-                            .small()
                             .disabled(!ready)
                             .label(action)
                             .when(ready, |b| {
@@ -286,17 +282,15 @@ impl AndroidPanel {
                 .child(
                     buttons()
                         .child(
-                            patchwork_design_theme::button("license-decline")
-                                .small()
+                            patchwork_design_theme::action_button("license-decline")
                                 .label("Decline")
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.answer_license(false, cx)),
                                 ),
                         )
                         .child(
-                            patchwork_design_theme::button("license-accept")
+                            patchwork_design_theme::action_button("license-accept")
                                 .primary()
-                                .small()
                                 .accessibility_label("Accept the licence")
                                 .child("Accept")
                                 .on_click(

@@ -2,7 +2,7 @@
 //! stands and the action that moves it on, how often to look for a new version, and the notes of
 //! the newest releases.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::accordion::Accordion;
 use gpui::component::clipboard::Clipboard;
@@ -198,12 +198,10 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let status = d.core.update_status();
     let failed = matches!(status.state, UpdateState::Failed { .. });
     let action = match &status.state {
-        UpdateState::Ready { .. } => patchwork_design_theme::button("update-action")
-            .small()
+        UpdateState::Ready { .. } => patchwork_design_theme::action_button("update-action")
             .label("Restart to update")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
-        UpdateState::Available { .. } => patchwork_design_theme::button("update-action")
-            .small()
+        UpdateState::Available { .. } => patchwork_design_theme::action_button("update-action")
             .label("Download")
             .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
         UpdateState::Idle
@@ -217,8 +215,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             );
             // The label stays put while checking, so the button keeps its width; the spinner
             // says it's working.
-            patchwork_design_theme::button("update-action")
-                .small()
+            patchwork_design_theme::action_button("update-action")
                 .loading(status.state == UpdateState::Checking)
                 .disabled(working)
                 .label("Check for updates")
@@ -293,8 +290,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                             .value(copy_data),
                     )
                     .child(
-                        patchwork_design_theme::button("about-open-data")
-                            .small()
+                        patchwork_design_theme::action_button("about-open-data")
                             .accessibility_label("Open the data folder")
                             .child("Open")
                             .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),

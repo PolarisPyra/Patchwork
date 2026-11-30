@@ -1,6 +1,6 @@
 //! Drawing the card: panels for the orchestrator and its executor, and the buttons under them.
 
-// Rust guideline compliant 2026-11-23
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -239,15 +239,14 @@ impl Render for GranularDialog {
             } else {
                 "Make default"
             };
-            patchwork_design_theme::button("granular-default")
-                .small()
+            patchwork_design_theme::action_button("granular-default")
                 .accessibility_label("Default for new chats")
                 .toggled(is_default)
                 .when(is_default, |b| {
                     b.border_color(t.accent)
                         .bg(t.bg_accent_soft)
                         .text_color(t.accent_text)
-                        .child(icon(IconName::Check, 14.))
+                        .child(icon(IconName::Check, 16.))
                 })
                 .child(shown)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_default(cx)))
@@ -257,8 +256,7 @@ impl Render for GranularDialog {
             .justify_end()
             .gap_2()
             .child(
-                patchwork_design_theme::button("granular-cancel")
-                    .small()
+                patchwork_design_theme::action_button("granular-cancel")
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.close(false, cx);
@@ -266,9 +264,8 @@ impl Render for GranularDialog {
             )
             .children(make_default)
             .child(
-                patchwork_design_theme::button("granular-save")
+                patchwork_design_theme::action_button("granular-save")
                     .primary()
-                    .small()
                     .disabled(dialog.saving)
                     .loading(dialog.saving)
                     .label(save)

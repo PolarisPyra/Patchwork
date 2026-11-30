@@ -6,7 +6,6 @@
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_lg, fs_sm, fs_xs, radius_sm};
@@ -194,8 +193,7 @@ fn command_card(
             )
             .when(!other.fixed, |r| {
                 r.child(
-                    patchwork_design_theme::button(("unbind-there", at))
-                        .small()
+                    patchwork_design_theme::action_button(("unbind-there", at))
                         .accessibility_label("Unbind there")
                         .flex_none()
                         .child("Unbind there")
@@ -269,11 +267,10 @@ fn command_card(
                     .flex_wrap()
                     .gap_1p5()
                     .child(
-                        patchwork_design_theme::button("add-key")
-                            .small()
+                        patchwork_design_theme::action_button("add-key")
                             .disabled(recording)
                             .accessibility_label("Add a key")
-                            .child(icon(IconName::Plus, 12.))
+                            .child(icon(IconName::Plus, 16.))
                             .child("Add a key")
                             .when(!recording, |b| {
                                 b.on_click(cx.listener(move |d, _, window, cx| {
@@ -283,8 +280,7 @@ fn command_card(
                     )
                     .when(recording, |r| {
                         r.child(
-                            patchwork_design_theme::button("cancel-key")
-                                .small()
+                            patchwork_design_theme::action_button("cancel-key")
                                 .label("Cancel")
                                 .on_click(cx.listener(move |d, _, _, cx| {
                                     d.show_spot(Spot::Command(id), cx);
@@ -293,10 +289,9 @@ fn command_card(
                     })
                     .when(changed && !recording, |r| {
                         r.child(
-                            patchwork_design_theme::button("reset-key")
-                                .small()
+                            patchwork_design_theme::action_button("reset-key")
                                 .accessibility_label("Reset to default")
-                                .child(icon(IconName::ArrowCounterClockwise, 12.))
+                                .child(icon(IconName::ArrowCounterClockwise, 16.))
                                 .child("Reset")
                                 .on_click(cx.listener(move |d, _, _, cx| {
                                     d.shortcuts.shown_binding = 0;

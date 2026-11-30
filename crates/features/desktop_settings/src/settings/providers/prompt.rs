@@ -1,10 +1,9 @@
 //! A provider's system prompt, and its editor.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use patchwork_views_logos::agent_label;
 use gpui::{Div, Window, div, prelude::*};
 use patchwork_client::local::core::provider::api::{self, ApiProvider, KeyChange};
@@ -177,8 +176,7 @@ impl SettingsDialog {
                     .items_center()
                     .gap_2()
                     .child(
-                        patchwork_design_theme::button("prompt-clear")
-                            .small()
+                        patchwork_design_theme::action_button("prompt-clear")
                             .disabled(busy || empty)
                             .label("Clear")
                             .when(!busy && !empty, |b| {
@@ -192,8 +190,7 @@ impl SettingsDialog {
                             }),
                     )
                     .child(
-                        patchwork_design_theme::button("prompt-cancel")
-                            .small()
+                        patchwork_design_theme::action_button("prompt-cancel")
                             .disabled(busy)
                             .label("Cancel")
                             .when(!busy, |b| {
@@ -205,9 +202,8 @@ impl SettingsDialog {
                             }),
                     )
                     .child(
-                        patchwork_design_theme::button("prompt-save")
+                        patchwork_design_theme::action_button("prompt-save")
                             .primary()
-                            .small()
                             .disabled(busy || unchanged)
                             .accessibility_label("Save")
                             .loading(busy)

@@ -1,6 +1,6 @@
 //! The rows for the agent CLIs and the API providers.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::clipboard::Clipboard;
 use gpui::component::button::Button;
@@ -22,9 +22,12 @@ use super::AntigravityAuth;
 use super::catalog::{PromptOf, UpdateStep, cli_kinds};
 use super::cli;
 
-/// How wide each button in a provider row is at medium text: wide enough for "System prompt",
-/// so the buttons line up from row to row.
+/// How wide each button in a provider row is: wide enough for "System prompt" and for a spinner
+/// with "Installing…", so the buttons line up from row to row and a label never moves them.
 const ACTION_W: f32 = 128.;
+/// How wide the slot for a CLI's status badge is: room for "Not installed", or for the Update
+/// button standing in its place, so the buttons after it line up either way.
+const BADGE_W: f32 = 120.;
 /// The narrowest a CLI's name and version may get, so "OpenCode CLI" never wraps.
 const TITLE_MIN_W: f32 = 120.;
 
@@ -35,7 +38,7 @@ fn default_badge(t: &Theme) -> Tag {
 
 /// `.badge`, green when `ok`, red when `bad`.
 pub(super) fn status_badge(text: impl Into<SharedString>, ok: bool, bad: bool, t: &Theme) -> Tag {
-    let b = Tag::secondary().small().child(text.into());
+    let b = Tag::secondary().child(text.into());
     if ok {
         b.bg(t.success_soft()).text_color(t.success)
     } else if bad {
@@ -126,29 +129,35 @@ impl SettingsDialog {
                             }
                         })),
                 )
-                // The Update button says the CLI is installed, and needs the badge's room.
+                // The Update button says the CLI is installed, and takes the badge's slot.
                 .when(update.is_none(), |r| {
-                    r.child(status_badge(
-                        if checking {
-                            "Checking…"
-                        } else if installed {
-                            "Installed"
-                        } else {
-                            "Not installed"
-                        },
-                        installed,
-                        false,
-                        &t,
-                    ))
+                    r.child(
+                        div()
+                            .flex_none()
+                            .w(px(fs(BADGE_W)))
+                            .flex()
+                            .justify_end()
+                            .child(status_badge(
+                                if checking {
+                                    "Checking…"
+                                } else if installed {
+                                    "Installed"
+                                } else {
+                                    "Not installed"
+                                },
+                                installed,
+                                false,
+                                &t,
+                            )),
+                    )
                 })
                 .children(update.map(|u| {
                     let release = &u.release;
                     let running = matches!(u.step, UpdateStep::Running);
                     let button = match &release.method {
-                        UpdateMethod::Run => patchwork_design_theme::button(SharedString::from(
-                            format!("update-{key}"),
-                        ))
-                        .small()
+                        UpdateMethod::Run => patchwork_design_theme::action_button(
+                            SharedString::from(format!("update-{key}")),
+                        )
                         .disabled(running)
                         .accessibility_label(format!(
                             "Update {label} from {} to {}",
@@ -156,7 +165,7 @@ impl SettingsDialog {
                         ))
                         .when(running, |b| {
                             b.role(Role::Status)
-                                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                                 .child("Updating…")
                         })
                         .when(!running, |b| {
@@ -167,7 +176,8 @@ impl SettingsDialog {
                             return div()
                                 .flex()
                                 .justify_center()
-                                .min_w(px(fs(ACTION_W)))
+                                .w(px(fs(BADGE_W)))
+                                .flex_none()
                                 .child(
                                     Clipboard::new(SharedString::from(format!("update-{key}")))
                                         .small()
@@ -180,24 +190,28 @@ impl SettingsDialog {
                                 .into_any_element();
                         }
                     };
-                    button.min_w(px(fs(ACTION_W))).into_any_element()
+                    button
+                        .w(px(fs(BADGE_W)))
+                        .flex_none()
+                        .px_2()
+                        .into_any_element()
                 }))
                 .when(!installed && !checking && path.is_none(), |r| {
                     r.child(
-                        patchwork_design_theme::button(SharedString::from(format!(
+                        patchwork_design_theme::action_button(SharedString::from(format!(
                             "install-{key}"
                         )))
-                        .small()
                         .disabled(installing)
                         .accessibility_label(if installing {
                             format!("Installing {label}")
                         } else {
                             format!("Download {label}")
                         })
-                        .min_w(px(fs(ACTION_W)))
+                        .w(px(fs(ACTION_W)))
+                        .flex_none()
                         .when(installing, |b| {
                             b.role(Role::Status)
-                                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                                 .child("Installing…")
                         })
                         .when(!installing, |b| {
@@ -216,33 +230,35 @@ impl SettingsDialog {
                 })
                 .map(|r| match &path {
                     Some(_) => r.child(
-                        patchwork_design_theme::button(SharedString::from(format!("auto-{key}")))
-                            .small()
-                            .accessibility_label(format!("Auto-detect {label} path"))
-                            .min_w(px(fs(ACTION_W)))
-                            .child("Auto-detect")
-                            .on_click(
-                                cx.listener(move |d, _, _, cx| d.set_agent_path(kind, None, cx)),
-                            ),
+                        patchwork_design_theme::action_button(SharedString::from(format!(
+                            "auto-{key}"
+                        )))
+                        .accessibility_label(format!("Auto-detect {label} path"))
+                        .w(px(fs(ACTION_W)))
+                        .flex_none()
+                        .child("Auto-detect")
+                        .on_click(cx.listener(move |d, _, _, cx| d.set_agent_path(kind, None, cx))),
                     ),
                     None if !checking && !installed => r.child(
-                        patchwork_design_theme::button(SharedString::from(format!("locate-{key}")))
-                            .small()
-                            .accessibility_label(format!("Locate {label}"))
-                            .min_w(px(fs(ACTION_W)))
-                            .child("Locate…")
-                            .on_click(cx.listener(move |d, _, _, cx| d.locate(kind, cx))),
+                        patchwork_design_theme::action_button(SharedString::from(format!(
+                            "locate-{key}"
+                        )))
+                        .accessibility_label(format!("Locate {label}"))
+                        .w(px(fs(ACTION_W)))
+                        .flex_none()
+                        .child("Locate…")
+                        .on_click(cx.listener(move |d, _, _, cx| d.locate(kind, cx))),
                     ),
                     None => r,
                 })
                 .when(installed && cli::has_details(kind), |r| {
                     r.child(
-                        patchwork_design_theme::button(SharedString::from(format!(
+                        patchwork_design_theme::action_button(SharedString::from(format!(
                             "details-{key}"
                         )))
-                        .small()
                         .accessibility_label(format!("{label} details"))
-                        .min_w(px(fs(ACTION_W)))
+                        .w(px(fs(ACTION_W)))
+                        .flex_none()
                         .child("Details")
                         .on_click(cx.listener(move |d, _, _, cx| d.open_details(kind, cx))),
                     )
@@ -252,11 +268,11 @@ impl SettingsDialog {
                     |r| {
                         if signed_in {
                             r.child(
-                                patchwork_design_theme::button("agy-sign-out")
-                                    .small()
+                                patchwork_design_theme::action_button("agy-sign-out")
                                     .disabled(agy_auth_busy)
                                     .accessibility_label("Sign out of Antigravity")
-                                    .min_w(px(fs(ACTION_W)))
+                                    .w(px(fs(ACTION_W)))
+                                    .flex_none()
                                     .child("Sign out")
                                     .when(!agy_auth_busy, |b| {
                                         b.on_click(
@@ -266,12 +282,12 @@ impl SettingsDialog {
                             )
                         } else {
                             r.child(
-                                patchwork_design_theme::button("agy-sign-in")
+                                patchwork_design_theme::action_button("agy-sign-in")
                                     .primary()
-                                    .small()
                                     .disabled(agy_auth_busy)
                                     .accessibility_label("Sign in to Antigravity")
-                                    .min_w(px(fs(ACTION_W)))
+                                    .w(px(fs(ACTION_W)))
+                                    .flex_none()
                                     .child(if agy_auth_busy {
                                         "Signing in…"
                                     } else {
@@ -290,14 +306,17 @@ impl SettingsDialog {
                 // installed yet has Download and Locate in the prompt's place, so its row fits.
                 .when(kind.takes_persona() && (installed || prompting), |row| {
                     row.child(
-                        patchwork_design_theme::button(SharedString::from(format!("prompt-{key}")))
-                            .small()
-                            .accessibility_label(format!("{label} system prompt"))
-                            .aria_expanded(prompting)
-                            .when(prompted, |b| b.text_color(t.accent))
-                            .min_w(px(fs(ACTION_W)))
-                            .child("System prompt")
-                            .on_click(cx.listener(move |d, _, window, cx| {
+                        patchwork_design_theme::action_button(SharedString::from(format!(
+                            "prompt-{key}"
+                        )))
+                        .accessibility_label(format!("{label} system prompt"))
+                        .aria_expanded(prompting)
+                        .when(prompted, |b| b.text_color(t.accent))
+                        .w(px(fs(ACTION_W)))
+                        .flex_none()
+                        .child("System prompt")
+                        .on_click(cx.listener(
+                            move |d, _, window, cx| {
                                 let saved = d
                                     .settings
                                     .system_prompts
@@ -305,7 +324,8 @@ impl SettingsDialog {
                                     .cloned()
                                     .unwrap_or_default();
                                 d.toggle_prompt(PromptOf::Cli(kind), saved, window, cx);
-                            })),
+                            },
+                        )),
                     )
                 })
                 .child(
@@ -420,21 +440,21 @@ pub(super) fn provider_actions(
     let (edit, prompt_id, toggle) = (view.clone(), id.clone(), p.clone());
     let saved_prompt = p.system_prompt.clone();
     [
-        patchwork_design_theme::button(SharedString::from(format!("edit-{ids}{id}")))
-            .small()
+        patchwork_design_theme::action_button(SharedString::from(format!("edit-{ids}{id}")))
             .accessibility_label(format!("Edit {}", p.name))
-            .min_w(px(fs(ACTION_W)))
+            .w(px(fs(ACTION_W)))
+            .flex_none()
             .child("Edit")
             .on_click(cx.listener(move |d, _, window, cx| {
                 d.open_form(edit.provider.clone(), edit.has_key, window, cx);
             }))
             .into_any_element(),
-        patchwork_design_theme::button(SharedString::from(format!("prompt-{ids}{id}")))
-            .small()
+        patchwork_design_theme::action_button(SharedString::from(format!("prompt-{ids}{id}")))
             .accessibility_label(format!("{} system prompt", p.name))
             .aria_expanded(prompting)
             .when(!p.system_prompt.is_empty(), |b| b.text_color(t.accent))
-            .min_w(px(fs(ACTION_W)))
+            .w(px(fs(ACTION_W)))
+            .flex_none()
             .child("System prompt")
             .on_click(cx.listener(move |d, _, window, cx| {
                 d.toggle_prompt(

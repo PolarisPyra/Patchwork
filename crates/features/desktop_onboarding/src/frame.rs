@@ -118,8 +118,7 @@ impl Render for Onboarding {
                             ),
                     )
                     .child(
-                        patchwork_design_theme::button("setup-skip")
-                            .small()
+                        patchwork_design_theme::action_button("setup-skip")
                             .ghost()
                             .accessibility_label("Skip setup")
                             .text_color(t.text_muted)
@@ -219,8 +218,7 @@ impl Render for Onboarding {
                             .when(step > 0, |row| {
                                 row.child(
                                     large(
-                                        patchwork_design_theme::button("setup-back")
-                                            .small()
+                                        patchwork_design_theme::action_button("setup-back")
                                             .accessibility_label("Back"),
                                     )
                                     .child("Back")
@@ -235,8 +233,7 @@ impl Render for Onboarding {
                             // without adding a project.
                             .when(step == IMPORTS_STEP || step == PROJECTS_STEP, |row| {
                                 let skip = large(
-                                    patchwork_design_theme::button("setup-skip-step")
-                                        .small()
+                                    patchwork_design_theme::action_button("setup-skip-step")
                                         .disabled(self.saving)
                                         .accessibility_label("Skip"),
                                 )
@@ -251,9 +248,8 @@ impl Render for Onboarding {
                             })
                             .child({
                                 let go = large(
-                                    patchwork_design_theme::button("setup-continue")
+                                    patchwork_design_theme::action_button("setup-continue")
                                         .primary()
-                                        .small()
                                         .disabled(!can_continue)
                                         .accessibility_label(continue_label),
                                 )

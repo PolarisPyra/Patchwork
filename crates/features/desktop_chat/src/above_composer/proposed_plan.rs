@@ -1,7 +1,7 @@
 //! A plan the agent proposed in plan mode. A long plan shows its
 //! start until expanded; the menu copies or saves it as Markdown.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::menu::DropdownMenu as _;
@@ -149,7 +149,7 @@ pub fn proposed_plan<W: ChatWindow>(
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(Tag::secondary().small().child("Plan"))
+                .child(Tag::secondary().child("Plan"))
                 .child(
                     div()
                         .flex_1()

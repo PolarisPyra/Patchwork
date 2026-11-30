@@ -159,36 +159,36 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 .items_center()
                 .gap_1p5()
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!("sched-run-{id}")))
-                        .small()
-                        .accessibility_label(format!("Run {} now", task.name))
-                        .px_2p5()
-                        .gap_1p5()
-                        .child(icon(IconName::Play, 13.))
-                        .child("Run")
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            let (core, id) = (Arc::clone(&d.core), run_id.clone());
-                            d.scheduled.error = None;
-                            d.run(
-                                move || core.run_scheduled_task(&id).map(drop),
-                                |d, out, cx| {
-                                    d.scheduled.error = out.err().map(|e| e.to_string());
-                                    cx.emit(SettingsEvent::ChatsChanged);
-                                    d.list_scheduled(cx);
-                                },
-                                cx,
-                            );
-                        })),
+                    patchwork_design_theme::action_button(SharedString::from(format!(
+                        "sched-run-{id}"
+                    )))
+                    .accessibility_label(format!("Run {} now", task.name))
+                    .gap_1p5()
+                    .child(icon(IconName::Play, 16.))
+                    .child("Run")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        let (core, id) = (Arc::clone(&d.core), run_id.clone());
+                        d.scheduled.error = None;
+                        d.run(
+                            move || core.run_scheduled_task(&id).map(drop),
+                            |d, out, cx| {
+                                d.scheduled.error = out.err().map(|e| e.to_string());
+                                cx.emit(SettingsEvent::ChatsChanged);
+                                d.list_scheduled(cx);
+                            },
+                            cx,
+                        );
+                    })),
                 )
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!("sched-edit-{id}")))
-                        .small()
-                        .accessibility_label(format!("Edit {}", task.name))
-                        .px_2p5()
-                        .gap_1p5()
-                        .child(icon(IconName::PencilSimple, 13.))
-                        .child("Edit")
-                        .on_click(cx.listener(move |d, _, _, cx| d.edit_task(edit.clone(), cx))),
+                    patchwork_design_theme::action_button(SharedString::from(format!(
+                        "sched-edit-{id}"
+                    )))
+                    .accessibility_label(format!("Edit {}", task.name))
+                    .gap_1p5()
+                    .child(icon(IconName::PencilSimple, 16.))
+                    .child("Edit")
+                    .on_click(cx.listener(move |d, _, _, cx| d.edit_task(edit.clone(), cx))),
                 )
                 .child(
                     switch(
@@ -250,26 +250,22 @@ pub fn render(
         .items_center()
         .gap_2()
         .child(
-            patchwork_design_theme::button("sched-refresh")
-                .small()
+            patchwork_design_theme::action_button("sched-refresh")
                 .accessibility_label("Refresh")
-                .px_2p5()
                 .gap_1p5()
                 // The kit's spinner takes the icon's place while the list is read again.
                 .loading(d.scheduled.refreshing)
                 .when(!d.scheduled.refreshing, |b| {
-                    b.child(icon(IconName::ArrowsClockwise, 13.))
+                    b.child(icon(IconName::ArrowsClockwise, 16.))
                 })
                 .child("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| d.list_scheduled(cx))),
         )
         .child(
-            patchwork_design_theme::button("sched-new")
-                .small()
+            patchwork_design_theme::action_button("sched-new")
                 .accessibility_label("New task")
-                .px_2p5()
                 .gap_1p5()
-                .child(icon(IconName::Plus, 13.))
+                .child(icon(IconName::Plus, 16.))
                 .child("New task")
                 .on_click(cx.listener(move |d, _, _, cx| d.edit_task(blank(default_agent), cx))),
         );
@@ -277,8 +273,7 @@ pub fn render(
     let empty_state = empty_icon_action(
         IconName::Clock,
         "No scheduled tasks yet",
-        patchwork_design_theme::button("sched-new-empty")
-            .small()
+        patchwork_design_theme::action_button("sched-new-empty")
             .label("New task")
             .on_click(cx.listener(move |d, _, _, cx| d.edit_task(blank(default_agent), cx))),
         &t,

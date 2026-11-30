@@ -1,6 +1,6 @@
 //! Antigravity ACP sign-in (`agy acp --login`) and sign-out (`logout`) controls in Settings.
 
-// Rust guideline compliant 2026-11-22
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -226,8 +226,7 @@ impl SettingsDialog {
                     .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
                     .child("Starting Antigravity ACP Google sign-in…")
                     .child(
-                        patchwork_design_theme::button("agy-auth-cancel")
-                            .small()
+                        patchwork_design_theme::action_button("agy-auth-cancel")
                             .label("Cancel")
                             .on_click(cx.listener(|d, _, _, cx| {
                                 d.cancel_antigravity_auth(cx);
@@ -254,17 +253,17 @@ impl SettingsDialog {
                             .items_center()
                             .gap_2()
                             .child(
-                                patchwork_design_theme::button("agy-auth-open").small().label("Open Google sign-in")
+                                patchwork_design_theme::action_button("agy-auth-open").label("Open Google sign-in")
                                     .on_click(move |_, _, cx| cx.open_url(&open_url)),
                             )
                             .child(
-                                patchwork_design_theme::button("agy-auth-cancel").small().label("Cancel")
+                                patchwork_design_theme::action_button("agy-auth-cancel").label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| {
                                         d.cancel_antigravity_auth(cx);
                                     })),
                             )
                             .child(
-                                patchwork_design_theme::button("agy-auth-submit").primary().small().disabled(empty).label("Complete sign-in")
+                                patchwork_design_theme::action_button("agy-auth-submit").primary().disabled(empty).label("Complete sign-in")
                                 .when(!empty, |b| {
                                     b.on_click(cx.listener(|d, _, _, cx| {
                                         d.submit_antigravity_code(cx);
@@ -305,17 +304,15 @@ impl SettingsDialog {
                         .items_center()
                         .gap_2()
                         .child(
-                            patchwork_design_theme::button("agy-auth-dismiss")
-                                .small()
+                            patchwork_design_theme::action_button("agy-auth-dismiss")
                                 .label("Dismiss")
                                 .on_click(cx.listener(|d, _, _, cx| {
                                     d.cancel_antigravity_auth(cx);
                                 })),
                         )
                         .child(
-                            patchwork_design_theme::button("agy-auth-retry")
+                            patchwork_design_theme::action_button("agy-auth-retry")
                                 .primary()
-                                .small()
                                 .label("Try again")
                                 .on_click(cx.listener(|d, _, _, cx| {
                                     d.start_antigravity_login(cx);

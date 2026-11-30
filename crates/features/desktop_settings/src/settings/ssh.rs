@@ -2,7 +2,7 @@
 //! dialog offers as machines. Test logs in with keys only, so it shows whether Patchwork could
 //! reach a host unattended. Add Device appends a host to the config, which ssh then reads.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -127,11 +127,10 @@ fn add_device(
 ) -> AnyElement {
     let t = *theme(cx);
     let Some(draft) = d.ssh.adding.as_ref() else {
-        return patchwork_design_theme::button("ssh-add-device")
-            .small()
+        return patchwork_design_theme::action_button("ssh-add-device")
             .accessibility_label("Add a host")
             .gap_1p5()
-            .child(icon(IconName::Plus, 14.))
+            .child(icon(IconName::Plus, 16.))
             .child("Add a host")
             .on_click(cx.listener(|d, _, window, cx| d.open_add_device(window, cx)))
             .into_any_element();
@@ -215,9 +214,8 @@ fn add_device(
                 .border_color(t.border)
                 .pt_3()
                 .child(
-                    patchwork_design_theme::button("ssh-form-save")
+                    patchwork_design_theme::action_button("ssh-form-save")
                         .primary()
-                        .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
                         .loading(busy)
@@ -227,8 +225,7 @@ fn add_device(
                         }),
                 )
                 .child(
-                    patchwork_design_theme::button("ssh-form-cancel")
-                        .small()
+                    patchwork_design_theme::action_button("ssh-form-cancel")
                         .disabled(busy)
                         .label("Cancel")
                         .when(!busy, |b| {
@@ -309,18 +306,20 @@ pub fn render(
                     .child(if r.ok { "Connected" } else { "Failed" })
             }))
             .child(
-                patchwork_design_theme::button(SharedString::from(format!("ssh-test-{}", h.name)))
-                    .small()
-                    .disabled(busy)
-                    .accessibility_label(format!("Test {}", h.name))
-                    .gap_1p5()
-                    .when(busy, |b| {
-                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
-                    })
-                    .child("Test")
-                    .when(!busy, |b| {
-                        b.on_click(cx.listener(move |d, _, _, cx| d.test_host(name.clone(), cx)))
-                    }),
+                patchwork_design_theme::action_button(SharedString::from(format!(
+                    "ssh-test-{}",
+                    h.name
+                )))
+                .disabled(busy)
+                .accessibility_label(format!("Test {}", h.name))
+                .gap_1p5()
+                .when(busy, |b| {
+                    b.child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
+                })
+                .child("Test")
+                .when(!busy, |b| {
+                    b.on_click(cx.listener(move |d, _, _, cx| d.test_host(name.clone(), cx)))
+                }),
             )
     });
     let rows: Vec<_> = rows.collect();

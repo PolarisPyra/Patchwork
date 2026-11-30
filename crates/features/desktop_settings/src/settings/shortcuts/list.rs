@@ -420,8 +420,7 @@ pub fn render(
         directory(d, &items, &index, sigil_rows, &t, cx)
     };
     let inspector = super::inspector::render(d, &index, &t, cx);
-    let reset_all = patchwork_design_theme::button("reset-all-shortcuts")
-        .small()
+    let reset_all = patchwork_design_theme::action_button("reset-all-shortcuts")
         .disabled(none_changed)
         .accessibility_label("Reset all shortcuts")
         .h(px(FIELD_H))

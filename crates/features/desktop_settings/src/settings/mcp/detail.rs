@@ -191,18 +191,19 @@ fn use_row(
         let edit = own.clone();
         row = row
             .child(
-                patchwork_design_theme::button(SharedString::from(format!("mcp-edit-{name}")))
-                    .small()
-                    .accessibility_label(format!("Edit {name}"))
-                    .child("Edit")
-                    .on_click(cx.listener(move |d, _, window, cx| {
-                        let draft = Draft::edit(
-                            Some(edit.name.clone()),
-                            edit.name.clone(),
-                            edit.server.clone(),
-                        );
-                        d.open_mcp_form(draft, window, cx);
-                    })),
+                patchwork_design_theme::action_button(SharedString::from(format!(
+                    "mcp-edit-{name}"
+                )))
+                .accessibility_label(format!("Edit {name}"))
+                .child("Edit")
+                .on_click(cx.listener(move |d, _, window, cx| {
+                    let draft = Draft::edit(
+                        Some(edit.name.clone()),
+                        edit.name.clone(),
+                        edit.server.clone(),
+                    );
+                    d.open_mcp_form(draft, window, cx);
+                })),
             )
             .child(
                 switch(
@@ -231,16 +232,14 @@ fn use_row(
                     .child("Finish in your browser"),
             )
             .child(
-                patchwork_design_theme::button(id)
-                    .small()
+                patchwork_design_theme::action_button(id)
                     .accessibility_label(format!("Cancel signing in to {}", u.name))
                     .child("Cancel")
                     .on_click(cx.listener(|d, _, _, cx| d.mcp_cancel_sign_in(cx))),
             )
         } else if u.signed_in && status != "signin" {
             row.child(
-                patchwork_design_theme::button(id)
-                    .small()
+                patchwork_design_theme::action_button(id)
                     .accessibility_label(format!("Sign {client} out of {}", u.name))
                     .child("Sign out")
                     .on_click(cx.listener(move |d, _, _, cx| {
@@ -248,7 +247,7 @@ fn use_row(
                     })),
             )
         } else {
-            let button = patchwork_design_theme::button(id);
+            let button = patchwork_design_theme::action_button(id);
             // The server is waiting on it, so it is the step to take.
             let button = if status == "signin" {
                 button.primary()
@@ -257,7 +256,6 @@ fn use_row(
             };
             row.child(
                 button
-                    .small()
                     .accessibility_label(format!("Sign {client} in to {}", u.name))
                     .tooltip("Opens the server's sign-in page in your browser")
                     .child("Sign in")
@@ -368,9 +366,8 @@ pub fn render(
                 ),
         )
         .children(enable.map(|key| {
-            patchwork_design_theme::button("mcp-enable")
+            patchwork_design_theme::action_button("mcp-enable")
                 .primary()
-                .small()
                 .label("Enable in Patchwork")
                 .on_click(cx.listener(move |d, _, _, cx| {
                     let (key, projects) = (key.clone(), d.settings.projects.clone());
@@ -548,8 +545,7 @@ pub fn render(
                             .flex()
                             .gap_2()
                             .child(
-                                patchwork_design_theme::button("mcp-all-on")
-                                    .small()
+                                patchwork_design_theme::action_button("mcp-all-on")
                                     .label(if query.is_empty() {
                                         "All on"
                                     } else {
@@ -563,8 +559,7 @@ pub fn render(
                                     ))),
                             )
                             .child(
-                                patchwork_design_theme::button("mcp-all-off")
-                                    .small()
+                                patchwork_design_theme::action_button("mcp-all-off")
                                     .label(if query.is_empty() {
                                         "All off"
                                     } else {
@@ -648,9 +643,8 @@ fn cli_guide(
         )
     };
     let share = (clis.is_empty() && !shared).then(|| {
-        patchwork_design_theme::button("mcp-share-clis")
+        patchwork_design_theme::action_button("mcp-share-clis")
             .primary()
-            .small()
             .accessibility_label("Share Patchwork's MCP servers with Claude Code and Codex")
             .label("Share with the CLIs")
             .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.share_with_clis = true, cx)))

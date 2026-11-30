@@ -4,11 +4,10 @@
 //! field drawn as dots takes the value, which goes straight to the core and is never shown, kept
 //! in the chat, or seen by the agent; once answered, a line with its outcome.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -174,15 +173,14 @@ pub fn secret_card<W: ChatWindow>(
     let empty = field.read(cx).value().is_empty();
     let id = a.id.clone();
     let decline =
-        patchwork_design_theme::button(SharedString::from(format!("secret-decline-{id}")))
-            .small()
+        patchwork_design_theme::action_button(SharedString::from(format!("secret-decline-{id}")))
             .disabled(busy)
             .label("Decline");
-    let save = patchwork_design_theme::button(SharedString::from(format!("secret-save-{id}")))
-        .primary()
-        .small()
-        .disabled(busy || empty)
-        .label("Save securely");
+    let save =
+        patchwork_design_theme::action_button(SharedString::from(format!("secret-save-{id}")))
+            .primary()
+            .disabled(busy || empty)
+            .label("Save securely");
     div()
         .id(SharedString::from(format!("secret-{id}")))
         .role(Role::Form)

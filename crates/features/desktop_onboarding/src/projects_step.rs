@@ -1,7 +1,7 @@
 //! Setup's third step: open a folder as a project, or make a new one, and
 //! pick the one to start in.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -223,9 +223,8 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
     let create = this.creating.then(|| {
         let empty = this.name.read(cx).value().trim().is_empty();
         let off = busy || empty;
-        let go = patchwork_design_theme::button("setup-create-in")
+        let go = patchwork_design_theme::action_button("setup-create-in")
             .primary()
-            .small()
             .disabled(off)
             .label("Create in…");
         let go = if off {

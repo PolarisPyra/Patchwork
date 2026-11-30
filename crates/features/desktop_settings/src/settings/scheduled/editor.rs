@@ -1,6 +1,6 @@
 //! The form for one scheduled task.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::clipboard::Clipboard;
 use gpui::component::button::ButtonVariants as _;
@@ -470,15 +470,13 @@ pub(super) fn editor(
                             .items_center()
                             .gap_1p5()
                             .child(
-                                patchwork_design_theme::button("sched-cancel")
-                                    .small()
+                                patchwork_design_theme::action_button("sched-cancel")
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
                             )
                             .child(
-                                patchwork_design_theme::button("sched-save")
+                                patchwork_design_theme::action_button("sched-save")
                                     .primary()
-                                    .small()
                                     .disabled(!ready)
                                     .label("Save task")
                                     .map(|b| {

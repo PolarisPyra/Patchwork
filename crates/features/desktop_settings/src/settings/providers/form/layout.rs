@@ -1,6 +1,6 @@
 //! The API provider form drawn.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
@@ -397,9 +397,8 @@ pub fn render(
         .child(
             form_footer(&t)
                 .child(
-                    patchwork_design_theme::button("form-save")
+                    patchwork_design_theme::action_button("form-save")
                         .primary()
-                        .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
                         .loading(busy)
@@ -409,8 +408,7 @@ pub fn render(
                         }),
                 )
                 .child(
-                    patchwork_design_theme::button("form-cancel")
-                        .small()
+                    patchwork_design_theme::action_button("form-cancel")
                         .disabled(busy)
                         .label("Cancel")
                         .when(!busy, |b| {

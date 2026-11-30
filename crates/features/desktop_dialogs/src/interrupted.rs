@@ -3,11 +3,10 @@
 //! Shown when Settings says a launch asks first, as a gpui-kit notification in the window's
 //! corner: Resume carries the replies on; its close button, or Escape in the window, leaves them.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use std::rc::Rc;
 
-use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
 use gpui::{App, Window};
@@ -29,9 +28,8 @@ pub fn notice(
         .message(label(waiting))
         .action(move |_, _, cx| {
             let resume = Rc::clone(&resume);
-            patchwork_design_theme::button("resume-interrupted")
+            patchwork_design_theme::action_button("resume-interrupted")
                 .primary()
-                .small()
                 .label("Resume")
                 .accessibility_label("Resume the interrupted replies")
                 .on_click(cx.listener(move |note, _, window, cx| {

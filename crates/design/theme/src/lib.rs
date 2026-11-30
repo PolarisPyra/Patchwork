@@ -15,7 +15,7 @@ mod sizes;
 
 pub use alert::alert_with_actions;
 pub use assets::{Assets, asset, fonts};
-pub use button::button;
+pub use button::{ACTION_MIN_W, action_button, button};
 pub use divider::divider;
 pub use in_scheme::{InSchemeElement, in_scheme};
 pub use measured_list::{MeasuredList, RenderRow};

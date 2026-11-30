@@ -4,7 +4,7 @@
 //!
 //! Checked when the model changes, when a reply ends, and after Find server.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
@@ -117,15 +117,14 @@ impl Composer {
             .any(|a| a.kind == AttachmentKind::Image);
         let (text, actions): (String, Vec<AnyElement>) = if !health.reachable {
             let finding = self.health.finding;
-            let find = patchwork_design_theme::button("find-server")
-                .small()
+            let find = patchwork_design_theme::action_button("find-server")
                 .disabled(finding)
                 .accessibility_label("Find server")
                 .map(|b| {
                     if finding {
-                        b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                        b.child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                     } else {
-                        b.child(icon(IconName::MagnifyingGlass, 13.))
+                        b.child(icon(IconName::MagnifyingGlass, 16.))
                     }
                 })
                 .child("Find server")
@@ -146,8 +145,7 @@ impl Composer {
                 .take(MAX_OFFERED)
                 .map(|m| {
                     let pick = format!("{provider}/{m}");
-                    patchwork_design_theme::button(format!("use-model-{m}"))
-                        .small()
+                    patchwork_design_theme::action_button(format!("use-model-{m}"))
                         .label(format!("Use {m}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.apply(Pick::Model(AgentKind::Api, Some(pick.clone())), window, cx);
@@ -193,8 +191,7 @@ impl Composer {
             )
             .children(actions)
             .child(
-                patchwork_design_theme::button("choose-model")
-                    .small()
+                patchwork_design_theme::action_button("choose-model")
                     .label("Choose model")
                     .on_click(cx.listener(|this, e, window, cx| {
                         this.toggle_menu(Menu::Model, e, window, cx);

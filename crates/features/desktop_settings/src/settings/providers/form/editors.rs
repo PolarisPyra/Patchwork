@@ -248,17 +248,16 @@ impl SettingsDialog {
                     .justify_between()
                     .child(label_text("Models", &t))
                     .child(
-                        patchwork_design_theme::button("fetch-models")
-                            .small()
+                        patchwork_design_theme::action_button("fetch-models")
                             .disabled(loading || base_empty)
                             .accessibility_label("Fetch models")
                             .child(if loading {
                                 Spinner::new()
-                                    .with_size(gpui::px(13.))
+                                    .with_size(gpui::px(16.))
                                     .color(t.text_muted)
                                     .into_any_element()
                             } else {
-                                icon(IconName::ArrowsClockwise, 13.).into_any_element()
+                                icon(IconName::ArrowsClockwise, 16.).into_any_element()
                             })
                             .child(if fetched {
                                 "Refresh list"
@@ -370,10 +369,9 @@ impl SettingsDialog {
         }
         div().flex().flex_col().gap_1p5().children(rows).child(
             div().flex().child(
-                patchwork_design_theme::button("add-header")
-                    .small()
+                patchwork_design_theme::action_button("add-header")
                     .accessibility_label("Add header")
-                    .child(icon(IconName::Plus, 13.))
+                    .child(icon(IconName::Plus, 16.))
                     .child("Add header")
                     .on_click(cx.listener(|d, _, _, cx| {
                         if let Some(f) = d.form_mut() {

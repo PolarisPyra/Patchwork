@@ -1,7 +1,7 @@
 //! Extensions → Agents: the custom agents that `&name` summons, kept up
 //! to date as their folder changes.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -163,11 +163,9 @@ pub fn render(
         .child(filter)
         .child(search)
         .child(
-            patchwork_design_theme::button("agent-new")
-                .small()
+            patchwork_design_theme::action_button("agent-new")
                 .accessibility_label("New agent")
-                .px_2p5()
-                .child(icon(IconName::Plus, 13.))
+                .child(icon(IconName::Plus, 16.))
                 .child("New agent")
                 .on_click(cx.listener(|d, _, window, cx| d.open_draft(window, cx))),
         );
@@ -209,8 +207,7 @@ pub fn render(
                 ))
                 .child(field.flex_1())
                 .child(
-                    patchwork_design_theme::button("agent-create")
-                        .small()
+                    patchwork_design_theme::action_button("agent-create")
                         .disabled(name.is_empty())
                         .label("Create")
                         .when(!name.is_empty(), |b| {
@@ -266,11 +263,10 @@ pub fn render(
                         .child(model)
                 }))
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!(
+                    patchwork_design_theme::action_button(SharedString::from(format!(
                         "agent-edit-{}",
                         agent.path
                     )))
-                    .small()
                     .accessibility_label(format!("Edit {}", agent.name))
                     .child("Edit")
                     .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),

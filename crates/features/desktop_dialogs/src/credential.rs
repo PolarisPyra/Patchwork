@@ -1,10 +1,9 @@
 //! Git's sign-in questions: a dialog over the window that takes a user name, a password drawn as
 //! dots, or a yes or no, and hands the answer to the git command waiting on it. Escape declines.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 use gpui::component::WindowExt as _;
 use std::collections::VecDeque;
 
@@ -156,8 +155,7 @@ impl Render for CredentialDialog {
             ("Cancel", "Continue")
         };
         let field = asked.field.clone();
-        let decline = patchwork_design_theme::button("credential-decline")
-            .small()
+        let decline = patchwork_design_theme::action_button("credential-decline")
             .label(no)
             .on_click(cx.listener(|this, _, window, cx| {
                 // ssh takes the word, where git takes no answer as a refusal.
@@ -168,9 +166,8 @@ impl Render for CredentialDialog {
                     .map(|_| "no".to_string());
                 this.answer(said, window, cx);
             }));
-        let accept = patchwork_design_theme::button("credential-accept")
+        let accept = patchwork_design_theme::action_button("credential-accept")
             .primary()
-            .small()
             .label(yes)
             .on_click(cx.listener(move |this, _, window, cx| {
                 let value = if confirm {

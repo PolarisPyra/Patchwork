@@ -351,13 +351,12 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         })
         .collect();
     let pairing = d.devices.pairing;
-    let make = patchwork_design_theme::button("devices-make-code")
+    let make = patchwork_design_theme::action_button("devices-make-code")
         .with_variant(if code.is_some() {
             ButtonVariant::Secondary
         } else {
             ButtonVariant::Primary
         })
-        .small()
         .disabled(pairing)
         .accessibility_label("Make a pairing code")
         .flex_none()
@@ -453,15 +452,12 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 let id = device.id.clone();
                 token_row(device.name.clone(), &t)
                     .child(
-                        patchwork_design_theme::button(SharedString::from(format!(
+                        patchwork_design_theme::action_button(SharedString::from(format!(
                             "devices-revoke-{}",
                             device.id
                         )))
-                        .small()
                         .accessibility_label(format!("Revoke {}", device.name))
                         .danger()
-                        // Wide enough for either label, so asking doesn't shift the row.
-                        .min_w(px(72.))
                         .label(if sure { "Revoke?" } else { "Revoke" })
                         .on_click(cx.listener(move |d, _, _, cx| {
                             if sure {

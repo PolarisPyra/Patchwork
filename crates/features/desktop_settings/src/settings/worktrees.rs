@@ -2,11 +2,10 @@
 //! gets one of its own, what cleaning up keeps, and the button that deletes stale task worktrees
 //! now.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
@@ -154,9 +153,8 @@ fn stale_row(t: &Theme, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) ->
                 .child(text)
         }))
         .child(
-            patchwork_design_theme::button("worktrees-stale")
+            patchwork_design_theme::action_button("worktrees-stale")
                 .danger()
-                .small()
                 .disabled(running)
                 .accessibility_label(title)
                 .loading(running)
