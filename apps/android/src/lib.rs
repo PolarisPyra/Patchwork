@@ -4,7 +4,11 @@
 
 #[cfg(target_os = "android")]
 mod app;
+#[cfg(target_os = "android")]
+mod camera;
+mod fps;
 mod nav;
+pub mod saved;
 
 pub use nav::Nav;
 

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's cube, from assets/logo.svg, inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:pivotX="0" android:pivotY="0" android:scaleX="0.099" android:scaleY="0.099" android:translateX="3.363" android:translateY="3.363">
+        <group android:pivotX="512" android:pivotY="768" android:scaleX="1" android:scaleY="0.18" android:translateX="0" android:translateY="0">
+            <path android:pathData="M282 768A230 230 0 1 0 742 768A230 230 0 1 0 282 768Z">
+                <aapt:attr name="android:fillColor"><gradient android:type="radial" android:centerX="512" android:centerY="768" android:gradientRadius="230"><item android:offset="0" android:color="#73462A67"/><item android:offset="1" android:color="#00462A67"/></gradient></aapt:attr>
+            </path>
+        </group>
+        <group android:pivotX="256" android:pivotY="256" android:scaleX="1.06" android:scaleY="1.06" android:translateX="256" android:translateY="256">
+            <path android:pathData="M256 256L256 478L63.7 367L63.7 145Z"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round">
+                <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="64" android:startY="145" android:endX="256" android:endY="478"><item android:offset="0" android:color="#F2FFFFFF"/><item android:offset="1" android:color="#D9B5E3F6"/></gradient></aapt:attr>
+                <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="64" android:startY="145" android:endX="256" android:endY="478"><item android:offset="0" android:color="#F2FFFFFF"/><item android:offset="1" android:color="#D9B5E3F6"/></gradient></aapt:attr>
+            </path>
+            <path android:pathData="M256 256L448.3 145L448.3 367L256 478Z"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round">
+                <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="448" android:startY="145" android:endX="256" android:endY="478"><item android:offset="0" android:color="#E6D7BEF5"/><item android:offset="1" android:color="#999B5DE5"/></gradient></aapt:attr>
+                <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="448" android:startY="145" android:endX="256" android:endY="478"><item android:offset="0" android:color="#E6D7BEF5"/><item android:offset="1" android:color="#999B5DE5"/></gradient></aapt:attr>
+            </path>
+            <path android:pathData="M256 256L63.7 145L256 34L448.3 145Z"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round">
+                <aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="34" android:endX="0" android:endY="256"><item android:offset="0" android:color="#FFFFFFFF"/><item android:offset="1" android:color="#FFFFCBE1"/></gradient></aapt:attr>
+                <aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="34" android:endX="0" android:endY="256"><item android:offset="0" android:color="#FFFFFFFF"/><item android:offset="1" android:color="#FFFFCBE1"/></gradient></aapt:attr>
+            </path>
+            <path android:pathData="M256 256L271.586 246.995M282.842 240.492L298.428 231.488M309.685 224.984L325.27 215.98M336.527 209.477L352.113 200.472M363.369 193.969L378.955 184.964M390.211 178.461L405.797 169.457M417.054 162.953L421.3 160.5M256 256L256 274M256 287L256 305M256 318L256 336M256 349L256 367M256 380L256 398M256 411L256 429M256 442L256 446.9M256 256L240.414 246.995M229.158 240.492L213.572 231.488M202.315 224.984L186.73 215.98M175.473 209.477L159.887 200.472M148.631 193.969L133.045 184.964M121.789 178.461L106.203 169.457M94.946 162.953L90.7 160.5"
+                android:strokeColor="#73462A67"
+                android:strokeWidth="9"
+                android:strokeLineCap="round" />
+            <path android:pathData="M70 150L256 42L442 150"
+                android:strokeColor="#E6FFFFFF"
+                android:strokeWidth="7"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round" />
+        </group>
+    </group>
+</vector>

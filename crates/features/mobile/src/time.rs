@@ -1,0 +1,107 @@
+//! When something happened, in the few words a list row or a chat's day stamp has room for, in
+//! the phone's own time zone.
+
+// Rust guideline compliant 2026-10-09
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::{DateTime, Local, NaiveDateTime};
+
+/// One hour in milliseconds: messages further apart than this get a day stamp between them.
+const HOUR_MS: u64 = 3_600_000;
+
+/// Milliseconds since the Unix epoch, now.
+pub(crate) fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// `ms` since the Unix epoch as the phone's local date and time.
+fn local(ms: u64) -> NaiveDateTime {
+    let ms = i64::try_from(ms).unwrap_or(i64::MAX);
+    DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .with_timezone(&Local)
+        .naive_local()
+}
+
+/// How many calendar days `at` falls before `now`: 0 the same day, 1 the day before.
+fn days_before(at: NaiveDateTime, now: NaiveDateTime) -> i64 {
+    (now.date() - at.date()).num_days()
+}
+
+/// A list row's time: "14:05" today, "Yesterday", the weekday this week, else "Nov 28".
+fn short(at: NaiveDateTime, now: NaiveDateTime) -> String {
+    match days_before(at, now) {
+        ..=0 => at.format("%H:%M").to_string(),
+        1 => "Yesterday".to_string(),
+        2..=6 => at.format("%a").to_string(),
+        _ => at.format("%b %-d").to_string(),
+    }
+}
+
+/// A chat's day stamp: "Today 14:05", "Yesterday 18:20", "Monday 9:30" this week, else
+/// "Nov 28, 18:20".
+fn stamp(at: NaiveDateTime, now: NaiveDateTime) -> String {
+    let time = at.format("%H:%M");
+    match days_before(at, now) {
+        ..=0 => format!("Today {time}"),
+        1 => format!("Yesterday {time}"),
+        2..=6 => format!("{} {time}", at.format("%A")),
+        _ => format!("{}, {time}", at.format("%b %-d")),
+    }
+}
+
+/// [`short`] for two moments in milliseconds since the Unix epoch.
+pub(crate) fn short_ms(at: u64, now: u64) -> String {
+    short(local(at), local(now))
+}
+
+/// [`stamp`] for two moments in milliseconds since the Unix epoch.
+pub(crate) fn stamp_ms(at: u64, now: u64) -> String {
+    stamp(local(at), local(now))
+}
+
+/// Whether a message sent at `at` gets a day stamp above it: the first one does, and so does one
+/// sent more than an hour after the message before it.
+pub(crate) fn needs_stamp(before: Option<u64>, at: u64) -> bool {
+    before.is_none_or(|b| at.saturating_sub(b) > HOUR_MS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HOUR_MS, needs_stamp, short, stamp};
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    fn at(day: u32, hour: u32, min: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 11, day)
+            .and_then(|d| d.and_hms_opt(hour, min, 0))
+            .expect("a real date")
+    }
+
+    #[test]
+    fn a_row_shows_the_time_today_and_the_day_before_that() {
+        let now = at(30, 14, 0);
+        assert_eq!(short(at(30, 9, 5), now), "09:05");
+        assert_eq!(short(at(29, 23, 0), now), "Yesterday");
+        assert_eq!(short(at(26, 8, 0), now), "Thu");
+        assert_eq!(short(at(2, 8, 0), now), "Nov 2");
+    }
+
+    #[test]
+    fn a_day_stamp_names_the_day_and_the_time() {
+        let now = at(30, 14, 0);
+        assert_eq!(stamp(at(30, 9, 41), now), "Today 09:41");
+        assert_eq!(stamp(at(29, 18, 20), now), "Yesterday 18:20");
+        assert_eq!(stamp(at(26, 8, 0), now), "Thursday 08:00");
+        assert_eq!(stamp(at(2, 8, 0), now), "Nov 2, 08:00");
+    }
+
+    #[test]
+    fn a_stamp_goes_above_the_first_message_and_after_an_hours_gap() {
+        assert!(needs_stamp(None, 5));
+        assert!(!needs_stamp(Some(0), HOUR_MS));
+        assert!(needs_stamp(Some(0), HOUR_MS + 1));
+    }
+}
