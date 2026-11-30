@@ -92,7 +92,7 @@ pub fn login_shell() -> Option<String> {
 /// another system, so Git's is found from `git` or where Git installs.
 fn windows_shells() -> Vec<String> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let find = |name: &str| which::which_in(name, path_var(), &cwd).ok();
+    let find = |name: &str| crate::processes::programs::find_in(name, path_var(), &cwd);
     let mut git_bash: Vec<PathBuf> = find("git")
         .and_then(|git| Some(git.parent()?.parent()?.join("bin").join("bash.exe")))
         .into_iter()

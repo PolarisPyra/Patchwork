@@ -74,7 +74,8 @@ fn systemd_run() -> Option<&'static SystemdRun> {
     static RUN: OnceLock<Option<SystemdRun>> = OnceLock::new();
     RUN.get_or_init(|| {
         std::env::var_os("XDG_RUNTIME_DIR")?;
-        let path = which::which("systemd-run").ok()?;
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let path = crate::processes::programs::find_in("systemd-run", crate::path_var(), &cwd)?;
         // An agent's own process, which runs its hooks, sits in the slice it would stop.
         if !in_agent_scope() {
             systemctl(&["stop", build_slice()]);

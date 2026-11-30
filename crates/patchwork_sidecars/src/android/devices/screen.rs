@@ -355,9 +355,8 @@ async fn stream(
             Ok(frames) => frames,
             Err(e) => {
                 latest.send_replace(Some(Err(format!(
-                    "The emulator didn't send its screen: {}. Stop the emulator and start it \
-                     again.",
-                    e.message()
+                    "The emulator didn't send its screen: {e}. Stop the emulator and start it \
+                     again."
                 ))));
                 return;
             }
@@ -384,8 +383,7 @@ async fn stream(
                     Ok(None) => return,
                     Err(e) => {
                         latest.send_replace(Some(Err(format!(
-                            "The emulator's screen stopped: {}.",
-                            e.message()
+                            "The emulator's screen stopped: {e}."
                         ))));
                         return;
                     }

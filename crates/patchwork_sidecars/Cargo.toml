@@ -32,12 +32,12 @@ portable-pty = { workspace = true, default-features = true }
 vt100 = { workspace = true, default-features = true }
 # Computer use: the pointer and keyboard.
 enigo = { workspace = true, default-features = true }
-# Android emulator gRPC screen streaming.
+# Android emulator gRPC screen streaming, over HTTP/2 without a gRPC framework.
+bytes = { workspace = true, default-features = true }
+h2 = { workspace = true }
 http = { workspace = true, default-features = true }
 prost = { workspace = true, features = ["derive", "std"] }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
-tonic = { workspace = true, features = ["channel"] }
-tonic-prost.workspace = true
 
 # Screenshots. On Linux they are taken in src/computer/linux.rs with crates the app already builds, since
 # xcap would also build PipeWire, which needs newer headers than the AppImage's build machine has.

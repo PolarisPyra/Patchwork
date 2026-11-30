@@ -119,6 +119,7 @@ anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
 base64 = { version = "0.22", default-features = false }
+bytes = { version = "1", default-features = false }
 chacha20poly1305 = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false }
 dirs = { version = "6", default-features = false }
@@ -126,6 +127,8 @@ embed-resource = { version = "3", default-features = false }
 enigo = { version = "0.6", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
+# The emulator's gRPC calls, made over HTTP/2 directly.
+h2 = { version = "0.4", default-features = false }
 http = { version = "1", default-features = false }
 # GPUI through Longbridge's gpui-kit: GPUI itself (`gpui-pre`) plus its base and component layers.
 # `use gpui::...` resolves to gpui-kit, which re-exports GPUI.
@@ -159,16 +162,14 @@ thiserror = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false }
 toml = { version = "1.1", default-features = false }
 trash = { version = "5.4", default-features = false }
-tonic = { version = "0.14", default-features = false }
-tonic-prost = { version = "0.14", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
-two-face = { version = "0.5", default-features = false }
+# The release gpui-kit builds, so its grammars are compiled into the app once.
+two-face = { version = "0.4", default-features = false }
 unicode-segmentation = { version = "1", default-features = false }
 ureq = { version = "3", default-features = false }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
-which = { version = "8", default-features = false }
 windows-sys = { version = "0.60", default-features = false }
 winreg = { version = "0.56", default-features = false }
 x11rb = { version = "0.13", default-features = false }
@@ -189,10 +190,17 @@ debug = false
 # keep file:line in panics and backtraces.
 [profile.dev]
 debug = "line-tables-only"
+# The debug info stays in each object file instead of going through the linker, so links are faster.
+split-debuginfo = "unpacked"
 
-# The app that ships: thin LTO optimizes across crates while keeping codegen parallel.
+# The app that ships: thin LTO optimizes across crates, and one codegen unit per crate lets LLVM
+# optimize each crate whole, for a smaller, faster binary at the cost of a slower release build.
+# The debug info the dependencies carry is stripped; symbols stay, so a crash still names
+# its functions.
 [profile.release]
 lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
 
 [workspace.lints.rust]
 ambiguous_negative_literals = "warn"
