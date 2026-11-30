@@ -62,7 +62,6 @@ Do not copy these web assumptions blindly:
 
 | Web habit | Native GPUI default |
 | --- | --- |
-| Pointing-hand cursor on every button | Default arrow cursor; pointing hand for links |
 | Page navigation as the main structure | Persistent windows, panes, sidebars, tabs, and menus |
 | Browser focus and scrolling as a fallback | Explicit focus ownership and region-owned scrolling |
 | Mobile-first single column | Resizable desktop shell with a defined minimum window size |
@@ -586,11 +585,14 @@ specific object and consequence in the confirmation copy.
 
 ### Pointer conventions
 
-Use the default arrow cursor for buttons, checkboxes, menu items, tabs, and
-other native controls. Use a pointing hand for links and content that behaves
-as a link. Use text, resize, grab, and prohibited cursors only when they
-describe the active manipulation. A cursor reinforces an affordance; it does
-not replace the control’s visible state or accessible role.
+Use a pointing hand on hover for everything the user can click or navigate
+with: buttons, links, rows, tabs, menu items, dropdowns, switches,
+checkboxes, radios, navigation items, and any custom element with a click
+handler. Plain `div`s with `on_click` need `.cursor_pointer()`; so do gpui-kit
+components that leave the cursor as the arrow. Keep the arrow for static
+content and disabled controls. Use text, resize, grab, and prohibited cursors
+only when they describe the active manipulation. A cursor reinforces an
+affordance; it does not replace the control’s visible state or accessible role.
 
 Keep hover effects modest because keyboard and accessibility interaction has no
 hover. Do not reveal the only copy of a destructive or essential action on

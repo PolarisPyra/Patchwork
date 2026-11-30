@@ -202,7 +202,7 @@ impl AgentPage {
             .segmented()
             .small()
             .selected_index(self.tab.index())
-            .children(Tab::ALL.map(|(_, label)| tab::Tab::new().label(label)))
+            .children(Tab::ALL.map(|(_, label)| tab::Tab::new().label(label).cursor_pointer()))
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
                 if let Some(tab) = Tab::from_index(*ix) {
                     this.open_tab(tab, cx);

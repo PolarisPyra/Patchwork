@@ -136,6 +136,7 @@ pub(crate) fn agents_section(
                 .text_color(t.text)
                 .bg(fill)
                 .hover(move |s| s.bg(hover))
+                .cursor_pointer()
                 .child(
                     div()
                         .flex_1()

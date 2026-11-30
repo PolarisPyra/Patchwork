@@ -426,6 +426,7 @@ fn archived_row(
         .text_color(t.text)
         .bg(fill)
         .hover(move |s| s.bg(hover))
+        .cursor_pointer()
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(
             patchwork_design_theme::button(SharedString::from(format!("restore:{}", th.id)))

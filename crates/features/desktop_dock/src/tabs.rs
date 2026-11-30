@@ -229,6 +229,7 @@ impl Dock {
                     }));
                 let weak = cx.entity().downgrade();
                 Tab::new()
+                    .cursor_pointer()
                     .aria_label(label.clone())
                     .group("shell-tab")
                     // Right-click on the name opens the terminal's menu.
