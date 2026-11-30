@@ -354,6 +354,9 @@ impl Runner {
         } else {
             scope::scoped(provider::turn_command(agent)?)
         };
+        // The variables set on the CLI's Details page. Patchwork's own, set after, win.
+        let user_env = settings.agent_vars(agent);
+        cmd.envs(user_env.iter().map(|(k, v)| (k, v)));
         let shell = provider::agent_shell(agent);
         cmd.envs(agent.provider().launch_env(&spec, shell.as_deref()));
         if let Some(shell) = shell {
@@ -536,6 +539,7 @@ impl Runner {
             agents,
             hooks,
             dispatcher,
+            user_env,
         };
         let stop = self.register(&turn, pid);
         crate::orchestration::turn::recovery::note_agent(

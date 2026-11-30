@@ -71,6 +71,7 @@ impl AgentProvider for Codex {
             rows: Some(CliRows::Flags),
             filter: Some("Stable only"),
             empty: "Nothing matches.",
+            env: Some(patchwork_provider_codex::env::VARIABLES),
         })
     }
 

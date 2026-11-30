@@ -1,5 +1,5 @@
 //! The app's settings: their shape ([`types`]), saving them ([`save`]), and keeping the
-//! terminal variables' values in the vault ([`seal`]).
+//! terminal's and the agent CLIs' variables' values in the vault ([`seal`]).
 
 // Rust guideline compliant 2026-10-09
 
@@ -13,7 +13,8 @@ pub(crate) use seal::{forget, unseal};
 pub use crate::notifications::NotificationSettings;
 #[doc(inline)]
 pub use types::{
-    CheckSettings, CursorStyle, DetectLocale, Integrations, LoggingSettings, LogLevel, LOG_LEVELS,
-    ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme, TokenSettings,
-    UpdateSettings, VisionModel, KeepWorktrees, WorktreeCleanup, WorktreeSettings, WindowState,
+    AgentVar, CheckSettings, CursorStyle, DetectLocale, Integrations, LoggingSettings, LogLevel,
+    LOG_LEVELS, ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme,
+    TokenSettings, UpdateSettings, VisionModel, KeepWorktrees, WorktreeCleanup, WorktreeSettings,
+    WindowState,
 };

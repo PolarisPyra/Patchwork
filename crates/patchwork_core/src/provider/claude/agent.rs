@@ -138,6 +138,7 @@ impl AgentProvider for Claude {
             rows: Some(CliRows::Flags),
             filter: Some("On only"),
             empty: "Claude Code has not cached its feature gates yet. Start it once, then read again.",
+            env: Some(patchwork_provider_claude::env::VARIABLES),
         })
     }
 

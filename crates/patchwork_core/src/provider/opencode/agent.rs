@@ -87,6 +87,7 @@ impl AgentProvider for OpenCode {
             rows: Some(CliRows::Settings),
             filter: None,
             empty: "No config file sets anything yet.",
+            env: Some(patchwork_provider_opencode::env::VARIABLES),
         })
     }
 

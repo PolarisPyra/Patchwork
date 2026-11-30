@@ -1,20 +1,25 @@
-//! A CLI's Details: its version and path, its flags or settings, its
-//! models, and its own read-only diagnostics. It takes the pane while it is open.
+//! A CLI's Details: its version and path and its own read-only diagnostics above, then its flags
+//! or settings, its models and the environment variables it starts with, one tab at a time. It
+//! takes the pane while it is open.
 
 // Rust guideline compliant 2026-11-29
 
+use std::ops::Range;
+
 use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::tooltip::Tooltip;
+use gpui::component::tab::{self, TabBar};
 use gpui::component::Disableable as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
-use gpui::component::table::{Table, TableBody, TableCell, TableRow};
+use gpui::component::table::{TableBody, TableCell, TableRow};
 use patchwork_client::local::core::provider::{AgentKind, ProviderKind};
 use patchwork_client::local::core::provider::cli_info::{
     CliPage, InfoCommand, CliFeature as Feature, CliRows as Rows, CliReading as Info,
 };
 use gpui::{
     prelude::*, px, AnyElement, FontWeight, Length, Role, SharedString, TestSupportExt as _,
-    Window, div,
+    UniformListScrollHandle, Window, div, uniform_list,
 };
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
@@ -32,6 +37,11 @@ const SEARCH_FIELD: &str = "cli-search";
 const DETAIL: f32 = 260.;
 /// The width of the column that says whether a row is on.
 const STATE: f32 = 32.;
+/// The height of a flag's or setting's row. Every row is one line, so the list draws only the
+/// rows in view.
+const ROW_H: f32 = 28.;
+/// The tallest the list of flags or settings is drawn before it scrolls.
+const LIST_MAX: f32 = 448.;
 
 /// What `kind`'s Details page offers, when Patchwork can read its CLI.
 fn cli(kind: AgentKind) -> Option<CliPage> {
@@ -56,6 +66,63 @@ fn run_command(
     kind.provider().run_cli_command(command)
 }
 
+/// A part of the Details page, shown one at a time under its tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Section {
+    /// The CLI's flags or settings.
+    #[default]
+    Rows,
+    /// The models it offers.
+    Models,
+    /// The variables it starts with.
+    Env,
+}
+
+/// The sections `spec` offers, with their tabs' labels. Models show once some were read.
+fn sections(spec: &CliPage, models: bool) -> Vec<(Section, &'static str)> {
+    let mut out = Vec::new();
+    if let Some(rows) = spec.rows {
+        let label = if rows == Rows::Flags {
+            "Flags"
+        } else {
+            "Settings"
+        };
+        out.push((Section::Rows, label));
+    }
+    if models {
+        out.push((Section::Models, "Models"));
+    }
+    if spec.env.is_some() {
+        out.push((Section::Env, "Environment"));
+    }
+    out
+}
+
+/// The section shown: `wanted` when it is offered, or else the first one offered.
+fn shown(offered: &[(Section, &'static str)], wanted: Section) -> Option<Section> {
+    offered
+        .iter()
+        .find(|(s, _)| *s == wanted)
+        .or_else(|| offered.first())
+        .map(|(s, _)| *s)
+}
+
+/// The indexes of the `features` the search `query` and the filter leave, in order.
+fn kept_rows(features: &[Feature], query: &str, only_kept: bool) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    features
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            (!only_kept || f.kept)
+                && (q.is_empty()
+                    || f.name.to_lowercase().contains(&q)
+                    || f.detail.to_lowercase().contains(&q))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// The open Details page.
 pub struct Details {
     kind: AgentKind,
@@ -66,6 +133,14 @@ pub struct Details {
     /// The last command's title and output.
     output: Option<(String, String)>,
     busy: bool,
+    /// The section whose tab is open.
+    section: Section,
+    /// Where the list of flags or settings is scrolled.
+    rows_scroll: UniformListScrollHandle,
+    /// What Restart CLI or Check last said.
+    pub(super) env_note: Option<super::env::Note>,
+    /// The variables Check found a process has other values for.
+    pub(super) env_differing: Vec<String>,
 }
 
 impl SettingsDialog {
@@ -83,6 +158,10 @@ impl SettingsDialog {
             filtered: false,
             output: None,
             busy: false,
+            section: Section::default(),
+            rows_scroll: UniformListScrollHandle::new(),
+            env_note: None,
+            env_differing: Vec::new(),
         });
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.read_details(cx);
@@ -91,6 +170,7 @@ impl SettingsDialog {
     pub(in crate::settings) fn close_details(&mut self, cx: &mut Context<Self>) {
         self.providers.details = None;
         self.drop_fields(SEARCH_FIELD);
+        self.drop_fields(super::env::FIELDS);
         cx.notify();
     }
 
@@ -143,6 +223,14 @@ impl SettingsDialog {
         );
         cx.notify();
     }
+
+    /// Opens the tab of `section`.
+    fn open_details_tab(&mut self, section: Section, cx: &mut Context<Self>) {
+        if let Some(x) = &mut self.providers.details {
+            x.section = section;
+        }
+        cx.notify();
+    }
 }
 
 pub fn render(
@@ -157,41 +245,22 @@ pub fn render(
     let Some(spec) = cli(kind) else {
         return div().into_any_element();
     };
-    let query = d
-        .providers
-        .details
-        .as_ref()
-        .map(|x| x.query.clone())
-        .unwrap_or_default();
-    let search = spec.rows.map(|rows| {
-        let what = if rows == Rows::Flags {
-            "flags"
-        } else {
-            "settings"
-        };
-        d.field(
-            SEARCH_FIELD,
-            format!("Search {what}"),
-            &query,
-            &format!("Search {what}"),
-            FieldKind {
-                live: true,
-                search: true,
-                ..Default::default()
-            },
-            |d, text, cx| {
-                if let Some(x) = &mut d.providers.details {
-                    x.query = text;
-                }
-                cx.notify();
-            },
-            window,
-            cx,
-        )
-        .w(px(208.))
-        .flex_none()
-        .gap_1p5()
-    });
+    let Some(details) = &d.providers.details else {
+        return div().into_any_element();
+    };
+    let models = details.info.as_ref().is_some_and(|i| !i.models.is_empty());
+    let offered = sections(&spec, models);
+    let section = shown(&offered, details.section);
+
+    // Only the open section is drawn.
+    let content = match section {
+        Some(Section::Rows) => rows_section(d, &spec, window, cx),
+        Some(Section::Models) => models_section(d, &t),
+        Some(Section::Env) => spec
+            .env
+            .map(|vars| super::env::section(d, kind, vars, window, cx)),
+        None => None,
+    };
     let Some(details) = &d.providers.details else {
         return div().into_any_element();
     };
@@ -210,72 +279,70 @@ pub fn render(
             })
     };
 
-    let Some(info) = &details.info else {
-        return div()
+    // The version and path once read; until then, that it is reading or why it could not.
+    let summary = if let Some(info) = &details.info {
+        let all = &info.features;
+        let enabled = all.iter().filter(|f| f.enabled == Some(true)).count();
+        let path = tildify(&info.path);
+        div()
             .flex()
             .flex_col()
-            .child(header)
+            .min_w_0()
+            .gap_0p5()
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_baseline()
                     .gap_2()
-                    .text_color(t.text_muted)
-                    .when(details.error.is_none(), |r| {
-                        r.child(Spinner::new().with_size(px(14.)).color(t.text_muted))
-                    })
-                    .child(details.error.clone().unwrap_or_else(|| "Reading…".into()))
-                    .when(details.error.is_some(), |r| {
-                        r.child(read_again("details-retry"))
-                    }),
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Version {}", info.version)),
+                    )
+                    .children(spec.rows.map(|rows| {
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_muted)
+                            .child(match rows {
+                                Rows::Flags => format!("{enabled} of {} flags on", all.len()),
+                                Rows::Settings => format!("{} settings", all.len()),
+                            })
+                    })),
             )
-            .into_any_element();
+            .child(
+                div()
+                    .id("details-path")
+                    .min_w_0()
+                    .truncate()
+                    .font_family(font_mono())
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_subtle)
+                    .tooltip({
+                        let path = path.clone();
+                        move |window, cx| Tooltip::new(path.clone()).build(window, cx)
+                    })
+                    .child(path),
+            )
+    } else {
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .text_color(t.text_muted)
+            .when(details.error.is_none(), |r| {
+                r.child(Spinner::new().with_size(px(14.)).color(t.text_muted))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(details.error.clone().unwrap_or_else(|| "Reading…".into())),
+            )
     };
 
-    let q = details.query.trim().to_lowercase();
-    let all = &info.features;
-    let features: Vec<&Feature> = all
-        .iter()
-        .filter(|f| {
-            (!details.filtered || f.kept)
-                && (q.is_empty()
-                    || format!("{} {}", f.name, f.detail)
-                        .to_lowercase()
-                        .contains(&q))
-        })
-        .collect();
-    let enabled = all.iter().filter(|f| f.enabled == Some(true)).count();
-    let filtered = details.filtered;
-
-    let summary = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_1p5()
-        .pb_3()
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(info.version.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_subtle)
-                .child(tildify(&info.path)),
-        )
-        .children(spec.rows.map(|rows| {
-            div()
-                .ml_auto()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_muted)
-                .child(match rows {
-                    Rows::Flags => format!("{enabled} of {} flags on", all.len()),
-                    Rows::Settings => format!("{} settings", all.len()),
-                })
-        }));
-
-    let muted = t.text_muted;
     let commands: Vec<_> = spec
         .commands
         .iter()
@@ -295,52 +362,19 @@ pub fn render(
                 })
         })
         .collect();
-    let tools = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_1p5()
-        .pb_3()
-        .children(spec.filter.map(|label| {
-            patchwork_design_theme::button("details-filter")
-                .accessibility_label(label)
-                .toggled(filtered)
-                .selected(filtered)
-                .h_7()
-                .px_2p5()
-                .rounded(px(radius_sm()))
-                .map(|b| {
-                    if filtered {
-                        b.border_color(t.accent)
-                            .bg(t.bg_accent_soft)
-                            .text_color(t.accent_text)
-                    } else {
-                        b.border_color(t.border_strong)
-                            .bg(gpui::transparent_black())
-                            .text_color(muted)
-                    }
-                })
-                .child(div().text_size(px(fs_sm())).child(label))
-                .on_click(cx.listener(|d, _, _, cx| {
-                    if let Some(x) = &mut d.providers.details {
-                        x.filtered = !x.filtered;
-                    }
-                    cx.notify();
-                }))
-        }))
-        .children(search.map(|s| s.w(px(208.)).flex_none()))
-        .child(
-            div()
-                .ml_auto()
-                .flex()
-                .gap_1p5()
-                .children(commands)
-                .child(read_again("details-read")),
-        );
+    // What the CLI is on its own lines, then a toolbar of what can be asked of it.
+    let top = div().flex().flex_col().gap_3().pb_4().child(summary).child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1p5()
+            .children(commands)
+            .child(read_again("details-read")),
+    );
 
     let output = details.output.clone().map(|(title, text)| {
         div()
-            .mb_3()
+            .mb_4()
             .overflow_hidden()
             .rounded(px(radius()))
             .border_1()
@@ -378,59 +412,215 @@ pub fn render(
                     .px_3()
                     .py_2()
                     .font_family(font_mono())
-                    .text_size(px(patchwork_design_theme::fs_sm()))
+                    .text_size(px(fs_sm()))
                     .line_height(gpui::relative(1.5))
                     .child(text),
             )
     });
+    // A failed command says so here; a failed reading says so in the summary.
+    let error = details
+        .info
+        .as_ref()
+        .and(details.error.clone())
+        .map(|e| alert("details-error", e).mb_4());
 
-    let rows: Vec<_> = features
-        .iter()
-        .map(|f| feature_row(&f.name, &f.detail, f.enabled, &t))
-        .collect();
-    let table = spec.rows.map(|kind| {
-        let what = if kind == Rows::Flags {
-            "Flags"
-        } else {
-            "Settings"
-        };
-        // The kit's table does not scroll, so the box around it does.
-        div()
-            .id("cli-features")
-            .max_h(px(300.))
-            .overflow_y_scrollbar()
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(t.border)
-            .text_size(px(fs_sm()))
-            .map(|b| {
-                if features.is_empty() {
-                    b.child(empty(
-                        if all.is_empty() {
-                            // The providers' own notes end in a period; an empty state's title does not.
-                            spec.empty.trim_end_matches('.')
-                        } else {
-                            "Nothing matches"
-                        },
-                        &t,
-                    ))
-                } else {
-                    b.child(
-                        Table::new()
-                            .accessibility_label(what)
-                            .small()
-                            .child(TableBody::new().children(rows)),
-                    )
+    let selected = section
+        .and_then(|s| offered.iter().position(|(o, _)| *o == s))
+        .unwrap_or(0);
+    let picks: Vec<Section> = offered.iter().map(|(s, _)| *s).collect();
+    let tabs = (offered.len() > 1).then(|| {
+        TabBar::new("cli-tabs")
+            .segmented()
+            .with_size(gpui::component::Size::Medium)
+            .mb_3()
+            .selected_index(selected)
+            .children(
+                offered
+                    .iter()
+                    .map(|(_, label)| tab::Tab::new().label(*label).cursor_pointer()),
+            )
+            .on_click(cx.listener(move |d, ix: &usize, _, cx| {
+                if let Some(&section) = picks.get(*ix) {
+                    d.open_details_tab(section, cx);
                 }
-            })
+            }))
     });
 
-    let models = (!info.models.is_empty()).then(|| {
+    div()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(top)
+        .children(output)
+        .children(error)
+        .children(tabs)
+        .children(content)
+        .into_any_element()
+}
+
+/// The flags or settings: the filter and search, then the rows that are left. The list draws
+/// only the rows in view, so a CLI with hundreds of flags scrolls as lightly as one with a few.
+fn rows_section(
+    d: &mut SettingsDialog,
+    spec: &CliPage,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> Option<AnyElement> {
+    let t = *theme(cx);
+    let rows = spec.rows?;
+    let what = if rows == Rows::Flags {
+        "flags"
+    } else {
+        "settings"
+    };
+    let query = d.providers.details.as_ref()?.query.clone();
+    let search = d
+        .field(
+            SEARCH_FIELD,
+            format!("Search {what}"),
+            &query,
+            &format!("Search {what}"),
+            FieldKind {
+                live: true,
+                search: true,
+                ..Default::default()
+            },
+            |d, text, cx| {
+                if let Some(x) = &mut d.providers.details {
+                    x.query = text;
+                }
+                cx.notify();
+            },
+            window,
+            cx,
+        )
+        .w(px(240.))
+        .flex_none()
+        .gap_1p5();
+    let details = d.providers.details.as_ref()?;
+    let filtered = details.filtered;
+    let tools = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1p5()
+        .pb_3()
+        .child(search)
+        .children(spec.filter.map(|label| {
+            patchwork_design_theme::button("details-filter")
+                .accessibility_label(label)
+                .toggled(filtered)
+                .selected(filtered)
+                .h_7()
+                .px_2p5()
+                .rounded(px(radius_sm()))
+                .map(|b| {
+                    if filtered {
+                        b.border_color(t.accent)
+                            .bg(t.bg_accent_soft)
+                            .text_color(t.accent_text)
+                    } else {
+                        b.border_color(t.border_strong)
+                            .bg(gpui::transparent_black())
+                            .text_color(t.text_muted)
+                    }
+                })
+                .child(div().text_size(px(fs_sm())).child(label))
+                .on_click(cx.listener(|d, _, _, cx| {
+                    if let Some(x) = &mut d.providers.details {
+                        x.filtered = !x.filtered;
+                    }
+                    cx.notify();
+                }))
+        }));
+
+    // Until the CLI is read, the summary above says how that is going.
+    let info = details.info.as_ref()?;
+    let all = &info.features;
+    let kept = kept_rows(all, &query, filtered);
+    let box_ = div()
+        .rounded(px(radius()))
+        .border_1()
+        .border_color(t.border)
+        .overflow_hidden()
+        .text_size(px(fs_sm()));
+    if kept.is_empty() {
+        let title = if all.is_empty() {
+            // The providers' own notes end in a period; an empty state's title does not.
+            spec.empty.trim_end_matches('.')
+        } else {
+            "Nothing matches"
+        };
+        return Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(tools)
+                .child(box_.child(empty(title, &t)))
+                .into_any_element(),
+        );
+    }
+    let count = kept.len();
+    let scroll = details.rows_scroll.clone();
+    // Its height set by the rows, up to the most it shows before it scrolls.
+    let height = (count as f32 * ROW_H).min(LIST_MAX);
+    let list = uniform_list(
+        "cli-features-list",
+        count,
+        cx.processor(move |d: &mut SettingsDialog, range: Range<usize>, _, cx| {
+            let t = *theme(cx);
+            let Some(features) = d
+                .providers
+                .details
+                .as_ref()
+                .and_then(|x| x.info.as_ref())
+                .map(|i| &i.features)
+            else {
+                return Vec::new();
+            };
+            range
+                .filter_map(|i| {
+                    let f = features.get(*kept.get(i)?)?;
+                    let row = feature_row(&f.name, &f.detail, f.enabled, &t)
+                        .h(px(ROW_H))
+                        .when(i > 0, gpui::Styled::border_t_1);
+                    Some(TableBody::new().small().child(row))
+                })
+                .collect()
+        }),
+    )
+    .track_scroll(&scroll)
+    .size_full();
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .child(tools)
+            .child(
+                box_.id("cli-features")
+                    .role(Role::Table)
+                    .aria_label(if rows == Rows::Flags {
+                        "Flags"
+                    } else {
+                        "Settings"
+                    })
+                    .relative()
+                    .h(px(height))
+                    .child(list)
+                    .vertical_scrollbar(&scroll),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The models the CLI offers, each with its context window, efforts and tag.
+fn models_section(d: &SettingsDialog, t: &Theme) -> Option<AnyElement> {
+    let info = d.providers.details.as_ref()?.info.as_ref()?;
+    Some(
         div()
             .id("cli-models")
             .role(Role::List)
             .aria_label("Models")
-            .mt_3()
             .overflow_hidden()
             .rounded(px(radius()))
             .border_1()
@@ -483,19 +673,8 @@ pub fn render(
                             .child(tag)
                     }))
             }))
-    });
-
-    div()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(summary)
-        .child(tools)
-        .children(output)
-        .children(table)
-        .children(models)
-        .children(details.error.clone().map(|e| alert("details-error", e)))
-        .into_any_element()
+            .into_any_element(),
+    )
 }
 
 /// One flag or setting as a row of the kit's table: its name, its detail and whether it is on.
@@ -515,7 +694,7 @@ fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> Ta
                 .min_w_0()
                 .p_0()
                 .font_family(font_mono())
-                .text_size(px(patchwork_design_theme::fs_sm()))
+                .text_size(px(fs_sm()))
                 .child(div().flex_1().min_w_0().truncate().child(name.to_string())),
         )
         .child(
@@ -555,12 +734,78 @@ fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> Ta
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
+    use gpui::component::Sizable as _;
     use gpui::component::table::{Table, TableBody};
     use gpui::test::TestWindowExt as _;
-    use gpui::{TestAppContext, TestSupportExt as _, Window, div, prelude::*, px};
+    use gpui::{TestAppContext, TestSupportExt as _, Window, div, prelude::*, px, uniform_list};
+    use patchwork_client::local::core::provider::cli_info::{
+        CliFeature as Feature, CliPage, CliRows as Rows,
+    };
     use patchwork_design_theme::Theme;
 
-    use super::{DETAIL, STATE, feature_row};
+    use super::{DETAIL, LIST_MAX, ROW_H, STATE, Section, feature_row, kept_rows, sections, shown};
+
+    fn feature(name: &str, detail: &str, kept: bool) -> Feature {
+        Feature {
+            name: name.into(),
+            detail: detail.into(),
+            enabled: None,
+            kept,
+            source: None,
+        }
+    }
+
+    fn page(rows: Option<Rows>, env: bool) -> CliPage {
+        CliPage {
+            name: "cli",
+            commands: &[],
+            rows,
+            filter: None,
+            empty: "Nothing.",
+            env: env.then_some(&[]),
+        }
+    }
+
+    #[test]
+    fn the_tabs_are_the_sections_the_cli_offers() {
+        let labels = |p: &CliPage, models| -> Vec<&str> {
+            sections(p, models).into_iter().map(|(_, l)| l).collect()
+        };
+        assert_eq!(
+            labels(&page(Some(Rows::Flags), true), true),
+            ["Flags", "Models", "Environment"]
+        );
+        assert_eq!(
+            labels(&page(Some(Rows::Settings), true), false),
+            ["Settings", "Environment"],
+            "models show once some were read"
+        );
+        assert_eq!(labels(&page(None, false), false), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_tab_no_longer_offered_falls_back_to_the_first() {
+        let offered = sections(&page(Some(Rows::Flags), true), false);
+        assert_eq!(shown(&offered, Section::Env), Some(Section::Env));
+        assert_eq!(shown(&offered, Section::Models), Some(Section::Rows));
+        assert_eq!(shown(&[], Section::Rows), None);
+    }
+
+    #[test]
+    fn the_search_matches_a_name_or_detail_and_the_filter_keeps_its_rows() {
+        let all = [
+            feature("tengu_alpha", "true", true),
+            feature("beta", "\"ALL_SHELL\"", false),
+            feature("gamma", "false", true),
+        ];
+        assert_eq!(kept_rows(&all, "", false), [0, 1, 2]);
+        assert_eq!(kept_rows(&all, " Tengu ", false), [0]);
+        assert_eq!(kept_rows(&all, "all_shell", false), [1]);
+        assert_eq!(kept_rows(&all, "", true), [0, 2]);
+        assert!(kept_rows(&all, "beta", true).is_empty());
+    }
 
     /// Two flags in the kit's table, one with a detail longer than its column.
     struct Flags;
@@ -580,12 +825,16 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_detail_keeps_to_its_column_before_the_state(cx: &mut TestAppContext) {
+    fn init(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui::init(cx);
             cx.set_global(gpui::component::Theme::default());
         });
+    }
+
+    #[gpui::test]
+    fn a_detail_keeps_to_its_column_before_the_state(cx: &mut TestAppContext) {
+        init(cx);
         let (_, cx) = cx.add_window_view(|_, _| Flags);
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -606,6 +855,53 @@ mod tests {
             assert_eq!(short.right(), state);
             assert_eq!(long.right(), state);
             assert!(long.top() > short.top(), "the rows are one under the other");
+        });
+    }
+
+    /// Many flags in a list as tall as the page draws it, each row as the page draws it.
+    struct ManyFlags;
+
+    impl Render for ManyFlags {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let list = uniform_list(
+                "many",
+                500,
+                cx.processor(|_, range: Range<usize>, _, _| {
+                    let t = Theme::dark();
+                    range
+                        .map(|i| {
+                            let row = feature_row(&format!("flag{i}"), "true", Some(true), &t)
+                                .h(px(ROW_H))
+                                .when(i > 0, gpui::Styled::border_t_1);
+                            TableBody::new().small().child(row)
+                        })
+                        .collect()
+                }),
+            )
+            .size_full();
+            div().w(px(480.)).h(px(LIST_MAX)).child(list)
+        }
+    }
+
+    #[gpui::test]
+    fn the_list_draws_only_the_rows_in_view_at_their_set_height(cx: &mut TestAppContext) {
+        init(cx);
+        let (_, cx) = cx.add_window_view(|_, _| ManyFlags);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            // Rows after the first carry a border, which moves their text by half a pixel.
+            let first = window.find("feature-detail-flag1").bounds();
+            let second = window.find("feature-detail-flag2").bounds();
+            assert_eq!(
+                second.top() - first.top(),
+                px(ROW_H),
+                "each row is as tall as the list takes it to be"
+            );
+            assert!(window.try_find("feature-detail-flag10").is_some());
+            assert!(
+                window.try_find("feature-detail-flag400").is_none(),
+                "a row out of view is not drawn"
+            );
         });
     }
 }

@@ -197,6 +197,19 @@ pub struct CliPage {
     pub filter: Option<&'static str>,
     /// What the page says when no row is left.
     pub empty: &'static str,
+    /// The variables the page offers to start the CLI with. None offers none, and hides them.
+    pub env: Option<&'static [EnvOption]>,
+}
+
+/// An environment variable a CLI reads, offered on its Details page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvOption {
+    /// The variable's name, such as `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`.
+    pub name: &'static str,
+    /// The value it is given when switched on, which the user may change.
+    pub value: &'static str,
+    /// What it does, in a line.
+    pub detail: &'static str,
 }
 
 /// What a CLI's rows are.
