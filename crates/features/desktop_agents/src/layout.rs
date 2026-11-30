@@ -1,17 +1,18 @@
 //! An agent's home drawn: the agent's name over a conversation that starts with its greeting, the
 //! starting points while it has no instructions, the message field, and its details beside.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::{Button, ButtonCustomVariant};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
+use gpui::component::message::MessageAlignment;
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_design_icons::Spinner;
 use patchwork_client::AppState;
 use gpui::{Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*, px};
 use patchwork_client::local::core::agents::STARTING_POINTS;
-use gpui::component::avatar::Avatar;
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{
     InScheme, Theme, fs_lg, fs_md, fs_sm, radius, radius_lg, radius_sm, theme,
@@ -132,52 +133,19 @@ impl Render for AgentPage {
 }
 
 impl AgentPage {
-    /// The agent's name in a chip at the top, and the button that shows its details.
+    /// The bar at the top: find, open in the editor, and the button that shows the details.
     fn header(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         div()
-            .relative()
             .flex_none()
             .h(px(52.))
+            .pr(px(12.))
             .flex()
             .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("agent-title")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(self.agent.name.clone())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h_9()
-                    .pl_1p5()
-                    .pr_4()
-                    .rounded_full()
-                    .bg(t.bg_hover)
-                    .child(
-                        Avatar::new()
-                            .name(self.agent.name.clone())
-                            .with_size(px(24.)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(fs_md()))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.agent.name.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(self.find_button(t, cx))
-                    .child(self.open_button(t, cx))
-                    .child(self.details_button(t, cx)),
-            )
+            .justify_end()
+            .gap_2()
+            .children(self.find_button(t, cx))
+            .child(self.open_button(t, cx))
+            .child(self.details_button(t, cx))
     }
 
     /// The chat's search button, which finds in the agent's newest conversation. None while it
@@ -243,27 +211,23 @@ impl AgentPage {
 
     /// The agent saying hello, as the first message of the conversation.
     fn greeting(&self, t: &Theme) -> Div {
-        div()
-            .flex()
-            .items_end()
-            .gap_2()
-            .child(
-                Avatar::new()
-                    .name(self.agent.name.clone())
-                    .with_size(px(40.)),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(16.))
-                    .bg(t.bubble)
-                    .text_size(px(fs_md()))
-                    .child(format!(
-                        "Hi, I'm {}. What would you like me to do?",
-                        self.agent.name
-                    )),
-            )
+        div().flex().child(
+            Bubble::new()
+                .alignment(MessageAlignment::Start)
+                .with_variant(BubbleVariant::Muted)
+                .content(
+                    BubbleContent::new()
+                        .rounded(px(16.))
+                        .border_0()
+                        .bg(t.bubble)
+                        .text_color(t.text)
+                        .text_size(px(fs_md())),
+                )
+                .child(format!(
+                    "Hi, I'm {}. What would you like me to do?",
+                    self.agent.name
+                )),
+        )
     }
 
     /// The roles the agent can start in, each picked by a click or its letter.
@@ -319,7 +283,6 @@ impl AgentPage {
             .id("agent-start")
             .role(Role::Region)
             .aria_label("Pick a starting point")
-            .ml_9()
             .max_w(px(520.))
             .p_3()
             .rounded(px(radius_lg()))

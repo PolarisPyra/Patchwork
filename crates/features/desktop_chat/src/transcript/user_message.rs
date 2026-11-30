@@ -2,7 +2,7 @@
 //! attached to it. A message whose turn can be undone offers Restore, and
 //! a very long one, such as a pasted log, shows its first lines until expanded.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use crate::prelude::*;
 use patchwork_client::AppState;
@@ -20,7 +20,9 @@ use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
 
 use patchwork_design_text::markdown::user_markdown;
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_xs, radius, radius_sm, Theme};
+use patchwork_design_theme::{fs_md, fs_xs, radius, radius_sm, Theme};
+use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
+use gpui::component::message::MessageAlignment;
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use patchwork_design_text::format_clock;
@@ -263,19 +265,26 @@ pub(crate) fn shown_text(m: &Message, expanded: bool) -> String {
 /// column, and the text wraps at the width it is drawn at. In the column itself the bubble would
 /// shrink to its wrapped lines, which leaves it a fraction narrower than its widest line: that
 /// line then wraps once more, below the bubble's bottom, and is cut off.
-fn bubble(bg: Hsla, text: impl IntoElement) -> Div {
-    div().w_full().flex().justify_end().child(
-        div()
+fn bubble((bg, fg): (Hsla, Hsla), text: impl IntoElement) -> Div {
+    div().w_full().flex().child(
+        Bubble::new()
+            .alignment(MessageAlignment::End)
+            .with_variant(BubbleVariant::Muted)
             // At most the column's width, so a wide code block or table in the message scrolls
-            // inside the bubble instead of pushing it past the transcript's left edge.
+            // inside the bubble instead of pushing it past the transcript's left edge. The kit
+            // stops at 80% of the row, but the column is already the message's width.
             .max_w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .rounded(px(16.))
-            .bg(bg)
-            .px_4()
-            .py_2p5()
-            .line_height(relative(1.55))
+            .content(
+                BubbleContent::new()
+                    .rounded(px(16.))
+                    .border_0()
+                    .bg(bg)
+                    .text_color(fg)
+                    .px_4()
+                    .py_2p5()
+                    .text_size(px(fs_md()))
+                    .line_height(relative(1.55)),
+            )
             .child(text),
     )
 }
@@ -403,7 +412,10 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
             )
             .children(attachments)
             .when(full_len > 0, |d| {
-                d.child(bubble(t.bubble, user_markdown(text, user_text_key(&m.id))))
+                d.child(bubble(
+                    (t.bubble, t.text),
+                    user_markdown(text, user_text_key(&m.id)),
+                ))
             })
             .children(toggle),
     )
@@ -447,7 +459,10 @@ mod tests {
                                     .flex()
                                     .flex_col()
                                     .items_end()
-                                    .child(bubble(hsla(0., 0., 0.5, 1.), TextView::new(&text))),
+                                    .child(bubble(
+                                        (hsla(0., 0., 0.5, 1.), hsla(0., 0., 0., 1.)),
+                                        TextView::new(&text),
+                                    )),
                             ),
                         )
                         .into_any_element()
