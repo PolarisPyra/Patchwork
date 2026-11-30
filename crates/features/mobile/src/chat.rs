@@ -1,15 +1,17 @@
 //! One chat: its messages, and a box that sends to it or stops its turn.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
+use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
+use gpui::component::message::MessageAlignment;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Subscription, Styled as _, Window, div, px,
+    Subscription, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use patchwork_client::Session;
 use patchwork_protocol::chats::ChatStatus;
@@ -207,20 +209,116 @@ fn message(message: &Message, t: &Theme) -> impl IntoElement + use<> {
             Part::Error { text } => Some(div().text_color(t.danger).child(text.clone())),
             Part::Reasoning { .. } | Part::Plan { .. } => None,
         });
-    let bubble = div()
-        .id(SharedString::from(format!(
-            "message.content:{}",
-            message.id
-        )))
+    // The person's messages sit in a bubble at the right; the agent's fill the row, unboxed.
+    let (alignment, variant) = match message.role {
+        Role::User => (MessageAlignment::End, BubbleVariant::Muted),
+        Role::Assistant => (MessageAlignment::Start, BubbleVariant::Ghost),
+    };
+    let content = BubbleContent::new()
         .flex()
         .flex_col()
         .gap_1p5()
         .px_3()
         .py_2()
         .rounded(px(radius_lg()))
-        .children(lines);
-    match message.role {
-        Role::User => bubble.bg(t.bubble).ml_12(),
-        Role::Assistant => bubble,
+        .border_0()
+        // The window's own text size, which the kit's surface would make smaller.
+        .text_base()
+        .when(variant == BubbleVariant::Muted, |c| c.bg(t.bubble));
+    div()
+        .id(SharedString::from(format!(
+            "message.content:{}",
+            message.id
+        )))
+        .flex()
+        .child(
+            Bubble::new()
+                .alignment(alignment)
+                .with_variant(variant)
+                .content(content)
+                .children(lines),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message;
+    use gpui::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Pixels, Point, Render, Styled as _, TestAppContext, Window, WindowBounds, WindowOptions,
+        div, px, size,
+    };
+    use patchwork_design_theme::Theme;
+    use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
+
+    fn sent(role: Role, text: &str) -> Message {
+        Message {
+            id: "m".into(),
+            chat_id: "c".into(),
+            role,
+            parts: vec![Part::Text { text: text.into() }],
+            status: MessageStatus::Complete,
+            files: Vec::new(),
+            created_at: 0,
+            ended_at: None,
+            usage: None,
+            interrupted: false,
+        }
+    }
+
+    /// One message in a row 400px wide.
+    struct Row(Message);
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(400.)).flex().flex_col().child(
+                div()
+                    .id("row")
+                    .test_support()
+                    .child(message(&self.0, &Theme::dark())),
+            )
+        }
+    }
+
+    /// The row's bounds and the bounds of the text drawn in it, for a message from `role`.
+    fn drawn(cx: &mut TestAppContext, role: Role) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        let window = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(300.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, move |_, cx| cx.new(|_| Row(sent(role, "hi"))))
+                .expect("a test window")
+                .0
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let text = gpui::base::test_support::texts(window)
+                .iter()
+                .map(gpui::base::test_support::TextSnapshot::bounds)
+                .reduce(|a, b| a.union(&b))
+                .expect("the message's text is drawn");
+            (window.find("row").bounds(), text)
+        })
+        .expect("the window draws")
+    }
+
+    #[gpui::test]
+    fn the_persons_message_sits_at_the_right(cx: &mut TestAppContext) {
+        let (row, text) = drawn(cx, Role::User);
+        assert!(text.left() > row.center().x, "text at {text:?} in {row:?}");
+    }
+
+    #[gpui::test]
+    fn the_agents_message_starts_at_the_left(cx: &mut TestAppContext) {
+        let (row, text) = drawn(cx, Role::Assistant);
+        assert!(text.left() < row.center().x, "text at {text:?} in {row:?}");
     }
 }

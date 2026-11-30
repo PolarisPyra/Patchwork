@@ -19,5 +19,9 @@ gpui.workspace = true
 patchwork-client.workspace = true
 patchwork-protocol.workspace = true
 
+[dev-dependencies]
+# Lays out and draws views in a test window.
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
 [lints]
 workspace = true
