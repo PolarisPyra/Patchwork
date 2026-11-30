@@ -7,6 +7,7 @@
 // Rust guideline compliant 2026-10-09
 
 pub mod access_picker;
+pub mod background;
 pub mod agent_picker;
 pub mod chips;
 pub mod choices;

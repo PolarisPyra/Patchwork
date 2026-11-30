@@ -124,6 +124,11 @@ pub trait ChatHost {
 
     /// `@` picked the mention with `id`.
     fn mention(&self, _id: &str, _cx: &mut App) {}
+
+    /// The background tasks another card lists, by tool call id, which the tasks chip leaves out.
+    fn tasks_listed_elsewhere(&self, _cx: &App) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// What the composer asks of the window.
@@ -149,4 +154,10 @@ pub enum ChatEvent {
     Reload,
     /// Open Settings at a page.
     OpenSettings(&'static str),
+    /// Stop the background task the agent gave this id.
+    StopTask(String),
+    /// Start again the background task, by its tool call's id, that Patchwork closing ended.
+    RunAgain(String),
+    /// Dismiss every background task Patchwork closing ended.
+    DismissStopped,
 }

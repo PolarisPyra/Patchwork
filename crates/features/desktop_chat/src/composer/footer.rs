@@ -39,17 +39,16 @@ pub(super) struct FooterState {
     pub editing: bool,
     pub empty: bool,
     pub folder_missing: bool,
-    /// A command the agent left running still runs, so nothing can be sent.
-    pub command_running: bool,
     pub queue_next: bool,
     pub can_compact: bool,
 }
 
 impl Composer {
-    /// The footer row inside the card.
+    /// The footer row inside the card, with `tasks`, the background tasks chip, at the right.
     pub(super) fn footer(
         &mut self,
         s: &FooterState,
+        tasks: Option<AnyElement>,
         t: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -203,6 +202,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_0p5()
+                    .children(tasks)
                     .child(context)
                     .child(access)
                     .children(stop)
@@ -266,8 +266,6 @@ impl Composer {
         }
         let label = if s.editing {
             "Update queued message"
-        } else if s.command_running {
-            "Wait for the running command to finish, or stop it"
         } else if !s.working {
             "Send message"
         } else if s.queue_next {
@@ -275,9 +273,8 @@ impl Composer {
         } else {
             "Steer message"
         };
-        let blocked =
-            s.folder_missing || (s.empty && !s.editing) || (s.command_running && !s.editing);
-        let split = s.working && !s.editing && !s.command_running;
+        let blocked = s.folder_missing || (s.empty && !s.editing);
+        let split = s.working && !s.editing;
         let (fill, glyph) = (t.text, t.bg_editor);
         // The text's colour with the editor's on it, a shade lighter on hover; faint while there
         // is nothing to send.

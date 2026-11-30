@@ -15,6 +15,7 @@ use patchwork_design_theme::{fs_lg, fs_xs, theme};
 use patchwork_design_text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
+use super::background::Tasks;
 use super::footer::FooterState;
 use super::access_picker::access_of;
 use super::menus::{Menu, compact_label};
@@ -73,9 +74,6 @@ impl Composer {
         let picks = self.picks(cx);
         let footer_access = picks.access;
         let folder_missing = host.folder_missing(cx);
-        let command_running = host
-            .chat(cx)
-            .is_some_and(patchwork_client::local::core::chats::Chat::running_command);
         let provider_commands = host
             .chat(cx)
             .map(|t| t.slash_commands.clone())
@@ -183,12 +181,16 @@ impl Composer {
             editing,
             empty,
             folder_missing,
-            command_running,
             queue_next,
             can_compact,
         };
+        let tasks = host
+            .chat(cx)
+            .map(|chat| Tasks::of(chat, &host.tasks_listed_elsewhere(cx)))
+            .unwrap_or_default();
+        let tasks = self.tasks_chip(&tasks, &t, cx);
         let row = self.workspace_row(row, &footer.picks, &t, window, cx);
-        let footer = self.footer(&footer, &t, window, cx);
+        let footer = self.footer(&footer, tasks, &t, window, cx);
         let sigil_menu = self.sigil_menu(agent, &provider_commands, &t, window, cx);
         // What the message attaches, at the top of the card above the draft.
         let attached = (!attachments.is_empty()).then(|| {

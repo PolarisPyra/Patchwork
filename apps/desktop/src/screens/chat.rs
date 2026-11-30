@@ -118,7 +118,15 @@ impl ChatHost for Host {
             } else {
                 w.send_with(text, attachments, Some(new), role, queue, cx);
             }
+            // Sending moves on: the tasks Patchwork closing ended stop asking to run again.
+            w.dismiss_all_cut_off(cx);
         });
+    }
+
+    fn tasks_listed_elsewhere(&self, cx: &App) -> Vec<String> {
+        self.0.upgrade().map_or_else(Vec::new, |w| {
+            patchwork_desktop_chat::top_right::subagent_list::running_ids(w.read(cx))
+        })
     }
 }
 
@@ -157,6 +165,9 @@ impl Workspace {
             }
             ChatEvent::Reload => self.reload(cx),
             ChatEvent::OpenSettings(page) => self.open_settings(Some(page), window, cx),
+            ChatEvent::StopTask(task_id) => self.stop_background_task(task_id.clone(), cx),
+            ChatEvent::RunAgain(tool_id) => self.run_cut_off_again_by_id(tool_id, cx),
+            ChatEvent::DismissStopped => self.dismiss_all_cut_off(cx),
         }
     }
 }
