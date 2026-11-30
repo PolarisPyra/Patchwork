@@ -23,6 +23,8 @@ mod state;
 mod steps;
 
 pub(crate) use cleanup::ignored_only_here;
-pub(crate) use home::{PROJECT_DIR, keep_out_of_git, make_home};
+pub(crate) use home::{PROJECT_DIR, keep_out_of_git, make_home, top_of};
+#[cfg(test)]
+pub(crate) use home::home;
 #[doc(inline)]
 pub use state::{BranchCompare, Worktree, WorktreeMark, WorktreeState};

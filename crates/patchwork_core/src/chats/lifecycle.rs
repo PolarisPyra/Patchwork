@@ -196,7 +196,7 @@ impl Core {
             ..source
         };
         self.store.insert_chats(vec![chat.clone()])?;
-        self.copy_account(chat_id, &chat.id)?;
+        self.inherit_account(chat_id, &chat.id)?;
         if let Some((_, point)) = &branch {
             self.set_resume_point(&chat.id, Some(point))?;
         }

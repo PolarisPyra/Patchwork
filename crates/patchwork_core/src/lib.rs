@@ -8,6 +8,7 @@ pub mod android;
 pub mod quilts;
 pub mod backgrounds;
 pub mod agents;
+pub mod board;
 pub mod checks;
 pub mod costs;
 pub mod events;
@@ -29,6 +30,7 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
 }
 
 pub mod import;
+pub mod leases;
 pub mod logging;
 pub mod notifications;
 pub mod orchestration;
@@ -66,6 +68,8 @@ pub type WindowSink = Box<dyn Fn(ToWindow) + Send + Sync>;
 pub struct Core {
     pub(crate) store: Store,
     pub usage: usage::UsageCache,
+    /// What each chat is writing now, so no other writes there.
+    leases: leases::Leases,
     /// The limits of the Claude accounts added beside Claude Code's own.
     account_usage: accounts::AccountUsage,
     runner: Runner,
@@ -194,6 +198,7 @@ impl Core {
         let core = Arc::new_cyclic(|me| Self {
             store,
             usage: usage::UsageCache::default(),
+            leases: leases::Leases::default(),
             account_usage: accounts::AccountUsage::default(),
             runner: Runner::default(),
             chats_dir: data_dir.join("chats"),
@@ -282,6 +287,7 @@ impl Core {
             _ if chats::tools::is_tool(tool) => self
                 .runner
                 .run_chat_tool(self, chat_id, tool, args, stopped),
+            _ if board::is_tool(tool) => self.run_board_tool(chat_id, tool, args),
             quilts::TOOL => self.run_quilt_tool(chat_id, args),
             _ if tool.starts_with(crate::android::TOOL_PREFIX) => {
                 self.android().tool(chat_id, tool, args, stopped)
@@ -302,6 +308,7 @@ impl Core {
             "inputSchema": vault::requests::input_schema(),
         })];
         tools.extend(self.chat_tools(chat_id));
+        tools.extend(self.board_tools(chat_id));
         tools.extend(self.delegate_tools(chat_id));
         tools.extend(self.android().tools(chat_id));
         tools.extend(self.quilt_tools(chat_id));

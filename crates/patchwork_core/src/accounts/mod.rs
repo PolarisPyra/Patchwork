@@ -154,15 +154,16 @@ impl Core {
         }
     }
 
-    /// Has chat `to`, made from chat `from`, run on the same account.
+    /// Has new chat `to`, made from chat `from`, run on the same account, whatever new chats start
+    /// on.
     ///
     /// # Errors
     ///
     /// Returns an error when it cannot be saved.
-    pub(crate) fn copy_account(&self, from: &str, to: &str) -> Result<(), Error> {
+    pub(crate) fn inherit_account(&self, from: &str, to: &str) -> Result<(), Error> {
         match self.chat_account_id(from) {
             Some(id) => self.store.set_state(&key(to), &id),
-            None => Ok(()),
+            None => self.store.clear_state(&key(to)),
         }
     }
 

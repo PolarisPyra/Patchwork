@@ -508,14 +508,18 @@ fn start_chat(core: &Arc<Core>, caller: &Chat, args: &Value) -> Result<String, E
         effort: given("effort"),
         compact_window: None,
     };
-    let chat = core
-        .chats()
-        .start(new, prompt, Vec::new(), |chat| match agent_id {
+    let chat = core.chats().start(new, prompt, Vec::new(), |chat| {
+        // Work a chat hands on stays on its account.
+        if !dispatcher {
+            core.inherit_account(&caller.id, &chat.id)?;
+        }
+        match agent_id {
             Some(agent_id) => core
                 .store
                 .update_chat(&chat.id, |t| t.agent_id = Some(agent_id)),
             None => Ok(()),
-        })?;
+        }
+    })?;
     let id = chat.id;
     core.chat_app_visits(&caller.id, &id);
     if dispatch::watch(core, caller, &id) {
