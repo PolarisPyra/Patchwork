@@ -6,10 +6,9 @@ use serde::Serialize;
 
 use crate::provider::AgentKind;
 
-/// What Claude and Codex call their 5-hour window.
+/// What every provider's 5-hour window is called, Claude's name for it, so the limits read
+/// alike from provider to provider.
 pub(super) const SESSION_LABEL: &str = "Session (5h)";
-/// What agy calls its 5-hour window.
-pub(super) const FIVE_HOUR_LABEL: &str = "5-hour";
 
 /// One rate-limit window, e.g. the 5-hour session limit.
 #[derive(Debug, Clone, Serialize)]
@@ -36,7 +35,7 @@ impl UsageWindow {
     /// Whether this is a provider's 5-hour window.
     #[must_use]
     pub fn is_five_hour(&self) -> bool {
-        self.label == SESSION_LABEL || self.label == FIVE_HOUR_LABEL
+        self.label == SESSION_LABEL
     }
 }
 
