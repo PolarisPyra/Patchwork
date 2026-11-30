@@ -14,6 +14,7 @@ categories.workspace = true
 patchwork-model.workspace = true
 patchwork-lifecycle.workspace = true
 patchwork-platform.workspace = true
+dirs.workspace = true
 patchwork-sidecars.workspace = true
 patchwork-harness.workspace = true
 patchwork-themes.workspace = true
@@ -31,6 +32,8 @@ base64 = { workspace = true, default-features = true }
 url = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true, features = ["preserve_order"] }
 toml = { workspace = true, default-features = true }
+# Signing a CLI in to an MCP server: Claude Code's `mcp login` will not run without a terminal.
+portable-pty = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive", "rc"] }
 log = { workspace = true, default-features = true }
 uuid = { workspace = true, default-features = true, features = ["v4"] }

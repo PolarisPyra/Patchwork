@@ -289,6 +289,7 @@ pub fn render(
         .flex_col()
         .child(Section::new("Skills").action(tools).children(list))
         .child(Section::new("Where they live").child(folder))
+        .child(crate::settings::controls::share_with_clis(d, cx))
         .child(example(SKILLS_EXAMPLE, &t))
         .into_any_element()
 }

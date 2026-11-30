@@ -1,6 +1,6 @@
 //! The arguments that hand a CLI Patchwork's own server and the servers it shares, for one turn.
 
-// Rust guideline compliant 2026-11-23
+// Rust guideline compliant 2026-11-29
 
 use std::collections::BTreeMap;
 use serde_json::Value;
@@ -183,9 +183,12 @@ fn shared_relays(agent: AgentKind, root: &str) -> BTreeMap<String, Vec<String>> 
         .into_iter()
         .filter(|f| !f.server.disabled && f.approved)
         .filter_map(|f| {
-            let (ours, _) = shared
-                .iter()
-                .find(|(_, s)| mcp::same_server(&f.server, s))?;
+            // Patchwork's own entry for a server, written for CLIs outside it, names the server.
+            let launched = mcp::launched(&f.server);
+            let (ours, _) = shared.iter().find(|(name, s)| match launched {
+                Some(launched) => launched == name,
+                None => mcp::same_server(&f.server, s),
+            })?;
             let args = vec![
                 mcp::PROXY_ARG.to_string(),
                 relay.display().to_string(),

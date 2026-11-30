@@ -38,6 +38,21 @@ pub struct GatewayState {
 }
 
 impl SettingsDialog {
+    /// The chat app whose page is open, if any.
+    pub(in crate::settings) fn chat_app(&self) -> Option<Platform> {
+        self.gateway.selected
+    }
+
+    /// Opens `platform`'s page, or with None goes back to the grid.
+    pub(in crate::settings) fn show_chat_app(
+        &mut self,
+        platform: Option<Platform>,
+        cx: &mut Context<Self>,
+    ) {
+        self.gateway.selected = platform;
+        cx.notify();
+    }
+
     /// Goes back from a chat app's page to the grid. False when none is open.
     pub(crate) fn close_gateway(&mut self, cx: &mut Context<Self>) -> bool {
         if self.gateway.selected.take().is_none() {

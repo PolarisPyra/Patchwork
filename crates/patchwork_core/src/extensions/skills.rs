@@ -1,5 +1,12 @@
-//! Patchwork's skills: folders holding a `SKILL.md`, all kept in one skills folder that every
-//! agent loads. The folder is `skills` in the config folder unless the user picks another.
+//! Patchwork's skills: folders holding a `SKILL.md`, kept in one skills folder that every agent
+//! loads. The folder is `skills` in the config folder unless the user picks another.
+//!
+//! Skills travel both ways between Patchwork and the CLIs. Patchwork also lists the skills in the
+//! CLIs' own user folders (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`), so one
+//! installed for a CLI shows in the `$` menu and reaches every agent. And it links each of its own
+//! enabled skills into `~/.claude/skills` and `~/.agents/skills` while sharing with the CLIs is on
+//! in Settings, so a `claude` or `codex` started outside Patchwork has them too. A CLI is handed
+//! only the skills it does not find on its own.
 //!
 //! The skills folder: listing, mentioning, and mirroring skills into each agent, and watching for changes.
 
@@ -49,6 +56,48 @@ pub fn dir(settings: &Settings) -> PathBuf {
     }
 }
 
+/// The folder a skill was found in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    /// Patchwork's skills folder.
+    Patchwork,
+    /// `~/.claude/skills`, which Claude Code and OpenCode read.
+    Claude,
+    /// `~/.agents/skills`, which Codex, OpenCode and `npx skills` share.
+    Agents,
+    /// `~/.codex/skills`, which Codex reads.
+    Codex,
+}
+
+impl Source {
+    /// The CLIs' user folders, in the order a skill found in two of them is taken from.
+    const CLIS: [Self; 3] = [Self::Claude, Self::Agents, Self::Codex];
+
+    /// The folder under the home folder, for the CLIs' sources.
+    fn home_folder(self) -> Option<&'static str> {
+        match self {
+            Self::Patchwork => None,
+            Self::Claude => Some(".claude/skills"),
+            Self::Agents => Some(".agents/skills"),
+            Self::Codex => Some(".codex/skills"),
+        }
+    }
+}
+
+/// The user folders `cli` loads skills from by itself, without Patchwork handing them over.
+fn own_sources(cli: &str) -> &'static [Source] {
+    match cli {
+        "claude" => &[Source::Claude],
+        "codex" => &[Source::Agents, Source::Codex],
+        "opencode" => &[Source::Claude, Source::Agents],
+        _ => &[],
+    }
+}
+
+/// The folders Patchwork links its skills into, so the CLIs started outside it find them.
+const EXPORT_TO: [Source; 2] = [Source::Claude, Source::Agents];
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
@@ -58,14 +107,48 @@ pub struct Skill {
     pub path: String,
     /// Switched on in Settings; agents only load enabled skills.
     pub enabled: bool,
+    /// The folder it was found in.
+    pub source: Source,
+    /// Its folder as found there, which may be a link: the name a CLI knows it by.
+    #[serde(skip)]
+    entry: PathBuf,
+}
+
+impl Skill {
+    /// The name of its folder where it was found.
+    fn folder_name(&self) -> Option<&std::ffi::OsStr> {
+        self.entry.file_name()
+    }
+
+    /// Whether `cli` finds this skill in its own user folders under `home`, so it needs no copy.
+    fn found_by(&self, cli: &str, home: Option<&Path>) -> bool {
+        let (Some(home), Some(name)) = (home, self.folder_name()) else {
+            return false;
+        };
+        let Ok(real) = std::fs::canonicalize(&self.entry) else {
+            return false;
+        };
+        own_sources(cli)
+            .iter()
+            .filter_map(|source| source.home_folder())
+            .any(|folder| {
+                std::fs::canonicalize(home.join(folder).join(name)).is_ok_and(|p| p == real)
+            })
+    }
 }
 
 /// The skills in `dir`, by name: each subfolder with a `SKILL.md`.
+#[must_use]
 pub fn list(dir: &Path) -> Vec<Skill> {
+    list_in(dir, Source::Patchwork)
+}
+
+fn list_in(dir: &Path, source: Source) -> Vec<Skill> {
     let mut skills: Vec<Skill> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|entry| {
             let path = entry.path().join("SKILL.md");
             let text = std::fs::read_to_string(&path).ok()?;
@@ -81,6 +164,8 @@ pub fn list(dir: &Path) -> Vec<Skill> {
                 description,
                 path,
                 enabled: true,
+                source,
+                entry: entry.path(),
             })
         })
         .collect();
@@ -88,10 +173,37 @@ pub fn list(dir: &Path) -> Vec<Skill> {
     skills
 }
 
-/// The skills in the skills folder, each marked enabled unless switched off in Settings.
+/// The skills in `dir`, then those in the CLIs' user folders under `home` that are not the same
+/// skill or named the same as one already found.
+fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
+    let mut skills = list_in(dir, Source::Patchwork);
+    let Some(home) = home else {
+        return skills;
+    };
+    for source in Source::CLIS {
+        let Some(folder) = source.home_folder() else {
+            continue;
+        };
+        for skill in list_in(&home.join(folder), source) {
+            if !skills
+                .iter()
+                .any(|s| s.name == skill.name || s.path == skill.path)
+            {
+                skills.push(skill);
+            }
+        }
+    }
+    skills
+}
+
+fn home() -> Option<PathBuf> {
+    crate::system::files::paths::home_dir()
+}
+
+/// Patchwork's skills and the CLIs' own, each marked enabled unless switched off in Settings.
 #[must_use]
 pub fn all(settings: &Settings) -> Vec<Skill> {
-    let mut skills = list(&dir(settings));
+    let mut skills = gather(&dir(settings), home().as_deref());
     for skill in &mut skills {
         skill.enabled = !settings.disabled_skills.contains(&skill.name);
     }
@@ -154,12 +266,17 @@ pub fn invoked<'a>(text: &'a str, skills: &[Skill]) -> Option<(Skill, &'a str)> 
     Some((skill, after.unwrap_or(rest).trim()))
 }
 
-/// The message as the agent should get it when it invokes `skill`: Claude runs the skill as a
-/// command of the `claude` plugin, Codex reads a `$name` mention, and the rest are told
-/// which `SKILL.md` to follow.
+/// The message as the agent should get it when it invokes `skill`.
+///
+/// Claude runs the skill as a command: its own for one in `~/.claude/skills`, and else one of the
+/// `claude` plugin. Codex reads a `$name` mention, and the rest are told which `SKILL.md` to
+/// follow.
 #[must_use]
 pub fn invocation(agent: AgentKind, skill: &Skill, rest: &str) -> String {
     let text = match agent.capabilities().skill_call {
+        SkillCall::PluginCommand if skill.found_by("claude", home().as_deref()) => {
+            format!("/{} {rest}", skill.name)
+        }
         SkillCall::PluginCommand => format!("/{PLUGIN}:{} {rest}", skill.name),
         // A `$name` later in the message already mentions the skill.
         SkillCall::Mention if mentioned(rest).any(|name| name == skill.name) => rest.to_string(),
@@ -186,19 +303,22 @@ pub(crate) fn cli_dir(cli: &str) -> PathBuf {
 
 /// Syncs a CLI's `skills` folder with the enabled skills, and returns the CLI's folder.
 ///
-/// Makes the `skills` folder in a CLI's folder hold a copy of each enabled skill and nothing
-/// else, and returns the CLI's folder. The copies are brought up to date on every launch, so
-/// switched-off skills stay out. They are copies rather than links, since Windows needs a
-/// privilege to make links.
+/// Makes the `skills` folder in a CLI's folder hold a copy of each enabled skill the CLI does not
+/// find in its own user folders, and nothing else, and returns the CLI's folder. The copies are
+/// brought up to date on every launch, so switched-off skills stay out. They are copies rather
+/// than links, since Windows needs a privilege to make links.
 pub fn sync(settings: &Settings, cli: &str) -> Option<PathBuf> {
+    export(settings);
     let root = cli_dir(cli);
     let skills = root.join("skills");
     std::fs::create_dir_all(&skills).ok()?;
+    let home = home();
     let wanted: Vec<(std::ffi::OsString, PathBuf)> = enabled(settings)
         .iter()
+        .filter(|skill| !skill.found_by(cli, home.as_deref()))
         .filter_map(|skill| {
             let folder = Path::new(&skill.path).parent()?;
-            Some((folder.file_name()?.to_owned(), folder.to_path_buf()))
+            Some((skill.folder_name()?.to_owned(), folder.to_path_buf()))
         })
         .collect();
     for entry in std::fs::read_dir(&skills).ok()?.filter_map(Result::ok) {
@@ -263,8 +383,10 @@ const AGENT_SKILLS: [&str; 8] = [
     ".opencode/skills",
 ];
 
-/// Every folder agents read skills from, which they may read without asking: Patchwork's skills
-/// folder, each CLI's copies of the enabled skills, and the agents' own skills folders.
+/// Every folder agents read skills from, which they may read without asking.
+///
+/// Patchwork's skills folder, each CLI's copies of the enabled skills, the agents' own skills
+/// folders, and the real folder of each skill reached through a link.
 #[must_use]
 pub fn folders(settings: &Settings) -> Vec<PathBuf> {
     let mut out = vec![dir(settings)];
@@ -273,32 +395,136 @@ pub fn folders(settings: &Settings) -> Vec<PathBuf> {
             .iter()
             .map(|cli| cli_dir(cli).join("skills")),
     );
-    if let Some(home) = crate::system::files::paths::home_dir() {
+    if let Some(home) = home() {
         out.extend(AGENT_SKILLS.iter().map(|folder| home.join(folder)));
+    }
+    for skill in all(settings) {
+        if let Some(folder) = Path::new(&skill.path).parent()
+            && !out.iter().any(|f| folder.starts_with(f))
+        {
+            out.push(folder.to_path_buf());
+        }
     }
     out
 }
 
-/// Watches the skills folder until dropped.
+/// The folders whose skills Patchwork lists: its own and those of the CLIs that exist.
+#[must_use]
+pub fn watched(settings: &Settings) -> Vec<PathBuf> {
+    let home = home();
+    std::iter::once(dir(settings))
+        .chain(
+            Source::CLIS
+                .iter()
+                .filter_map(|s| Some(home.as_ref()?.join(s.home_folder()?))),
+        )
+        .filter(|folder| folder.is_dir())
+        .collect()
+}
+
+/// Links Patchwork's enabled skills into the CLIs' skills folders.
+///
+/// The folders are `~/.claude/skills` and `~/.agents/skills`, and the links are made while
+/// [`Settings::share_with_clis`] is on. Links it made for skills since switched off or deleted
+/// are removed, and all of them once sharing is off.
+pub fn export(settings: &Settings) {
+    let Some(home) = home() else {
+        return;
+    };
+    let ours: Vec<Skill> = if settings.share_with_clis {
+        enabled(settings)
+            .into_iter()
+            .filter(|s| s.source == Source::Patchwork)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    export_in(&dir(settings), &ours, &home);
+}
+
+/// Links `skills`, found in `dir`, into the CLIs' folders under `home`.
+fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
+    let Ok(dir) = std::fs::canonicalize(dir) else {
+        return;
+    };
+    for folder in EXPORT_TO.iter().filter_map(|s| s.home_folder()) {
+        let target = home.join(folder);
+        // Nothing to link, and no links of ours to remove.
+        if skills.is_empty() && !target.is_dir() {
+            continue;
+        }
+        if let Err(e) = std::fs::create_dir_all(&target) {
+            log::warn!(folder:% = target.display(), error:% = e; "could not create {{folder}}: {{error}}");
+            continue;
+        }
+        // Patchwork's skills folder set to a CLI's own: the skills are there already.
+        if std::fs::canonicalize(&target).is_ok_and(|t| t == dir) {
+            continue;
+        }
+        let wanted: Vec<&std::ffi::OsStr> = skills.iter().filter_map(Skill::folder_name).collect();
+        for entry in std::fs::read_dir(&target).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if links_into(&path, &dir) && !wanted.contains(&entry.file_name().as_os_str()) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        for skill in skills {
+            let Some(name) = skill.folder_name() else {
+                continue;
+            };
+            let link = target.join(name);
+            // A dangling link of ours is made again; anything else there is the user's.
+            if std::fs::symlink_metadata(&link).is_ok() {
+                if link.exists() || !links_into(&link, &dir) {
+                    continue;
+                }
+                let _ = std::fs::remove_file(&link);
+            }
+            if let Err(e) = link_dir(&dir.join(name), &link) {
+                log::warn!(
+                    skill:% = skill.name, folder:% = target.display(), error:% = e;
+                    "could not link the {{skill}} skill into {{folder}}: {{error}}"
+                );
+            }
+        }
+    }
+}
+
+/// Whether `path` is a link to somewhere inside `dir`.
+fn links_into(path: &Path, dir: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|to| {
+        let to = path.parent().map_or(to.clone(), |p| p.join(&to));
+        to.starts_with(dir)
+    })
+}
+
+#[cfg(unix)]
+fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(from, link)
+}
+
+/// Windows lets a link be made without the privilege only in developer mode; without it the CLIs
+/// go without Patchwork's skills, as they did before.
+#[cfg(windows)]
+fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(from, link)
+}
+
+/// Watches the skills folders until dropped.
 #[derive(Debug)]
 pub struct Watcher {
     _watcher: notify::RecommendedWatcher,
 }
 
-/// Watches `dir` and everything in it, following links, and runs `on_change` on a thread of its
-/// own once each burst of changes settles.
+/// Watches `dirs` and everything in them, following links, and runs `on_change` on a thread of
+/// its own once each burst of changes settles.
 ///
 /// # Errors
 ///
-/// Returns an error when the watcher cannot be created, cannot watch `dir`, or its chat cannot be
-/// started.
-pub fn watch(dir: &Path, on_change: impl Fn() + Send + 'static) -> Result<Watcher, Error> {
-    let watcher = settled(
-        "skills-watch",
-        &[dir.to_path_buf()],
-        RecursiveMode::Recursive,
-        on_change,
-    )?;
+/// Returns an error when the watcher cannot be created, cannot watch a folder, or its chat cannot
+/// be started.
+pub fn watch(dirs: &[PathBuf], on_change: impl Fn() + Send + 'static) -> Result<Watcher, Error> {
+    let watcher = settled("skills-watch", dirs, RecursiveMode::Recursive, on_change)?;
     Ok(Watcher { _watcher: watcher })
 }
 
@@ -319,4 +545,95 @@ pub fn instructions(skills: &[Skill]) -> Option<String> {
         }
     }
     Some(text)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A folder of its own under the system's temporary folder, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "patchwork-skills-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(&dir).expect("a scratch folder");
+            Self(std::fs::canonicalize(&dir).expect("its real path"))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn skill_in(dir: &Path, folder: &str, name: &str) {
+        let dir = dir.join(folder);
+        std::fs::create_dir_all(&dir).expect("a skill folder");
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\n---\n"))
+            .expect("SKILL.md");
+    }
+
+    #[test]
+    fn lists_the_clis_skills_after_patchworks() {
+        let scratch = Scratch::new();
+        let (ours, home) = (scratch.0.join("ours"), scratch.0.join("home"));
+        skill_in(&ours, "shared", "shared");
+        skill_in(&home.join(".claude/skills"), "shared", "shared");
+        skill_in(&home.join(".agents/skills"), "stageshow", "stageshow");
+        skill_in(&home.join(".codex/skills/.system"), "hidden", "hidden");
+        let skills = gather(&ours, Some(&home));
+        let names: Vec<(&str, Source)> =
+            skills.iter().map(|s| (s.name.as_str(), s.source)).collect();
+        assert_eq!(
+            names,
+            [("shared", Source::Patchwork), ("stageshow", Source::Agents)]
+        );
+    }
+
+    #[test]
+    fn a_linked_skill_is_listed_once() {
+        let scratch = Scratch::new();
+        let (ours, home) = (scratch.0.join("ours"), scratch.0.join("home"));
+        skill_in(&ours, "unslop", "unslop");
+        std::fs::create_dir_all(home.join(".claude/skills")).expect("the folder");
+        link_dir(&ours.join("unslop"), &home.join(".claude/skills/renamed")).expect("a link");
+        assert_eq!(gather(&ours, Some(&home)).len(), 1);
+    }
+
+    #[test]
+    fn a_cli_is_handed_only_the_skills_it_lacks() {
+        let scratch = Scratch::new();
+        let (ours, home) = (scratch.0.join("ours"), scratch.0.join("home"));
+        skill_in(&home.join(".agents/skills"), "find-skills", "find-skills");
+        let skills = gather(&ours, Some(&home));
+        let skill = &skills[0];
+        assert!(skill.found_by("codex", Some(&home)));
+        assert!(skill.found_by("opencode", Some(&home)));
+        assert!(!skill.found_by("claude", Some(&home)));
+    }
+
+    #[test]
+    fn export_links_skills_and_removes_its_stale_links_only() {
+        let scratch = Scratch::new();
+        let (ours, home) = (scratch.0.join("ours"), scratch.0.join("home"));
+        skill_in(&ours, "unslop", "unslop");
+        skill_in(&ours, "improve", "improve");
+        skill_in(&home.join(".claude/skills"), "improve", "users-own");
+        let claude = home.join(".claude/skills");
+        let skills = list(&ours);
+        export_in(&ours, &skills, &home);
+        assert!(links_into(&claude.join("unslop"), &ours));
+        assert!(links_into(&home.join(".agents/skills/unslop"), &ours));
+        // The user's own folder of that name stays.
+        std::fs::read_link(claude.join("improve")).unwrap_err();
+        // Switched off: its links go, and nothing else.
+        export_in(&ours, &[], &home);
+        std::fs::symlink_metadata(claude.join("unslop")).unwrap_err();
+        assert!(claude.join("improve/SKILL.md").is_file());
+    }
 }

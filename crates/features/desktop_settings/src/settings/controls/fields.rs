@@ -12,6 +12,8 @@ use gpui::{
 };
 use crate::settings::SettingsDialog;
 use gpui::component::Sizable as _;
+use gpui::component::ActiveTheme as _;
+use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::font_mono;
 
 /// What a text field does with its text when it is left or Enter is pressed.
@@ -98,6 +100,8 @@ pub struct FieldKind {
     /// More than one line, as a system prompt.
     pub lines: bool,
     pub mono: bool,
+    /// A search field: the kit's default height, with the magnifying glass inside at its left.
+    pub search: bool,
 }
 
 /// Subscribes the dialog to a field's editor: a live field saves at each change and runs its
@@ -259,6 +263,14 @@ impl SettingsDialog {
         }
         let (back, step) = (field.back.is_some(), field.step.is_some());
         let editor = match &area {
+            Area::Line(e) if kind.search => Input::new(e)
+                .prefix(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(icon(IconName::MagnifyingGlass, 14.)),
+                )
+                .aria_label(label)
+                .into_any_element(),
             Area::Line(e) => Input::new(e).small().aria_label(label).into_any_element(),
             Area::Lines(e) => Textarea::new(e).into_any_element(),
         };
@@ -371,6 +383,17 @@ impl SettingsDialog {
 
     /// Forgets the fields whose names start with `prefix`, so a form opened again starts from its
     /// values.
+    /// Whether the text cursor is in one of the page's fields or the page search.
+    pub(crate) fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.fields
+            .values()
+            .any(|f| f.area.focus_handle(cx).contains_focused(window, cx))
+            || self
+                .search
+                .as_ref()
+                .is_some_and(|s| s.read(cx).focus_handle(cx).contains_focused(window, cx))
+    }
+
     pub fn drop_fields(&mut self, prefix: &str) {
         self.fields.retain(|key, _| !key.starts_with(prefix));
     }

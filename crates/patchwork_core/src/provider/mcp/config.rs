@@ -1,6 +1,6 @@
 //! The servers in `mcp/`: reading and saving them, their stored secrets, and matching a CLI's servers against them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::system::Locked;
 use crate::Error;
@@ -84,10 +84,14 @@ pub struct ServerView {
     pub name: String,
     #[serde(flatten)]
     pub server: McpServer,
-    /// `off`, `starting`, `ready`, or `error`.
+    /// `off`, `starting`, `ready`, `signin` for a server at a URL that wants a sign-in, `cli`
+    /// for one that lets only other apps sign in and is left to Claude Code and Codex, or
+    /// `error`.
     pub status: &'static str,
     pub tools: Vec<ToolInfo>,
     pub error: Option<String>,
+    /// Whether Patchwork holds a sign-in to the server, for one at a URL.
+    pub signed_in: bool,
     /// See `identity`.
     pub identity: String,
     /// The file it is configured in.
@@ -125,6 +129,12 @@ pub fn init(config_dir: &Path) {
             log::warn!(error:% = e; "MCP relay for the CLIs did not start: {{error}}");
         }
     });
+}
+
+/// Sets the config folder alone, for a process that reads a server and starts none: the
+/// launcher a CLI outside Patchwork starts a server through.
+pub(super) fn set_dir(config_dir: &Path) {
+    let _ = DIR.set(config_dir.to_path_buf());
 }
 
 /// The folder Patchwork's own servers are configured in, a file each.
@@ -180,7 +190,7 @@ pub fn list() -> Vec<ServerView> {
     // A server added to the file by hand has not been started yet.
     if servers
         .iter()
-        .any(|(name, s)| !s.disabled && !pool.contains_key(name))
+        .any(|(name, s)| super::oauth::runs_here(name, s) && !pool.contains_key(name))
     {
         restart_changed();
     }
@@ -196,6 +206,7 @@ pub fn list() -> Vec<ServerView> {
             }
             let (status, tools, error) = match running {
                 _ if server.disabled => ("off", Vec::new(), None),
+                _ if !super::oauth::runs_here(&name, &server) => ("cli", Vec::new(), None),
                 None => ("starting", Vec::new(), None),
                 Some(entry) => match entry.conn.try_lock().as_deref() {
                     Err(_) | Ok(None) => ("starting", Vec::new(), None),
@@ -203,15 +214,25 @@ pub fn list() -> Vec<ServerView> {
                         ("error", Vec::new(), Some("The server exited".into()))
                     }
                     Ok(Some(Ok(conn))) => ("ready", conn.tool_infos(), None),
+                    Ok(Some(Err(e)))
+                        if server.url.is_some() && super::http::needs_sign_in(&e.to_string()) =>
+                    {
+                        ("signin", Vec::new(), Some(e.to_string()))
+                    }
                     Ok(Some(Err(e))) => ("error", Vec::new(), Some(e.to_string())),
                 },
             };
+            let signed_in = server
+                .url
+                .as_deref()
+                .is_some_and(|url| super::oauth::signed_in(&name, url));
             ServerView {
                 name,
                 server,
                 status,
                 tools,
                 error,
+                signed_in,
                 identity,
                 file,
             }
@@ -265,9 +286,11 @@ pub fn save(name: &str, previous: Option<String>, server: McpServer) -> Result<(
             remove_file(&previous)?;
             pool().remove(&previous);
             crate::provider::api::delete_secret(&secret_name(&previous));
+            super::oauth::forget(&previous);
         }
     }
     restart_changed();
+    super::export::resync();
     Ok(())
 }
 
@@ -336,6 +359,8 @@ pub fn remove(name: &str) -> Result<(), Error> {
     remove_file(name)?;
     pool().remove(name);
     crate::provider::api::delete_secret(&secret_name(name));
+    super::oauth::forget(name);
+    super::export::resync();
     Ok(())
 }
 

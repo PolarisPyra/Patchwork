@@ -8,7 +8,8 @@ use gpui::{AnyElement, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::ToolInfo;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{
-    FieldKind, Section, alert, empty, empty_action, list_box, search_box, warning_alert,
+    FieldKind, Section, alert, empty, empty_action, list_box, loading_row, search_box,
+    success_alert, warning_alert,
 };
 use crate::settings::extensions::filter_select;
 use patchwork_design_icons::IconName;
@@ -17,7 +18,7 @@ use patchwork_design_theme::theme;
 use patchwork_design_icons::icon;
 use super::form::Draft;
 use super::rows::server_row;
-use super::servers::{CLIENTS, Card, merge};
+use super::servers::{CLIENTS, Card, merge, order};
 use super::detail;
 use super::form;
 
@@ -35,14 +36,22 @@ pub fn render(
         .error
         .clone()
         .map(|e| alert("mcp-error", e).pt_0().pb_3());
-    // Nothing to show until the servers are listed.
+    let notice = d
+        .mcp
+        .notice
+        .clone()
+        .map(|n| success_alert("mcp-notice", n).pt_0().pb_3());
+    // Only a placeholder until the servers are listed.
     let Some(servers) = &d.mcp.servers else {
-        return div().children(error).into_any_element();
+        return div()
+            .children(error)
+            .child(Section::new("MCP servers").child(loading_row("Reading MCP servers…", &t)))
+            .into_any_element();
     };
     if d.mcp.editing.is_some() {
         return form::render(d, window, cx);
     }
-    let cards = merge(servers, &d.mcp.clis);
+    let mut cards = merge(servers, &d.mcp.clis);
     let app_icon = crate::settings::general::app_icon(&d.settings);
     // Tools API turns would get; past the budget, the last ones are left out.
     let on_count: usize = cards
@@ -52,6 +61,7 @@ pub fn render(
         .sum();
     let budget = d.mcp.budget.unwrap_or(usize::MAX);
     let over = on_count > budget;
+    order(&mut cards);
 
     if let Some(card) = d
         .mcp
@@ -63,8 +73,8 @@ pub fn render(
         return div()
             .flex()
             .flex_col()
+            .children(notice)
             .child(detail::render(d, &card, &app_icon, window, cx))
-            .children(error)
             .into_any_element();
     }
 
@@ -85,8 +95,15 @@ pub fn render(
             .cloned()
             .collect()
     };
+    // Servers waiting on a sign-in get a list of their own above the rest, whatever the search.
+    let waiting: Vec<(&Card, Vec<ToolInfo>)> = cards
+        .iter()
+        .filter(|c| c.sign_in_needed())
+        .map(|c| (c, Vec::new()))
+        .collect();
     let shown: Vec<(&Card, Vec<ToolInfo>)> = cards
         .iter()
+        .filter(|c| !c.sign_in_needed())
         .filter(|c| filter.is_none_or(|f| c.uses.iter().any(|u| u.client == f)))
         .map(|c| (c, matches(c)))
         .filter(|(c, m)| {
@@ -101,6 +118,7 @@ pub fn render(
         "Search",
         FieldKind {
             live: true,
+            search: true,
             ..Default::default()
         },
         |d, text, cx| {
@@ -136,10 +154,9 @@ pub fn render(
         .items_center()
         .gap_2()
         .child(picker)
-        .child(search_box(search, &t).min_w_0().w(px(208.)))
+        .child(search_box(search).min_w_0().w(px(208.)))
         .child(
             patchwork_design_theme::button("mcp-add")
-                .small()
                 .accessibility_label("Add server")
                 .px_2p5()
                 .gap_1p5()
@@ -154,24 +171,36 @@ pub fn render(
         warning_alert(
             "mcp-over-budget",
             format!(
-                "{on_count} tools are on, and an API request takes {budget}. The last {} are left out; turn some off on a server's page.",
+                "{} of {on_count} tools are left out of API chats, which carry {budget}. Turn some off on a server's page; Claude Code and Codex are not affected.",
                 on_count - budget
             ),
         )
         .pt_0()
         .mb_3()
     });
-    let rows: Vec<AnyElement> = shown
-        .iter()
-        .enumerate()
-        .map(|(ix, (c, m))| {
-            let m: Vec<_> = m.iter().collect();
-            server_row((ix, shown.len()), c, &m, over, &app_icon, &t, cx)
-        })
-        .collect();
-    let list = if rows.is_empty() && query.is_empty() {
+    let signing = d.mcp.signing_in.clone();
+    let draw = |cards: &[(&Card, Vec<ToolInfo>)], cx: &mut Context<SettingsDialog>| {
+        cards
+            .iter()
+            .enumerate()
+            .map(|(ix, (c, m))| {
+                let m: Vec<_> = m.iter().collect();
+                let at = (ix, cards.len());
+                server_row(at, c, &m, (over, signing.as_ref()), &app_icon, &t, cx)
+            })
+            .collect::<Vec<AnyElement>>()
+    };
+    let sign_in = (!waiting.is_empty()).then(|| {
+        Section::new("Sign-in needed")
+            .bare()
+            .child(list_box(draw(&waiting, cx), &t))
+    });
+    let rows = draw(&shown, cx);
+    let list = if rows.is_empty() && !waiting.is_empty() && query.is_empty() {
+        None
+    } else if rows.is_empty() && query.is_empty() {
         // The empty list offers the header's Add server again, as the step that fills it.
-        empty_action(
+        Some(empty_action(
             "No servers",
             patchwork_design_theme::button("mcp-add-empty")
                 .small()
@@ -180,23 +209,26 @@ pub fn render(
                     cx.listener(|d, _, window, cx| d.open_mcp_form(Draft::default(), window, cx)),
                 ),
             &t,
-        )
+        ))
     } else if rows.is_empty() {
-        empty(format!("Nothing matches “{}”", typed.trim()), &t)
+        Some(empty(format!("Nothing matches “{}”", typed.trim()), &t))
     } else {
-        list_box(rows, &t)
+        Some(list_box(rows, &t))
     };
     div()
         .flex()
         .flex_col()
         .children(error)
+        .children(notice)
+        .children(sign_in)
         .child(
             Section::new("MCP servers")
                 .action(tools)
                 .bare()
                 .children(warning)
-                .child(list),
+                .children(list),
         )
+        .child(crate::settings::controls::share_with_clis(d, cx))
         .into_any_element()
 }
 

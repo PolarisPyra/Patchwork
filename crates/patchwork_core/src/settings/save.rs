@@ -1,6 +1,6 @@
 //! Saving the app's settings, and what the rest of the backend does when they change.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::system::Locked;
 use std::sync::Arc;
@@ -12,12 +12,44 @@ use crate::permissions;
 use crate::{Error, Core};
 
 impl Core {
-    /// Watches the skills folder in place of any watch before, passing the skills to
+    /// Shares Patchwork's skills and MCP servers with the CLIs started outside it while
+    /// [`Settings::share_with_clis`] is on, and takes them back once it is off.
+    ///
+    /// Links the enabled skills into the CLIs' skills folders, again on every change to them, and
+    /// writes each enabled MCP server into their user config under its own name, again on every
+    /// change to the servers (see [`skills::export`] and [`crate::provider::mcp::register`]).
+    pub(crate) fn share_with_clis(self: &Arc<Self>) {
+        let settings = self.store.settings();
+        let share = settings.share_with_clis;
+        let mut current = self.share_watch.locked();
+        *current = None;
+        let core = Arc::downgrade(self);
+        let link = move || {
+            if let Some(core) = core.upgrade() {
+                skills::export(&core.store.settings());
+            }
+        };
+        let folder = skills::dir(&settings);
+        if share && folder.is_dir() {
+            match skills::watch(std::slice::from_ref(&folder), link.clone()) {
+                Ok(watcher) => *current = Some(watcher),
+                Err(e) => {
+                    log::warn!(error:% = e; "changes to skills will reach the CLIs only at the next launch: {{error}}");
+                }
+            }
+        }
+        std::thread::spawn(move || {
+            link();
+            crate::provider::mcp::register(share);
+        });
+    }
+
+    /// Watches the skills folders in place of any watch before, passing the skills to
     /// `on_change` after each settled burst of changes.
     ///
     /// # Errors
     ///
-    /// Returns an error when the skills watcher cannot be created or cannot watch the skills
+    /// Returns an error when the skills watcher cannot be created or cannot watch a skills
     /// folder.
     pub fn watch_skills(
         self: &Arc<Self>,
@@ -27,7 +59,7 @@ impl Core {
         *current = None;
         // The watcher lives in the core, so it holds the core weakly.
         let core = Arc::downgrade(self);
-        let watcher = skills::watch(&skills::dir(&self.store.settings()), move || {
+        let watcher = skills::watch(&skills::watched(&self.store.settings()), move || {
             if let Some(core) = core.upgrade() {
                 on_change(skills::all(&core.store.settings()));
             }
@@ -102,6 +134,15 @@ impl Core {
         // prompt, skills or hooks, so the next message starts a new one.
         if guards_changed || prompt_changed || extensions_changed {
             self.runner.retire_all_idle();
+        }
+        // The CLIs' folders and config follow the sharing switch, the skills that are on, and the
+        // folder they come from.
+        if (old.share_with_clis != new.share_with_clis
+            || old.skills_dir != new.skills_dir
+            || old.disabled_skills != new.disabled_skills)
+            && let Some(core) = &core
+        {
+            core.share_with_clis();
         }
         // Keeping or dropping the key that opens a vault that never locks waits on the keychain.
         if old.vault.timeout != new.vault.timeout {

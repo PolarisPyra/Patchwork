@@ -8,6 +8,7 @@
 
 mod controls;
 mod dialog;
+mod history;
 mod keyboard;
 mod nav;
 mod pages;

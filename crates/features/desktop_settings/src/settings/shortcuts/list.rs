@@ -10,6 +10,7 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::separator::Separator;
+use gpui::component::list::ListItem;
 use gpui::component::tab::{Tab, TabBar};
 use std::collections::HashMap;
 
@@ -610,14 +611,17 @@ fn chips(
         let picked = chips.iter().position(|(c, _, _)| *c == chip);
         let tabs = chips.iter().map(|&(c, label, count)| {
             let warn = c == Chip::Conflicts && count.is_some_and(|n| n > 0);
-            Tab::new().label(label).when_some(count, |tab, n| {
-                tab.suffix(
-                    div()
-                        .text_size(px(fs_xs()))
-                        .text_color(if warn { t.warning } else { t.text_subtle })
-                        .child(n.to_string()),
-                )
-            })
+            Tab::new()
+                .cursor_pointer()
+                .label(label)
+                .when_some(count, |tab, n| {
+                    tab.suffix(
+                        div()
+                            .text_size(px(fs_xs()))
+                            .text_color(if warn { t.warning } else { t.text_subtle })
+                            .child(n.to_string()),
+                    )
+                })
         });
         let dialog = dialog.clone();
         TabBar::new(id)
@@ -734,32 +738,14 @@ fn row(
     let changed = matches!(item, Item::Command(c) if index.overrides.contains_key(c.id));
     let parts = index.parts(item);
     let recording = matches!(item, Item::Command(c) if d.shortcuts.recording == Some(c.id));
-    let hover = t.bg_hover;
-    div()
-        .id(("shortcut-row", at))
-        .role(Role::ListItem)
-        .aria_label(SharedString::from(item.title()))
-        .aria_selected(selected)
-        .tab_index(0)
-        .relative()
+    let dialog = cx.entity().downgrade();
+    // The kit's row paints the hover; `confirmed` keeps it off the open row, whose fill is the
+    // app's selected colour rather than the kit's accent.
+    let content = div()
+        .w_full()
         .flex()
         .items_center()
         .gap_2p5()
-        .h(px(ROW_H))
-        .px_4()
-        .border_x_1()
-        .border_t_1()
-        .border_color(t.border)
-        .when(first, |r| r.rounded_t(px(radius_lg())))
-        .when(last, |r| r.border_b_1().rounded_b(px(radius_lg())))
-        .map(|r| {
-            if selected {
-                r.bg(t.bg_selected)
-            } else {
-                r.bg(tint(t)).hover(move |s| s.bg(hover))
-            }
-        })
-        .on_click(cx.listener(move |d, _, _, cx| d.show_spot(spot, cx)))
         .child(
             div().flex_1().min_w_0().child(
                 div()
@@ -826,6 +812,27 @@ fn row(
             } else {
                 r.children(keys_or(&parts, t))
             }
-        }))
+        }));
+    ListItem::new(("shortcut-row", at))
+        .confirmed(selected)
+        .accessibility_label(SharedString::from(item.title()))
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .tab_index(0)
+        .cursor_pointer()
+        .h(px(ROW_H))
+        .py_0()
+        .px_4()
+        .text_color(t.text)
+        .border_x_1()
+        .border_t_1()
+        .border_color(t.border)
+        .when(first, |r| r.rounded_t(px(radius_lg())))
+        .when(last, |r| r.border_b_1().rounded_b(px(radius_lg())))
+        .bg(if selected { t.bg_selected } else { tint(t) })
+        .on_click(move |_, _, cx| {
+            let _ = dialog.update(cx, |d, cx| d.show_spot(spot, cx));
+        })
+        .child(content)
         .into_any_element()
 }

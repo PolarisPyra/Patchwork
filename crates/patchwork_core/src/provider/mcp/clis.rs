@@ -8,7 +8,7 @@
 //! asks before using a server from a project's `.mcp.json`, and Codex reads a project's
 //! `.codex/config.toml` only in a project the user trusts.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::system::Locked;
 use crate::Error;
@@ -48,7 +48,8 @@ pub struct CliServer {
     /// same card as Patchwork's or the other CLI's copy of it.
     pub key: String,
     pub name: String,
-    /// `user`, `project`, or `local` (Claude Code's own setting for one project).
+    /// `user`, `project`, `local` (Claude Code's own setting for one project), or `plugin` (a
+    /// Claude Code plugin's).
     pub scope: &'static str,
     /// The Patchwork project a project or local server belongs to.
     pub project: Option<String>,
@@ -72,8 +73,8 @@ pub struct CliServer {
 /// One server read from a CLI's config.
 pub(super) struct Found {
     pub(super) name: String,
-    scope: &'static str,
-    project: Option<String>,
+    pub(super) scope: &'static str,
+    pub(super) project: Option<String>,
     file: PathBuf,
     pub(super) server: McpServer,
     /// The CLI would run it: always for the user's own servers, and for a project's once the
@@ -88,6 +89,7 @@ pub fn list(projects: &[Project]) -> Vec<CliGroup> {
     let claude = crate::provider::claude::settings_file();
     let codex = crate::provider::codex::config_file();
     let shared = mcp::shared_servers();
+    let ours = super::read_config().mcp_servers;
     [
         (
             AgentKind::Claude,
@@ -104,7 +106,7 @@ pub fn list(projects: &[Project]) -> Vec<CliGroup> {
     .map(|(agent, file, found)| CliGroup {
         agent,
         file: file.display().to_string(),
-        servers: found.into_iter().map(|f| view(f, &shared)).collect(),
+        servers: found.into_iter().map(|f| view(f, &shared, &ours)).collect(),
     })
     .collect()
 }
@@ -116,7 +118,7 @@ pub fn refresh(key: &str, projects: &[Project]) {
         .into_iter()
         .filter(|f| mcp::identity(&f.server) == key)
     {
-        view(found, &[]);
+        view(found, &[], &BTreeMap::new());
     }
 }
 
@@ -196,16 +198,30 @@ fn save_cache(tools: &Listings) {
 }
 
 /// The view of a server, starting to read its tools if they are not known yet.
-fn view(found: Found, shared: &[(String, McpServer)]) -> CliServer {
+///
+/// `ours` are Patchwork's servers: an entry Patchwork wrote for one of them goes on that server's
+/// card, and is not started to list its tools, which Patchwork's own copy lists.
+fn view(
+    found: Found,
+    shared: &[(String, McpServer)],
+    ours: &BTreeMap<String, McpServer>,
+) -> CliServer {
+    let own = super::launch::patchwork_server(&found.name, &found.server, ours);
     let relayed = !found.server.disabled
         && found.approved
         && mcp::relay_file().is_some()
-        && shared
-            .iter()
-            .any(|(_, s)| mcp::same_server(&found.server, s));
-    let key = mcp::identity(&found.server);
+        && shared.iter().any(|(name, s)| match own {
+            Some((own, _)) => own == name,
+            None => mcp::same_server(&found.server, s),
+        });
+    let key = own.map_or_else(
+        || mcp::identity(&found.server),
+        |(name, server)| mcp::identity(&super::resolved(name, server)),
+    );
     let state = if found.server.disabled || !found.approved {
         None
+    } else if own.is_some() {
+        Some(Some(Ok(Vec::new())))
     } else {
         let mut tools = cache();
         let state = tools.get(&key).cloned();
@@ -274,7 +290,8 @@ fn env_var(name: &str) -> Option<String> {
 }
 
 /// Claude Code's servers: its user servers, each project's local ones in `.claude.json`, and
-/// the project's shared `.mcp.json`. A project server turned off in Claude Code shows as off.
+/// the project's shared `.mcp.json`, and the servers of the plugins the user turned on. A project
+/// server turned off in Claude Code shows as off.
 pub(super) fn claude_servers(file: &Path, projects: &[Project]) -> Vec<Found> {
     type Check<'a> = &'a dyn Fn(&str) -> bool;
     let config: Value = std::fs::read_to_string(file)
@@ -323,6 +340,13 @@ pub(super) fn claude_servers(file: &Path, projects: &[Project]) -> Vec<Found> {
     };
     let all = |_: &str| true;
     add(&config["mcpServers"], "user", None, file, &|_| false, &all);
+    if let Some(home) = crate::provider::claude::home() {
+        for (plugin_file, servers) in
+            super::plugins::claude_plugin_servers(&home, &user_settings, &env_var)
+        {
+            add(&servers, "plugin", None, &plugin_file, &|_| false, &all);
+        }
+    }
     for project in projects {
         let settings = &config["projects"][&project.path];
         let listed = |key: &str, name: &str| {

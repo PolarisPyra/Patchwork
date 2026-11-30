@@ -1,7 +1,7 @@
 //! Patchwork's backend. The desktop app calls these methods and receives
 //! agent events from them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 pub mod android;
 pub mod quilts;
@@ -13,7 +13,20 @@ pub mod events;
 pub mod extensions;
 pub mod gateway;
 pub use patchwork_harness as harness;
-pub use patchwork_harness::helper_role;
+
+/// The helper the first argument names, from [`harness::helper_role`] or the MCP launcher.
+///
+/// The launcher is how a CLI started outside Patchwork starts one of Patchwork's MCP servers, or
+/// reads a URL server's headers, with the values Patchwork saved for it.
+#[must_use]
+pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
+    match arg {
+        provider::mcp::LAUNCH_ARG => Some(provider::mcp::run_launch),
+        provider::mcp::HEADERS_ARG => Some(provider::mcp::run_headers),
+        _ => harness::helper_role(arg),
+    }
+}
+
 pub mod import;
 pub mod logging;
 pub mod notifications;
@@ -77,6 +90,8 @@ pub struct Core {
     project_watch: std::sync::Mutex<Option<projects::ProjectWatch>>,
     /// The watcher on the skills folder, while Settings shows the skills.
     skills_watch: std::sync::Mutex<Option<skills::Watcher>>,
+    /// Links the skills into the CLIs' folders as they change; see `share_with_clis`.
+    share_watch: std::sync::Mutex<Option<skills::Watcher>>,
     themes_watch: std::sync::Mutex<Option<themes::Watcher>>,
     /// The custom agents that `&name` summons.
     pub agents: Arc<extensions::agents::Library>,
@@ -188,6 +203,7 @@ impl Core {
             sink: Arc::from(sink),
             project_watch: std::sync::Mutex::default(),
             skills_watch: std::sync::Mutex::default(),
+            share_watch: std::sync::Mutex::default(),
             themes_watch: std::sync::Mutex::default(),
             agents,
             terminals: terminal::Terminals::default(),
@@ -202,6 +218,7 @@ impl Core {
         });
         core.purge_removed_backgrounds();
         core.install_handlers();
+        core.share_with_clis();
         std::thread::spawn(vault::take_old);
         core.lock_when_idle();
         Ok(core)

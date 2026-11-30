@@ -162,6 +162,7 @@ impl SettingsDialog {
         div().flex_none().w_48().child(
             Select::new(&state)
                 .id(key)
+                .cursor_pointer()
                 .placeholder(current)
                 .accessibility_label(label)
                 .menu_max_h(px(360.)),

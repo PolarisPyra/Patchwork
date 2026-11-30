@@ -1,7 +1,7 @@
 //! A server's page: who runs it and from which file, its status, its
 //! environment's names, and its tools, which Patchwork's own copy can leave out of API turns.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -9,7 +9,7 @@ use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::{self, McpServer, clis};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{FieldKind, letter_badge, switch};
+use crate::settings::controls::{FieldKind, alert, letter_badge, switch};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{font_mono, fs_lg, fs_sm, fs_xs, radius, radius_sm, Theme, theme};
 
@@ -31,8 +31,10 @@ impl SettingsDialog {
 }
 
 /// One client's entry: its logo and status, its file, its scope, and what can be done with it.
+/// `signing` is whether its CLI is signing in to it now.
 fn use_row(
     u: &super::Use,
+    signing: bool,
     app_icon: &SharedString,
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
@@ -42,6 +44,13 @@ fn use_row(
     let muted = t.text_muted;
     let status = u.status;
     let line = match &u.error {
+        // The server is fine; it waits on the Sign in button beside this.
+        Some(_) if status == "signin" => div().text_size(px(fs_sm())).text_color(t.warning).child(
+            div()
+                .id("mcp-signin-needed")
+                .role(gpui::Role::Status)
+                .child("Sign-in needed"),
+        ),
         // Wraps, so the whole reason can be read.
         Some(e) => div()
             .min_w_0()
@@ -87,7 +96,18 @@ fn use_row(
                 d.child(div().flex_none().child("· runs Patchwork's copy"))
             })
             .when(u.signed_in, |d| {
-                d.child(div().flex_none().child(format!("· signed in to {client}")))
+                d.child(div().flex_none().child(if u.own.is_some() {
+                    "· signed in".to_string()
+                } else {
+                    format!("· signed in to {client}")
+                }))
+            })
+            .when(status == "cli", |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .child("· only Claude Code and Codex can sign in"),
+                )
             })
             .when(status == "unapproved", |d| {
                 d.child(div().flex_none().child(if u.client == Client::Codex {
@@ -120,7 +140,12 @@ fn use_row(
                         .rounded_full()
                         .border_2()
                         .border_color(t.bg_elevated)
-                        .bg(super::dot(status, t)),
+                        // Amber while it waits on a sign-in, as the list shows it.
+                        .bg(if status == "signin" && !(u.signed_in && u.own.is_none()) {
+                            t.warning
+                        } else {
+                            super::dot(status, t)
+                        }),
                 ),
         )
         .child(
@@ -190,6 +215,57 @@ fn use_row(
                     d.save_own(&own, |s| s.disabled = !s.disabled, cx);
                 })),
             );
+    }
+    if let Some(key) = u.sign_in_key()
+        && u.can_sign_in()
+    {
+        let who = u.client;
+        let server = u.name.clone();
+        let id = SharedString::from(format!("mcp-signin-{client}-{key}"));
+        row = if signing {
+            row.child(
+                div()
+                    .flex_none()
+                    .text_size(px(fs_sm()))
+                    .text_color(muted)
+                    .child("Finish in your browser"),
+            )
+            .child(
+                patchwork_design_theme::button(id)
+                    .small()
+                    .accessibility_label(format!("Cancel signing in to {}", u.name))
+                    .child("Cancel")
+                    .on_click(cx.listener(|d, _, _, cx| d.mcp_cancel_sign_in(cx))),
+            )
+        } else if u.signed_in && status != "signin" {
+            row.child(
+                patchwork_design_theme::button(id)
+                    .small()
+                    .accessibility_label(format!("Sign {client} out of {}", u.name))
+                    .child("Sign out")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        d.mcp_sign_out(who, key.clone(), cx);
+                    })),
+            )
+        } else {
+            let button = patchwork_design_theme::button(id);
+            // The server is waiting on it, so it is the step to take.
+            let button = if status == "signin" {
+                button.primary()
+            } else {
+                button
+            };
+            row.child(
+                button
+                    .small()
+                    .accessibility_label(format!("Sign {client} in to {}", u.name))
+                    .tooltip("Opens the server's sign-in page in your browser")
+                    .child("Sign in")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        d.mcp_sign_in(who, key.clone(), server.clone(), cx);
+                    })),
+            )
+        };
     }
     if let Some((key, _)) = u.cli.clone() {
         row = if status != "off" && status != "listing" && status != "unapproved" {
@@ -267,10 +343,8 @@ pub fn render(
                 .icon(IconName::CaretLeft)
                 .accessibility_label("Back")
                 .tooltip("Back")
-                .on_click(cx.listener(|d, _, _, cx| {
-                    d.mcp.open_id = None;
-                    cx.notify();
-                })),
+                // The same step as the mouse's back button, so Forward comes back here.
+                .on_click(cx.listener(|d, _, _, cx| d.go_back(cx))),
         )
         .child(letter_badge(&card.name, 40., &t))
         .child(
@@ -304,10 +378,19 @@ pub fn render(
                 }))
         }));
 
-    let uses: Vec<AnyElement> = card
-        .uses
-        .iter()
-        .map(|u| use_row(u, app_icon, &t, cx))
+    let guide = cli_guide(d, card, &t, cx);
+
+    // A server left to the CLIs lists their rows first: they are the ones to sign in.
+    let mut ordered: Vec<&super::Use> = card.uses.iter().collect();
+    ordered.sort_by_key(|u| u.status == "cli");
+    let uses: Vec<AnyElement> = ordered
+        .into_iter()
+        .map(|u| {
+            let signing = u
+                .sign_in_key()
+                .is_some_and(|key| d.mcp.signing_in.as_ref() == Some(&(u.client, key)));
+            use_row(u, signing, app_icon, &t, cx)
+        })
         .collect();
 
     // Claude Code and Codex can use Patchwork's copy of a server they also configure.
@@ -466,7 +549,11 @@ pub fn render(
                             .child(
                                 patchwork_design_theme::button("mcp-all-on")
                                     .small()
-                                    .label("All on")
+                                    .label(if query.is_empty() {
+                                        "All on"
+                                    } else {
+                                        "Shown on"
+                                    })
                                     .on_click(cx.listener(turn(
                                         true,
                                         o.clone(),
@@ -477,7 +564,11 @@ pub fn render(
                             .child(
                                 patchwork_design_theme::button("mcp-all-off")
                                     .small()
-                                    .label("All off")
+                                    .label(if query.is_empty() {
+                                        "All off"
+                                    } else {
+                                        "Shown off"
+                                    })
                                     .on_click(cx.listener(turn(
                                         false,
                                         o,
@@ -496,9 +587,93 @@ pub fn render(
         .flex_col()
         .gap_4()
         .child(header)
-        .child(div().flex().flex_col().gap_1p5().children(uses))
+        .children(guide)
+        // What went wrong with a row shows under the rows, spaced as they are.
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .children(uses)
+                .children(d.mcp.error.clone().map(|e| alert("mcp-error", e).pt_0())),
+        )
         .children(share)
         .children(env)
         .children(tools_section)
         .into_any_element()
+}
+
+/// What to do with a server that refuses Patchwork's sign-in: sign in through a CLI that has it,
+/// or, when none does, share Patchwork's servers with the CLIs so they get it. None for any other
+/// server.
+fn cli_guide(
+    d: &SettingsDialog,
+    card: &Card,
+    t: &Theme,
+    cx: &mut Context<SettingsDialog>,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let refused = card
+        .uses
+        .iter()
+        .any(|u| u.client == Client::Patchwork && u.status == "cli");
+    if !refused {
+        return None;
+    }
+    let mut clis: Vec<&str> = Vec::new();
+    for u in card.uses.iter().filter(|u| u.cli.is_some()) {
+        if !clis.contains(&u.client.label()) {
+            clis.push(u.client.label());
+        }
+    }
+    let shared = d.settings.share_with_clis;
+    let text = if !clis.is_empty() {
+        format!(
+            "{} does not let Patchwork sign in. Sign in through {} below; chats with it use \
+             the server from there.",
+            card.name,
+            clis.join(" or ")
+        )
+    } else if shared {
+        format!(
+            "{} does not let Patchwork sign in. Patchwork is adding it to Claude Code and \
+             Codex, where you can sign in.",
+            card.name
+        )
+    } else {
+        format!(
+            "{} does not let Patchwork sign in. Share it with Claude Code and Codex to sign \
+             in through them.",
+            card.name
+        )
+    };
+    let share = (clis.is_empty() && !shared).then(|| {
+        patchwork_design_theme::button("mcp-share-clis")
+            .primary()
+            .small()
+            .accessibility_label("Share Patchwork's MCP servers with Claude Code and Codex")
+            .label("Share with the CLIs")
+            .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.share_with_clis = true, cx)))
+    });
+    Some(
+        div()
+            .id("mcp-cli-guide")
+            .role(gpui::Role::Note)
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(px(radius()))
+            .border_1()
+            .border_color(t.border)
+            .px_3()
+            .py_2p5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child(text),
+            )
+            .children(share),
+    )
 }

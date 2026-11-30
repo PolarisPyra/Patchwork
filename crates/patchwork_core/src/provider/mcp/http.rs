@@ -1,6 +1,6 @@
 //! A server at a URL, spoken to over MCP's streamable HTTP.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::system::Locked;
 use crate::Error;
@@ -19,6 +19,9 @@ use super::{announce, Answer, CALL_TIMEOUT, Notices, PROTOCOL};
 pub(super) struct HttpServer {
     url: Arc<str>,
     headers: Arc<BTreeMap<String, String>>,
+    /// The server's name, for the token Patchwork signed in to it with; `None` for a server
+    /// that is only probed.
+    oauth: Option<Arc<str>>,
     session: Arc<Mutex<Option<String>>>,
     http: ureq::Agent,
     /// Cleared when the server cannot be reached or has dropped the session, so the next
@@ -28,7 +31,12 @@ pub(super) struct HttpServer {
 }
 
 impl HttpServer {
-    pub(super) fn new(url: &str, headers: &BTreeMap<String, String>, notices: Notices) -> Self {
+    pub(super) fn new(
+        url: &str,
+        headers: &BTreeMap<String, String>,
+        oauth: Option<&str>,
+        notices: Notices,
+    ) -> Self {
         let http = ureq::Agent::config_builder()
             // Generous for a remote server; a slower connect means it is unreachable.
             .timeout_connect(Some(Duration::from_secs(30)))
@@ -39,6 +47,7 @@ impl HttpServer {
         HttpServer {
             url: url.into(),
             headers: Arc::new(headers.clone()),
+            oauth: oauth.map(Into::into),
             session: Arc::default(),
             http,
             alive: Arc::new(AtomicBool::new(true)),
@@ -58,6 +67,16 @@ impl HttpServer {
         }
         for (name, value) in self.headers.iter() {
             request = request.header(name, value);
+        }
+        // A header the user set wins over the sign-in.
+        if let Some(name) = self.oauth.as_deref()
+            && !self
+                .headers
+                .keys()
+                .any(|k| k.eq_ignore_ascii_case("authorization"))
+            && let Some(bearer) = super::oauth::bearer(name, &self.url)
+        {
+            request = request.header("Authorization", bearer);
         }
         let response = request.send(message.to_string()).map_err(|e| {
             self.alive.store(false, Ordering::Relaxed);
@@ -95,7 +114,7 @@ impl HttpServer {
         if !response.status().is_success() {
             let text = response.body_mut().read_to_string().unwrap_or_default();
             let hint = if matches!(status, 401 | 403) {
-                " Check the server's headers."
+                " Sign in, or check the server's headers."
             } else {
                 ""
             };
@@ -145,3 +164,8 @@ impl HttpServer {
 // instead start Patchwork's binary as a relay (`--mcp-proxy`), which passes the CLI's messages
 // to the copy Patchwork runs. The relay reaches Patchwork over a local socket; the port and a token that
 // proves the caller may use it are in a file only the user can read.
+
+/// Whether a server's error says it wants a sign-in: it answered 401 or 403.
+pub(super) fn needs_sign_in(error: &str) -> bool {
+    error.contains("answered 401") || error.contains("answered 403")
+}

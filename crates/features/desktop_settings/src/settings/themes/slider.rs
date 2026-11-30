@@ -81,9 +81,11 @@ impl Sliders {
             .gap_2()
             .px_1()
             .child(
-                div()
-                    .w_40()
-                    .child(Slider::new(&self.states[n]).accessibility_label(label)),
+                div().w_40().child(
+                    Slider::new(&self.states[n])
+                        .cursor_pointer()
+                        .accessibility_label(label),
+                ),
             )
             .child(
                 div()

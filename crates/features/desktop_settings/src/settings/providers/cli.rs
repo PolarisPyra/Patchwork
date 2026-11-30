@@ -69,11 +69,12 @@ pub struct Details {
 }
 
 impl SettingsDialog {
-    pub(in crate::settings::providers) fn open_details(
-        &mut self,
-        kind: AgentKind,
-        cx: &mut Context<Self>,
-    ) {
+    /// The CLI whose details are open, if any.
+    pub(in crate::settings) fn details_kind(&self) -> Option<AgentKind> {
+        self.providers.details.as_ref().map(|d| d.kind)
+    }
+
+    pub(in crate::settings) fn open_details(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
         self.providers.details = Some(Details {
             kind,
             info: None,
@@ -87,7 +88,7 @@ impl SettingsDialog {
         self.read_details(cx);
     }
 
-    fn close_details(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn close_details(&mut self, cx: &mut Context<Self>) {
         self.providers.details = None;
         self.drop_fields(SEARCH_FIELD);
         cx.notify();

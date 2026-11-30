@@ -120,6 +120,7 @@ pub fn switch(
     t: &Theme,
 ) -> Switch {
     Switch::new(ElementId::Name(id.into()))
+        .cursor_pointer()
         .checked(on)
         .accessibility_label(label.into())
         .color(t.accent)
@@ -167,20 +168,8 @@ pub fn detail_header(
 }
 
 /// A search `field` at the right of a toolbar, with the glass at its left.
-pub fn search_box(field: Div, t: &Theme) -> Div {
-    div()
-        .relative()
-        .flex()
-        .items_center()
-        .ml_auto()
-        .child(field.w_full().pl(px(26.)))
-        .child(
-            div()
-                .absolute()
-                .left(px(8.))
-                .text_color(t.text_muted)
-                .child(icon(IconName::MagnifyingGlass, 13.)),
-        )
+pub fn search_box(field: Div) -> Div {
+    div().flex().items_center().ml_auto().child(field.w_full())
 }
 
 /// What a list shows when nothing is in it: gpui-kit's [`Empty`] with the reason as its title.
@@ -329,6 +318,18 @@ pub fn switch_row(
     let t = *theme(cx);
     token_row(title, &t)
         .child(switch(id, title, on, &t).on_click(cx.listener(move |d, _, _, cx| flip(d, !on, cx))))
+}
+
+/// The section that shares Patchwork's skills and MCP servers with a Claude Code or Codex started
+/// outside Patchwork, shown on both pages it covers.
+pub fn share_with_clis(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> super::Section {
+    super::Section::new("Outside Patchwork").child(switch_row(
+        "share-with-clis",
+        "Share skills and MCP servers with Claude Code and Codex",
+        d.settings.share_with_clis,
+        |d, on, cx| d.update(|s| s.share_with_clis = on, cx),
+        cx,
+    ))
 }
 
 /// Two to five choices side by side, as the theme picker: gpui-kit's [`ButtonGroup`], one
@@ -571,6 +572,11 @@ pub fn alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stat
 /// A caution in a warning [`Alert`], for what works but not fully.
 pub fn warning_alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
     tone_alert(id, text, AlertVariant::Warning)
+}
+
+/// What just worked, in a success [`Alert`].
+pub fn success_alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    tone_alert(id, text, AlertVariant::Success)
 }
 
 /// An [`Alert`] of `variant`, set off from what is above it; callers change the gap.

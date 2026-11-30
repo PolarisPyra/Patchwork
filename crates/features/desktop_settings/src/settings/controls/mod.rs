@@ -20,6 +20,6 @@ pub use widgets::{
     ACCESS_MODES, accent_tag, letter_badge, token_row, section_heading, switch, segmented, choice,
     switch_row, form_footer, remove_button, empty, empty_action, empty_described,
     empty_described_action, loading_row, empty_icon_action, search_box, detail_header,
-    minutes_stepper, alert, warning_alert, labeled, chip, list_box, tildify, tile, tile_grid,
-    example, vault_notice, submenu,
+    minutes_stepper, alert, warning_alert, success_alert, labeled, chip, list_box, tildify, tile,
+    tile_grid, example, vault_notice, submenu, share_with_clis,
 };
