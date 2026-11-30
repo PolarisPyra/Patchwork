@@ -53,6 +53,9 @@ impl Core {
         if self.runner.is_running(chat_id) {
             return Err("Wait for the reply to finish, or stop it, first.".into());
         }
+        if self.room(chat_id).is_some() {
+            return Err("A shared chat can't be continued in a terminal.".into());
+        }
         // The terminal would run on Claude Code's own account, which has no such session.
         if chat.agent == AgentKind::Claude && self.chat_account(chat_id)?.is_some() {
             return Err("Chats on an added account can't be continued in a terminal.".into());

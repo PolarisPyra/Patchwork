@@ -47,6 +47,8 @@ pub enum Pick {
     Role(Option<String>),
     /// The Claude account, by its id; None is Claude Code's own.
     Account(Option<String>),
+    /// Shares the chat with that account.
+    Invite(Option<String>),
     /// Whether the next send while a turn runs queues.
     SendMode(bool),
     /// The project for the chats a request starts, or none.

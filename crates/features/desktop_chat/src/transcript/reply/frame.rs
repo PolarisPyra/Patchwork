@@ -95,6 +95,10 @@ pub(super) fn foot<W: ChatWindow>(
             .filter(|p| p.role == MessageRole::User)
             .map(|p| p.id.clone());
         let (chat_id, message_id) = (chat.id.clone(), m.id.clone());
+        let clock = match w.core.room_author(chat, &m.id) {
+            Some(author) => format!("{author} · {}", format_clock(m.created_at)),
+            None => format_clock(m.created_at),
+        };
         // In a worktree, a second button forks the other way than the setting.
         let other_fork = w.chat_folder().map(|_| {
             let new =
@@ -157,7 +161,7 @@ pub(super) fn foot<W: ChatWindow>(
                         .items_center()
                         .text_size(px(fs_xs()))
                         .text_color(t.text_muted)
-                        .child(format_clock(m.created_at)),
+                        .child(clock),
                 )
                 .into_any_element(),
         );
@@ -265,6 +269,10 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
     let steps = steps_of(m, w.shows_notes(cx));
     let layout = fold_layout_of(m, &steps, streaming);
     let open = is_open(w, m);
+    let author = w
+        .chat
+        .as_ref()
+        .and_then(|chat| w.core.room_author(chat, &m.id));
     let head_box = |row: AnyElement| {
         div()
             // A row, so the fold's button takes its words' width and starts where "Working for"
@@ -291,7 +299,8 @@ pub(super) fn head<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Contex
                 // A fixed id keeps the sweep going as the seconds tick over.
                 .child(
                     ShimmerText::new(format!(
-                        "Working for {}",
+                        "{}Working for {}",
+                        author.map_or_else(String::new, |author| format!("{author} · ")),
                         full_elapsed(now_ms().saturating_sub(m.created_at))
                     ))
                     .id(SharedString::from(format!("working-{}", m.id))),

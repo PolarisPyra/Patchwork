@@ -210,6 +210,14 @@ impl Composer {
             return;
         }
         let chat = self.host.chat(cx).map(|t| t.id.clone());
+        if let (Some(id), Pick::Invite(account)) = (&chat, &pick) {
+            let core = Arc::clone(AppState::get(cx).core());
+            if let Err(e) = core.invite_account(id, account.as_deref()) {
+                AppState::set_error(cx, Some(e.to_string()));
+            }
+            cx.emit(ChatEvent::Reload);
+            return cx.notify();
+        }
         if let Pick::Account(account) = pick {
             let core = Arc::clone(AppState::get(cx).core());
             // A draft has no chat to keep it, so it is what new chats start on.
@@ -237,6 +245,7 @@ impl Composer {
                 Pick::Role(role) => self.draft.role = role,
                 Pick::CompactNow
                 | Pick::Account(_)
+                | Pick::Invite(_)
                 | Pick::SendMode(_)
                 | Pick::Project(_)
                 | Pick::Attach(_)
@@ -265,6 +274,7 @@ impl Composer {
             }
             Pick::SendMode(_)
             | Pick::Account(_)
+            | Pick::Invite(_)
             | Pick::Project(_)
             | Pick::Attach(_)
             | Pick::Format(..)

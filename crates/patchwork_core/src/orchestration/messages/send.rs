@@ -220,6 +220,8 @@ impl Core {
         if self.runner.is_starting(&chat_id) {
             return Err(crate::orchestration::turn::start::STILL_STARTING.into());
         }
+        // In a shared chat, whoever the message addresses answers it.
+        self.address_room(&chat_id, &text)?;
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.

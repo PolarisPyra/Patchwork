@@ -151,13 +151,18 @@ impl Core {
             .ok_or("Message not found")?;
         let created_at = now_ms();
         let branch = match (&source.session_id, &source.messages[end].cursor) {
-            (Some(session), Some(at)) if source.agent == AgentKind::Claude => Some((
-                session.clone(),
-                ResumePoint {
-                    at: at.clone(),
-                    fork: true,
-                },
-            )),
+            // A shared chat's replies are from several sessions, so its fork is sent a transcript.
+            (Some(session), Some(at))
+                if source.agent == AgentKind::Claude && self.room(chat_id).is_none() =>
+            {
+                Some((
+                    session.clone(),
+                    ResumePoint {
+                        at: at.clone(),
+                        fork: true,
+                    },
+                ))
+            }
             _ => None,
         };
         // Message ids are unique across chats, so the copies get new ones.
@@ -248,6 +253,7 @@ impl Core {
         self.remove_chat_worktree(id);
         self.remove_api_session(id);
         self.forget_account(id);
+        self.forget_room(id);
         crate::logging::CHAT_LOG.forget(id);
     }
 

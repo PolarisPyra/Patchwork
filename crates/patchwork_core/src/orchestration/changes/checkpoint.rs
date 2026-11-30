@@ -519,10 +519,13 @@ impl Core {
         let kept = start
             .checked_sub(1)
             .and_then(|last| chat.messages[last].cursor.clone())
-            .filter(|_| chat.agent == AgentKind::Claude && chat.session_id.is_some());
+            .filter(|_| chat.agent == AgentKind::Claude && chat.session_id.is_some())
+            // The reply may be in another member's session than the one the chat has now.
+            .filter(|_| self.room(chat_id).is_none());
         let point = kept.map(|at| ResumePoint { at, fork: false });
         let resumes = point.is_some();
         self.set_resume_point(chat_id, point.as_ref())?;
+        self.forget_room_sessions(chat_id);
         self.keep_reply_costs(chat_id, start);
         self.store.update_chat(chat_id, |t| {
             t.messages.truncate(start);

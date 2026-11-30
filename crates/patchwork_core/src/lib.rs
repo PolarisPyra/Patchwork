@@ -38,6 +38,7 @@ pub mod permissions;
 pub mod persistence;
 pub mod projects;
 pub mod provider;
+pub mod rooms;
 pub mod scheduled;
 pub mod service;
 pub mod settings;
@@ -68,6 +69,8 @@ pub type WindowSink = Box<dyn Fn(ToWindow) + Send + Sync>;
 pub struct Core {
     pub(crate) store: Store,
     pub usage: usage::UsageCache,
+    /// The chats shared between accounts.
+    rooms: rooms::Rooms,
     /// What each chat is writing now, so no other writes there.
     leases: leases::Leases,
     /// The limits of the Claude accounts added beside Claude Code's own.
@@ -198,6 +201,7 @@ impl Core {
         let core = Arc::new_cyclic(|me| Self {
             store,
             usage: usage::UsageCache::default(),
+            rooms: rooms::Rooms::default(),
             leases: leases::Leases::default(),
             account_usage: accounts::AccountUsage::default(),
             runner: Runner::default(),
@@ -354,6 +358,7 @@ impl Core {
     pub fn emit(&self, event: ChatEventEnvelope) {
         orchestration::log_event(&event);
         self.chat_apps_observe(&event);
+        self.room_heard(&event);
         self.signal(&events::Signal::Event(&event));
         self.notify_desktop(&event.chat_id, &event.event);
         (self.sink)(ToWindow::Event(event));

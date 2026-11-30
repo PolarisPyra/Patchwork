@@ -93,8 +93,10 @@ impl Runner {
             let point = (chat.agent.capabilities().resume_points && chat.session_id.is_some())
                 .then(|| core.resume_point(&chat_id))
                 .flatten();
-            let fresh =
-                point.is_none() && (chat.context_pending || (resumes && chat.session_id.is_none()));
+            // A shared chat's members are told who wrote what instead (`room_brief`).
+            let fresh = point.is_none()
+                && core.room(&chat_id).is_none()
+                && (chat.context_pending || (resumes && chat.session_id.is_none()));
             let context = fresh.then(|| {
                 // A resumed turn sends no new message, so everything so far came before it.
                 let end = if resumes {
@@ -225,6 +227,7 @@ impl Runner {
         let text = core.chat_app_voice(&chat_id, text, session_id.is_none(), agent);
         let text = core.agent_brief(&chat_id, text, session_id.is_none());
         let text = core.worktree_brief(&chat_id, text, session_id.is_none());
+        let text = core.room_brief(&chat_id, text, session_id.is_none(), resumes);
         let text = core.chat_app_context(&chat_id, text);
         let text = match context {
             Some(context) => format!("{context}{text}"),

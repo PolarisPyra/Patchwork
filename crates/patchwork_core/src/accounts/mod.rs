@@ -28,6 +28,9 @@ pub use folders::FoundFolder;
 /// What the picker calls the account of Claude Code's own folder.
 pub const OWN_FOLDER: &str = "Claude Code's own";
 
+/// What a shared chat calls the account of Claude Code's own folder.
+pub const OWN_FOLDER_NAME: &str = "claude";
+
 /// Variables that would have Claude run on something else than its config folder's account: another
 /// sign-in, or another provider, as the CLI's Details page offers.
 const KEY_VARS: [&str; 7] = [
@@ -161,9 +164,18 @@ impl Core {
     ///
     /// Returns an error when it cannot be saved.
     pub(crate) fn inherit_account(&self, from: &str, to: &str) -> Result<(), Error> {
-        match self.chat_account_id(from) {
-            Some(id) => self.store.set_state(&key(to), &id),
-            None => self.store.clear_state(&key(to)),
+        self.put_account(to, self.chat_account_id(from).as_deref())
+    }
+
+    /// Saves the account chat `chat_id` runs on, None for Claude Code's own folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when it cannot be saved.
+    pub(crate) fn put_account(&self, chat_id: &str, account: Option<&str>) -> Result<(), Error> {
+        match account {
+            Some(id) => self.store.set_state(&key(chat_id), id),
+            None => self.store.clear_state(&key(chat_id)),
         }
     }
 
@@ -188,6 +200,10 @@ impl Core {
         if self.chat_account_id(chat_id).as_deref() == account {
             return Ok(());
         }
+        // A shared chat's accounts each have their own session; picking one is addressing it.
+        if let Some(room) = self.room(chat_id) {
+            return self.speak_next(chat_id, &room, account);
+        }
         if chat.parent.is_some() {
             return Err("A sub agent runs on the account of the chat that started it".into());
         }
@@ -205,10 +221,7 @@ impl Core {
         }
         // Its idle Claude was started on the account before.
         self.runner.retire_idle(chat_id);
-        match account {
-            Some(id) => self.store.set_state(&key(chat_id), id)?,
-            None => self.store.clear_state(&key(chat_id))?,
-        }
+        self.put_account(chat_id, account)?;
         if chat.agent == AgentKind::Claude {
             self.set_resume_point(chat_id, None)?;
             self.store.update_chat(chat_id, |t| {
