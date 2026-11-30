@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.181] - 2026-11-30
+
+## What's Changed
+* fix(ui): labelled buttons and badges are medium, provider rows line up by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/431
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.180...26.11.181
+
 ## [26.11.180] - 2026-11-30
 
 ## What's Changed
