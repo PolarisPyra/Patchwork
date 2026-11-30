@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.179] - 2026-11-30
+
+## What's Changed
+* fix(ui): pointer cursor on clickable sidebar rows and tabs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/426
+* feat(ui): gpui-kit chat bubbles and a simpler agent page by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/427
+* feat(mcp): share skills and MCP servers with Claude Code and Codex by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/425
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.178...26.11.179
+
 ## [26.11.178] - 2026-11-29
 
 ## What's Changed
