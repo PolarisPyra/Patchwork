@@ -176,6 +176,7 @@ pub fn render(
             &format!("Search {what}"),
             FieldKind {
                 live: true,
+                search: true,
                 ..Default::default()
             },
             |d, text, cx| {
@@ -329,20 +330,7 @@ pub fn render(
                     cx.notify();
                 }))
         }))
-        .children(search.map(|s| {
-            div()
-                .flex()
-                .items_center()
-                .relative()
-                .child(s.pl(px(26.)))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .text_color(muted)
-                        .child(icon(IconName::MagnifyingGlass, 13.)),
-                )
-        }))
+        .children(search.map(|s| s.w(px(208.)).flex_none()))
         .child(
             div()
                 .ml_auto()

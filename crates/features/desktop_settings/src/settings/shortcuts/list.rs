@@ -4,7 +4,7 @@
 //! The inspector shows one thing at a time, the spot: a command, a fixed key, or a chord. Clicking
 //! a row picks it; clicking one of a command's keys shows everything else on that key.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Disableable as _;
@@ -15,8 +15,8 @@ use gpui::component::tab::{Tab, TabBar};
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Entity, Focusable, FontWeight, Role, ScrollHandle, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, Entity, FontWeight, Role, ScrollHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use patchwork_views_chat::sigils::SigilKind;
 use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -392,10 +392,6 @@ pub fn render(
         d.shortcuts.spot = Spot::None;
         d.shortcuts.shown_binding = 0;
     }
-    let search_focused = search
-        .read(cx)
-        .focus_handle(cx)
-        .contains_focused(window, cx);
     let index = Index::new(d.shortcuts.overrides.clone().unwrap_or_default());
     let chip = d.shortcuts.chip;
     let query_chord = Chord::from_query(&raw_query);
@@ -454,43 +450,22 @@ pub fn render(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .h(px(FIELD_H))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded(px(radius()))
-                        .border_1()
-                        .border_color(if search_focused {
-                            t.border_strong
-                        } else {
-                            t.border
-                        })
-                        .bg(t.bg_input)
-                        .px_2p5()
-                        .text_size(px(fs_md()))
+                        .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
+                            d.step_row(-1, cx);
+                            cx.stop_propagation();
+                        }))
+                        .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
+                            d.step_row(1, cx);
+                            cx.stop_propagation();
+                        }))
                         .child(
-                            div()
-                                .flex_none()
-                                .text_color(t.text_subtle)
-                                .child(icon(IconName::MagnifyingGlass, 13.)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
-                                    d.step_row(-1, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
-                                    d.step_row(1, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(
-                                    Input::new(&search)
-                                        .appearance(false)
-                                        .aria_label("Search shortcuts"),
-                                ),
+                            Input::new(&search)
+                                .prefix(
+                                    div()
+                                        .text_color(t.text_subtle)
+                                        .child(icon(IconName::MagnifyingGlass, 14.)),
+                                )
+                                .aria_label("Search shortcuts"),
                         ),
                 )
                 .child(reset_all),

@@ -161,60 +161,42 @@ impl SettingsDialog {
     pub(super) fn nav_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *theme(cx);
         let search = self.nav_search(window, cx);
-        let focused = search.read(cx).focus_handle(cx).is_focused(window);
         let typed = !self.query(cx).is_empty();
+        let clear = typed.then(|| {
+            patchwork_design_theme::button("settings-search-clear")
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .accessibility_label("Clear the search")
+                .tooltip("Clear the search")
+                .on_click(cx.listener(|d, _, window, cx| {
+                    d.clear_search(window, cx);
+                    if let Some(search) = &d.search {
+                        let focus = search.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                }))
+        });
         div()
-            .flex()
             .flex_none()
-            .h_8()
-            .items_center()
-            .gap_2()
-            .rounded(px(radius()))
-            .border_1()
-            .border_color(if focused { t.border_strong } else { t.border })
-            .bg(t.bg_input)
-            .px_2p5()
-            .text_size(px(fs_md()))
+            .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
+                d.step_hit(-1, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
+                d.step_hit(1, cx);
+                cx.stop_propagation();
+            }))
             .child(
-                div()
-                    .text_color(t.text_subtle)
-                    .child(icon(IconName::MagnifyingGlass, 14.)),
+                Input::new(&search)
+                    .prefix(
+                        div()
+                            .text_color(t.text_subtle)
+                            .child(icon(IconName::MagnifyingGlass, 14.)),
+                    )
+                    .when_some(clear, Input::suffix)
+                    .aria_label("Search settings"),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
-                        d.step_hit(-1, cx);
-                        cx.stop_propagation();
-                    }))
-                    .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
-                        d.step_hit(1, cx);
-                        cx.stop_propagation();
-                    }))
-                    .child(
-                        Input::new(&search)
-                            .appearance(false)
-                            .aria_label("Search settings"),
-                    ),
-            )
-            .when(typed, |d| {
-                d.child(
-                    patchwork_design_theme::button("settings-search-clear")
-                        .ghost()
-                        .small()
-                        .icon(IconName::X)
-                        .accessibility_label("Clear the search")
-                        .tooltip("Clear the search")
-                        .on_click(cx.listener(|d, _, window, cx| {
-                            d.clear_search(window, cx);
-                            if let Some(search) = &d.search {
-                                let focus = search.read(cx).focus_handle(cx);
-                                window.focus(&focus, cx);
-                            }
-                        })),
-                )
-            })
             .into_any_element()
     }
 
