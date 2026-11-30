@@ -590,6 +590,10 @@ fn tone_alert(
         .child(
             Alert::new(ElementId::Name(id), text.into())
                 .with_variant(variant)
+                // The kit pins a plain alert's icon 5px down, which misses the middle of our smaller
+                // text; the banner layout centers it, and the corners and border come back here.
+                .banner()
+                .rounded(px(radius()))
                 .small()
                 .text_size(px(fs_sm())),
         )
