@@ -61,6 +61,7 @@ impl Core {
     /// Stops every running agent, and at the same time the commands Patchwork's own agent
     /// left running; for quitting the app.
     pub fn stop_agents(&self) {
+        self.empty_merge_queue();
         std::thread::scope(|s| {
             s.spawn(|| self.runner.jobs.stop_all(self));
             self.runner.stop_all();

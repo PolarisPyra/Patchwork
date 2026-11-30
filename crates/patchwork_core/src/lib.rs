@@ -32,6 +32,7 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
 pub mod import;
 pub mod leases;
 pub mod logging;
+pub mod merge_queue;
 pub mod notifications;
 pub mod orchestration;
 pub mod permissions;
@@ -73,6 +74,8 @@ pub struct Core {
     rooms: rooms::Rooms,
     /// What each chat is writing now, so no other writes there.
     leases: leases::Leases,
+    /// The tasks queued to be merged into their projects.
+    merge_queue: merge_queue::MergeQueue,
     /// The limits of the Claude accounts added beside Claude Code's own.
     account_usage: accounts::AccountUsage,
     runner: Runner,
@@ -203,6 +206,7 @@ impl Core {
             usage: usage::UsageCache::default(),
             rooms: rooms::Rooms::default(),
             leases: leases::Leases::default(),
+            merge_queue: merge_queue::MergeQueue::default(),
             account_usage: accounts::AccountUsage::default(),
             runner: Runner::default(),
             chats_dir: data_dir.join("chats"),
