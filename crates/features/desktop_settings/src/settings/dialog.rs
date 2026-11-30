@@ -75,6 +75,8 @@ pub struct SettingsDialog {
     /// The focus of the list of pages, made when the list is first drawn.
     pub(super) page_list: Option<FocusHandle>,
     pub(super) scroll: ScrollHandle,
+    /// The view the open page is drawn in, made when the dialog is first drawn.
+    pub(super) page_region: Option<Entity<super::layout::PageRegion>>,
     /// The text fields drawn, by a name each pane gives them.
     pub(super) fields: HashMap<SharedString, Field>,
     /// The selects drawn on the page showing, by a name each pane gives them.
@@ -147,6 +149,7 @@ impl SettingsDialog {
             search_at: 0,
             page_list: None,
             scroll: ScrollHandle::new(),
+            page_region: None,
             fields: HashMap::new(),
             selects: RefCell::default(),
             error: None,

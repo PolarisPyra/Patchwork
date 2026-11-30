@@ -9,8 +9,8 @@ use gpui::base::Dialog;
 use gpui::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui::component::{ActiveTheme as _, ThemeStyled as _};
 use gpui::{
-    AnyElement, App, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
+    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_xl, fs_xs, radius_lg, theme};
@@ -93,6 +93,95 @@ impl SettingsDialog {
             _ => div().into_any_element(),
         }
     }
+
+    /// The open page under its header: the error, if any, and the page's content, scrolled.
+    fn page_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let title = page(self.section)
+            .or_else(|| PAGES.first())
+            .map_or("", |p| p.label);
+        // A found row fades over several frames; keep drawing until it is done.
+        if controls::flashing() {
+            window.request_animation_frame();
+        }
+        // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
+        let fills = self.section == "shortcuts";
+        let body = div()
+            .relative()
+            .when(fills, |d| d.flex().flex_col().flex_1().min_h_0())
+            .child(self.pane(window, cx));
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .child(
+                div()
+                    .id("settings-pane")
+                    .role(Role::Region)
+                    .aria_label(title)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .map(|d| {
+                        if fills {
+                            d.overflow_hidden()
+                        } else {
+                            d.overflow_y_scroll()
+                        }
+                    })
+                    .track_scroll(&self.scroll)
+                    // The same padding whether the page scrolls or not: the kit's scrollbar
+                    // floats over the content and takes no room, and a page only knows it
+                    // overflows after its first draw.
+                    .px(px(PAGE_PAD))
+                    .pb(px(PAGE_PAD))
+                    .children(
+                        self.error
+                            .clone()
+                            .map(|e| controls::alert("settings-error", e).mb_4()),
+                    )
+                    .child(body),
+            )
+            .vertical_scrollbar(&self.scroll)
+            .into_any_element()
+    }
+
+    /// The view the open page is drawn in, made on the first draw.
+    fn page_region(&mut self, cx: &mut Context<Self>) -> Entity<PageRegion> {
+        let dialog = cx.entity();
+        self.page_region
+            .get_or_insert_with(|| cx.new(|cx| PageRegion::new(&dialog, cx)))
+            .clone()
+    }
+}
+
+/// The open page as a view of its own, drawn from the dialog's state.
+///
+/// GPUI redraws the view a scroll happens in and reuses the last frame of every other cached
+/// one. With the page in its own view, scrolling it leaves the list of pages and the header as
+/// they were drawn, and scrolling the list leaves the page. Every change to the dialog redraws
+/// the page too, since it draws from the dialog's state.
+pub(super) struct PageRegion {
+    dialog: WeakEntity<SettingsDialog>,
+    _changes: Subscription,
+}
+
+impl PageRegion {
+    fn new(dialog: &Entity<SettingsDialog>, cx: &mut Context<Self>) -> Self {
+        Self {
+            dialog: dialog.downgrade(),
+            _changes: cx.observe(dialog, |_, _, cx| cx.notify()),
+        }
+    }
+}
+
+impl Render for PageRegion {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.dialog.update(cx, |d, cx| d.page_area(window, cx)).ok();
+        div().size_full().flex().flex_col().min_h_0().children(body)
+    }
 }
 
 /// `el` with the mouse's side buttons going back and forward through the pages, as they do in
@@ -157,176 +246,135 @@ impl Render for SettingsDialog {
         let page = page(self.section).or_else(|| PAGES.first());
         let (group, title) = page.map_or(("", ""), |p| (p.group, p.label));
         let inner = self.sub_page_label();
-        // A found row fades over several frames; keep drawing until it is done.
-        if controls::flashing() {
-            window.request_animation_frame();
-        }
         let field = self.nav_field(window, cx);
         let list = self.nav_list(window, cx);
-        // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
-        let fills = self.section == "shortcuts";
-        let body = div()
-            .relative()
-            .when(fills, |d| d.flex().flex_col().flex_1().min_h_0())
-            .child(self.pane(window, cx));
+        let page_region = self.page_region(cx);
         let (width, height) = dialog_size(window);
         let this = cx.entity().downgrade();
         // gpui-kit's dialog holds the focus and keeps Tab inside; Escape stays with `on_key`, which
         // closes a form or the search before the dialog.
-        let dialog = Dialog::new(cx)
-            .focus_handle(self.focus.clone())
-            .accessibility_label("Settings")
-            .close_on_escape(false)
-            // The dialog draws over the rest and its backdrop takes every press, so the side
-            // buttons are caught on the popup and on the backdrop, not around the dialog.
-            .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
-            .on_cancel(move |_, _, cx| {
-                let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
-                false
-            })
-            .popup(side_buttons(
-                div()
-                    .id("settings")
-                    .occlude()
-                    // A press on nothing that takes the focus leaves the control holding it, such
-                    // as a dropdown, for the dialog, as a press outside a field does on the web.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|d, _: &MouseDownEvent, window, cx| {
-                            if !window.default_prevented() {
-                                window.focus(&d.focus, cx);
-                            }
-                        }),
-                    )
-                    .popover_style(cx)
-                    .rounded(px(radius_lg()))
-                    .bg(t.bg_elevated)
-                    .text_color(t.text)
-                    .flex()
-                    .h(px(height))
-                    .w(px(width))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .id("settings-pages")
-                            .role(Role::Navigation)
-                            .aria_label("Settings pages")
-                            .track_focus(&nav_focus)
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(px(NAV_WIDTH))
-                            .border_r_1()
-                            .border_color(t.border)
-                            // The popup's `overflow_hidden` clips to a rectangle, so the column
-                            // rounds its own outer corners to match the popup's.
-                            .rounded_l(px(radius_lg()))
-                            .bg(t.bg_app)
-                            .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
-                            .child(
-                                div()
-                                    .id("settings-page-list")
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scrollbar()
-                                    // The scrollbar draws over the list's right edge, so the
-                                    // rows end before it.
-                                    .pl_2p5()
-                                    .pr_4()
-                                    .pt_1()
-                                    .pb_3()
-                                    .children(list),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_start()
-                                    .gap_3()
-                                    .px(px(PAGE_PAD))
-                                    .pt_6()
-                                    .pb_4()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(breadcrumb(group, title, inner, back, &t))
-                                            .child(
-                                                div()
-                                                    .id("settings-title")
-                                                    .role(Role::Heading)
-                                                    .mt_0p5()
-                                                    .text_size(px(fs_xl()))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(t.text)
-                                                    .child(title),
+        let dialog =
+            Dialog::new(cx)
+                .focus_handle(self.focus.clone())
+                .accessibility_label("Settings")
+                .close_on_escape(false)
+                // The dialog draws over the rest and its backdrop takes every press, so the side
+                // buttons are caught on the popup and on the backdrop, not around the dialog.
+                .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
+                .on_cancel(move |_, _, cx| {
+                    let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
+                    false
+                })
+                .popup(side_buttons(
+                    div()
+                        .id("settings")
+                        .occlude()
+                        // A press on nothing that takes the focus leaves the control holding it, such
+                        // as a dropdown, for the dialog, as a press outside a field does on the web.
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|d, _: &MouseDownEvent, window, cx| {
+                                if !window.default_prevented() {
+                                    window.focus(&d.focus, cx);
+                                }
+                            }),
+                        )
+                        .popover_style(cx)
+                        .rounded(px(radius_lg()))
+                        .bg(t.bg_elevated)
+                        .text_color(t.text)
+                        .flex()
+                        .h(px(height))
+                        .w(px(width))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id("settings-pages")
+                                .role(Role::Navigation)
+                                .aria_label("Settings pages")
+                                .track_focus(&nav_focus)
+                                .flex()
+                                .flex_col()
+                                .flex_none()
+                                .w(px(NAV_WIDTH))
+                                .border_r_1()
+                                .border_color(t.border)
+                                // The popup's `overflow_hidden` clips to a rectangle, so the column
+                                // rounds its own outer corners to match the popup's.
+                                .rounded_l(px(radius_lg()))
+                                .bg(t.bg_app)
+                                .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
+                                .child(
+                                    div()
+                                        .id("settings-page-list")
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scrollbar()
+                                        // The scrollbar draws over the list's right edge, so the
+                                        // rows end before it.
+                                        .pl_2p5()
+                                        .pr_4()
+                                        .pt_1()
+                                        .pb_3()
+                                        .children(list),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_start()
+                                        .gap_3()
+                                        .px(px(PAGE_PAD))
+                                        .pt_6()
+                                        .pb_4()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(breadcrumb(group, title, inner, back, &t))
+                                                .child(
+                                                    div()
+                                                        .id("settings-title")
+                                                        .role(Role::Heading)
+                                                        .mt_0p5()
+                                                        .text_size(px(fs_xl()))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(t.text)
+                                                        .child(title),
+                                                ),
+                                        )
+                                        .child(
+                                            // Pulled up and out so the X sits in the corner, as on the web.
+                                            div().mt(px(-4.)).mr(px(-12.)).child(
+                                                patchwork_design_theme::button("settings-close")
+                                                    .ghost()
+                                                    .small()
+                                                    .icon(IconName::X)
+                                                    .accessibility_label("Close")
+                                                    .tooltip("Close")
+                                                    .on_click(cx.listener(|_, _, _, cx| {
+                                                        cx.emit(SettingsEvent::Closed);
+                                                    })),
                                             ),
-                                    )
-                                    .child(
-                                        // Pulled up and out so the X sits in the corner, as on the web.
-                                        div().mt(px(-4.)).mr(px(-12.)).child(
-                                            patchwork_design_theme::button("settings-close")
-                                                .ghost()
-                                                .small()
-                                                .icon(IconName::X)
-                                                .accessibility_label("Close")
-                                                .tooltip("Close")
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(SettingsEvent::Closed);
-                                                })),
                                         ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(
-                                        div()
-                                            .id("settings-pane")
-                                            .role(Role::Region)
-                                            .aria_label(title)
-                                            .flex()
-                                            .flex_col()
-                                            .flex_1()
-                                            .min_h_0()
-                                            .map(|d| {
-                                                if fills {
-                                                    d.overflow_hidden()
-                                                } else {
-                                                    d.overflow_y_scroll()
-                                                }
-                                            })
-                                            .track_scroll(&self.scroll)
-                                            // The same padding whether the page scrolls or not: the
-                                            // kit's scrollbar floats over the content and takes no room,
-                                            // and a page only knows it overflows after its first draw.
-                                            .px(px(PAGE_PAD))
-                                            .pb(px(PAGE_PAD))
-                                            .children(self.error.clone().map(|e| {
-                                                controls::alert("settings-error", e).mb_4()
-                                            }))
-                                            .child(body),
-                                    )
-                                    .vertical_scrollbar(&self.scroll),
-                            ),
-                    ),
-                cx,
-            ));
+                                )
+                                .child(page_region.cached(
+                                    StyleRefinement::default().flex_1().min_h_0().min_w_0(),
+                                )),
+                        ),
+                    cx,
+                ));
         div()
             .size_full()
             .key_context("Settings")
