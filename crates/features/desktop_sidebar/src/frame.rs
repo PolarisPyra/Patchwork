@@ -2,9 +2,10 @@
 
 // Rust guideline compliant 2026-11-29
 
-use gpui::{AnyElement, Div, ExternalPaths, Role, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, Role, div, prelude::*, px};
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::Colorize as _;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use patchwork_design_icons::{IconName, icon};
@@ -60,9 +61,16 @@ pub(crate) fn render(
             }))
         })
         .when(matches!(view, View::Tasks | View::Archived), |s| {
+            // Drawn as a field, so it answers as one: hover and press lift the fill a step and
+            // firm up the edge, with no accent fill and no ring left behind by a click.
+            let field = ButtonCustomVariant::new(cx)
+                .color(t.border_strong)
+                .foreground(t.text_muted)
+                .hover(t.bg_hover.mix_oklab(t.bg_input, 0.35))
+                .active(t.bg_hover.mix_oklab(t.bg_input, 0.6));
             s.child(
                 patchwork_design_theme::button("search")
-                    .ghost()
+                    .custom(field)
                     .accessibility_label("Search…")
                     .mx_2()
                     .mt_3()
@@ -90,7 +98,14 @@ pub(crate) fn render(
                                     .map(|stroke| Kbd::new(stroke).ml_auto()),
                             ),
                     )
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Search))),
+                    .on_click(cx.listener(|_, e: &ClickEvent, window, cx| {
+                        // A click leaves no focus behind, so the palette hands focus back to
+                        // nothing and the field never wears the focus ring; Tab still shows it.
+                        if !e.is_keyboard() {
+                            window.blur(cx);
+                        }
+                        cx.emit(SidebarEvent::Search);
+                    })),
             )
         })
         .child(body)
