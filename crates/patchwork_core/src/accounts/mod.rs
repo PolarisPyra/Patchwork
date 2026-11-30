@@ -8,6 +8,7 @@
 //! Claude Code's own folder.
 
 mod folders;
+mod sign_in;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -24,6 +25,7 @@ use crate::usage::{ProviderUsage, UsageCache, UsageWindow};
 use crate::{Core, Error};
 
 pub use folders::FoundFolder;
+pub use sign_in::SignIn;
 
 /// What the picker calls the account of Claude Code's own folder.
 pub const OWN_FOLDER: &str = "Claude Code's own";

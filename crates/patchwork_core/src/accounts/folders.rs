@@ -12,7 +12,7 @@ use crate::system::Locked;
 use crate::system::files::paths::home_dir;
 
 /// What the folders' names start with: `.claude-work` is found, `.claude` is Claude Code's own.
-const PREFIX: &str = ".claude-";
+pub(super) const PREFIX: &str = ".claude-";
 
 /// How long a look through the home folder is reused, since Settings asks each time it is drawn.
 const FRESH_FOR: Duration = Duration::from_secs(5);

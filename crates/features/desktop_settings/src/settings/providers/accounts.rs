@@ -54,14 +54,31 @@ pub(super) fn render(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Se
         );
     }
     rows.push(
+        token_row("Another account", &t)
+            .child(
+                div()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child("Claude Code's own sign-in, in a terminal"),
+            )
+            .child(
+                patchwork_design_theme::action_button("account-sign-in")
+                    .label("Sign in…")
+                    .on_click(cx.listener(|d, _, _, cx| d.sign_in_account(cx))),
+            )
+            .into_any_element(),
+    );
+    rows.push(
         div()
             .px_4()
             .py_2p5()
             .text_size(px(fs_sm()))
             .text_color(t.text_muted)
             .child(
-                "To add another account, sign in to Claude Code with CLAUDE_CONFIG_DIR set to a \
-                 new folder such as ~/.claude-work. It then shows here.",
+                "Sign in makes a new folder such as ~/.claude-account2 and runs Claude Code's \
+                 sign-in there; Patchwork never sees your password or token. Once it is signed \
+                 in, the folder shows here to add. Each account is used by the person it belongs \
+                 to; Patchwork never moves a chat to another account by itself.",
             )
             .into_any_element(),
     );
@@ -121,6 +138,24 @@ impl SettingsDialog {
                 }))
             }))
             .into_any_element()
+    }
+
+    /// Makes a folder for another account and has Claude Code sign it in, in a terminal.
+    fn sign_in_account(&mut self, cx: &mut Context<Self>) {
+        match self.core.start_claude_sign_in() {
+            Ok(sign_in) => cx.emit(SettingsEvent::RunInTerminal {
+                env: sign_in.env(),
+                cwd: sign_in
+                    .config_dir
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_default(),
+                program: sign_in.program,
+                args: sign_in.args,
+                name: "Claude sign-in".into(),
+            }),
+            Err(e) => self.accounts_changed(Err(e.to_string()), cx),
+        }
     }
 
     /// Shows the accounts as they are saved now, or why a change to them was not made.
