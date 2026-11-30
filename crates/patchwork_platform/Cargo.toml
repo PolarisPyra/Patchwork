@@ -26,7 +26,6 @@ thiserror = { workspace = true, default-features = true }
 # A discarded file git never had goes to the Trash, where it can be got back.
 trash = { workspace = true, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
 uuid = { workspace = true, default-features = true, features = ["v4"] }
-which = { workspace = true, default-features = true }
 
 # The PATH installers write to the registry, which a running app's own PATH never picks up.
 [target.'cfg(windows)'.dependencies]
