@@ -11,6 +11,7 @@
 mod chips;
 mod find;
 mod parts;
+mod plain;
 mod store;
 mod tree;
 mod view;
@@ -22,6 +23,9 @@ pub use find::{Found, find_in};
 #[doc(inline)]
 pub use parts::parts_of;
 #[doc(inline)]
-pub use store::{found_in, mark_found, reveal, select_all_texts};
+pub use plain::plain_text;
+#[doc(inline)]
+pub use store::{found_in, mark_found, reveal};
+pub(crate) use store::show_all_selected;
 #[doc(inline)]
 pub use view::{Markdown, code_label, markdown, markdown_part, user_markdown};

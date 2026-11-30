@@ -90,14 +90,14 @@ impl RenderOnce for Markdown {
             // and the terminal let theirs go.
             .capture_any_mouse_down(|e, _, cx| {
                 if e.button == MouseButton::Left {
-                    crate::selection::forget_all_text(cx);
                     claim(Owner::Chat, cx);
                 }
             })
             .child(
                 TextView::new(&state)
                     .selectable(true)
-                    .selection_format(SelectionFormat::Source)
+                    // A copy takes the text as it reads, without the Markdown it is written in.
+                    .selection_format(SelectionFormat::Plain)
                     .style(style)
                     .code_block_actions(code_actions)
                     .on_link_click(|url, _, window, cx| open_link(url, window, cx))
@@ -268,9 +268,44 @@ fn hash_of(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use gpui::base::text::Link;
+    use gpui::base::text::{Link, TextViewState};
+    use gpui::{Entity, SharedString, TestAppContext, div, prelude::*};
+    use patchwork_design_theme::Theme;
 
-    use super::{code_label, kept_link};
+    use super::{code_label, kept_link, markdown};
+    use crate::markdown::store::state_for;
+
+    struct Chat;
+
+    impl Render for Chat {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w_full().child(markdown(SOURCE, KEY))
+        }
+    }
+
+    const KEY: &str = "copy-test";
+    const SOURCE: &str = "A **bold** word and `code`.\n\n- one\n- [a link](https://example.com)";
+
+    #[gpui::test]
+    fn a_copy_takes_the_text_as_it_reads_not_its_markdown(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+            cx.set_global(Theme::dark());
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Chat);
+        cx.run_until_parked();
+        let state: Entity<TextViewState> =
+            cx.update(|_, cx| state_for(&SharedString::from(KEY), SOURCE, false, cx));
+        state.update(cx, TextViewState::select_all);
+        let copied = state.read_with(cx, |state, _| state.selected_text());
+        for word in ["A bold word and code.", "one", "a link"] {
+            assert!(copied.contains(word), "{word:?} missing from {copied:?}");
+        }
+        for mark in ["**", "`", "](", "- "] {
+            assert!(!copied.contains(mark), "{mark:?} copied in {copied:?}");
+        }
+    }
 
     #[test]
     fn code_is_labelled_with_its_language_or_text() {

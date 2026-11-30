@@ -55,5 +55,8 @@ mimalloc = { workspace = true, default-features = true }
 # Embeds the Windows icon in the exe.
 embed-resource.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

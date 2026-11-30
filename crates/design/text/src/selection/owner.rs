@@ -6,8 +6,6 @@
 use gpui::base::TextSelection;
 use gpui::{App, EntityId};
 
-use super::marks::forget_all_text;
-
 /// Which selection is the latest: only one is kept at a time, so Ctrl+C copies the one last made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Owner {
@@ -30,7 +28,6 @@ pub fn claim(owner: Owner, cx: &mut App) {
         return;
     }
     if owner != Owner::Chat {
-        forget_all_text(cx);
         for window in cx.windows() {
             TextSelection::clear_for_window(window.window_id(), cx);
         }
