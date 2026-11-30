@@ -1,5 +1,6 @@
 //! "Export to…" in the task tree's menu: asks where to save a chat,
-//! then writes its transcript there as Markdown.
+//! then writes its transcript there as Markdown; and the transcript as plain text, which Ctrl+A in
+//! the chat copies.
 
 // Rust guideline compliant 2026-11-28
 
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use gpui::{prelude::*};
 use patchwork_core::chats::{Message, Part, Role, Chat};
 
+use patchwork_design_text::markdown::{plain_text, with_chips};
 use patchwork_design_text::{display_title, slug_file_name};
 use crate::window::Workspace;
 
@@ -48,27 +50,55 @@ fn reply_markdown(msg: &Message) -> String {
     blocks.join("\n\n")
 }
 
-/// The chat's transcript as Markdown, as it is exported and as Ctrl+A in the chat copies it.
-pub fn chat_markdown(chat: &Chat) -> String {
-    let agent = agent_label(chat.agent);
-    let mut out = vec![format!("# {}", display_title(&chat.title))];
-    for msg in &chat.messages {
+/// The chat's turns that said something: whether the person spoke, the message as Markdown, and
+/// the error it ended with, if any.
+fn turns(messages: &[Arc<Message>]) -> impl Iterator<Item = (bool, String, &str)> {
+    messages.iter().filter_map(|msg| {
         let user = msg.role == Role::User;
         let body = if user {
             msg.text.trim().to_string()
         } else {
             reply_markdown(msg)
         };
-        let error = msg
-            .error
-            .as_ref()
-            .map(|e| format!("> {}", e.trim().replace('\n', "\n> ")))
-            .unwrap_or_default();
-        if body.is_empty() && error.is_empty() {
-            continue;
-        }
+        let error = msg.error.as_deref().map_or("", str::trim);
+        (!body.is_empty() || !error.is_empty()).then_some((user, body, error))
+    })
+}
+
+/// The chat's transcript as Markdown, as it is exported.
+fn chat_markdown(chat: &Chat) -> String {
+    let agent = agent_label(chat.agent);
+    let mut out = vec![format!("# {}", display_title(&chat.title))];
+    for (user, body, error) in turns(&chat.messages) {
         out.push(format!("## {}", if user { "You" } else { agent }));
-        out.extend([body, error].into_iter().filter(|b| !b.is_empty()));
+        if !body.is_empty() {
+            out.push(body);
+        }
+        if !error.is_empty() {
+            out.push(format!("> {}", error.replace('\n', "\n> ")));
+        }
+    }
+    format!("{}\n", out.join("\n\n"))
+}
+
+/// The chat's transcript as the text it reads as, as Ctrl+A in the chat copies it.
+pub fn chat_text(chat: &Chat) -> String {
+    transcript_text(&chat.title, agent_label(chat.agent), &chat.messages)
+}
+
+/// The transcript of `messages` in plain text: the title, then each turn under who spoke, its
+/// Markdown drawn as text without the marks it is written in.
+fn transcript_text(title: &str, agent: &str, messages: &[Arc<Message>]) -> String {
+    let mut out = vec![display_title(title)];
+    for (user, body, error) in turns(messages) {
+        out.push(if user { "You" } else { agent }.to_owned());
+        // A user message is drawn with its chips as code, so it reads as the view shows it.
+        let body = plain_text(&if user { with_chips(&body) } else { body });
+        out.extend(
+            [body, error.to_owned()]
+                .into_iter()
+                .filter(|b| !b.is_empty()),
+        );
     }
     format!("{}\n", out.join("\n\n"))
 }
@@ -117,5 +147,45 @@ impl Workspace {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use patchwork_core::chats::Message;
+
+    use super::transcript_text;
+
+    fn message(role: &str, text: &str, error: Option<&str>) -> Arc<Message> {
+        serde_json::from_value::<Message>(serde_json::json!({
+            "id": "m",
+            "role": role,
+            "text": text,
+            "createdAt": 0,
+            "status": "complete",
+            "error": error,
+        }))
+        .map(Arc::new)
+        .expect("a valid message")
+    }
+
+    #[test]
+    fn select_all_copies_the_chat_as_it_reads() {
+        let messages = [
+            message("user", "fix `@src/a.rs` with **care**", None),
+            message("assistant", "", None),
+            message(
+                "assistant",
+                "Done:\n\n- [the file](src/a.rs)\n- `cargo test`\n\n```rust\nfn a() {}\n```",
+                Some("rate limited"),
+            ),
+        ];
+        assert_eq!(
+            transcript_text("fix it", "Claude", &messages),
+            "Fix it\n\nYou\n\nfix @src/a.rs with care\n\nClaude\n\n\
+             Done:\nthe file\ncargo test\nfn a() {}\n\nrate limited\n"
+        );
     }
 }

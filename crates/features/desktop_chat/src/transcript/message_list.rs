@@ -390,7 +390,9 @@ pub fn transcript<W: ChatWindow>(
                         .min_h_0()
                         .pr(room)
                         .child(rows)
-                        .child(measure),
+                        .child(measure)
+                        // The whole chat, which Ctrl+A selects.
+                        .child(patchwork_design_text::selection::whole_chat()),
                 )
                 // The scrollbar sits at the transcript's edge and reads every row's measured
                 // height, so its thumb shows the chat's real length.
@@ -436,19 +438,42 @@ fn jump_to_latest<W: ChatWindow>(list: &TranscriptList, cx: &mut Context<W>) -> 
 }
 
 /// The transcript's right-click menu: copy the selected text, or select the whole chat as
-/// Ctrl+A does. The menu is built as it opens; Copy takes the text then, since the press on the
-/// item drops the selection before the item runs.
+/// Ctrl+A does.
 fn text_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    use patchwork_design_text::selection::{SelectAllText, copy_text, selected_text};
-    let text = selected_text(window, cx);
-    let empty = text.is_empty();
+    use gpui::base::TextSelection;
+    use patchwork_design_text::selection::SelectAllText;
+    let empty = !TextSelection::has_selection(window, cx);
     menu.item(
-        PopupMenuItem::new("Copy")
-            .icon(IconName::Copy)
+        PopupMenuItem::element(|_, _| copy_item())
             .disabled(empty)
-            .on_click(move |_, _, cx| copy_text(text.clone(), cx)),
+            // What gpui-kit's root copies on Ctrl+C.
+            .on_click(|_, window, cx| {
+                let text = TextSelection::selected_text(window, cx).trim().to_owned();
+                if !text.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }),
     )
     .item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
+}
+
+/// The menu's Copy row. A press anywhere else in the window drops the selection before the click
+/// runs, so the row keeps it, as gpui-kit's guide has a control that acts on the selection do.
+/// It reaches over the row's side padding, so a press anywhere on the row keeps it.
+fn copy_item() -> impl IntoElement {
+    use gpui::base::ElementExt as _;
+    use gpui::component::Sizable as _;
+    div()
+        .flex()
+        .flex_1()
+        .self_stretch()
+        .items_center()
+        .gap_x_1()
+        .mx(gpui::rems(-0.5))
+        .px(gpui::rems(0.5))
+        .keep_text_selection("transcript-menu-copy")
+        .child(gpui::component::Icon::new(IconName::Copy).xsmall())
+        .child("Copy")
 }
 
 /// The gap above a chat's first message, which keeps it clear of the controls floating over the
@@ -600,5 +625,79 @@ mod tests {
             compaction_state(Some(&reply("complete", COMPACTED)), false),
             Compaction::Compacted
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_item_tests {
+    use gpui::base::{Root, TextSelection};
+    use gpui::{
+        Modifiers, MouseButton, MouseUpEvent, TestAppContext, VisualTestContext, div, point,
+        prelude::*, px, rems,
+    };
+    use patchwork_design_text::markdown::markdown;
+    use patchwork_design_text::selection::{select_all, whole_chat};
+    use patchwork_design_theme::Theme;
+
+    use super::copy_item;
+
+    /// A chat's text, and below it a row with a menu item's side padding holding the Copy item.
+    struct Menu;
+
+    impl Render for Menu {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(markdown("Some text.", "copy-item-test"))
+                .child(whole_chat())
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(100.))
+                        .left_0()
+                        .w(px(200.))
+                        .h(px(26.))
+                        .flex()
+                        .px(rems(0.5))
+                        .child(copy_item()),
+                )
+        }
+    }
+
+    fn press(cx: &mut VisualTestContext, x: f32, y: f32) {
+        let at = point(px(x), px(y));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_event(MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_press_anywhere_on_the_copy_row_keeps_the_selection(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(gpui::component::Theme::default());
+            cx.set_global(Theme::dark());
+        });
+        let window = cx.add_window(|window, cx| Root::new(cx.new(|_| Menu), window, cx));
+        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.run_until_parked();
+        cx.update(|window, cx| select_all("Some text.".to_owned(), window, cx));
+        cx.run_until_parked();
+        // In the row's side padding, at either edge, and on its label.
+        for x in [2., 198., 40.] {
+            press(cx, x, 113.);
+            assert!(
+                cx.update(TextSelection::has_selection),
+                "a press at {x} dropped it"
+            );
+        }
+        // A press off the row drops it, as anywhere else in the window.
+        press(cx, 300., 300.);
+        assert!(!cx.update(TextSelection::has_selection));
     }
 }

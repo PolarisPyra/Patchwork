@@ -3,12 +3,12 @@
 //! The view draws a text from its state, and find in chat searches and marks the same state, so
 //! what is counted is what is drawn and highlighted.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-30
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gpui::base::text::{RenderedText, TextViewState};
+use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use patchwork_design_theme::theme;
 
@@ -28,6 +28,8 @@ struct Slot {
     searched: Option<(String, RenderedText, Vec<Range<usize>>)>,
     /// The matches marked, and the text they were marked on.
     marked: Option<(Found, RenderedText)>,
+    /// The text shown all selected, while Ctrl+A has the whole chat selected.
+    all: Option<RenderedText>,
 }
 
 /// Every Markdown text's state, by key.
@@ -37,6 +39,8 @@ struct Texts {
     tick: u64,
     /// The colours the matches were marked in, so a theme change marks them again.
     mark_colors: Option<(Hsla, Hsla)>,
+    /// The selection's colour while the whole chat is selected, which every text drawn shows.
+    all_selected: Option<Hsla>,
 }
 
 impl Global for Texts {}
@@ -68,6 +72,7 @@ pub(super) fn state_for(
     if let Some(state) = existing {
         // A no-op while the text is unchanged; streamed text is appended.
         state.update(cx, |s, cx| s.set_text(&source, cx));
+        mark_all(key, cx);
         return state;
     }
     let state = cx.new(|cx| TextViewState::markdown(&source, cx));
@@ -79,6 +84,7 @@ pub(super) fn state_for(
             used: tick,
             searched: None,
             marked: None,
+            all: None,
         },
     );
     if texts.slots.len() > MOST_TEXTS {
@@ -93,6 +99,7 @@ pub(super) fn state_for(
             texts.slots.remove(&key);
         }
     }
+    mark_all(key, cx);
     state
 }
 
@@ -127,10 +134,15 @@ pub fn found_in(
 /// Marks `found` in each text by key, and unmarks every other text.
 ///
 /// Only texts whose matches changed are touched, so calling it on every frame costs little.
+/// While the whole chat is selected the texts show that instead, and the matches are marked
+/// again once it lets go.
 pub fn mark_found(found: &HashMap<SharedString, Found>, cx: &mut App) {
     let t = *theme(cx);
     let colors = (t.find_match(), t.find_match_current());
     let texts = cx.default_global::<Texts>();
+    if texts.all_selected.is_some() {
+        return;
+    }
     let recolor = texts.mark_colors.replace(colors) != Some(colors);
     let mut changed = Vec::new();
     for (key, slot) in &mut texts.slots {
@@ -181,15 +193,53 @@ pub fn reveal(key: &SharedString, range: Range<usize>, cx: &mut App) -> bool {
     state.update(cx, |s, cx| s.reveal_range(range, cx).is_ok())
 }
 
-/// Selects all of every Markdown text kept, as Ctrl+A over the chat shows it.
-pub fn select_all_texts(cx: &mut App) {
-    let states: Vec<_> = cx
-        .default_global::<Texts>()
-        .slots
-        .values()
-        .map(|slot| slot.state.clone())
-        .collect();
-    for state in states {
-        state.update(cx, TextViewState::select_all);
+/// Shows every Markdown text as selected, or no longer, as the whole chat is selected by Ctrl+A
+/// and let go.
+///
+/// The texts are only highlighted, not selected: the whole chat copies as one part of the
+/// window's selection, and a text selected too would copy twice.
+pub(crate) fn show_all_selected(on: bool, cx: &mut App) {
+    let color = on.then(|| theme(cx).text_selection());
+    let texts = cx.default_global::<Texts>();
+    if texts.all_selected == color {
+        return;
+    }
+    texts.all_selected = color;
+    let keys: Vec<SharedString> = texts.slots.keys().cloned().collect();
+    for key in &keys {
+        mark_all(key, cx);
+    }
+}
+
+/// Shows the text `key` all selected while the whole chat is, and unmarks it once not. Its text
+/// is marked again when it changes, as streamed text grows.
+fn mark_all(key: &SharedString, cx: &mut App) {
+    let texts = cx.default_global::<Texts>();
+    let color = texts.all_selected;
+    let Some(slot) = texts.slots.get(key) else {
+        return;
+    };
+    let state = slot.state.clone();
+    let shown = slot.all.clone();
+    let all = match color {
+        Some(color) => {
+            let rendered = state.read(cx).rendered_text();
+            if shown.as_ref() == Some(&rendered) {
+                return;
+            }
+            let whole = RangeHighlight::new(0..rendered.len(), color);
+            let marked = state.update(cx, |s, cx| s.set_range_highlights([whole], cx).is_ok());
+            marked.then_some(rendered)
+        }
+        None if shown.is_some() => {
+            state.update(cx, TextViewState::clear_range_highlights);
+            None
+        }
+        None => return,
+    };
+    if let Some(slot) = cx.default_global::<Texts>().slots.get_mut(key) {
+        slot.all = all;
+        // The find matches the highlight replaced are marked again on the next search.
+        slot.marked = None;
     }
 }

@@ -113,28 +113,23 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             MouseButton::Navigate(NavigationDirection::Forward),
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.go_forward(cx)),
         )
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_text::selection::CopySelection, window, cx| {
-                use patchwork_design_text::{
-                    selection::Owner, selection::clear, selection::copy, selection::has_marks,
-                    selection::owner,
-                };
-                let chat = owner(cx) == Owner::Chat && has_marks(window, cx);
-                // The terminal has its own Ctrl+C: it copies or interrupts.
-                if this.dock.read(cx).terminal_focused(window) {
-                    if !chat {
-                        cx.propagate();
-                        return;
-                    }
-                    // As the terminal does with its own, the copied text lets go, so the
-                    // next Ctrl+C interrupts.
-                    copy(window, cx);
-                    clear(window, cx);
-                    return;
+        // gpui-kit's root copies the chat's selected text on Ctrl+C, and with none selected lets
+        // the key through, to the terminal's own Ctrl+C, which copies or interrupts.
+        .on_action(
+            cx.listener(|this, _: &gpui::base::input::Copy, window, cx| {
+                use gpui::base::TextSelection;
+                // As the terminal does with its own, the copied text then lets go, so the next
+                // Ctrl+C interrupts.
+                if this.dock.read(cx).terminal_focused(window)
+                    && TextSelection::has_selection(window, cx)
+                {
+                    window.defer(cx, |window, cx| {
+                        patchwork_design_text::selection::clear(window, cx);
+                    });
                 }
-                copy(window, cx);
-            },
-        ))
+                cx.propagate();
+            }),
+        )
         .on_action(cx.listener(
             |this, _: &patchwork_design_text::selection::SelectAllText, window, cx| {
                 // The terminal takes Ctrl+A for the start of the line.
@@ -146,8 +141,9 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     cx.propagate();
                     return;
                 }
-                // The whole chat is more than is drawn: it copies as its transcript.
-                let text = crate::row_menu::chat_markdown(chat);
+                // The whole chat is more than is drawn: it copies as its transcript, in the plain
+                // text a drag over it copies.
+                let text = crate::row_menu::chat_text(chat);
                 patchwork_design_text::selection::select_all(text, window, cx);
             },
         ))

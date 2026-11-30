@@ -21,5 +21,8 @@ syntect.workspace = true
 # Syntax definitions for syntect beyond its own set, such as TypeScript and TOML.
 two-face = { workspace = true, features = ["syntect-onig"] }
 
+[dev-dependencies]
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
 [lints]
 workspace = true

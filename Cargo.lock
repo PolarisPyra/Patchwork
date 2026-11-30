@@ -5922,6 +5922,7 @@ dependencies = [
  "patchwork-views-actions",
  "patchwork-views-chat",
  "patchwork-views-logos",
+ "serde_json",
 ]
 
 [[package]]
