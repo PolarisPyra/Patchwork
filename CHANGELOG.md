@@ -3,6 +3,19 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.182] - 2026-11-30
+
+## What's Changed
+* fix(ui): Agent CLIs comes first on the Notifications page by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/435
+* perf(settings): scrolling a settings page redraws only that page by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/432
+* fix(ui): a settings alert's icon lines up with its text by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/436
+* fix(ui): provider rows show one action, the rest in a menu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/434
+* fix(usage): Antigravity's 5-hour limit reads "Session (5h)" and comes first by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/437
+* feat(settings): environment variables for the Claude, Codex and OpenCode CLIs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/433
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.181...26.11.182
+
 ## [26.11.181] - 2026-11-30
 
 ## What's Changed
