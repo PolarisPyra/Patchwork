@@ -358,7 +358,11 @@ impl Runner {
         let user_env = settings.agent_vars(agent);
         cmd.envs(user_env.iter().map(|(k, v)| (k, v)));
         let shell = provider::agent_shell(agent);
-        cmd.envs(agent.provider().launch_env(&spec, shell.as_deref()));
+        cmd.envs(
+            agent
+                .provider()
+                .launch_env(&spec, shell.as_deref(), &user_env),
+        );
         if let Some(shell) = shell {
             cmd.env("SHELL", shell);
         }
