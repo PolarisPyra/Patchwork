@@ -3,8 +3,9 @@
 //! Up and Down move through the rows, Enter runs one, Escape clears what is typed and then closes
 //! it, and a press outside closes it.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
+use gpui::component::ActiveTheme as _;
 use gpui::component::IndexPath;
 use gpui::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
@@ -252,6 +253,9 @@ impl Render for Palette {
         let viewport = window.viewport_size();
         let command = command
             .bordered(false)
+            // The dialog rounds its corners but clips to a rectangle, so the palette rounds its own
+            // fill to match; its rows round concentric with it.
+            .rounded(cx.theme().radius_lg)
             // The field and the footer take about this much of the palette's height.
             .max_h(viewport.height * 0.6 - px(96.))
             .bg(t.bg_elevated)
