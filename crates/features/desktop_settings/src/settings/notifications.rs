@@ -153,8 +153,8 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     div()
         .flex()
         .flex_col()
-        .child(events)
         .child(Section::new("Agent CLIs").child(cli_updates))
+        .child(events)
         .child(
             Section::new("Chat apps")
                 .child(when)
