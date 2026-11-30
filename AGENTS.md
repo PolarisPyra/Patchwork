@@ -28,16 +28,14 @@ Run all Git commands from the repository root.
 
 Run nothing the user already has running.
 
-- **Don't start the dev server.** The user already has one running (`pnpm dev`, Vite on :1430 with the
-  server from source). Starting another takes the port, spawns a second Electron window, and can grab
-  the app's single-instance lock so the user's own launch quits with no message. To check the UI, open
-  or reload the window that is already up.
-- **Don't launch Electron.** Unless the user asks, drive the window that exists — over its debugging
-  port if it has one, `computer_screenshot` otherwise. A launch of your own is a second window over a
-  second server and shows you the wrong app.
-- **Clean up what you do start.** A server, a Vite process or an Electron window you started must be
-  stopped before you finish, and a stale `~/.config/Patchwork Next/Singleton*` left by a killed window
-  must be removed, or the user's next launch exits silently.
+- **Don't launch Patchwork.** The user runs the dev build (`target/debug/patchwork`) themselves.
+  Unless they ask, check a change in the window that is already up. A copy of your own is a second
+  app and shows you the wrong one.
+- **Know which app you are looking at.** The installed release (`~/AppImages/patchwork.appimage`)
+  may be running beside the dev build. Each keeps its own settings: the release in
+  `~/.local/share/patchwork/patchwork.db`, the dev build in `~/.local/share/patchwork-dev/patchwork.db`.
+  A setting made in one is not in the other.
+- **Clean up what you do start.** A process you started must be stopped before you finish.
 
 
 # Patchwork: UI
