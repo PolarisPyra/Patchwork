@@ -12,7 +12,9 @@
 mod android;
 
 #[cfg(target_os = "android")]
-pub use android::{AndroidPlatform, current_platform, init};
+pub use android::{
+    AndroidPlatform, Patchwork_onCreate, current_platform, finger, init, presented, refresh_rate,
+};
 
 #[cfg(target_os = "android")]
 pub use android_activity;

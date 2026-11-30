@@ -9,7 +9,7 @@ site/
   claude-code/ codex/ antigravity/ opencode/ agent-orchestrator/ ade/
                           one landing page each (index.html), for people searching for that
   styles.css              one stylesheet
-  site.js                 platform detection for the download button, mobile menu, pop-ins on scroll
+  site.js                 platform detection for the download button, mobile menu, carousels, pop-ins on scroll
   _headers                Cloudflare Pages headers (CSP, cache lifetimes)
   robots.txt
   sitemap.xml             every page, for search engines
@@ -56,8 +56,8 @@ not touch the releases, which live on GitHub.
 
 The download links point at `https://github.com/PolarisPyra/Patchwork/releases/latest/download/<file>`,
 which GitHub sends to that file on the newest published release. A release is published only once
-all three files are on it, so the links are never broken and nothing changes here when a version
-comes out.
+all its files are on it (the three desktop builds and `Patchwork_android.apk`), so nothing changes
+here when a version comes out. The APK link works from the first release that carries it.
 
 The Site workflow (`.github/workflows/site.yml`) deploys `site/` to the `patchwork-site` Pages
 project on every push to main that changes it. It needs two repository secrets, set once:
@@ -67,8 +67,9 @@ project on every push to main that changes it. It needs two repository secrets, 
 
 Without the token the Site workflow fails and the page stays as it was.
 
-`site.js` only picks which of the three files the download button points at, from the visitor's
-platform, and falls back to the download section on a phone or an unknown system.
+`site.js` only picks which of the four files the download button points at, from the visitor's
+platform (the APK on Android), and falls back to the download section on an iPhone or an unknown
+system.
 
 ## The social card
 

@@ -233,7 +233,7 @@ pub(crate) fn dispatch(
     let Some(caller) = caller else {
         return Err("Unauthorized".into());
     };
-    if !caller.may_call(method) {
+    if !caller.may_call(method) && !unpairs_itself(caller, method, params) {
         return Err(format!("This device's token may not call {method}").into());
     }
     match method {
@@ -283,6 +283,15 @@ pub(crate) fn dispatch(
         }
         _ => Arc::clone(backend).call(method, params),
     }
+}
+
+/// Whether `caller` is a device asking to unpair itself, which it may always do, whatever its
+/// scopes: a device can always stop being paired.
+fn unpairs_itself(caller: &Caller, method: &str, params: &Value) -> bool {
+    method == scopes::REVOKE_DEVICE
+        && caller
+            .device()
+            .is_some_and(|id| params["id"].as_str() == Some(id))
 }
 
 fn update_device(
@@ -342,4 +351,39 @@ fn device(paired: &PairedDevice) -> Device {
 /// An answer as JSON.
 fn value<T: Serialize>(answer: &T) -> Result<Value, Error> {
     serde_json::to_value(answer).map_err(|e| e.to_string().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Caller, unpairs_itself};
+
+    #[test]
+    fn a_read_only_device_may_unpair_itself_but_not_another() {
+        let viewer = Caller::Device {
+            id: "phone".into(),
+            scopes: vec!["read".into()],
+        };
+        assert!(unpairs_itself(
+            &viewer,
+            "auth.devices.revoke",
+            &json!({"id": "phone"})
+        ));
+        assert!(!unpairs_itself(
+            &viewer,
+            "auth.devices.revoke",
+            &json!({"id": "laptop"})
+        ));
+        assert!(!unpairs_itself(
+            &viewer,
+            "auth.devices.update",
+            &json!({"id": "phone"})
+        ));
+        assert!(!unpairs_itself(
+            &Caller::Server,
+            "auth.devices.revoke",
+            &json!({"id": "phone"})
+        ));
+    }
 }

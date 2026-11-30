@@ -248,3 +248,143 @@ fn claude_session_vars(keys: impl Iterator<Item = String>) -> Vec<String> {
         })
         .collect()
 }
+
+/// The program `name`, found the way a shell finds it.
+///
+/// A bare name is looked for in each folder of `path` in turn; a name with a folder in it is
+/// taken from `cwd`. On Unix the file must be executable; on Windows a name without an extension
+/// is tried with each of `PATHEXT`'s.
+pub(crate) fn find_in(
+    name: impl AsRef<std::ffi::OsStr>,
+    path: Option<std::ffi::OsString>,
+    cwd: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let name = std::path::Path::new(name.as_ref());
+    if name.as_os_str().is_empty() {
+        return None;
+    }
+    if name.is_absolute() || name.components().count() > 1 {
+        return runnable(&cwd.join(name));
+    }
+    std::env::split_paths(&path?)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .find_map(|dir| runnable(&cwd.join(dir).join(name)))
+}
+
+/// `path` if it is a file Unix may run.
+#[cfg(not(windows))]
+fn runnable(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then(|| path.to_path_buf())
+}
+
+/// `path` if it is a file, else the first of it with an extension of `PATHEXT` added that is.
+#[cfg(windows)]
+fn runnable(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    /// What Windows runs when `PATHEXT` is unset.
+    const DEFAULT_EXTENSIONS: &str = ".COM;.EXE;.BAT;.CMD";
+    if path.extension().is_some() && path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| DEFAULT_EXTENSIONS.to_owned());
+    extensions
+        .split(';')
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            let mut file = path.as_os_str().to_owned();
+            file.push(extension);
+            std::path::PathBuf::from(file)
+        })
+        .find(|file| file.is_file())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    use super::find_in;
+
+    /// A folder of its own for one test, removed when it ends.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("patchwork-find-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("a folder");
+            Self(dir)
+        }
+
+        /// Writes `name` under the folder with `mode`, and returns its path.
+        fn file(&self, name: &str, mode: u32) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
+            std::fs::write(&path, "#!/bin/sh\n").expect("a file");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("a mode");
+            path
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A PATH of `dirs`.
+    fn path(dirs: &[&Path]) -> Option<std::ffi::OsString> {
+        std::env::join_paths(dirs).ok()
+    }
+
+    #[test]
+    fn the_first_executable_on_path_wins() {
+        let folder = Folder::new();
+        let first = folder.0.join("first");
+        let second = folder.0.join("second");
+        folder.file("first/tool", 0o644);
+        let tool = folder.file("second/tool", 0o755);
+        folder.file("third/tool", 0o755);
+        let found = find_in(
+            "tool",
+            path(&[&first, &second, &folder.0.join("third")]),
+            &folder.0,
+        );
+        assert_eq!(found, Some(tool));
+        assert_eq!(find_in("tool", path(&[&first]), &folder.0), None);
+    }
+
+    #[test]
+    fn a_folder_is_not_a_program() {
+        let folder = Folder::new();
+        std::fs::create_dir_all(folder.0.join("bin/tool")).expect("a folder");
+        assert_eq!(
+            find_in("tool", path(&[&folder.0.join("bin")]), &folder.0),
+            None
+        );
+    }
+
+    #[test]
+    fn relative_names_and_folders_are_taken_from_cwd() {
+        let folder = Folder::new();
+        let tool = folder.file("bin/tool", 0o755);
+        assert_eq!(
+            find_in("bin/tool", None, &folder.0),
+            Some(folder.0.join("bin/tool"))
+        );
+        assert_eq!(find_in(&tool, None, Path::new("/")), Some(tool.clone()));
+        assert_eq!(
+            find_in("tool", path(&[Path::new("bin")]), &folder.0),
+            Some(folder.0.join("bin/tool"))
+        );
+    }
+
+    #[test]
+    fn nothing_is_found_without_a_path_or_a_name() {
+        let folder = Folder::new();
+        folder.file("tool", 0o755);
+        assert_eq!(find_in("tool", None, &folder.0), None);
+        assert_eq!(find_in("", path(&[&folder.0]), &folder.0), None);
+        assert_eq!(find_in("tool", path(&[Path::new("")]), &folder.0), None);
+    }
+}

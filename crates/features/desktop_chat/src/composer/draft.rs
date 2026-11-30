@@ -86,6 +86,8 @@ pub struct Composer {
     pub(super) favorites: Vec<String>,
     /// Where Up has stepped to among the messages sent in this chat.
     pub(super) recalled: Option<super::recall::Recall>,
+    /// The background tasks chip's state.
+    pub(super) tasks: super::background::ChipState,
 }
 
 impl std::fmt::Debug for Composer {
@@ -177,6 +179,7 @@ impl Composer {
             queues: false,
             sigil: sigil_menu::SigilMenu::default(),
             recalled: None,
+            tasks: super::background::ChipState::default(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
         }

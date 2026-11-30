@@ -76,15 +76,33 @@ pub fn now_ms() -> i64 {
 /// Returns `None` when the text is too long for a QR code.
 #[must_use]
 pub fn qr_modules(text: &str) -> Option<Vec<Vec<bool>>> {
-    // Medium correction survives a smudged or glary screen and still fits a pairing link in a
-    // small code.
-    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).ok()?;
+    // High correction reads with nearly a third of the code lost, so the logo can cover its
+    // middle, and a pairing link still fits in a small code.
+    let qr = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::High).ok()?;
     let size = qr.size();
     Some(
         (0..size)
             .map(|y| (0..size).map(|x| qr.get_module(x, y)).collect())
             .collect(),
     )
+}
+
+/// The middle rows and columns of a QR code `size` modules wide that a logo may cover.
+///
+/// About a fifth of its width, an odd count so it sits centered. None for codes of version 7
+/// and up, whose middle holds an alignment pattern that readers need.
+#[must_use]
+pub fn qr_logo_space(size: usize) -> Option<std::ops::Range<usize>> {
+    // Version 6 is 41 modules wide; from version 7 an alignment pattern sits at the center.
+    if !(21..=41).contains(&size) {
+        return None;
+    }
+    let mut width = size * 22 / 100;
+    if width.is_multiple_of(2) {
+        width += 1;
+    }
+    let start = (size - width) / 2;
+    Some(start..start + width)
 }
 
 /// The variable that names a folder of web files to serve beside the API, such as the web app's
@@ -403,5 +421,58 @@ impl CoreServer for Core {
     /// When the setting cannot be saved.
     fn set_server_network(&self, on: bool) -> Result<(), Error> {
         self.update_settings(|s| s.devices_on_network = on)
+    }
+}
+
+#[cfg(test)]
+mod qr_tests {
+    use super::{qr_logo_space, qr_modules};
+
+    /// The code drawn as a camera would see it, three pixels a module on a quiet zone, with the
+    /// logo's space left blank.
+    fn drawn_with_logo(modules: &[Vec<bool>]) -> (usize, Vec<u8>) {
+        let size = modules.len();
+        let hole = qr_logo_space(size).unwrap();
+        let pixels_wide = (size + 8) * 3;
+        let mut pixels = vec![255_u8; pixels_wide * pixels_wide];
+        for (y, row) in modules.iter().enumerate() {
+            for (x, &on) in row.iter().enumerate() {
+                let covered = hole.contains(&x) && hole.contains(&y);
+                if on && !covered {
+                    for (dx, dy) in (0..3).flat_map(|dx| (0..3).map(move |dy| (dx, dy))) {
+                        pixels[((y + 4) * 3 + dy) * pixels_wide + (x + 4) * 3 + dx] = 0;
+                    }
+                }
+            }
+        }
+        (pixels_wide, pixels)
+    }
+
+    #[test]
+    fn a_pairing_code_reads_with_the_logo_over_its_middle() {
+        for link in [
+            "http://192.168.1.5:7703/pair?code=K7M-QX2",
+            "http://192.168.100.200:7703/pair?code=K7M-QX2",
+            "http://patchwork-desktop.local:7703/pair?code=K7M-QX2",
+        ] {
+            let modules = qr_modules(link).unwrap();
+            let (pixels_wide, pixels) = drawn_with_logo(&modules);
+            let mut image =
+                rqrr::PreparedImage::prepare_from_greyscale(pixels_wide, pixels_wide, |x, y| {
+                    pixels[y * pixels_wide + x]
+                });
+            let read = image
+                .detect_grids()
+                .into_iter()
+                .find_map(|g| g.decode().ok());
+            assert_eq!(read.map(|(_, text)| text).as_deref(), Some(link), "{link}");
+        }
+    }
+
+    #[test]
+    fn the_logo_sits_centered_and_leaves_big_codes_alone() {
+        assert_eq!(qr_logo_space(37), Some(14..23));
+        assert_eq!(qr_logo_space(41), Some(16..25));
+        assert_eq!(qr_logo_space(45), None);
     }
 }

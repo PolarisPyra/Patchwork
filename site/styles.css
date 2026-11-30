@@ -1,7 +1,7 @@
 /*
- * Patchwork site. The colours are the logo's (sky, violet, pink) plus the setup steps' sparkle
- * yellow, on a soft plum night. The motion is the app's setup flow: things pop in with a little
- * overshoot, the current step breathes, and sparkles twinkle. All of it stops for reduced motion.
+ * Patchwork site. A graphite ramp with one accent, the logo's sky blue, used for focus and the few
+ * things that are live. Type is Inter at 400 and 500, with JetBrains Mono for files, commands and
+ * meta. Blocks fade in once as they scroll into view, and nothing moves under reduced motion.
  * Spacing is on the 4px scale.
  */
 
@@ -22,35 +22,29 @@
 }
 
 :root {
-  /* Plum ramp */
-  --bg: #15121c;
-  --panel: #1d1926;
-  --raised: #272133;
-  --sunk: #110e17;
+  /* Graphite ramp */
+  --bg: #101113;
+  --panel: #16171a;
+  --raised: #1e1f23;
+  --sunk: #0b0c0d;
 
   /* Text roles */
-  --fg: #f4f0fa;
-  --fg-2: #bdb5cc;
-  --fg-3: #938ba6;
+  --fg: #ededee;
+  --fg-2: #a4a6ab;
+  --fg-3: #76787e;
 
   /* Lines */
-  --line: rgba(244, 240, 250, 0.08);
-  --line-strong: rgba(244, 240, 250, 0.16);
+  --line: rgba(237, 237, 238, 0.08);
+  --line-strong: rgba(237, 237, 238, 0.14);
 
-  /* The logo, and the setup steps' sparkles */
-  --sky: #5bc0eb;
-  --violet: #9b5de5;
-  --pink: #ff7eb3;
-  --sun: #ffd86b;
-  --mint: #7be0b0;
-  --candy: linear-gradient(135deg, var(--sky), var(--violet) 55%, var(--pink));
+  /* The logo's sky, for focus and for what is live. Amber is the app's "waiting" color. */
+  --accent: #6cc0e8;
+  --wait: #e0b25c;
 
   --font-ui: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
 
-  /* The app's setup easings: a springy pop, and a soft settle. */
-  --pop: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   color-scheme: dark;
 }
@@ -82,15 +76,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The chat backgrounds' dot grid, faint, behind everything. */
 .page {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   scroll-behavior: smooth;
-  background:
-    radial-gradient(rgba(244, 240, 250, 0.07) 1px, transparent 1.6px) 0 0 / 22px 22px,
-    var(--bg);
+  background: var(--bg);
 }
 
 .page:focus {
@@ -102,7 +93,7 @@ body {
 }
 
 .page::-webkit-scrollbar-thumb {
-  background: #4a4259;
+  background: #3a3c41;
   border: 2px solid transparent;
   border-radius: 5px;
   background-clip: padding-box;
@@ -114,7 +105,7 @@ body {
 
 @supports not selector(::-webkit-scrollbar) {
   .page {
-    scrollbar-color: #4a4259 transparent;
+    scrollbar-color: #3a3c41 transparent;
   }
 }
 
@@ -152,22 +143,16 @@ pre {
 
 code {
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--raised);
   color: var(--fg);
   font-size: 0.88em;
 }
 
 :focus-visible {
-  outline: 2px solid var(--pink);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 8px;
-}
-
-.defs {
-  position: absolute;
-  width: 0;
-  height: 0;
 }
 
 .skip {
@@ -176,10 +161,10 @@ code {
   top: -48px;
   z-index: 10;
   padding: 8px 16px;
-  border-radius: 999px;
-  background: var(--pink);
-  color: #2a0f1e;
-  font-weight: 600;
+  border-radius: 8px;
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 500;
 }
 
 .skip:focus-visible {
@@ -205,7 +190,7 @@ code {
   z-index: 5;
   flex: none;
   border-bottom: 1px solid var(--line);
-  background: rgba(21, 18, 28, 0.92);
+  background: var(--bg);
 }
 
 /* The header and footer run edge to edge: the logo sits at the far left, the links at the far right. */
@@ -218,23 +203,15 @@ code {
   display: flex;
   align-items: center;
   gap: 24px;
-  height: 64px;
+  height: 56px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-weight: 700;
-  font-size: 18px;
-}
-
-.brand-mark {
-  transition: transform 420ms var(--pop);
-}
-
-.brand:hover .brand-mark {
-  transform: rotate(-12deg) scale(1.12);
+  gap: 10px;
+  font-weight: 500;
+  font-size: 16px;
 }
 
 .nav-links {
@@ -244,10 +221,10 @@ code {
 }
 
 .nav-links a {
-  padding: 8px 12px;
-  border-radius: 999px;
+  padding: 6px 12px;
+  border-radius: 8px;
   color: var(--fg-2);
-  font-size: 15px;
+  font-size: 14px;
   transition: color 150ms ease, background-color 150ms ease;
 }
 
@@ -263,7 +240,7 @@ code {
   height: 40px;
   padding: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 8px;
   background: transparent;
   color: var(--fg);
   cursor: pointer;
@@ -279,26 +256,27 @@ code {
 }
 
 .i {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin: auto;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.5;
   stroke-linecap: round;
 }
 
-/* Buttons */
+/* Buttons: an off-white primary and a hairline secondary. */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 48px;
-  padding: 0 24px;
-  border-radius: 999px;
-  font-weight: 600;
-  font-size: 16px;
+  height: 44px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-weight: 500;
+  font-size: 15px;
   white-space: nowrap;
   transition:
     background-color 150ms ease,
@@ -306,99 +284,51 @@ code {
 }
 
 .btn-primary {
-  position: relative;
-  background: var(--pink);
-  color: #2a0f1e;
+  background: var(--fg);
+  color: var(--bg);
 }
 
 .btn-primary:hover {
-  background: #ff97c3;
+  background: #ffffff;
 }
 
 .btn-secondary {
-  border: 1px solid var(--line-strong);
+  border-color: var(--line-strong);
   background: var(--panel);
   color: var(--fg);
 }
 
 .btn-secondary:hover {
-  border-color: var(--violet);
+  border-color: rgba(237, 237, 238, 0.24);
   background: var(--raised);
-}
-
-/* The primary button wears the current setup step's ring: the logo's colours. */
-.halo-btn {
-  position: relative;
-  display: inline-flex;
-}
-
-.halo-btn::before {
-  content: "";
-  position: absolute;
-  inset: -5px;
-  border-radius: 999px;
-  padding: 2px;
-  background: conic-gradient(var(--sky), var(--violet), var(--pink), var(--sun), var(--sky));
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  opacity: 0.85;
-  pointer-events: none;
-}
-
-/* Sparkles */
-
-.sparkle {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  fill: var(--sun);
-  pointer-events: none;
 }
 
 /* Hero */
 
 .hero {
-  padding: 88px 0 64px;
+  padding: 96px 0 0;
   overflow-x: clip;
-  background:
-    radial-gradient(60% 50% at 20% 0%, rgba(155, 93, 229, 0.18), transparent 70%),
-    radial-gradient(50% 40% at 85% 10%, rgba(255, 126, 179, 0.12), transparent 70%);
 }
 
 .hero-copy {
-  isolation: isolate;
   max-width: 760px;
   margin: 0 auto;
   text-align: center;
 }
 
 .hero h1 {
-  position: relative;
-  display: inline-block;
-  font-size: clamp(40px, 6vw, 68px);
-  line-height: 1.05;
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  font-size: clamp(36px, 5vw, 56px);
+  line-height: 1.08;
+  font-weight: 500;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
-.sparkle-a {
-  top: -14px;
-  right: -22px;
-}
-
-.sparkle-b {
-  bottom: 6px;
-  left: -28px;
-  width: 12px;
-  height: 12px;
-  fill: #ffc2dc;
-}
-
 .lede {
-  max-width: 640px;
-  margin: 24px auto 0;
+  max-width: 620px;
+  margin: 20px auto 0;
   color: var(--fg-2);
-  font-size: 19px;
+  font-size: 18px;
   text-wrap: balance;
 }
 
@@ -406,48 +336,39 @@ code {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 16px;
-  margin-top: 36px;
+  gap: 12px;
+  margin-top: 32px;
 }
 
-/* The facts a visitor checks first, in a quiet row under the buttons. */
+/* The facts a visitor checks first, as one quiet mono line under the buttons. */
 .trust {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px 24px;
-  margin-top: 28px;
+  gap: 4px 0;
+  margin-top: 24px;
   padding: 0;
   list-style: none;
   color: var(--fg-3);
-  font-size: 14px;
+  font-family: var(--font-mono);
+  font-size: 13px;
 }
 
-.trust li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.trust li + li::before {
+  content: "·";
+  padding: 0 12px;
 }
 
-.trust li::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mint);
-}
-
-/* Screenshots: a little window with candy-coloured dots. */
+/* Screenshots sit in a plain window frame. */
 
 .shot {
   position: relative;
-  isolation: isolate;
 }
 
 .window {
   overflow: hidden;
   border: 1px solid var(--line-strong);
-  border-radius: 18px;
+  border-radius: 12px;
   background: var(--sunk);
 }
 
@@ -460,18 +381,10 @@ code {
 }
 
 .window-bar i {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--pink);
-}
-
-.window-bar i:nth-child(2) {
-  background: var(--sun);
-}
-
-.window-bar i:nth-child(3) {
-  background: var(--mint);
+  background: rgba(237, 237, 238, 0.14);
 }
 
 .window img {
@@ -479,58 +392,33 @@ code {
   height: auto;
 }
 
+/* The hero's window runs off the bottom of the first screen. */
 .shot-hero {
   max-width: 1280px;
   margin: 64px auto 0;
 }
 
-/* The setup steps' bubbles, floating at the hero window's corners. */
-.bubble {
-  position: absolute;
-  z-index: -1;
-  border-radius: 50%;
-}
-
-.bubble-1 {
-  top: -18px;
-  right: 8%;
-  width: 36px;
-  height: 36px;
-  background: var(--pink);
-}
-
-.bubble-2 {
-  bottom: 12%;
-  left: -18px;
-  width: 28px;
-  height: 28px;
-  background: var(--sky);
-}
-
-.bubble-3 {
-  bottom: -12px;
-  right: 22%;
-  width: 16px;
-  height: 16px;
-  background: var(--violet);
-}
-
 /* Sections */
 
 .section {
-  padding: 96px 0;
+  padding: 112px 0;
+  border-top: 1px solid var(--line);
+}
+
+.hero + .section {
+  border-top: 0;
 }
 
 .section h2 {
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-size: clamp(28px, 3vw, 36px);
+  line-height: 1.15;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
 .section-head {
-  max-width: 780px;
+  max-width: 720px;
   margin: 0 auto 48px;
   text-align: center;
 }
@@ -539,8 +427,8 @@ code {
 .split-copy p {
   margin-top: 16px;
   color: var(--fg-2);
-  font-size: 18px;
-  text-wrap: balance;
+  font-size: 17px;
+  text-wrap: pretty;
 }
 
 /* A picture beside its words; every other one swaps sides. */
@@ -548,11 +436,11 @@ code {
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
   align-items: center;
-  gap: 48px;
+  gap: 64px;
 }
 
 .split + .split {
-  margin-top: 112px;
+  margin-top: 128px;
 }
 
 .split-flip {
@@ -563,37 +451,20 @@ code {
   order: 2;
 }
 
+/* The section's name, in mono above its heading. */
 .tag {
-  display: inline-block;
-  margin-bottom: 16px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  color: #1a1323;
-  font-size: 14px;
-  font-weight: 700;
+  display: block;
+  margin-bottom: 12px;
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: 13px;
 }
 
-.tag-mint {
-  background: var(--mint);
+.split-copy .btn {
+  margin-top: 28px;
 }
 
-.tag-sky {
-  background: var(--sky);
-}
-
-.tag-pink {
-  background: var(--pink);
-}
-
-.tag-sun {
-  background: var(--sun);
-}
-
-.tag-violet {
-  background: #c4a1f2;
-}
-
-/* Setup steps, drawn like the app's stepper: numbered dots on a line in the logo's colours. */
+/* Setup steps: numbers on a hairline. */
 .steps {
   position: relative;
   display: grid;
@@ -604,13 +475,11 @@ code {
 .steps::before {
   content: "";
   position: absolute;
-  top: 18px;
-  bottom: 18px;
-  left: 17px;
-  width: 3px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--sky), var(--violet), var(--pink), var(--sky)) 0 0 / 100% 300%;
-  transform-origin: top;
+  top: 16px;
+  bottom: 16px;
+  left: 15px;
+  width: 1px;
+  background: var(--line-strong);
 }
 
 .steps li {
@@ -619,12 +488,12 @@ code {
   align-items: center;
   gap: 16px;
   color: var(--fg-2);
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .steps b {
   color: var(--fg);
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .step-dot {
@@ -632,48 +501,27 @@ code {
   display: grid;
   flex: none;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--sky), var(--violet) 55%, var(--pink));
-  color: #fff;
-  font-weight: 700;
-  font-size: 15px;
+  background: var(--panel);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
 }
 
-.step-halo {
-  position: absolute;
-  inset: -8px;
-  pointer-events: none;
-}
-
-.step-ring {
-  position: absolute;
-  inset: 2px;
-  border-radius: 50%;
-  padding: 2px;
-  background: conic-gradient(var(--sky), var(--violet), var(--pink), var(--sky));
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-
-.step-sparkle {
-  top: -4px;
-  right: -6px;
-  width: 12px;
-  height: 12px;
-}
-
-/* The rest of the features, as little cards. */
+/* The rest of the features, as small cards. */
 
 .more-head {
-  margin: 128px 0 40px;
+  margin: 144px 0 40px;
   text-align: center;
 }
 
 .cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 
 /* The home page's eight cards sit four across. */
@@ -684,27 +532,48 @@ code {
 }
 
 .card {
-  padding: 28px;
+  padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 12px;
   background: var(--panel);
-  transition: transform 380ms var(--pop), border-color 200ms ease;
+  transition: border-color 150ms ease;
 }
 
 .card:hover {
-  transform: translateY(-4px);
   border-color: var(--line-strong);
 }
 
 .card h3 {
   margin-top: 20px;
-  font-size: 19px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 500;
 }
 
 .card p {
-  margin-top: 8px;
+  margin-top: 6px;
   color: var(--fg-2);
+  font-size: 15px;
+}
+
+.card-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--fg-2);
+}
+
+.card-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Comparison table: scrolls inside its own box on a phone, never the page. */
@@ -713,12 +582,12 @@ code {
   margin: 0 auto;
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 12px;
   background: var(--panel);
 }
 
 .compare:focus-visible {
-  outline: 2px solid var(--pink);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -726,12 +595,12 @@ code {
   width: 100%;
   min-width: 720px;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .compare th,
 .compare td {
-  padding: 16px 20px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -742,13 +611,13 @@ code {
 }
 
 .compare thead th {
-  font-weight: 700;
+  font-weight: 500;
   color: var(--fg);
 }
 
 .compare tbody th {
   color: var(--fg-3);
-  font-weight: 600;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -759,10 +628,10 @@ code {
 .compare .group th {
   padding-top: 24px;
   background: var(--sunk);
-  color: var(--fg);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .compare .is-us,
@@ -773,22 +642,13 @@ code {
 
 /* FAQ: native disclosures, so they open with the keyboard and without JavaScript. */
 .faq {
-  display: grid;
-  gap: 12px;
-  max-width: 780px;
+  max-width: 760px;
   margin: 0 auto;
+  border-top: 1px solid var(--line);
 }
 
 .faq-item {
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--panel);
-  transition: border-color 200ms ease;
-}
-
-.faq-item[open],
-.faq-item:hover {
-  border-color: var(--line-strong);
+  border-bottom: 1px solid var(--line);
 }
 
 .faq-item summary {
@@ -796,7 +656,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 24px;
+  padding: 20px 4px;
   cursor: pointer;
   list-style: none;
 }
@@ -809,74 +669,29 @@ code {
   content: "+";
   flex: none;
   color: var(--fg-3);
-  font-size: 22px;
+  font-family: var(--font-mono);
+  font-size: 18px;
   line-height: 1;
-  transition: transform 300ms var(--pop);
+  transition: transform 200ms var(--ease);
 }
 
 .faq-item[open] summary::after {
   transform: rotate(45deg);
 }
 
+.faq-item summary:hover h3 {
+  color: var(--fg);
+}
+
 .faq-item h3 {
-  font-size: 17px;
-  font-weight: 700;
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 500;
 }
 
 .faq-item p {
-  padding: 0 24px 20px;
+  padding: 0 4px 20px;
   color: var(--fg-2);
-}
-
-.card-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  color: #1a1323;
-  transition: transform 420ms var(--pop);
-}
-
-.card:hover .card-icon {
-  transform: rotate(-8deg) scale(1.1);
-}
-
-.card-icon svg {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.card-icon svg.fill {
-  width: 20px;
-  height: 20px;
-  fill: currentColor;
-  stroke: none;
-}
-
-.icon-sun {
-  background: var(--sun);
-}
-
-.icon-violet {
-  background: #c4a1f2;
-}
-
-.icon-pink {
-  background: var(--pink);
-}
-
-.icon-sky {
-  background: var(--sky);
-}
-
-.icon-mint {
-  background: var(--mint);
 }
 
 /* Agents */
@@ -884,41 +699,35 @@ code {
 .agents {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 
 .agents li {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   padding: 32px 16px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 12px;
   background: var(--panel);
   text-align: center;
-  transition: transform 380ms var(--pop), border-color 200ms ease;
+  transition: border-color 150ms ease;
 }
 
 .agents li:hover {
-  transform: translateY(-4px) rotate(1deg);
   border-color: var(--line-strong);
 }
 
 .agent-logo {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   margin-bottom: 16px;
-  transition: transform 480ms var(--pop);
-}
-
-.agents li:hover .agent-logo {
-  transform: scale(1.15) rotate(-6deg);
 }
 
 .agent-name {
-  font-weight: 700;
-  font-size: 17px;
+  font-weight: 500;
+  font-size: 16px;
 }
 
 .agent-vendor {
@@ -927,7 +736,7 @@ code {
 }
 
 /* Gateways: the chat apps as small tiles, four to a row beside the words, with a short last row
-   centred under the others. */
+   centered under the others. */
 
 .gateways {
   --per-row: 4;
@@ -942,70 +751,142 @@ code {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 20px 8px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--panel);
   color: var(--fg-2);
   font-size: 14px;
   text-align: center;
-  transition: transform 380ms var(--pop), border-color 200ms ease;
-}
-
-.gateways li:hover {
-  transform: translateY(-3px);
-  border-color: var(--line-strong);
 }
 
 .gateway-logo {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   color: var(--fg);
+}
+
+/* Phone: the Android app, in front of the desktop window that runs the same chat. */
+
+.phone-section {
+  overflow-x: clip;
+}
+
+.phone-facts {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+  color: var(--fg-2);
+  font-size: 15px;
+}
+
+.phone-facts li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.phone-facts svg {
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  fill: none;
+  stroke: var(--fg-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.phone-facts b {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.split-copy .phone-meta {
+  margin-top: 12px;
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.phone-stage {
+  position: relative;
+  height: 664px;
+}
+
+/* The desktop behind: the same task, running off the right edge. */
+.phone-stage .window {
+  position: absolute;
+  top: 64px;
+  left: 168px;
+  width: 960px;
+}
+
+.phone {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 312px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 44px;
+  background: #050506;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+/* A real screenshot of the Android app, status bar included. */
+.phone img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 36px;
 }
 
 /* Downloads */
 
 .downloads {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .dl {
   display: flex;
   flex-direction: column;
-  padding: 28px;
+  padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 12px;
   background: var(--panel);
 }
 
 .dl h3 {
-  font-size: 22px;
-  font-weight: 800;
+  font-size: 18px;
+  font-weight: 500;
 }
 
 .dl-file {
   margin-top: 4px;
   color: var(--fg-3);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
 .dl-note {
   margin-top: 16px;
   color: var(--fg-2);
+  font-size: 15px;
 }
 
 .dl pre {
   margin-top: 12px;
-  padding: 12px 16px;
+  padding: 10px 12px;
   overflow-x: auto;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--sunk);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .dl pre code {
@@ -1022,15 +903,15 @@ code {
   margin-bottom: 24px;
 }
 
-/* The visitor's own system gets the pink button. */
+/* The visitor's own system gets the primary button. */
 .dl.is-yours {
-  border-color: rgba(255, 126, 179, 0.5);
+  border-color: var(--line-strong);
 }
 
 .dl.is-yours .btn {
   border-color: transparent;
-  background: var(--pink);
-  color: #2a0f1e;
+  background: var(--fg);
+  color: var(--bg);
 }
 
 /* Footer */
@@ -1040,7 +921,7 @@ code {
   border-top: 1px solid var(--line);
 }
 
-/* The brand and the copyright take equal sides, so the page links sit in the true centre. */
+/* The brand and the copyright take equal sides, so the page links sit in the true center. */
 .footer-inner {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -1059,7 +940,7 @@ code {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .footer-line {
@@ -1071,6 +952,7 @@ code {
 .footer-line a {
   color: var(--fg-2);
   text-decoration: underline;
+  text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
 }
 
@@ -1078,304 +960,47 @@ code {
   color: var(--fg);
 }
 
-/* Motion, after the app's setup flow. Without JavaScript nothing waits to be revealed. */
+/* Motion: each block fades up once, the first time it scrolls into view. Without JavaScript, or
+   with reduced motion, nothing waits to be revealed. */
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Each block waits out of sight, then makes its own entrance the first time it scrolls into
-     view. The fill is only backwards, so once in, a block's hover lift and tilt work again. */
   .js .reveal:not(.is-seen) {
     opacity: 0;
   }
 
   .js .reveal.is-seen {
-    animation: pop-in 560ms var(--pop) backwards;
+    animation: fade-up 480ms var(--ease) backwards;
   }
 
-  /* A few blocks only open the curtain, and their parts come on one after another. */
-  .js .hero-copy.is-seen,
-  .js .agents.is-seen {
-    animation: none;
+  .js .cards .reveal.is-seen:nth-child(4n + 2),
+  .js .downloads .reveal.is-seen:nth-child(2) {
+    animation-delay: 60ms;
   }
 
-  /* The headline comes into focus and the words rise after it. The buttons and pictures are just there. */
-  .js .hero-copy.is-seen h1 {
-    animation: focus-in 700ms var(--settle) backwards;
+  .js .cards .reveal.is-seen:nth-child(4n + 3),
+  .js .downloads .reveal.is-seen:nth-child(3) {
+    animation-delay: 120ms;
   }
 
-  .js .hero-copy.is-seen .lede {
-    animation: pop-in 560ms var(--pop) 160ms backwards;
-  }
-
-  /* Words slide in from the side away from their picture, and the tag is stamped on after.
-     --from is the side they start on, swapped when a row is flipped. */
-  .slide-in {
-    --from: -1;
-  }
-
-  .split-flip .slide-in {
-    --from: 1;
-  }
-
-  .js .slide-in.is-seen {
-    animation: slide-in 640ms var(--pop) backwards;
-  }
-
-  .js .slide-in.is-seen .tag {
-    animation: stamp 520ms var(--pop) 380ms backwards;
-  }
-
-  /* Headings drop in and bounce. */
-  .js .drop-in.is-seen {
-    animation: drop-in 760ms var(--settle) backwards;
-  }
-
-  /* The cards flip up like flaps in turn, and each icon gives a wiggle once its card is down. */
-  .js .flip-in.is-seen {
-    transform-origin: 50% 0;
-    animation: flip-in 640ms var(--pop) backwards;
-  }
-
-  .js .flip-in.is-seen:nth-child(3n + 2) {
-    animation-delay: 90ms;
-  }
-
-  .js .flip-in.is-seen:nth-child(3n) {
+  .js .cards .reveal.is-seen:nth-child(4n),
+  .js .downloads .reveal.is-seen:nth-child(4) {
     animation-delay: 180ms;
   }
 
-  .js .flip-in.is-seen .card-icon {
-    animation: wiggle 700ms ease-in-out 520ms;
-  }
-
-  /* The agents squish in one by one, like jelly. */
-  .js .agents.is-seen li {
-    animation: jelly 720ms ease-out backwards;
-  }
-
-  .js .agents.is-seen li:nth-child(2) {
-    animation-delay: 100ms;
-  }
-
-  .js .agents.is-seen li:nth-child(3) {
-    animation-delay: 200ms;
-  }
-
-  .js .agents.is-seen li:nth-child(4) {
-    animation-delay: 300ms;
-  }
-
-  /* The downloads are dealt out like cards, fanned from the middle. */
-  .js .deal-in.is-seen {
-    --tilt: 0deg;
-    animation: deal-in 700ms var(--pop) backwards;
-  }
-
-  .js .deal-in.is-seen:nth-child(1) {
-    --tilt: -9deg;
-  }
-
-  .js .deal-in.is-seen:nth-child(2) {
-    animation-delay: 110ms;
-  }
-
-  .js .deal-in.is-seen:nth-child(3) {
-    --tilt: 9deg;
-    animation-delay: 220ms;
-  }
-
-  /* Like moving through setup: the line fills down, each dot pops in turn, and the current step's
-     ring breathes while its sparkle twinkles. */
-  .js .steps::before {
-    transform: scaleY(0);
-  }
-
-  .js .is-seen .steps::before {
-    animation:
-      fill-down 900ms cubic-bezier(0.65, 0, 0.35, 1) 200ms both,
-      flow 4s linear 1.1s infinite;
-  }
-
-  .js .steps .step-dot {
-    transform: scale(0.4);
-    opacity: 0;
-  }
-
-  .js .is-seen .steps .step-dot {
-    animation: step-pop 460ms var(--pop) both;
-  }
-
-  .js .is-seen .steps li:nth-child(1) .step-dot { animation-delay: 220ms; }
-  .js .is-seen .steps li:nth-child(2) .step-dot { animation-delay: 440ms; }
-  .js .is-seen .steps li:nth-child(3) .step-dot { animation-delay: 660ms; }
-  .js .is-seen .steps li:nth-child(4) .step-dot { animation-delay: 880ms; }
-
-  .step-ring {
-    animation: breathe 2.6s ease-in-out infinite;
-  }
-
-  .sparkle {
-    animation: twinkle 1.9s ease-in-out infinite;
-  }
-
-  .sparkle-b {
-    animation-delay: -0.95s;
-  }
-
-  /* Most of these give only a start, so each block settles back into its own transform. */
-  @keyframes pop-in {
+  @keyframes fade-up {
     from {
       opacity: 0;
-      transform: translateY(16px) scale(0.98);
-    }
-  }
-
-  @keyframes focus-in {
-    from {
-      opacity: 0;
-      filter: blur(12px);
-      transform: scale(1.06);
-    }
-  }
-
-  @keyframes slide-in {
-    from {
-      opacity: 0;
-      transform: translateX(calc(var(--from) * 56px)) rotate(calc(var(--from) * 2deg));
-    }
-  }
-
-  @keyframes stamp {
-    0% {
-      opacity: 0;
-      transform: scale(2.4);
-    }
-    60% {
-      opacity: 1;
-      transform: scale(0.9);
-    }
-  }
-
-  @keyframes drop-in {
-    0% {
-      opacity: 0;
-      transform: translateY(-40px);
-    }
-    55% {
-      opacity: 1;
       transform: translateY(8px);
-    }
-    75% {
-      transform: translateY(-4px);
-    }
-    90% {
-      transform: translateY(2px);
-    }
-  }
-
-  @keyframes flip-in {
-    from {
-      opacity: 0;
-      transform: perspective(900px) rotateX(-80deg) translateY(16px);
-    }
-  }
-
-  @keyframes wiggle {
-    25% {
-      transform: rotate(-16deg) scale(1.15);
-    }
-    50% {
-      transform: rotate(12deg) scale(1.1);
-    }
-    75% {
-      transform: rotate(-6deg);
-    }
-  }
-
-  @keyframes jelly {
-    0% {
-      opacity: 0;
-      transform: scale(0.3);
-    }
-    45% {
-      opacity: 1;
-      transform: scale(1.14, 0.86);
-    }
-    65% {
-      transform: scale(0.92, 1.08);
-    }
-    82% {
-      transform: scale(1.04, 0.97);
-    }
-  }
-
-  @keyframes deal-in {
-    from {
-      opacity: 0;
-      transform: translateY(96px) rotate(var(--tilt)) scale(0.92);
-    }
-  }
-
-  @keyframes fill-down {
-    from {
-      transform: scaleY(0);
-    }
-    to {
-      transform: scaleY(1);
-    }
-  }
-
-  @keyframes flow {
-    to {
-      background-position: 0 150%;
-    }
-  }
-
-  @keyframes step-pop {
-    0% {
-      opacity: 0;
-      transform: scale(0.4);
-    }
-    60% {
-      opacity: 1;
-      transform: scale(1.2);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
-  @keyframes breathe {
-    0%,
-    100% {
-      transform: scale(1);
-      opacity: 0.9;
-    }
-    50% {
-      transform: scale(1.08);
-      opacity: 0.5;
-    }
-  }
-
-  @keyframes twinkle {
-    0%,
-    100% {
-      opacity: 0.2;
-      transform: scale(0.5) rotate(0deg);
-    }
-    50% {
-      opacity: 1;
-      transform: scale(1) rotate(45deg);
     }
   }
 }
 
 /* A carousel: tabs beside the picture name each slide, the slides are stacked in one cell, and under
-   them a pill for each fills while its slide shows. The next slide comes when the fill's animation
-   ends, so pausing one pauses both. Without JavaScript the slides are simply listed. */
+   them a short bar for each fills while its slide shows. The next slide comes when the fill's
+   animation ends, so pausing one pauses both. Without JavaScript the slides are simply listed. */
 .tabs {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   margin: 24px 0 0 -16px;
   list-style: none;
 }
@@ -1383,26 +1008,27 @@ code {
 .tab {
   position: relative;
   display: grid;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
   padding: 12px 16px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 10px;
   background: none;
   color: var(--fg-3);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition:
-    background 0.3s ease,
-    color 0.3s ease;
+    background-color 200ms ease,
+    color 200ms ease,
+    box-shadow 200ms ease;
 }
 
 .tab b {
   color: var(--fg-2);
-  font-size: 17px;
-  font-weight: 700;
-  transition: color 0.3s ease;
+  font-size: 16px;
+  font-weight: 500;
+  transition: color 200ms ease;
 }
 
 .tab span {
@@ -1416,86 +1042,12 @@ code {
 
 .tab.is-active {
   background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--fg-2);
 }
 
 .tab.is-active b {
   color: var(--fg);
-}
-
-/* The active tab's ring starts at the middle of its left edge and draws up and down around the tab
-   at a steady pace, meeting on the right. The logo's colours run left to right across both halves
-   alike and keep flowing until the tab changes. site.js draws the two halves to fit each tab. */
-.tab-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.3s ease;
-}
-
-.tab.is-active .tab-ring {
-  opacity: 1;
-}
-
-.tab-ring path {
-  fill: none;
-  stroke-width: 2;
-  stroke-dasharray: 1 1;
-  stroke-dashoffset: 1;
-}
-
-.tab.is-active .tab-ring path {
-  animation: tab-draw 3s linear forwards;
-}
-
-.tab-ring stop {
-  stop-color: var(--sky);
-  animation: tab-hue 3s linear infinite;
-}
-
-.tab-ring stop:nth-child(2) {
-  stop-color: var(--violet);
-  animation-delay: -1s;
-}
-
-.tab-ring stop:nth-child(3) {
-  stop-color: var(--pink);
-  animation-delay: -2s;
-}
-
-/* Stopped with the button, or never started under reduced motion: the ring is whole and still. */
-.is-stopped .tab.is-active .tab-ring path {
-  stroke-dashoffset: 0;
-  animation: none;
-}
-
-.is-stopped .tab-ring stop {
-  animation: none;
-}
-
-@keyframes tab-draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes tab-hue {
-  0%,
-  100% {
-    stop-color: var(--sky);
-  }
-  25% {
-    stop-color: var(--violet);
-  }
-  50% {
-    stop-color: var(--pink);
-  }
-  75% {
-    stop-color: var(--sun);
-  }
 }
 
 .slide img,
@@ -1514,17 +1066,14 @@ code {
   grid-area: 1 / 1;
   visibility: hidden;
   opacity: 0;
-  transform: scale(1.02);
   transition:
-    opacity 0.5s var(--settle),
-    transform 0.7s var(--settle),
-    visibility 0s 0.5s;
+    opacity 400ms var(--ease),
+    visibility 0s 400ms;
 }
 
 .js .slide.is-active {
   visibility: visible;
   opacity: 1;
-  transform: none;
   transition-delay: 0s;
 }
 
@@ -1538,7 +1087,7 @@ code {
   display: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 8px;
   margin-top: 16px;
 }
 
@@ -1551,15 +1100,15 @@ code {
   align-items: center;
 }
 
-/* A pill is an 8px dot inside a 24px target; the one showing stretches into a short bar. */
+/* A pill is a short bar inside a 24px target; the one showing is longer and fills as it plays. */
 .pill {
-  width: 20px;
+  width: 24px;
   height: 24px;
-  padding: 8px 6px;
+  padding: 11px 4px;
   border: 0;
   background: none;
   cursor: pointer;
-  transition: width 0.55s var(--pop);
+  transition: width 300ms var(--ease);
 }
 
 .pill.is-active {
@@ -1569,29 +1118,25 @@ code {
 .pill i {
   position: relative;
   display: block;
-  height: 8px;
-  border-radius: 4px;
+  height: 2px;
+  border-radius: 1px;
   background: var(--line-strong);
-  transition:
-    background 0.2s ease,
-    transform 0.35s var(--pop);
+  transition: background-color 150ms ease;
 }
 
 .pill:not(.is-active):hover i {
-  background: var(--pink);
-  transform: scale(1.4);
+  background: var(--fg-3);
 }
 
-/* The fill is the whole bar, clipped back to a dot and uncovered left to right, so its round ends
-   keep their shape. Only clip-path, translate and scale move, so the browser never lays the page
-   out again while it runs. */
+/* Only transform moves, so the browser never lays the page out again while it runs. */
 .pill i::after {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 4px;
-  background: var(--candy);
-  clip-path: inset(0 calc(100% - 8px) 0 0 round 4px);
+  border-radius: 1px;
+  background: var(--fg-2);
+  transform: scaleX(0);
+  transform-origin: left;
   opacity: 0;
 }
 
@@ -1600,70 +1145,19 @@ code {
   animation: pill-fill 6s linear forwards paused;
 }
 
-/* A spark rides the front of the fill and twinkles as it goes. Its box spans the bar with the
-   star cut out at its left end, so sliding the box by the bar's width carries the star along. */
-.pill i::before {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  top: 50%;
-  left: -2px;
-  width: 100%;
-  height: 12px;
-  margin-top: -6px;
-  background: var(--sun);
-  clip-path: polygon(6px 0, 7.44px 4.56px, 12px 6px, 7.44px 7.44px, 6px 12px, 4.56px 7.44px, 0 6px, 4.56px 4.56px);
-  opacity: 0;
-  scale: 0.6;
-  transform-origin: 6px 50%;
-  will-change: translate, scale;
-}
-
-.pill.is-active i::before {
-  opacity: 1;
-  animation:
-    pill-ride 6s linear forwards paused,
-    pill-twinkle 1.4s ease-in-out infinite paused;
-}
-
-.is-running .pill.is-active i::after,
-.is-running .pill.is-active i::before {
+.is-running .pill.is-active i::after {
   animation-play-state: running;
 }
 
-/* Stopped with the button, or never started under reduced motion: the pill is simply full. */
+/* Stopped with the button, or never started under reduced motion: the bar is simply full. */
 .is-stopped .pill.is-active i::after {
-  clip-path: inset(0 round 4px);
-  animation: none;
-}
-
-.is-stopped .pill.is-active i::before {
-  opacity: 0;
+  transform: none;
   animation: none;
 }
 
 @keyframes pill-fill {
   to {
-    clip-path: inset(0 0 0 0 round 4px);
-  }
-}
-
-@keyframes pill-ride {
-  from {
-    translate: 0;
-  }
-  to {
-    translate: calc(100% - 8px);
-  }
-}
-
-@keyframes pill-twinkle {
-  0%,
-  100% {
-    scale: 0.6;
-  }
-  50% {
-    scale: 1.15;
+    transform: none;
   }
 }
 
@@ -1674,24 +1168,23 @@ code {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 6px;
   background: none;
   color: var(--fg-3);
   cursor: pointer;
-  transition: transform 0.35s var(--pop);
+  transition: color 150ms ease;
 }
 
 .pill-toggle:hover {
   color: var(--fg);
-  transform: scale(1.2);
 }
 
 .pill-toggle svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1721,7 +1214,8 @@ code {
 /* Narrow screens */
 
 @media (max-width: 1000px) {
-  .cards {
+  .cards,
+  .downloads {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1748,7 +1242,7 @@ code {
 
   .nav-links {
     position: absolute;
-    top: 64px;
+    top: 56px;
     left: 0;
     right: 0;
     display: none;
@@ -1765,16 +1259,15 @@ code {
 
   .nav-links a {
     padding: 12px 16px;
-    font-size: 17px;
+    font-size: 16px;
   }
 
-  .split,
-  .downloads {
+  .split {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .split {
-    gap: 32px;
+    gap: 40px;
   }
 
   .split-flip .split-copy {
@@ -1782,7 +1275,21 @@ code {
   }
 
   .split + .split {
-    margin-top: 80px;
+    margin-top: 96px;
+  }
+
+  /* On a phone the phone stands alone, without the desktop behind it. */
+  .phone-stage {
+    display: flex;
+    justify-content: center;
+  }
+
+  .phone-stage .window {
+    display: none;
+  }
+
+  .phone {
+    position: relative;
   }
 }
 
@@ -1792,15 +1299,16 @@ code {
   }
 
   .hero {
-    padding-top: 56px;
+    padding-top: 64px;
   }
 
   .section {
-    padding: 72px 0;
+    padding: 80px 0;
   }
 
   .cards,
-  .agents {
+  .agents,
+  .downloads {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1808,9 +1316,13 @@ code {
     --per-row: 3;
   }
 
-  .bubble,
-  .sparkle-b {
-    display: none;
+  .trust {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .trust li + li::before {
+    content: none;
   }
 }
 
@@ -1855,4 +1367,3 @@ a.agent-name:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-

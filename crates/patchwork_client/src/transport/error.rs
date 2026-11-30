@@ -53,6 +53,68 @@ pub enum ClientError {
     Closed(Option<u16>),
 }
 
+impl ClientError {
+    /// Why reaching the Patchwork at `address` failed, in words for the person pairing.
+    ///
+    /// Names what to check: that Patchwork is open, that it lets devices on the network
+    /// connect, the network, or the address. The Patchwork's own messages, such as a wrong
+    /// code, are already worded for people and pass through.
+    #[must_use]
+    pub fn explain(&self, address: &str) -> String {
+        use std::io::ErrorKind;
+        let kind = match self {
+            Self::Http(error) => match error.as_ref() {
+                ureq::Error::ConnectionFailed => Some(ErrorKind::ConnectionRefused),
+                ureq::Error::Timeout(_) => Some(ErrorKind::TimedOut),
+                ureq::Error::HostNotFound => Some(ErrorKind::NotFound),
+                ureq::Error::Io(io) => Some(io.kind()),
+                _ => None,
+            },
+            Self::WebSocket(error) => match error.as_ref() {
+                tungstenite::Error::Io(io) => Some(io.kind()),
+                _ => None,
+            },
+            Self::Io(io) => Some(io.kind()),
+            _ => None,
+        };
+        match (self, kind) {
+            (_, Some(ErrorKind::ConnectionRefused)) => format!(
+                "Nothing is answering at {address}. On the computer, check that Patchwork is \
+                 open and that Settings › Devices › Let devices on my network connect is on. \
+                 Restart Patchwork after turning it on."
+            ),
+            (
+                _,
+                Some(
+                    ErrorKind::TimedOut
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted,
+                ),
+            ) => format!(
+                "{address} did not answer. Check that the phone and the computer are on the \
+                 same network, and that no firewall on the computer blocks Patchwork."
+            ),
+            (_, Some(ErrorKind::NotFound)) => {
+                format!("No computer was found at {address}. Check the address.")
+            }
+            (Self::InvalidUrl(_), _) => {
+                format!("{address} is not an address. It looks like http://192.168.1.5:7703.")
+            }
+            (Self::Unauthorized(_), _) => {
+                "The computer no longer knows this phone. Pair it again.".to_string()
+            }
+            (Self::Rpc(message), _) => message.clone(),
+            (Self::HttpStatus { status, .. }, _) => format!(
+                "Something at {address} answered, but not as Patchwork does (HTTP {status}). \
+                 Check the address and port."
+            ),
+            _ => format!("Could not connect to {address}: {self}"),
+        }
+    }
+}
+
 impl From<ureq::Error> for ClientError {
     fn from(error: ureq::Error) -> Self {
         Self::Http(Box::new(error))
@@ -62,5 +124,38 @@ impl From<ureq::Error> for ClientError {
 impl From<tungstenite::Error> for ClientError {
     fn from(error: tungstenite::Error) -> Self {
         Self::WebSocket(Box::new(error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ClientError;
+
+    const AT: &str = "http://192.168.1.5:7703";
+
+    #[test]
+    fn a_refused_connection_says_what_to_check_on_the_computer() {
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        let said = ClientError::from(ureq::Error::Io(refused)).explain(AT);
+        assert!(said.starts_with("Nothing is answering at http://192.168.1.5:7703."));
+        assert!(said.contains("Let devices on my network connect"));
+    }
+
+    #[test]
+    fn a_silent_address_points_at_the_network() {
+        let silent = std::io::Error::from(std::io::ErrorKind::TimedOut);
+        assert!(ClientError::Io(silent).explain(AT).contains("same network"));
+    }
+
+    #[test]
+    fn the_computers_own_message_passes_through() {
+        let wrong = ClientError::Rpc("That code is wrong or has expired".into());
+        assert_eq!(wrong.explain(AT), "That code is wrong or has expired");
+    }
+
+    #[test]
+    fn a_refused_token_asks_to_pair_again() {
+        let refused = ClientError::Unauthorized("Unauthorized".into());
+        assert!(refused.explain(AT).contains("Pair it again"));
     }
 }

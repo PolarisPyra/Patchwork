@@ -8,18 +8,33 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
-    WindowVisibility, size,
+    AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, DevicePixels,
+    DispatchEventResult, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+    RequestFrameOptions, Scene, Size, TouchPhase, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowInsets, WindowVisibility, size,
 };
 use gpui_wgpu::{GpuContext, WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 
 use super::display::AndroidDisplay;
-use super::{CallbackSlot, app, input};
+use super::{CallbackSlot, app, input, insets};
+
+thread_local! {
+    /// Where the finger on the screen is, in logical pixels, while one is down.
+    static FINGER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+}
+
+/// Where the finger on the screen is now, in the window's logical pixels; `None` with no finger
+/// down.
+///
+/// GPUI tells elements of a pan only along the way it first moved; this is the finger itself, for
+/// a gesture that turns, such as a sideways swipe that goes on up or down.
+#[must_use]
+pub fn finger() -> Option<Point<Pixels>> {
+    FINGER.get()
+}
 
 /// A borrowed `ANativeWindow` that wgpu can make a surface from.
 #[derive(Clone, Debug)]
@@ -72,6 +87,8 @@ pub(crate) struct WindowState {
     insets_changed: CallbackSlot<Box<dyn FnMut(WindowInsets)>>,
     back: CallbackSlot<Box<dyn FnMut()>>,
     back_enabled: Cell<bool>,
+    /// Whether the app took the system back key's press, so its release goes back.
+    back_claimed: Cell<bool>,
     close: CallbackSlot<Box<dyn FnOnce()>>,
 }
 
@@ -100,6 +117,21 @@ fn physical_size(window: &NativeWindow) -> Size<DevicePixels> {
         DevicePixels(window.width().max(1)),
         DevicePixels(window.height().max(1)),
     )
+}
+
+/// The insets around the activity's content rectangle in a window of `physical` size; none while
+/// Android has not reported the rectangle, which it shows as empty.
+fn content_insets(physical: Size<DevicePixels>, scale: f32) -> Edges<Pixels> {
+    let content = app().content_rect();
+    if content.right <= content.left || content.bottom <= content.top {
+        return Edges::default();
+    }
+    Edges {
+        top: input::logical(content.top.max(0), scale),
+        left: input::logical(content.left.max(0), scale),
+        right: input::logical((physical.width.0 - content.right).max(0), scale),
+        bottom: input::logical((physical.height.0 - content.bottom).max(0), scale),
+    }
 }
 
 /// A GPU context on Vulkan alone. Every 64-bit Android 10+ device has Vulkan, and GLES window
@@ -172,6 +204,7 @@ impl AndroidWindow {
             insets_changed: CallbackSlot::default(),
             back: CallbackSlot::default(),
             back_enabled: Cell::new(false),
+            back_claimed: Cell::new(false),
             close: CallbackSlot::default(),
         });
         state.update_insets();
@@ -261,25 +294,28 @@ impl WindowState {
         self.update_insets();
     }
 
-    /// Recomputes the safe area from the activity's content rectangle.
+    /// Recomputes the safe area and the keyboard's inset from what Android reports, falling back
+    /// to the activity's content rectangle, which takes in the keyboard too, when it reports
+    /// nothing.
     pub(crate) fn update_insets(&self) {
         let Some(physical) = self.native.borrow().as_ref().map(physical_size) else {
             return;
         };
         let scale = self.scale.get();
-        let content = app().content_rect();
         let mut insets = self.insets.borrow().clone();
-        // An empty rectangle means Android has not reported one yet.
-        insets.safe_area = if content.right <= content.left || content.bottom <= content.top {
-            Edges::default()
-        } else {
-            Edges {
-                top: input::logical(content.top.max(0), scale),
-                left: input::logical(content.left.max(0), scale),
-                right: input::logical((physical.width.0 - content.right).max(0), scale),
-                bottom: input::logical((physical.height.0 - content.bottom).max(0), scale),
-            }
+        let edges = |sides: insets::Sides| Edges {
+            top: input::logical(sides.top.max(0), scale),
+            left: input::logical(sides.left.max(0), scale),
+            right: input::logical(sides.right.max(0), scale),
+            bottom: input::logical(sides.bottom.max(0), scale),
         };
+        if let Some(reported) = insets::reported() {
+            insets.safe_area = edges(reported.bars);
+            insets.ime = edges(reported.keyboard);
+        } else {
+            insets.safe_area = content_insets(physical, scale);
+            insets.ime = Edges::default();
+        }
         if *self.insets.borrow() != insets {
             self.insets.replace(insets.clone());
             self.dirty.set(true);
@@ -336,14 +372,54 @@ impl WindowState {
         let mut handled = false;
         for touch in touches {
             self.last_touch.set(touch.position);
+            FINGER.set(
+                matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved)
+                    .then_some(touch.position),
+            );
             handled |= self.dispatch(&PlatformInput::Touch(touch));
         }
         handled
     }
 
-    /// Handles the system back key or gesture, returning whether the app took it.
-    pub(crate) fn handle_back(&self) -> bool {
-        self.back_enabled.get() && self.back.with(|callback| callback()).is_some()
+    /// Answers the system back key going down: whether the app takes this press. Android goes
+    /// back on its own, leaving the app, only after a press nothing took.
+    ///
+    /// Without a back handler, GPUI gets the press as a back gesture starting over the window's
+    /// middle. An element claims it with `on_back_gesture`; the release commits it.
+    pub(crate) fn press_back(&self) -> bool {
+        if self.back_claimed.get() {
+            return true;
+        }
+        let claimed =
+            self.back_enabled.get() || self.dispatch(&self.back_gesture(BackGesturePhase::Started));
+        self.back_claimed.set(claimed);
+        claimed
+    }
+
+    /// Answers the system back key coming up: goes back when the press was taken.
+    pub(crate) fn release_back(&self) -> bool {
+        if !self.back_claimed.replace(false) {
+            return false;
+        }
+        if self.back_enabled.get() && self.back.with(|callback| callback()).is_some() {
+            return true;
+        }
+        self.dispatch(&self.back_gesture(BackGesturePhase::Committed));
+        true
+    }
+
+    /// The system back key as a back gesture in `phase`, over the window's middle.
+    fn back_gesture(&self, phase: BackGesturePhase) -> PlatformInput {
+        let window = self.size.get();
+        PlatformInput::BackGesture(BackGestureEvent {
+            phase,
+            start_position: Point::new(window.width / 2., window.height / 2.),
+            progress: if phase == BackGesturePhase::Committed {
+                1.
+            } else {
+                0.
+            },
+        })
     }
 
     pub(crate) fn set_modifiers(&self, modifiers: Modifiers) {
@@ -517,7 +593,12 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn draw(&self, scene: &Scene) {
-        if self.0.native.borrow().is_some() && !self.0.renderer.borrow_mut().draw(scene) {
+        if self.0.native.borrow().is_none() {
+            return;
+        }
+        if self.0.renderer.borrow_mut().draw(scene) {
+            super::frames::mark_presented();
+        } else {
             // The frame was dropped (surface lost or outdated); draw the next one in full.
             self.0.dirty.set(true);
         }

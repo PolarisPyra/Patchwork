@@ -30,6 +30,11 @@ pub trait Transport: Send + Sync + 'static {
 
     /// Hands `sink` every push from now on, for as long as the transport lives.
     fn subscribe(&self, sink: PushSink);
+
+    /// Whether the connection has closed, so calls through it can only fail.
+    fn is_closed(&self) -> bool {
+        false
+    }
 }
 
 impl dyn Transport {

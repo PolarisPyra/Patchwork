@@ -84,7 +84,7 @@ pub fn search_path() -> Option<OsString> {
 #[must_use]
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    which::which_in(name, search_path(), cwd).ok()
+    crate::processes::programs::find_in(name, search_path(), &cwd)
 }
 
 /// Reads the environment the user's login shell sets up, else that of the first of
@@ -100,9 +100,9 @@ fn read_login_env() -> Option<Vec<(String, String)>> {
         } else {
             let cwd = std::env::current_dir().unwrap_or_default();
             // Not `find_shell`, which reads the environment this is reading.
-            match which::which_in("bash", crate::path_var(), cwd) {
-                Ok(bash) => bash.to_string_lossy().into_owned(),
-                Err(_) => continue,
+            match crate::processes::programs::find_in("bash", crate::path_var(), &cwd) {
+                Some(bash) => bash.to_string_lossy().into_owned(),
+                None => continue,
             }
         };
         if tried.contains(&shell) || !std::path::Path::new(&shell).is_file() {

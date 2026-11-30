@@ -2,14 +2,16 @@
 
 // Rust guideline compliant 2026-11-27
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Application, WindowOptions};
 use patchwork_android_platform::android_activity::AndroidApp;
-use patchwork_client::Session;
+use patchwork_client::{Pairing, Session};
 use patchwork_themes::{Applied, Paint, Palette};
 
 use crate::nav::Nav;
+use crate::saved;
 
 /// Runs the app. `android-activity` calls this on its own thread once the activity starts.
 #[unsafe(no_mangle)]
@@ -19,29 +21,65 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             .with_tag("Patchwork")
             .with_max_level(log::LevelFilter::Info),
     );
+    let data = app.internal_data_path();
+    let camera = std::sync::Arc::new(crate::camera::BackCamera::new(app.clone()));
     patchwork_android_platform::init(app);
-    Application::with_platform(Rc::new(patchwork_android_platform::AndroidPlatform::new())).run(
-        |cx: &mut App| {
+    Application::with_platform(Rc::new(patchwork_android_platform::AndroidPlatform::new()))
+        .with_assets(patchwork_design_theme::Assets)
+        .run(|cx: &mut App| {
             if let Err(error) = cx.text_system().add_fonts(patchwork_design_theme::fonts()) {
                 log::error!("failed to load the fonts: {error:#}");
             }
             gpui::init(cx);
             Session::init(cx);
+            patchwork_mobile::scan::set_camera(camera, cx);
+            patchwork_mobile::set_finger(patchwork_android_platform::finger, cx);
+            if let Some(dir) = data {
+                keep_pairing(dir, cx);
+            }
             let opened = cx.open_window(WindowOptions::default(), |window, cx| {
-                // The desktop's palettes, following the phone's light or dark mode.
+                // True black, which an OLED screen draws by leaving its pixels off.
                 let applied = Applied {
-                    paint: Paint::System {
-                        light: Palette::Light,
-                        dark: Palette::Dark,
-                    },
+                    paint: Paint::Fixed(Palette::Oled),
                     ..Applied::default()
                 };
                 patchwork_design_theme::apply(applied, window.appearance(), cx);
-                cx.new(Nav::new)
+                cx.new(|cx| Nav::new(window, cx))
             });
             if let Err(error) = opened {
                 log::error!("failed to open the window: {error:#}");
             }
-        },
-    );
+        });
+}
+
+/// Connects with the pairing kept in `dir`, when there is one, and keeps each new pairing there,
+/// so the phone pairs once and not on every launch. Unpairing in Settings forgets it.
+fn keep_pairing(dir: PathBuf, cx: &mut App) {
+    if let Some((address, token)) = saved::load(&dir) {
+        Session::resume(address, token, cx);
+    }
+    let mut kept: Option<(String, String)> = None;
+    cx.observe_global::<Session>(move |cx| {
+        let connection = &Session::get(cx).connection;
+        if connection.pairing == Pairing::Unpaired && kept.take().is_some() {
+            if let Err(error) = saved::forget(&dir) {
+                log::error!("failed to forget the pairing: {error:#}");
+            }
+            return;
+        }
+        let Some((address, token)) = connection.saved() else {
+            return;
+        };
+        if kept
+            .as_ref()
+            .is_some_and(|(a, t)| a == address && t == token)
+        {
+            return;
+        }
+        match saved::store(&dir, address, token) {
+            Ok(()) => kept = Some((address.to_string(), token.to_string())),
+            Err(error) => log::error!("failed to keep the pairing: {error:#}"),
+        }
+    })
+    .detach();
 }

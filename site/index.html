@@ -9,12 +9,12 @@
       content="Patchwork is a free, open-source desktop app for Claude Code, Codex, Antigravity and OpenCode, with API support, all in one window. No account, no telemetry. macOS, Windows and Linux."
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
-    <meta name="theme-color" content="#15121c" />
+    <meta name="theme-color" content="#101113" />
     <link rel="canonical" href="https://patchworkeditor.com/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Patchwork" />
     <meta property="og:locale" content="en_US" />
-    <meta property="og:title" content="Patchwork: Every Agent, Every API, One Window" />
+    <meta property="og:title" content="Patchwork: your coding agents in one window" />
     <meta
       property="og:description"
       content="Run Claude Code, Codex, Antigravity and OpenCode, with API support, in one free desktop app."
@@ -25,7 +25,7 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Patchwork, a desktop app for coding agents" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Patchwork: Every Agent, Every API, One Window" />
+    <meta name="twitter:title" content="Patchwork: your coding agents in one window" />
     <meta
       name="twitter:description"
       content="Claude Code, Codex, Antigravity and OpenCode, with API support, in one free desktop app."
@@ -64,6 +64,7 @@
               "Import chats from Claude Code, Codex, the Gemini CLI and OpenCode",
               "Scheduled tasks, skills, MCP servers and hooks",
               "Usage view for subscription limits",
+              "Android app to follow chats and answer approvals from your phone",
               "No account, no proxy, no telemetry"
             ],
             "offers": {
@@ -136,6 +137,11 @@
               },
               {
                 "@type": "Question",
+                "name": "Is there a phone app?",
+                "acceptedAnswer": { "@type": "Answer", "text": "Yes, for Android 11 or later. Download the APK, then scan the QR code in Settings → Devices on your computer. On the same network, the app shows your chats as they run, sends messages and answers approvals." }
+              },
+              {
+                "@type": "Question",
                 "name": "Why does my system warn me the first time I open it?",
                 "acceptedAnswer": { "@type": "Answer", "text": "The downloads are not signed with a developer certificate. On Windows, choose More info, then Run anyway. On macOS, drag Patchwork to Applications, Control-click it and choose Open." }
               }
@@ -149,18 +155,12 @@
     <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <!-- Browsers may keep these two for 4 hours (Cloudflare's browser cache), so bump ?v= whenever
          either changes, or a visitor gets the new page with the old styles. -->
-    <link rel="stylesheet" href="styles.css?v=17" />
-    <script src="site.js?v=8"></script>
+    <link rel="stylesheet" href="styles.css?v=18" />
+    <script src="site.js?v=9"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
 
-    <!-- The four-point sparkle from the app's setup steps, drawn once and reused. -->
-    <svg class="defs" aria-hidden="true">
-      <symbol id="sparkle" viewBox="0 0 10 10">
-        <path d="M5 0Q5.6 4.4 10 5Q5.6 5.6 5 10Q4.4 5.6 0 5Q4.4 4.4 5 0Z" />
-      </symbol>
-    </svg>
 
     <header class="nav">
       <div class="wrap nav-inner">
@@ -172,6 +172,7 @@
           <a href="https://discord.gg/RExrNRYg5">Discord</a>
           <a href="#setup">Setup</a>
           <a href="#features">Features</a>
+          <a href="#phone">Phone</a>
           <a href="#agents">Agents</a>
           <a href="#compare">Compare</a>
           <a href="#faq">FAQ</a>
@@ -202,44 +203,36 @@
           <div class="wrap wrap-wide">
             <div class="hero-copy reveal">
               <h1>
-                Every Agent, Every API,<br />
-                One Window
-                <svg class="sparkle sparkle-a" aria-hidden="true"><use href="#sparkle" /></svg>
-                <svg class="sparkle sparkle-b" aria-hidden="true"><use href="#sparkle" /></svg>
+                Your coding agents in one window
               </h1>
               <p class="lede">
-                Claude Code, Codex, Antigravity and OpenCode, with API support. Give an agent a task
-                and watch it work.
+                A free desktop app for Claude Code, Codex, Antigravity and OpenCode, with API
+                support. Give an agent a task, review what it changed, and check on it from your phone.
               </p>
               <div class="hero-actions">
-                <span class="halo-btn">
-                  <a
+                <a
                     class="btn btn-primary"
                     href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
                     data-download="linux"
                     data-download-label
                     >Download for Linux</a
                   >
-                </span>
               </div>
               <ul class="trust" aria-label="At a glance">
                 <li>Free and MIT licensed</li>
                 <li>No account</li>
                 <li>No telemetry</li>
-                <li>Linux, Windows and macOS</li>
+                <li>Linux, Windows, macOS and Android</li>
               </ul>
             </div>
 
             <figure class="shot shot-hero">
-              <span class="bubble bubble-1" aria-hidden="true"></span>
-              <span class="bubble bubble-2" aria-hidden="true"></span>
-              <span class="bubble bubble-3" aria-hidden="true"></span>
               <div class="window">
                 <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
                 <img
-                  src="img/shot-hero.webp?v=2"
+                  src="img/shot-hero.webp?v=3"
                   width="1600"
-                  height="960"
+                  height="932"
                   alt="Patchwork with a finished task in the storefront project: projects and tasks in the sidebar, the agent's explanation of the SAVE10 promo code it added, the code, and the file it changed"
                 />
               </div>
@@ -251,8 +244,8 @@
         <section class="section" id="orchestrator">
           <div class="wrap wrap-wide">
             <div class="split" data-carousel>
-              <div class="split-copy reveal slide-in">
-                <span class="tag tag-violet" aria-hidden="true">Orchestrator</span>
+              <div class="split-copy reveal">
+                <span class="tag" aria-hidden="true">Orchestrator</span>
                 <h2>Start every task from one page</h2>
                 <ul class="tabs" aria-label="The Orchestrator page">
                   <li>
@@ -283,37 +276,37 @@
                       <video
                         width="1280"
                         height="768"
-                        poster="img/orch-send.webp"
+                        poster="img/orch-send.webp?v=3"
                         preload="none"
                         muted
                         loop
                         playsinline
-                        aria-label="A request typed into the box on the Orchestrator page under the animated butterfly. Once sent, a card for it appears below and its task shows in the sidebar, working"
+                        aria-label="A request typed into the box on the Orchestrator page under the night sky. Once sent, a card for it appears below and its task shows in the sidebar, working"
                       >
-                        <source src="img/orch-send.webm" type="video/webm" />
+                        <source src="img/orch-send.webm?v=3" type="video/webm" />
                       </video>
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Cards, 2 of 3">
                       <img
-                        src="img/shot-orchestrator.webp?v=2"
+                        src="img/shot-orchestrator.webp?v=3"
                         width="1255"
                         height="753"
                         loading="lazy"
-                        alt="The Orchestrator page with four request cards under the request box: two tasks still working and two done, each card naming the task and project it went to"
+                        alt="The Orchestrator page with a request card under the request box: the task it started is still working, and the card names the task and the project it went to"
                       />
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Themes, 3 of 3">
                       <video
                         width="1280"
                         height="768"
-                        poster="img/theme-orch-reef.webp"
+                        poster="img/theme-orch-reef.webp?v=3"
                         preload="none"
                         muted
                         loop
                         playsinline
-                        aria-label="The Orchestrator page in the Night Reef theme: a turtle, fish and a jellyfish drawn in text characters drift behind the request box"
+                        aria-label="The Orchestrator page in the Night Reef theme: a turtle, fish and a jellyfish drawn in text characters drift behind the request card and the request box"
                       >
-                        <source src="img/theme-orch-reef.webm" type="video/webm" />
+                        <source src="img/theme-orch-reef.webm?v=3" type="video/webm" />
                       </video>
                     </div>
                   </div>
@@ -338,8 +331,8 @@
              shows for them from the root assets/. -->
         <section class="section" id="gateways">
           <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy reveal slide-in">
-              <span class="tag tag-sky" aria-hidden="true">Gateways</span>
+            <div class="split-copy reveal">
+              <span class="tag" aria-hidden="true">Gateways</span>
               <h2>Reach your agents from any chat app</h2>
               <p>
                 Pair Telegram, Discord, Slack or another chat app in Settings, then message Patchwork from your
@@ -382,10 +375,69 @@
           </div>
         </section>
 
+        <!-- Phone: the Android app (crates/features/mobile) in front of the desktop window running
+             the same chat. The phone is drawn in HTML from the app's chat screen, with made-up data. -->
+        <section class="section phone-section" id="phone">
+          <div class="wrap wrap-wide split">
+            <div class="split-copy reveal">
+              <span class="tag" aria-hidden="true">Android app</span>
+              <h2>Check on your agents from your phone</h2>
+              <p>
+                The Android app connects to Patchwork on your computer over your own network. Leave a
+                task running and follow it from another room.
+              </p>
+              <ul class="phone-facts">
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><path d="M14 14h2v2M20 14v6h-6v-2M17 17h0" /></svg>
+                  <span><b>Pair with a QR code.</b> Settings → Devices on your computer shows it.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 011.5 1.5v8.5A1.5 1.5 0 0119 17H10l-4.5 3.5V17H5a1.5 1.5 0 01-1.5-1.5V7A1.5 1.5 0 015 5.5z" /></svg>
+                  <span><b>Every chat, as it runs.</b> Read the replies and tool calls, send a message or start a new chat.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                  <span><b>Answer approvals.</b> Allow or deny a command without going back to your desk.</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4v16" /><path d="M14 7h-8M14 12h-8M14 17h-8" /></svg>
+                  <span><b>Find your place.</b> Swipe in the turn rail to move through a long chat.</span>
+                </li>
+              </ul>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
+                data-download="android"
+                >Download the APK</a
+              >
+              <p class="phone-meta">Android 11 or later · arm64 and x86_64</p>
+            </div>
+            <div
+              class="phone-stage reveal"
+              role="img"
+              aria-label="The Android app showing the chat Add SAVE10 promo code to cart from the storefront project: the request, the tools the agent ran and its answer, with the message box below. Behind it, the same chat in Patchwork on the desktop"
+            >
+              <div class="window" aria-hidden="true">
+                <div class="window-bar"><i></i><i></i><i></i></div>
+                <img src="img/shot-tasks.webp?v=3" width="1200" height="720" loading="lazy" alt="" />
+              </div>
+              <div class="phone">
+                <img
+                  src="img/shot-phone.webp?v=3"
+                  width="624"
+                  height="1387"
+                  loading="lazy"
+                  alt=""
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Setup -->
         <section class="section" id="setup">
           <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy reveal slide-in">
+            <div class="split-copy reveal">
               <h2>Set up in about a minute</h2>
               <ol class="steps" aria-label="Setup steps">
                 <li>
@@ -400,14 +452,8 @@
                   <span class="step-dot" aria-hidden="true">3</span>
                   <span><b>Projects.</b> Point it at your code.</span>
                 </li>
-                <li class="is-current">
-                  <span class="step-dot" aria-hidden="true">
-                    4
-                    <span class="step-halo">
-                      <span class="step-ring"></span>
-                      <svg class="sparkle step-sparkle"><use href="#sparkle" /></svg>
-                    </span>
-                  </span>
+                <li>
+                  <span class="step-dot" aria-hidden="true">4</span>
                   <span><b>Ready.</b> Start your first task.</span>
                 </li>
               </ol>
@@ -416,9 +462,9 @@
               <div class="window">
                 <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
                 <img
-                  src="img/shot-setup.webp?v=2"
+                  src="img/shot-setup.webp?v=3"
                   width="1600"
-                  height="960"
+                  height="932"
                   loading="lazy"
                   alt="The first setup step, Connect your coding agents, listing Claude Code, Codex, Antigravity CLI and OpenCode CLI as ready, with Claude Code picked as the default agent"
                 />
@@ -431,8 +477,8 @@
         <section class="section" id="features">
           <div class="wrap wrap-wide">
             <div class="split" data-carousel>
-              <div class="split-copy reveal slide-in">
-                <span class="tag tag-mint" aria-hidden="true">Chat</span>
+              <div class="split-copy reveal">
+                <span class="tag" aria-hidden="true">Chat</span>
                 <h2>Watch the work and keep what you like</h2>
                 <ul class="tabs" aria-label="Working in a chat">
                   <li>
@@ -461,7 +507,7 @@
                   <div class="slides">
                     <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Tasks, 1 of 3">
                       <img
-                        src="img/shot-tasks.webp?v=2"
+                        src="img/shot-tasks.webp?v=3"
                         width="1200"
                         height="720"
                         loading="lazy"
@@ -470,20 +516,20 @@
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Review, 2 of 3">
                       <img
-                        src="img/shot-review.webp?v=2"
+                        src="img/shot-review.webp?v=3"
                         width="1600"
-                        height="960"
+                        height="932"
                         loading="lazy"
                         alt="Source Control on the left, the chat in the middle and the diff of cart.js on the right, with removed lines in red, added lines in green and Reject and Stage file buttons"
                       />
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Search, 3 of 3">
                       <img
-                        src="img/shot-search.webp?v=2"
+                        src="img/shot-search.webp?v=3"
                         width="1250"
                         height="750"
                         loading="lazy"
-                        alt="The search field over a chat with the word total typed in, 8 of 8 matches, and every match in the conversation highlighted"
+                        alt="The search field over a chat with the word total typed in, 15 of 15 matches, and every match in the conversation highlighted"
                       />
                     </div>
                   </div>
@@ -503,8 +549,8 @@
             </div>
 
             <div class="split split-flip" data-carousel>
-              <div class="split-copy reveal slide-in">
-                <span class="tag tag-sky" aria-hidden="true">Control</span>
+              <div class="split-copy reveal">
+                <span class="tag" aria-hidden="true">Control</span>
                 <h2>Choose the model and how far it can go</h2>
                 <ul class="tabs" aria-label="Models, access and limits">
                   <li>
@@ -545,16 +591,16 @@
                   <div class="slides">
                     <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Models, 1 of 5">
                       <img
-                        src="img/shot-models.webp?v=2"
+                        src="img/shot-models.webp?v=3"
                         width="1000"
                         height="600"
                         loading="lazy"
-                        alt="The model list open over the message box, showing Default, Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5 and Mythos 5.2 with shortcuts Ctrl+1 to Ctrl+6"
+                        alt="The model list open over the message box, showing Default, Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5 and Mythos 5.2 and below them older models, the effort setting and Add to favorites"
                       />
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Access, 2 of 5">
                       <img
-                        src="img/shot-access.webp?v=2"
+                        src="img/shot-access.webp?v=3"
                         width="1000"
                         height="600"
                         loading="lazy"
@@ -563,7 +609,7 @@
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Permissions, 3 of 5">
                       <img
-                        src="img/shot-permissions.webp?v=2"
+                        src="img/shot-permissions.webp?v=3"
                         width="1150"
                         height="690"
                         loading="lazy"
@@ -572,7 +618,7 @@
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="API support, 4 of 5">
                       <img
-                        src="img/shot-providers.webp?v=2"
+                        src="img/shot-providers.webp?v=3"
                         width="1150"
                         height="690"
                         loading="lazy"
@@ -581,11 +627,11 @@
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Usage, 5 of 5">
                       <img
-                        src="img/shot-usage.webp?v=2"
+                        src="img/shot-usage.webp?v=3"
                         width="1091"
                         height="655"
                         loading="lazy"
-                        alt="The Usage panel in the sidebar, showing a Claude Code 5-hour session at 35 percent and two weekly limits, with when each resets"
+                        alt="The Usage panel in the sidebar, showing the Claude Code session at 51 percent, its weekly limits and the Codex 30-day limit, with when each resets"
                       />
                     </div>
                   </div>
@@ -607,8 +653,8 @@
             </div>
 
             <div class="split" data-carousel>
-              <div class="split-copy reveal slide-in">
-                <span class="tag tag-pink" aria-hidden="true">Appearance</span>
+              <div class="split-copy reveal">
+                <span class="tag" aria-hidden="true">Appearance</span>
                 <h2>Change how it looks</h2>
                 <ul class="tabs" aria-label="Themes in the app">
                   <li>
@@ -625,8 +671,8 @@
                   </li>
                   <li>
                     <button class="tab" type="button" data-tab>
-                      <b>Colour schemes</b>
-                      <span>Pick a colour scheme and an accent, or describe one and an agent writes it.</span>
+                      <b>Color schemes</b>
+                      <span>Pick a color scheme and an accent, or describe one and an agent writes it.</span>
                     </button>
                   </li>
                   <li>
@@ -645,42 +691,42 @@
                       <video
                         width="1280"
                         height="768"
-                        poster="img/theme-chat-sky.webp"
+                        poster="img/theme-chat-sky.webp?v=3"
                         preload="none"
                         muted
                         loop
                         playsinline
                         aria-label="A finished chat in the Night Sky theme, with stars twinkling behind the agent&#x27;s answer and its code"
                       >
-                        <source src="img/theme-chat-sky.webm" type="video/webm" />
+                        <source src="img/theme-chat-sky.webm?v=3" type="video/webm" />
                       </video>
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Terminal, 2 of 4">
                       <video
                         width="1280"
                         height="768"
-                        poster="img/theme-chat-terminal.webp"
+                        poster="img/theme-chat-terminal.webp?v=3"
                         preload="none"
                         muted
                         loop
                         playsinline
                         aria-label="A finished chat in the Terminal theme, with green digits falling behind the agent&#x27;s answer and its code"
                       >
-                        <source src="img/theme-chat-terminal.webm" type="video/webm" />
+                        <source src="img/theme-chat-terminal.webm?v=3" type="video/webm" />
                       </video>
                     </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Colour schemes, 3 of 4">
+                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Color schemes, 3 of 4">
                       <img
-                        src="img/shot-appearance.webp?v=2"
+                        src="img/shot-appearance.webp?v=3"
                         width="1150"
                         height="690"
                         loading="lazy"
-                        alt="Settings on Window theme with Night Reef picked: nine colour schemes, a field that generates a scheme from a description, and a row of accent colours"
+                        alt="Settings on Appearance with the Night Sky palette picked: nine color schemes, a field that generates a scheme from a description, and a row of accent colors"
                       />
                     </div>
                     <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Backgrounds, 4 of 4">
                       <img
-                        src="img/shot-theme-orchestrator.webp?v=2"
+                        src="img/shot-theme-orchestrator.webp?v=3"
                         width="1150"
                         height="690"
                         loading="lazy"
@@ -706,59 +752,59 @@
           </div>
 
           <div class="wrap">
-            <h2 class="more-head reveal drop-in">But wait, there's more!</h2>
+            <h2 class="more-head reveal">Also in Patchwork</h2>
             <ul class="cards">
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-sun" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.5" /></svg>
                 </span>
                 <h3>Goals</h3>
                 <p>Set a goal with <code>/goal</code> and the agent works until it is met.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-pink" aria-hidden="true">
-                  <svg viewBox="0 0 10 10" class="fill"><use href="#sparkle" /></svg>
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M5 4.5h9.5a2 2 0 012 2V20H7a2 2 0 01-2-2z" /><path d="M5 18a2 2 0 012-2h9.5" /><path d="M9 8.5h4" /></svg>
                 </span>
                 <h3>Skills</h3>
                 <p>Write a skill once and every agent can use it.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-mint" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 103-6.2" /><path d="M4 4v4h4" /><path d="M12 8v4l3 2" /></svg>
                 </span>
                 <h3>Imports</h3>
                 <p>Import your chats from Claude Code, Codex, the Gemini CLI or OpenCode.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-sky" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg>
                 </span>
                 <h3>Scheduled tasks</h3>
                 <p>Start a task on a schedule in any project.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-violet" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5" /><path d="M6.5 8h11v3a5.5 5.5 0 01-11 0z" /><path d="M12 16.5V21" /></svg>
                 </span>
                 <h3>MCP servers and hooks</h3>
                 <p>Servers add tools and hooks add checks, for every agent.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-sun" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5" /><path d="M6.5 9.5V19h11V9.5" /></svg>
                 </span>
                 <h3>Private</h3>
                 <p>There is no account, no proxy and no telemetry.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-pink" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 17.5h2" /></svg>
                 </span>
-                <h3>Android</h3>
+                <h3>Android emulator</h3>
                 <p>Start an emulator from the panel and see its screen beside the chat.</p>
               </li>
-              <li class="card reveal flip-in">
-                <span class="card-icon icon-mint" aria-hidden="true">
+              <li class="card reveal">
+                <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="6" rx="1.5" /><rect x="13.5" y="14" width="7" height="6" rx="1.5" /><path d="M7 10v4a3 3 0 003 3h3.5" /></svg>
                 </span>
                 <h3>Diagrams and mocks</h3>
@@ -771,7 +817,7 @@
         <!-- Agents -->
         <section class="section" id="agents">
           <div class="wrap">
-            <header class="section-head reveal drop-in">
+            <header class="section-head reveal">
               <h2>Works with the agents you already use</h2>
               <p>
                 Sign in with each CLI's own login and Patchwork picks it up. No CLI? Add an API key
@@ -818,7 +864,7 @@
              before a release that touches this section; these products change often. -->
         <section class="section" id="compare">
           <div class="wrap">
-            <header class="section-head reveal drop-in">
+            <header class="section-head reveal">
               <h2>How Patchwork compares</h2>
             </header>
             <div class="compare reveal" role="region" aria-label="Comparison table" tabindex="0">
@@ -956,7 +1002,7 @@
         <!-- FAQ: keep in step with the FAQPage data in the head. -->
         <section class="section" id="faq">
           <div class="wrap">
-            <header class="section-head reveal drop-in">
+            <header class="section-head reveal">
               <h2>Questions</h2>
             </header>
             <div class="faq reveal">
@@ -985,6 +1031,10 @@
                 <p>Linux (x86-64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
               </details>
               <details class="faq-item">
+                <summary><h3>Is there a phone app?</h3></summary>
+                <p>Yes, for Android 11 or later. Download the APK, then scan the QR code in Settings → Devices on your computer. On the same network, the app shows your chats as they run, sends messages and answers approvals.</p>
+              </details>
+              <details class="faq-item">
                 <summary><h3>Why does my system warn me the first time I open it?</h3></summary>
                 <p>The downloads are not signed with a developer certificate. On Windows, choose More info, then Run anyway. On macOS, drag Patchwork to Applications, Control-click it and choose Open.</p>
               </details>
@@ -995,13 +1045,13 @@
         <!-- Download -->
         <section class="section" id="download">
           <div class="wrap">
-            <header class="section-head reveal drop-in">
+            <header class="section-head reveal">
               <h2>Get Patchwork</h2>
-              <p>Free and open source, for macOS, Windows and Linux.</p>
+              <p>Free and open source, for macOS, Windows and Linux, with an app for Android phones.</p>
             </header>
 
             <div class="downloads">
-              <article class="dl reveal deal-in">
+              <article class="dl reveal">
                 <h3>Linux</h3>
                 <p class="dl-file">Patchwork_amd64.AppImage</p>
                 <p class="dl-note">x86-64. Make it executable, then run it.</p>
@@ -1014,7 +1064,7 @@
                 >
               </article>
 
-              <article class="dl reveal deal-in">
+              <article class="dl reveal">
                 <h3>Windows</h3>
                 <p class="dl-file">Patchwork_x64.exe</p>
                 <p class="dl-note">x64. Nothing to install: run it from wherever you keep it.</p>
@@ -1026,7 +1076,7 @@
                 >
               </article>
 
-              <article class="dl reveal deal-in">
+              <article class="dl reveal">
                 <h3>macOS</h3>
                 <p class="dl-file">Patchwork_aarch64.dmg</p>
                 <p class="dl-note">Apple silicon. Open it and drag Patchwork to Applications.</p>
@@ -1035,6 +1085,18 @@
                   href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.dmg"
                   data-download="macos"
                   >Download the disk image</a
+                >
+              </article>
+
+              <article class="dl reveal">
+                <h3>Android</h3>
+                <p class="dl-file">Patchwork_android.apk</p>
+                <p class="dl-note">Android 11 or later. Pairs with Patchwork on your computer.</p>
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
+                  data-download="android"
+                  >Download the APK</a
                 >
               </article>
             </div>

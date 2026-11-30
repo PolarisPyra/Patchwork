@@ -22,6 +22,13 @@ pub struct Device {
     pub token_hint: String,
 }
 
+/// The params of `auth.devices.revoke`: the device to unpair.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceParams {
+    pub id: String,
+}
+
 /// The answer to `auth.pair.start`: a code a device can claim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
