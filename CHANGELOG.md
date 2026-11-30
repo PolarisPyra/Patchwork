@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.180] - 2026-11-30
+
+## What's Changed
+* fix(ui): every search field matches the MCP search by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/428
+* fix(ui): sidebar search answers like a field, not a blue button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/429
+* fix(ui): command palette keeps its rounded corners by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/430
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.179...26.11.180
+
 ## [26.11.179] - 2026-11-30
 
 ## What's Changed
