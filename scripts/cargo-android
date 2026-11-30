@@ -12,7 +12,10 @@
 #
 #   rustup target add x86_64-linux-android aarch64-linux-android
 #
-# The APK is signed with the debug keystore at ~/.android/debug.keystore, made on first use.
+# The APK is signed with the debug keystore at ~/.android/debug.keystore, made on first use, or with
+# the keystore at $PATCHWORK_ANDROID_KEYSTORE when that is set (its password in
+# $PATCHWORK_ANDROID_KEYSTORE_PASSWORD, its key's alias in $PATCHWORK_ANDROID_KEY_ALIAS). Releases
+# use one key throughout, since Android installs an update only when it is signed like the app.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 
@@ -40,6 +43,13 @@ toolchain=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 export ANDROID_NDK_HOME=$ndk
 out=target/android
 mkdir -p "$out"
+
+# The app's version is the workspace's, YY.M.N, the same as the desktop app's. Android also needs a
+# number that grows with each release: YYMMNNNN, so 26.11.184 is 26110184.
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+[[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] \
+  || { echo "workspace version $version is not YY.M.N" >&2; exit 1; }
+version_code=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 10000 + 10#${BASH_REMATCH[3]}))
 
 if $run; then
   # The emulator registers with the adb server at startup, so start that first.
@@ -77,7 +87,14 @@ for abi in "${abis[@]}"; do
   cp "target/$triple/$profile/libpatchwork_android.so" "$out/apk/lib/$abi/"
 done
 
-keystore=$HOME/.android/debug.keystore
+keystore=${PATCHWORK_ANDROID_KEYSTORE:-}
+export store_pass=${PATCHWORK_ANDROID_KEYSTORE_PASSWORD:-android}
+key_alias=${PATCHWORK_ANDROID_KEY_ALIAS:-androiddebugkey}
+if [[ -n $keystore ]]; then
+  [[ -f $keystore ]] || { echo "no keystore at $keystore" >&2; exit 1; }
+else
+  keystore=$HOME/.android/debug.keystore
+fi
 if [[ ! -f $keystore ]]; then
   mkdir -p "$(dirname "$keystore")"
   keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \
@@ -85,13 +102,16 @@ if [[ ! -f $keystore ]]; then
     -dname "CN=Android Debug,O=Android,C=US"
 fi
 
+# The launcher icon and the rest of apps/android/res, compiled for the link below.
+"$build_tools/aapt2" compile --dir apps/android/res -o "$out/res.zip"
 "$build_tools/aapt2" link -o "$out/unaligned.apk" -I "$platform/android.jar" \
-  --manifest apps/android/AndroidManifest.xml
+  --manifest apps/android/AndroidManifest.xml -R "$out/res.zip" --auto-add-overlay \
+  --version-name "$version" --version-code "$version_code"
 # Native libraries are stored uncompressed so the loader can map them straight from the APK.
 jar --update --no-compress --no-manifest --file "$out/unaligned.apk" -C "$out/apk" lib
 "$build_tools/zipalign" -f -P 16 4 "$out/unaligned.apk" "$out/aligned.apk"
 # apksigner's Java warns about native access on new JDKs; that noise is not the build's.
-"$build_tools/apksigner" sign --ks "$keystore" --ks-pass pass:android \
+"$build_tools/apksigner" sign --ks "$keystore" --ks-pass env:store_pass --ks-key-alias "$key_alias" \
   --out "$out/Patchwork.apk" "$out/aligned.apk" 2> >(grep -v '^WARNING: ' >&2)
 rm -f "$out/unaligned.apk" "$out/aligned.apk"
 echo "built $out/Patchwork.apk"
