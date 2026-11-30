@@ -1,4 +1,4 @@
-// Downloads, the mobile menu, the carousels and the pop-ins as you scroll. Everything here is progressive: without
+// Downloads (the three desktop builds and the Android APK), the mobile menu, the carousels and the pop-ins as you scroll. Everything here is progressive: without
 // JavaScript the links are real anchors and the page is complete.
 //
 // It runs in the head, so the page knows it can hold blocks back for their pop-in before anything
@@ -12,7 +12,7 @@ function start() {
     downloads.set(link.dataset.download, link.getAttribute("href"));
   }
 
-  const nameFor = { linux: "Linux", windows: "Windows", macos: "macOS" };
+  const nameFor = { linux: "Linux", windows: "Windows", macos: "macOS", android: "Android" };
 
   // The footer's year is written into the page too, for a visitor without JavaScript.
   for (const year of document.querySelectorAll("[data-year]")) {
@@ -27,13 +27,13 @@ function start() {
       primary.textContent = `Download for ${nameFor[platform]}`;
       primary.setAttribute("href", downloads.get(platform));
     } else {
-      // A phone or an unknown system: send the visitor to the three downloads instead of guessing.
+      // An iPhone or an unknown system: send the visitor to the downloads instead of guessing.
       primary.textContent = "Choose your download";
       primary.setAttribute("href", "#download");
     }
   }
 
-  // The visitor's own system's card is the one in pink.
+  // The visitor's own system's card is marked.
   const yours = platform && document.querySelector(`.dl [data-download="${platform}"]`);
   yours?.closest(".dl")?.classList.add("is-yours");
 
@@ -142,13 +142,12 @@ function startCarousel(root) {
 
   pills.forEach((pill, i) => {
     pill.addEventListener("click", () => show(i));
-    // The spark's animations end on the pill too; only the fill moves the carousel on.
+    // Only the fill moves the carousel on.
     pill.addEventListener("animationend", (event) => {
       if (event.animationName === "pill-fill") show(current + 1);
     });
   });
   tabs.forEach((tab, i) => tab.addEventListener("click", () => show(i)));
-  tabs.forEach(ringTab);
   toggle?.addEventListener("click", () => {
     stopped = !stopped;
     sync();
@@ -169,44 +168,9 @@ function startCarousel(root) {
 function hostPlatform() {
   const platform = navigator.userAgentData?.platform ?? navigator.platform ?? "";
   const agent = navigator.userAgent;
+  if (/android/i.test(agent)) return "android";
   if (/mac/i.test(platform)) return "macos";
   if (/win/i.test(platform)) return "windows";
   if (/linux|x11/i.test(platform) && !/android/i.test(agent)) return "linux";
   return null;
-}
-
-// The ring around the active tab: two strokes from the middle of the left edge, one up and over the
-// top, one down and under the bottom, each meeting the other in the middle of the right edge. Both
-// are the same length, so they draw at the same steady pace. They're redrawn whenever the tab
-// changes size. Their gradient spans the whole tab, so both halves match where they meet.
-let ringCount = 0;
-function ringTab(tab) {
-  const ns = "http://www.w3.org/2000/svg";
-  const id = `tab-ring-${ringCount++}`;
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "tab-ring");
-  svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML =
-    `<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100%" y2="0">` +
-    `<stop offset="0" /><stop offset="0.5" /><stop offset="1" /></linearGradient></defs>` +
-    `<path pathLength="1" stroke="url(#${id})" /><path pathLength="1" stroke="url(#${id})" />`;
-  const [up, down] = svg.querySelectorAll("path");
-  tab.append(svg);
-
-  const fit = () => {
-    const w = tab.clientWidth;
-    const h = tab.clientHeight;
-    const r = Math.min(parseFloat(getComputedStyle(tab).borderTopLeftRadius) || 0, h / 2) - 1;
-    const mid = h / 2;
-    up.setAttribute(
-      "d",
-      `M1 ${mid}V${1 + r}A${r} ${r} 0 0 1 ${1 + r} 1H${w - 1 - r}A${r} ${r} 0 0 1 ${w - 1} ${1 + r}V${mid}`,
-    );
-    down.setAttribute(
-      "d",
-      `M1 ${mid}V${h - 1 - r}A${r} ${r} 0 0 0 ${1 + r} ${h - 1}H${w - 1 - r}A${r} ${r} 0 0 0 ${w - 1} ${h - 1 - r}V${mid}`,
-    );
-  };
-  fit();
-  if ("ResizeObserver" in window) new ResizeObserver(fit).observe(tab);
 }
