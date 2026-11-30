@@ -59,6 +59,44 @@ impl std::fmt::Debug for AddProject {
 
 impl EventEmitter<Closed> for AddProject {}
 
+/// What the path field asks for, read against the folder shown.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Typed<'a> {
+    /// Text after the folder shown with no separator in it: filters its folders.
+    Filter(&'a str),
+    /// Another path: Enter, or a separator typed at its end, goes there.
+    Path(&'a str),
+}
+
+/// `draft` without the spaces and quotes around it, as Windows' "Copy as path" gives one.
+pub(super) fn clean(draft: &str) -> &str {
+    let draft = draft.trim();
+    draft
+        .strip_prefix('"')
+        .and_then(|d| d.strip_suffix('"'))
+        .unwrap_or(draft)
+        .trim()
+}
+
+/// Reads `draft` against `base`, the folder shown ending in its separator.
+///
+/// A Windows path matches its folder in any case, since `c:\users` and `C:\Users` are the same
+/// folder there.
+pub(super) fn read_typed<'a>(draft: &'a str, base: &str) -> Typed<'a> {
+    let draft = clean(draft);
+    let windows = base.contains('\\') || base.as_bytes().get(1) == Some(&b':');
+    let rest = match draft.get(..base.len()) {
+        Some(head) if head == base || (windows && head.eq_ignore_ascii_case(base)) => {
+            draft.get(base.len()..)
+        }
+        _ => None,
+    };
+    match rest {
+        Some(rest) if !rest.contains(['/', '\\']) => Typed::Filter(rest),
+        _ => Typed::Path(draft),
+    }
+}
+
 /// `path` ending in its separator, so typing after it filters the folders inside.
 pub(super) fn with_sep(path: &str) -> String {
     let sep = if path.contains('\\') && !path.contains('/') {
@@ -134,6 +172,12 @@ impl AddProject {
     }
 
     pub(super) fn browse(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.browse_as(path, None, cx);
+    }
+
+    /// Opens `path`, or with `typed` set, tries the path being typed: it opens only while the field
+    /// still holds `typed`, and a path that is not a folder (yet) leaves the field as it is.
+    fn browse_as(&mut self, path: Option<String>, typed: Option<String>, cx: &mut Context<Self>) {
         self.error = None;
         self.browse_seq += 1;
         let seq = self.browse_seq;
@@ -155,6 +199,14 @@ impl AddProject {
             },
             move |this, listing, cx| {
                 if this.browse_seq != seq {
+                    return;
+                }
+                if let Some(typed) = &typed {
+                    this.loading = false;
+                    match listing {
+                        Ok(listing) if this.draft(cx) == *typed => this.show(listing, cx),
+                        _ => cx.notify(),
+                    }
                     return;
                 }
                 match listing {
@@ -182,14 +234,23 @@ impl AddProject {
         let base = self.listing.as_ref().map(|l| with_sep(&l.path));
         let parent = self.listing.as_ref().and_then(|l| l.parent.clone());
         // Backspace on the folder's own path steps up to its parent.
-        let stepped_up = base.is_some_and(|base| {
-            self.last == base && draft.len() + 1 == base.len() && base.starts_with(&draft)
+        let stepped_up = base.as_ref().is_some_and(|base| {
+            self.last == *base && draft.len() + 1 == base.len() && base.starts_with(&draft)
         });
-        self.last = draft;
+        // A path pasted, or one typed up to its next separator, opens as it is written.
+        let pasted = draft.len() > self.last.len() + 1;
+        let to = match base.as_deref().map(|base| read_typed(&draft, base)) {
+            Some(Typed::Path(path)) if pasted || path.ends_with(['/', '\\']) => {
+                Some(path.to_string())
+            }
+            _ => None,
+        };
+        self.last.clone_from(&draft);
         self.index = 0;
         self.follow = true;
-        match parent {
-            Some(parent) if stepped_up => self.browse(Some(parent), cx),
+        match (parent, to) {
+            (Some(parent), _) if stepped_up => self.browse(Some(parent), cx),
+            (_, Some(path)) => self.browse_as(Some(path), Some(draft), cx),
             _ => cx.notify(),
         }
     }
@@ -205,18 +266,26 @@ impl AddProject {
 
     /// Enter opens the folder highlighted, or the path typed.
     fn enter(&mut self, cx: &mut Context<Self>) {
-        let (query, picked) = {
-            let visible = self.visible(cx);
-            let active = self.index.min(visible.len().saturating_sub(1));
-            (self.query(cx), visible.get(active).map(|e| e.path.clone()))
+        let draft = self.draft(cx);
+        let Some(base) = self.listing.as_ref().map(|l| with_sep(&l.path)) else {
+            self.browse(Some(clean(&draft).to_string()), cx);
+            return;
         };
-        match (query, picked) {
-            (Some(_), Some(path)) => self.browse(Some(path), cx),
-            (None, _) => {
-                let draft = self.draft(cx);
-                self.browse(Some(draft), cx);
+        let picked = match read_typed(&draft, &base) {
+            Typed::Path(path) => Some(path.to_string()),
+            // The folder named in full, else the one highlighted.
+            Typed::Filter(name) => {
+                let visible = self.visible(cx);
+                let active = self.index.min(visible.len().saturating_sub(1));
+                visible
+                    .iter()
+                    .find(|e| !name.is_empty() && e.name.eq_ignore_ascii_case(name))
+                    .or_else(|| visible.get(active))
+                    .map(|e| e.path.clone())
             }
-            _ => {}
+        };
+        if let Some(path) = picked {
+            self.browse(Some(path), cx);
         }
     }
 
@@ -262,9 +331,10 @@ impl AddProject {
     /// Text typed after the folder shown, with no separator in it, which filters its folders.
     pub(super) fn query(&self, cx: &gpui::App) -> Option<String> {
         let base = with_sep(&self.listing.as_ref()?.path);
-        let draft = self.draft(cx);
-        let typed = draft.strip_prefix(&base)?;
-        (!typed.contains(['/', '\\'])).then(|| typed.to_lowercase())
+        match read_typed(&self.draft(cx), &base) {
+            Typed::Filter(typed) => Some(typed.to_lowercase()),
+            Typed::Path(_) => None,
+        }
     }
 
     pub(super) fn visible(&self, cx: &gpui::App) -> Vec<&DirEntry> {
@@ -299,5 +369,61 @@ impl AddProject {
             self.browse(None, cx);
         }
         self.show_machines(true, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Typed, clean, read_typed, with_sep};
+
+    #[test]
+    fn a_name_after_the_folder_filters_it() {
+        assert_eq!(
+            read_typed(r"C:\Users\me\Doc", r"C:\Users\me\"),
+            Typed::Filter("Doc")
+        );
+        assert_eq!(
+            read_typed("/home/me/src", "/home/me/"),
+            Typed::Filter("src")
+        );
+    }
+
+    #[test]
+    fn a_full_path_is_a_path() {
+        assert_eq!(
+            read_typed(r"C:\Users\me\Documents\app", r"C:\"),
+            Typed::Path(r"C:\Users\me\Documents\app")
+        );
+        assert_eq!(read_typed("D:/work", r"C:\Users\"), Typed::Path("D:/work"));
+        assert_eq!(read_typed("/srv/app", "/home/me/"), Typed::Path("/srv/app"));
+    }
+
+    #[test]
+    fn a_windows_path_matches_its_folder_in_any_case() {
+        assert_eq!(
+            read_typed(r"c:\users\me\doc", r"C:\Users\me\"),
+            Typed::Filter("doc")
+        );
+        // Other systems keep case.
+        assert_eq!(
+            read_typed("/Home/me/src", "/home/me/"),
+            Typed::Path("/Home/me/src")
+        );
+    }
+
+    #[test]
+    fn a_copied_path_loses_its_quotes_and_spaces() {
+        assert_eq!(clean(r#" "C:\Users\me\app" "#), r"C:\Users\me\app");
+        assert_eq!(
+            read_typed(r#""C:\Users\me\app""#, r"C:\"),
+            Typed::Path(r"C:\Users\me\app")
+        );
+    }
+
+    #[test]
+    fn with_sep_keeps_the_path_style() {
+        assert_eq!(with_sep(r"C:\Users"), r"C:\Users\");
+        assert_eq!(with_sep(r"C:\"), r"C:\");
+        assert_eq!(with_sep("/home/me"), "/home/me/");
     }
 }
