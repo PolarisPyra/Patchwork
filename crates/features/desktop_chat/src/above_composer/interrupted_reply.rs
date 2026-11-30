@@ -5,10 +5,9 @@
 //! is for the turns it left alone. A reply a usage limit ended can also wait for the limit to
 //! reset and resume then.
 
-// Rust guideline compliant 2026-11-27
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 use crate::prelude::*;
 use patchwork_client::AppState;
 use patchwork_platform::now_ms;
@@ -84,17 +83,15 @@ pub fn resume_row<W: ChatWindow>(
             .items_center()
             .gap_2()
             .child(
-                patchwork_design_theme::button("resume-turn")
+                patchwork_design_theme::action_button("resume-turn")
                     .primary()
-                    .small()
                     .accessibility_label("Resume this reply where it stopped")
                     .child("Resume")
                     .on_click(cx.listener(|w, _, _, cx| w.resume_turn(cx))),
             )
             .children(reset.map(|at| {
                 let label = format!("Resume when the limit resets, {}", resets_in(at, now));
-                patchwork_design_theme::button("resume-at-reset")
-                    .small()
+                patchwork_design_theme::action_button("resume-at-reset")
                     .accessibility_label(label.clone())
                     .child(label)
                     .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(true, cx)))
@@ -108,8 +105,7 @@ pub fn resume_row<W: ChatWindow>(
                     .child(format!("Resumes {}", resets_in(at, now)))
             }))
             .children(waiting.map(|_| {
-                patchwork_design_theme::button("resume-at-reset-cancel")
-                    .small()
+                patchwork_design_theme::action_button("resume-at-reset-cancel")
                     .accessibility_label("Do not resume when the limit resets")
                     .child("Cancel")
                     .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(false, cx)))

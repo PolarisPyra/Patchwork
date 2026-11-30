@@ -2,7 +2,7 @@
 //! dark and the accent, then the themes, one kind at a time (the palettes, and the themes of the
 //! Orchestrator, of chats and of Quilts), and the interface.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -285,16 +285,17 @@ pub(super) fn generator(
     let writing = d.themes.writing[kind as usize].clone();
     let busy = writing.is_some();
     let describe = div().flex_1().min_w_0().child(describe);
-    let generate =
-        patchwork_design_theme::button(SharedString::from(format!("generate-{}", kind.field())))
-            .primary()
-            .small()
-            .disabled(busy)
-            .accessibility_label(format!("Generate a {noun}"))
-            .child("Generate")
-            .when(!busy, |b| {
-                b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
-            });
+    let generate = patchwork_design_theme::action_button(SharedString::from(format!(
+        "generate-{}",
+        kind.field()
+    )))
+    .primary()
+    .disabled(busy)
+    .accessibility_label(format!("Generate a {noun}"))
+    .child("Generate")
+    .when(!busy, |b| {
+        b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
+    });
     let open_folder =
         patchwork_design_theme::button(SharedString::from(format!("folder-{}", kind.field())))
             .ghost()

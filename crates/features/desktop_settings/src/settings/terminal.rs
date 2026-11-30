@@ -1,7 +1,7 @@
 //! Settings → Terminal: how the integrated terminal starts, looks, and
 //! behaves.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -104,10 +104,9 @@ fn env_editor(
                 .child(name_field)
                 .child(div().min_w_0().flex_1().child(value_field))
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!(
+                    patchwork_design_theme::action_button(SharedString::from(format!(
                         "term-env-remove-{i}"
                     )))
-                    .small()
                     .accessibility_label("Remove from shell")
                     .toggled(removed)
                     .when(removed, |b| b.bg(t.bg_selected_muted))
@@ -158,8 +157,7 @@ fn env_editor(
                         .child(div().text_size(px(fs_md())).child("Environment variables")),
                 )
                 .child(
-                    patchwork_design_theme::button("term-env-add")
-                        .small()
+                    patchwork_design_theme::action_button("term-env-add")
                         .label("Add")
                         .on_click(cx.listener(|d, _, _, cx| {
                             d.set_terminal(
@@ -394,8 +392,7 @@ pub fn sections(
         |s, n| s.fast_scroll_sensitivity = n as f32
     );
 
-    let reset = patchwork_design_theme::button("term-reset")
-        .small()
+    let reset = patchwork_design_theme::action_button("term-reset")
         .label("Reset to defaults")
         .on_click(cx.listener(|d, _, _, cx| {
             d.set_terminal(|s| *s = TerminalSettings::default(), cx);

@@ -1,9 +1,8 @@
 //! A chat app's own page: how to set it up, its switch, status and credentials.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 use patchwork_views_logos::platform_logo;
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::gateway::{Platform, Status};
@@ -185,26 +184,28 @@ fn credential_actions(
         .pt_3()
         .children(done)
         .child(
-            patchwork_design_theme::button(SharedString::from(format!("gw-{id}-{key}-clear")))
-                .small()
-                .accessibility_label(format!("Clear {name}"))
-                .child("Clear")
-                .on_click(cx.listener(move |d, _, _, cx| {
-                    d.clear_field(&cleared, cx);
-                    d.gateway.just_saved.remove(&(platform, key));
-                    if saved {
-                        d.save_credential(platform, key, String::new(), cx);
-                    }
-                    cx.notify();
-                })),
+            patchwork_design_theme::action_button(SharedString::from(format!(
+                "gw-{id}-{key}-clear"
+            )))
+            .accessibility_label(format!("Clear {name}"))
+            .child("Clear")
+            .on_click(cx.listener(move |d, _, _, cx| {
+                d.clear_field(&cleared, cx);
+                d.gateway.just_saved.remove(&(platform, key));
+                if saved {
+                    d.save_credential(platform, key, String::new(), cx);
+                }
+                cx.notify();
+            })),
         )
         .child(
-            patchwork_design_theme::button(SharedString::from(format!("gw-{id}-{key}-save")))
-                .primary()
-                .small()
-                .accessibility_label(format!("Save {name}"))
-                .child("Save")
-                .on_click(cx.listener(move |d, _, _, cx| d.commit_field(&field, cx))),
+            patchwork_design_theme::action_button(SharedString::from(format!(
+                "gw-{id}-{key}-save"
+            )))
+            .primary()
+            .accessibility_label(format!("Save {name}"))
+            .child("Save")
+            .on_click(cx.listener(move |d, _, _, cx| d.commit_field(&field, cx))),
         )
 }
 

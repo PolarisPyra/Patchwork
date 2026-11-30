@@ -1,7 +1,7 @@
 //! The Vault pane's password fields and rows, by whether the vault is open, waiting for its
 //! password, or has none, and the pane drawn from them.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
@@ -117,8 +117,7 @@ fn plain(
     click: impl Fn(&mut SettingsDialog, &mut Context<SettingsDialog>) + 'static,
 ) -> AnyElement {
     let busy = d.security.busy;
-    patchwork_design_theme::button(id)
-        .small()
+    patchwork_design_theme::action_button(id)
         .disabled(busy)
         .label(label)
         .when(!busy, |b| {
@@ -169,9 +168,8 @@ fn actions(
         .children(done)
         .children(others)
         .child(
-            patchwork_design_theme::button("security-save")
+            patchwork_design_theme::action_button("security-save")
                 .primary()
-                .small()
                 .disabled(busy)
                 .label(label)
                 .when(!busy, |b| {

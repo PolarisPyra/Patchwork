@@ -1,9 +1,8 @@
 //! Extensions → Skills: the skills folder every agent loads, and the
 //! skills in it, kept up to date as it changes.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
-use gpui::component::Sizable as _;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -198,11 +197,9 @@ pub fn render(
         .child(filter)
         .child(search)
         .child(
-            patchwork_design_theme::button("skills-open")
-                .small()
+            patchwork_design_theme::action_button("skills-open")
                 .accessibility_label("Open folder")
-                .px_2p5()
-                .child(icon(IconName::FolderSimple, 13.))
+                .child(icon(IconName::FolderSimple, 16.))
                 .child("Open folder")
                 .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_dir.clone(), cx))),
         );
@@ -230,11 +227,10 @@ pub fn render(
                     ),
                 )
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!(
+                    patchwork_design_theme::action_button(SharedString::from(format!(
                         "skill-edit-{}",
                         skill.path
                     )))
-                    .small()
                     .accessibility_label(format!("Edit {}", skill.name))
                     .child("Edit")
                     .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
@@ -272,15 +268,13 @@ pub fn render(
     let folder = token_row("Folder", &t)
         .when(custom_dir, |row| {
             row.child(
-                patchwork_design_theme::button("skills-default")
-                    .small()
+                patchwork_design_theme::action_button("skills-default")
                     .label("Use default")
                     .on_click(cx.listener(|d, _, _, cx| d.choose_skills_dir(None, cx))),
             )
         })
         .child(
-            patchwork_design_theme::button("skills-change")
-                .small()
+            patchwork_design_theme::action_button("skills-change")
                 .label("Change…")
                 .on_click(cx.listener(|d, _, _, cx| d.pick_skills_dir(cx))),
         );

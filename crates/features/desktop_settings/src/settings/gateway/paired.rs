@@ -1,6 +1,6 @@
 //! The pairing code sent to a bot, and the pairings it has made.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -55,8 +55,7 @@ pub(super) fn pairing_row(
             )
     });
     let pairing = token_row("Pairing code", &t).children(shown).child(
-        patchwork_design_theme::button("gw-new-code")
-            .small()
+        patchwork_design_theme::action_button("gw-new-code")
             .label("New code")
             .on_click(cx.listener(|d, _, _, cx| {
                 d.gateway.code = Some(d.core.new_pairing_code());

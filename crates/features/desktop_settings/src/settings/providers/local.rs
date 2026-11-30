@@ -2,7 +2,7 @@
 //! this computer, with a dot for whether it is answering. A saved server's tile opens its row; a
 //! server running here that is not added yet adds it.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -195,17 +195,16 @@ impl SettingsDialog {
                 .flex()
                 .gap_2()
                 .child(
-                    patchwork_design_theme::button("find-server")
-                        .small()
+                    patchwork_design_theme::action_button("find-server")
                         .disabled(busy)
                         .accessibility_label(format!("Find where {} moved", p.name))
                         .child(if busy {
                             Spinner::new()
-                                .with_size(gpui::px(13.))
+                                .with_size(gpui::px(16.))
                                 .color(t.text_muted)
                                 .into_any_element()
                         } else {
-                            icon(IconName::MagnifyingGlass, 13.).into_any_element()
+                            icon(IconName::MagnifyingGlass, 16.).into_any_element()
                         })
                         .child("Find server")
                         .when(!busy, |b| {
@@ -220,8 +219,7 @@ impl SettingsDialog {
                         }),
                 )
                 .child(
-                    patchwork_design_theme::button("change-address")
-                        .small()
+                    patchwork_design_theme::action_button("change-address")
                         .disabled(busy)
                         .label("Change address")
                         .when(!busy, |b| {
@@ -260,12 +258,11 @@ impl SettingsDialog {
                 .gap_2()
                 .child(field.flex_1())
                 .child(
-                    patchwork_design_theme::button("address-save")
-                        .small()
+                    patchwork_design_theme::action_button("address-save")
                         .disabled(busy)
                         .accessibility_label("Save")
                         .when(busy, |b| {
-                            b.child(Spinner::new().with_size(gpui::px(13.)).color(t.text_muted))
+                            b.child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                         })
                         .child("Save")
                         .when(!busy, |b| {
@@ -273,8 +270,7 @@ impl SettingsDialog {
                         }),
                 )
                 .child(
-                    patchwork_design_theme::button("address-cancel")
-                        .small()
+                    patchwork_design_theme::action_button("address-cancel")
                         .label("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {
                             d.close_address();

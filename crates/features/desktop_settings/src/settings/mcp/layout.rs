@@ -2,7 +2,6 @@
 
 // Rust guideline compliant 2026-11-29
 
-use gpui::component::Sizable as _;
 use std::collections::BTreeMap;
 use gpui::{AnyElement, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::mcp::ToolInfo;
@@ -202,8 +201,7 @@ pub fn render(
         // The empty list offers the header's Add server again, as the step that fills it.
         Some(empty_action(
             "No servers",
-            patchwork_design_theme::button("mcp-add-empty")
-                .small()
+            patchwork_design_theme::action_button("mcp-add-empty")
                 .label("Add server")
                 .on_click(
                     cx.listener(|d, _, window, cx| d.open_mcp_form(Draft::default(), window, cx)),

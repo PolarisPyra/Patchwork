@@ -1,11 +1,10 @@
 //! The form that adds one of Patchwork's MCP servers or changes it: a name, a
 //! command line or URL, and its environment or headers. Pasted JSON imports every server in it.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use std::collections::BTreeMap;
 
 use gpui::{AnyElement, Window, div, prelude::*, px};
@@ -443,9 +442,8 @@ pub fn render(
         .child(
             form_footer(&t)
                 .child(
-                    patchwork_design_theme::button("mcp-form-save")
+                    patchwork_design_theme::action_button("mcp-form-save")
                         .primary()
-                        .small()
                         .disabled(!can_save)
                         .accessibility_label("Save")
                         .loading(busy)
@@ -455,8 +453,7 @@ pub fn render(
                         }),
                 )
                 .child(
-                    patchwork_design_theme::button("mcp-form-cancel")
-                        .small()
+                    patchwork_design_theme::action_button("mcp-form-cancel")
                         .disabled(busy)
                         .label("Cancel")
                         .when(!busy, |b| {

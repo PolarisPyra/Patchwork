@@ -2,9 +2,8 @@
 //! chat apps hear about them, the chats and projects muted on the chat apps, and agent CLI
 //! updates.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
-use gpui::component::Sizable as _;
 use gpui::{AnyElement, div, prelude::*, px};
 use patchwork_client::local::core::notifications::{ChatAppsWhen, Kind, Notices};
 
@@ -136,8 +135,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let unmute = (muted > 0).then(|| {
         let label = format!("Unmute all ({muted})");
         token_row("Muted", &t).child(
-            patchwork_design_theme::button("notify-unmute")
-                .small()
+            patchwork_design_theme::action_button("notify-unmute")
                 .accessibility_label(label.clone())
                 .child(label)
                 .on_click(cx.listener(|d, _, _, cx| {

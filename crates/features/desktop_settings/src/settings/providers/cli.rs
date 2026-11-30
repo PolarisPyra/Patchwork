@@ -202,8 +202,7 @@ pub fn render(
         .pt_3()
         .pb_4();
     let read_again = |id: &'static str| {
-        patchwork_design_theme::button(id)
-            .small()
+        patchwork_design_theme::action_button(id)
             .disabled(busy)
             .label("Read again")
             .when(!busy, |b| {
@@ -282,12 +281,11 @@ pub fn render(
         .iter()
         .map(|&(label, title, command)| {
             let title = format!("{} {title}", spec.name);
-            patchwork_design_theme::button(SharedString::from(format!("cmd-{label}")))
-                .small()
+            patchwork_design_theme::action_button(SharedString::from(format!("cmd-{label}")))
                 .disabled(busy)
                 .accessibility_label(label)
                 .when(command == InfoCommand::Doctor, |b| {
-                    b.child(icon(IconName::Stethoscope, 13.))
+                    b.child(icon(IconName::Stethoscope, 16.))
                 })
                 .child(label)
                 .when(!busy, |b| {
@@ -362,8 +360,7 @@ pub fn render(
                     .text_color(t.text_subtle)
                     .child(title)
                     .child(
-                        patchwork_design_theme::button("output-close")
-                            .small()
+                        patchwork_design_theme::action_button("output-close")
                             .label("Close")
                             .on_click(cx.listener(|d, _, _, cx| {
                                 if let Some(x) = &mut d.providers.details {

@@ -528,7 +528,6 @@ pub fn worktree_strip<W: ChatWindow>(
                 .child(
                     Tag::secondary()
                         .outline()
-                        .small()
                         .min_w_0()
                         .child(div().min_w_0().truncate().child(branch)),
                 )

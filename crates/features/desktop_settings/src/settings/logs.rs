@@ -1,9 +1,8 @@
 //! Settings → Logs: how much each log records, and the folder that holds them.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use std::sync::Arc;
 
 use gpui::{AnyElement, SharedString, Window, div, prelude::*};
@@ -107,13 +106,13 @@ pub fn render(
             .child(
                 // The label stays while exporting, so the row doesn't shift; the spinner says it's
                 // working.
-                patchwork_design_theme::button("export-logs").small().loading(exporting).disabled(exporting).label("Export…")
+                patchwork_design_theme::action_button("export-logs").loading(exporting).disabled(exporting).label("Export…")
                     .when(!exporting, |b| {
                         b.on_click(cx.listener(|d, _, _, cx| d.export_logs(cx)))
                     }),
             )
             .child(
-                patchwork_design_theme::button("open-logs").small().label("Open")
+                patchwork_design_theme::action_button("open-logs").label("Open")
                     .on_click(cx.listener(|d, _, _, cx| {
                         match patchwork_client::local::core::logging::logs_folder() {
                             Ok(folder) => {

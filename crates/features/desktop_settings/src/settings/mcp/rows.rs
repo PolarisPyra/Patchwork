@@ -243,9 +243,10 @@ fn sign_in_tally(
 ) -> gpui::Div {
     let name = card.name.clone();
     let waiting = signing == Some(&(client, key.clone()));
-    let button =
-        patchwork_design_theme::button(SharedString::from(format!("mcp-row-signin-{}", card.id)))
-            .small();
+    let button = patchwork_design_theme::action_button(SharedString::from(format!(
+        "mcp-row-signin-{}",
+        card.id
+    )));
     if !waiting {
         return div().child(
             button

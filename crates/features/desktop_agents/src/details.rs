@@ -1,7 +1,7 @@
 //! An agent's details beside its conversation: its look and name, then the Details, Library and
 //! Computer tabs.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::avatar::Avatar;
 use gpui::component::button::ButtonVariants as _;
@@ -386,8 +386,7 @@ impl AgentPage {
             .flex_col()
             .child(
                 div().pt_4().pb_2().child(
-                    patchwork_design_theme::button("agent-add-files")
-                        .small()
+                    patchwork_design_theme::action_button("agent-add-files")
                         .label("Add files…")
                         .on_click(cx.listener(|this, _, _, cx| this.add_files(cx))),
                 ),

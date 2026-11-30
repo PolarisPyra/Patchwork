@@ -5,7 +5,6 @@
 // Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;
 use patchwork_views_logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
@@ -386,8 +385,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .items_center()
         .gap_2()
         .child(
-            patchwork_design_theme::button("hooks-refresh")
-                .small()
+            patchwork_design_theme::action_button("hooks-refresh")
                 .label("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| {
                     d.extensions.error = None;
@@ -395,11 +393,9 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 })),
         )
         .child(
-            patchwork_design_theme::button("hooks-open")
-                .small()
+            patchwork_design_theme::action_button("hooks-open")
                 .accessibility_label("Open folder")
-                .px_2p5()
-                .child(icon(IconName::FolderSimple, 13.))
+                .child(icon(IconName::FolderSimple, 16.))
                 .child("Open folder")
                 .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_top.clone(), cx))),
         );
@@ -412,8 +408,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         Some(_) => empty_described_action(
             "No hooks yet",
             "Drop a folder with a hooks.json in the hooks folder",
-            patchwork_design_theme::button("hooks-open-empty")
-                .small()
+            patchwork_design_theme::action_button("hooks-open-empty")
                 .label("Open folder")
                 .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_empty.clone(), cx))),
             &t,
@@ -427,8 +422,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .child(
             Section::new("Where they live").child(
                 token_row("Folder", &t).child(
-                    patchwork_design_theme::button("hooks-open-row")
-                        .small()
+                    patchwork_design_theme::action_button("hooks-open-row")
                         .label("Open")
                         .on_click(
                             cx.listener(move |d, _, _, cx| d.open_folder(open_row.clone(), cx)),

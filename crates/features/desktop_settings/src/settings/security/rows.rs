@@ -1,7 +1,7 @@
 //! The Vault pane's rows under the password fields: what protects the vault, when it locks,
 //! its recovery key, the saved secrets, and what the chat apps had Patchwork do.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::clipboard::Clipboard;
 use gpui::component::Disableable as _;
@@ -50,8 +50,7 @@ pub(super) fn protected_row(
         n => format!("{by} · {n} secrets"),
     };
     let lock = (method == Method::Password).then(|| {
-        patchwork_design_theme::button("security-lock")
-            .small()
+        patchwork_design_theme::action_button("security-lock")
             .disabled(busy)
             .label("Lock now")
             .when(!busy, |b| {
@@ -122,8 +121,7 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
     let Some(key) = d.security.new_key.as_ref() else {
         return token_row("Recovery key", &t)
             .child(
-                patchwork_design_theme::button("security-new-key")
-                    .small()
+                patchwork_design_theme::action_button("security-new-key")
                     .disabled(busy)
                     .label("New recovery key")
                     .when(!busy, |b| {
@@ -144,15 +142,13 @@ pub(super) fn recovery_row(d: &SettingsDialog, cx: &mut Context<SettingsDialog>)
                 .value(copied),
         )
         .child(
-            patchwork_design_theme::button("security-download-key")
-                .small()
+            patchwork_design_theme::action_button("security-download-key")
                 .accessibility_label("Download recovery key")
                 .child("Download")
                 .on_click(cx.listener(|d, _, _, cx| d.download_key(cx))),
         )
         .child(
-            patchwork_design_theme::button("security-key-done")
-                .small()
+            patchwork_design_theme::action_button("security-key-done")
                 .label("Done")
                 .on_click(cx.listener(|d, _, _, cx| {
                     d.security.new_key = None;
@@ -212,8 +208,7 @@ pub(super) fn saved_rows(
         rows.push(
             token_row("Old copies", &t)
                 .child(
-                    patchwork_design_theme::button("security-clean")
-                        .small()
+                    patchwork_design_theme::action_button("security-clean")
                         .disabled(busy)
                         .accessibility_label("Remove old copies")
                         .child("Remove")

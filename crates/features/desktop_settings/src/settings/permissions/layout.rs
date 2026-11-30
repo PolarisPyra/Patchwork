@@ -1,9 +1,8 @@
 //! The Permissions pane.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
 use super::rows::add_rule_row;
 use super::rows::rule_row;
 use super::rules::EFFECTS;
@@ -79,13 +78,11 @@ pub fn render(
         .child(scope_chip)
         .when(everywhere, |row| {
             row.child(
-                patchwork_design_theme::button("perm-restore")
-                    .small()
+                patchwork_design_theme::action_button("perm-restore")
                     .disabled(!restorable)
                     .accessibility_label("Restore defaults")
-                    .px_2p5()
                     .gap_1p5()
-                    .child(icon(IconName::ArrowCounterClockwise, 14.))
+                    .child(icon(IconName::ArrowCounterClockwise, 16.))
                     .child("Restore defaults")
                     .map(|b| {
                         if restorable {

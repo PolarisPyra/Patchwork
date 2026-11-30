@@ -1,6 +1,6 @@
 //! The dialog drawn: the path field over the list of folders.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
@@ -254,9 +254,8 @@ impl Render for AddProject {
                         .child("↵ open")
                         .child("⌫ up")
                         .child(
-                            patchwork_design_theme::button("add-project")
+                            patchwork_design_theme::action_button("add-project")
                                 .primary()
-                                .small()
                                 .disabled(disabled)
                                 .accessibility_label("Add project")
                                 .ml_auto()

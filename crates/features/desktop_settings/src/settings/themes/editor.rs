@@ -299,8 +299,7 @@ pub(super) fn editor(
     }
     controls.sliders.show(slides, window, cx);
     let mixed = (!entry.anchor && named.is_some()).then(|| {
-        patchwork_design_theme::button("edit-mixed")
-            .small()
+        patchwork_design_theme::action_button("edit-mixed")
             .ghost()
             .label("Use the mixed color")
             .on_click(cx.listener(|d, _, _, cx| {
@@ -326,8 +325,7 @@ pub(super) fn editor(
             token_row(name, &t).child(controls.sliders.slider(n, name, slides[n], &t))
         })
         .collect();
-    let done = patchwork_design_theme::button("edit-done")
-        .small()
+    let done = patchwork_design_theme::action_button("edit-done")
         .ghost()
         .accessibility_label("Done editing")
         .child("Done")

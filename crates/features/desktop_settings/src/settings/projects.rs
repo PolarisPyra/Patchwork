@@ -1,7 +1,7 @@
 //! Settings → Projects: the projects Patchwork knows, whether checks run after every task in each,
 //! and the conversations other agents saved that can be imported.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -243,22 +243,22 @@ pub fn render(
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label)),
                 )
                 .child(
-                    patchwork_design_theme::button(SharedString::from(format!("import-{label}")))
-                        .small()
-                        .disabled(disabled)
-                        .accessibility_label(format!("Import from {label}"))
-                        .loading(busy == Some(source))
-                        .label("Import")
-                        .when(!disabled, |b| {
-                            b.on_click(cx.listener(move |d, _, _, cx| d.import_from(source, cx)))
-                        }),
+                    patchwork_design_theme::action_button(SharedString::from(format!(
+                        "import-{label}"
+                    )))
+                    .disabled(disabled)
+                    .accessibility_label(format!("Import from {label}"))
+                    .loading(busy == Some(source))
+                    .label("Import")
+                    .when(!disabled, |b| {
+                        b.on_click(cx.listener(move |d, _, _, cx| d.import_from(source, cx)))
+                    }),
                 ),
         )
     });
     let imports: Vec<_> = imports.collect();
 
-    let run_setup = patchwork_design_theme::button("run-setup")
-        .small()
+    let run_setup = patchwork_design_theme::action_button("run-setup")
         .label("Run setup again")
         .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.onboarded = false, cx)));
     div()

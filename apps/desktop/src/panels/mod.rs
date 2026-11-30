@@ -16,7 +16,7 @@ mod keys;
 use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
-use gpui::component::{Sizable as _, WindowExt as _};
+use gpui::component::WindowExt as _;
 use patchwork_client::AppState;
 use patchwork_design_text::display_title;
 use patchwork_design_theme::{STATUSBAR_H, font_ui, fs_md, theme};
@@ -197,9 +197,8 @@ impl Workspace {
         if error.starts_with("Failed to start agent") {
             note = note.action(move |_, _, _| {
                 let workspace = workspace.clone();
-                patchwork_design_theme::button("save-logs")
+                patchwork_design_theme::action_button("save-logs")
                     .label("Save logs")
-                    .small()
                     .ghost()
                     .on_click(move |_, _, cx| {
                         let _ = workspace.update(cx, Workspace::save_logs);

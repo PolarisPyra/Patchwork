@@ -159,19 +159,19 @@ impl Onboarding {
 fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
     let wide = |b: Tag| b.min_w(px(112.)).justify_center().gap_1();
     let Some(probe) = probe.filter(|p| !p.checking) else {
-        return wide(Tag::secondary().small().child(""))
+        return wide(Tag::secondary().child(""))
             .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
             .child("Checking…")
             .into_any_element();
     };
     let b = match &probe.status {
-        None => wide(Tag::secondary().small().child("Check failed")),
-        Some(s) if !s.installed => wide(Tag::secondary().small().child("Not installed")),
-        Some(s) if !s.signed_in => wide(Tag::secondary().small().child("Not signed in"))
+        None => wide(Tag::secondary().child("Check failed")),
+        Some(s) if !s.installed => wide(Tag::secondary().child("Not installed")),
+        Some(s) if !s.signed_in => wide(Tag::secondary().child("Not signed in"))
             .bg(t.danger_soft)
             .text_color(t.danger),
         Some(s) => wide(
-            Tag::secondary().small().child(
+            Tag::secondary().child(
                 s.version
                     .as_ref()
                     .map_or_else(|| "Ready".to_string(), |v| format!("Ready · {v}")),
@@ -288,8 +288,7 @@ fn download_button(
 ) -> AnyElement {
     let installing = this.installing.contains(&kind);
     let name = agent_label(kind);
-    patchwork_design_theme::button(key_id("setup-download", kind))
-        .small()
+    patchwork_design_theme::action_button(key_id("setup-download", kind))
         .disabled(installing)
         .accessibility_label(if installing {
             format!("Installing {name}")
@@ -298,7 +297,7 @@ fn download_button(
         })
         .when(installing, |b| {
             b.role(Role::Status)
-                .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                .child(Spinner::new().with_size(gpui::px(16.)).color(t.text_muted))
                 .child("Installing…")
         })
         .when(!installing, |b| {
