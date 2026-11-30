@@ -10,7 +10,6 @@ use patchwork_client::local::core::extensions::hooks::Bundle;
 use patchwork_client::local::core::extensions::skills::Skill;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert, search_box};
-use patchwork_design_theme::theme;
 use super::agents;
 use super::skills;
 use super::hooks;
@@ -102,7 +101,6 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let t = *theme(cx);
         let field = self.field(
             key,
             label,
@@ -110,6 +108,7 @@ impl SettingsDialog {
             label,
             FieldKind {
                 live: true,
+                search: true,
                 ..Default::default()
             },
             move |d, text, cx| {
@@ -119,7 +118,7 @@ impl SettingsDialog {
             window,
             cx,
         );
-        search_box(field, &t).w(px(208.)).flex_none()
+        search_box(field).w(px(208.)).flex_none()
     }
 }
 

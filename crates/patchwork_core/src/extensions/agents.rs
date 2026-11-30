@@ -217,7 +217,7 @@ impl Library {
         });
         // The watcher lives in the library, so it holds the library weakly.
         let weak = Arc::downgrade(&library);
-        match crate::extensions::skills::watch(&library.dir, move || {
+        match crate::extensions::skills::watch(std::slice::from_ref(&library.dir), move || {
             if let Some(library) = weak.upgrade() {
                 library.reload();
             }

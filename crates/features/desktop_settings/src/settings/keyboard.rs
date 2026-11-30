@@ -11,6 +11,27 @@ impl SettingsDialog {
         if self.record_sigil(e, cx) {
             return cx.stop_propagation();
         }
+        // Back and forward, as in a browser: Alt with an arrow, or Backspace outside a field.
+        let keys = &e.keystroke;
+        let m = keys.modifiers;
+        let alt_only = m.alt && !m.control && !m.shift && !m.platform && !m.function;
+        let go = match keys.key.as_str() {
+            "left" if alt_only => Some(false),
+            "right" if alt_only => Some(true),
+            "backspace" if !m.modified() => Some(false),
+            _ => None,
+        };
+        if let Some(forward) = go
+            && !self.typing(window, cx)
+        {
+            cx.stop_propagation();
+            if forward {
+                self.go_forward(cx);
+            } else {
+                self.go_back(cx);
+            }
+            return;
+        }
         let step = match e.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();

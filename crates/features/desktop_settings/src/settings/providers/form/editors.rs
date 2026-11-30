@@ -177,6 +177,7 @@ impl SettingsDialog {
                     let id = m.id.clone();
                     let dialog = dialog.clone();
                     Checkbox::new(SharedString::from(format!("model-{id}")))
+                        .cursor_pointer()
                         .checked(on)
                         .label(m.id)
                         .w_full()

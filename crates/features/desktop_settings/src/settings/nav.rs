@@ -365,6 +365,7 @@ fn page_groups(
                 let on = id == section;
                 let open = Rc::clone(open);
                 SidebarMenuItem::new(page.label)
+                    .cursor_pointer()
                     .icon(if on { page.icon_on } else { page.icon })
                     .active(on)
                     // The border is always there, so the outline does not move the item.

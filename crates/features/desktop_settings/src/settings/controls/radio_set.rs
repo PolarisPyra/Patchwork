@@ -48,6 +48,7 @@ impl From<Radio> for RadioItem {
 #[must_use]
 pub fn radio(id: impl Into<SharedString>, label: impl Into<SharedString>, checked: bool) -> Radio {
     Radio::new(ElementId::Name(id.into()))
+        .cursor_pointer()
         .accessibility_label(label)
         .checked(checked)
 }

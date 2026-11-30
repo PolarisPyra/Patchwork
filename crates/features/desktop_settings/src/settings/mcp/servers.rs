@@ -1,6 +1,6 @@
 //! Settings → MCP's state: each server as a card, merged from Patchwork's and the CLIs' lists.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::agent_label;
 use gpui::Hsla;
@@ -28,16 +28,26 @@ impl Client {
             Client::Codex => agent_label(AgentKind::Codex),
         }
     }
+
+    /// The CLI it is, or None for Patchwork.
+    pub(super) fn agent(self) -> Option<AgentKind> {
+        match self {
+            Client::Patchwork => None,
+            Client::Claude => Some(AgentKind::Claude),
+            Client::Codex => Some(AgentKind::Codex),
+        }
+    }
 }
 
 /// Which status a server shared by several clients shows: the best one.
-pub(super) const RANK: [&str; 7] = [
+pub(super) const RANK: [&str; 8] = [
     "ready",
     "signin",
     "starting",
     "listing",
     "error",
     "unapproved",
+    "cli",
     "off",
 ];
 
@@ -75,8 +85,29 @@ pub(super) struct Use {
     pub(super) own: Option<Own>,
     /// A CLI's entry: its key, and whether its turns use Patchwork's copy.
     pub(super) cli: Option<(String, bool)>,
-    /// The CLI holds its own sign-in to it.
+    /// The client holds a sign-in to it: the CLI its own, or Patchwork one it made.
     pub(super) signed_in: bool,
+    /// It is at a URL, so the client can sign in to it.
+    pub(super) at_url: bool,
+}
+
+impl Use {
+    /// What a sign-in to this entry is known by: a CLI's key for it, or Patchwork's name for its
+    /// own.
+    pub(super) fn sign_in_key(&self) -> Option<String> {
+        match (&self.cli, &self.own) {
+            (Some((key, _)), _) => Some(key.clone()),
+            (None, Some(own)) => Some(own.name.clone()),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether this client can sign in to it from Settings: it is at a URL and the client runs it.
+    pub(super) fn can_sign_in(&self) -> bool {
+        self.at_url
+            && self.sign_in_key().is_some()
+            && !matches!(self.status, "off" | "unapproved" | "cli")
+    }
 }
 
 /// A server, once for every client that runs the same command or URL.
@@ -106,6 +137,29 @@ impl Card {
             .filter(|t| !off.contains(&t.name))
             .collect()
     }
+
+    /// No client can use it until one signs in: it asks for a sign-in, or it refused Patchwork's
+    /// and waits on a CLI's. A sign-in Patchwork holds that the server still refuses has run out,
+    /// and counts as none.
+    pub(super) fn sign_in_needed(&self) -> bool {
+        matches!(self.status, "signin" | "cli")
+            && self.tools.is_empty()
+            && !self
+                .uses
+                .iter()
+                .any(|u| u.signed_in && !(u.own.is_some() && u.status == "signin"))
+    }
+
+    /// The client the list's Sign in signs in, with its key: the first, Patchwork before the
+    /// CLIs, that waits on a sign-in.
+    pub(super) fn sign_in_target(&self) -> Option<(Client, String)> {
+        CLIENTS.iter().find_map(|&client| {
+            self.uses
+                .iter()
+                .filter(|u| u.client == client && u.status == "signin" && u.can_sign_in())
+                .find_map(|u| u.sign_in_key().map(|key| (client, key)))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -123,12 +177,36 @@ pub struct McpState {
     pub(super) open_id: Option<String>,
     pub(super) tool_query: String,
     pub(super) error: Option<String>,
+    /// The client signing in to a server, waiting on the browser, with the server: a CLI's key
+    /// for it, or Patchwork's name for its own.
+    pub(super) signing_in: Option<(Client, String)>,
+    /// What just worked, such as a sign-in, shown for a few seconds.
+    pub(super) notice: Option<String>,
+    /// The form Back closed, kept for Forward to open again.
+    pub(super) set_aside: Option<Draft>,
+}
+
+/// Where a status puts a server in the list: a failure first, to be seen; one that works or is
+/// on its way next; one no client runs here, and then one turned off, last.
+fn group(status: &str) -> u8 {
+    match status {
+        "error" => 0,
+        "ready" | "signin" | "starting" | "listing" => 1,
+        "unapproved" | "cli" => 2,
+        _ => 3,
+    }
+}
+
+/// Puts the cards in the list's order, by [`group`], keeping the config's order within one.
+pub(super) fn order(cards: &mut [Card]) {
+    cards.sort_by_key(|c| group(c.status));
 }
 
 pub(super) fn scope_label(scope: &str) -> &'static str {
     match scope {
         "user" => "User",
         "project" => "Project",
+        "plugin" => "Plugin",
         _ => "Local",
     }
 }
@@ -187,7 +265,8 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                 error: s.error.clone(),
                 own: Some(own),
                 cli: None,
-                signed_in: false,
+                signed_in: s.signed_in,
+                at_url: s.server.url.is_some(),
             },
         );
     }
@@ -224,6 +303,7 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                     own: None,
                     cli: Some((s.key.clone(), s.relayed)),
                     signed_in: s.signed_in,
+                    at_url: s.url.is_some(),
                 },
             );
         }
@@ -252,5 +332,86 @@ pub(super) fn quote(word: &str) -> String {
         word.to_string()
     } else {
         format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Card, Client, Use, order, rank};
+
+    /// A server left to the CLIs shows what the CLIs say of it, not Patchwork's step aside.
+    #[test]
+    fn a_server_left_to_the_clis_shows_their_state() {
+        assert!(rank("signin") < rank("cli"));
+        assert!(rank("unapproved") < rank("cli"));
+        assert!(rank("cli") < rank("off"));
+    }
+
+    /// A failure leads the list and a server turned off ends it; the rest keep their order.
+    #[test]
+    fn a_failed_server_comes_first_and_one_turned_off_last() {
+        let at = |id: &str, status| Card {
+            id: id.into(),
+            status,
+            ..card(false)
+        };
+        let mut cards = vec![
+            at("a", "off"),
+            at("b", "ready"),
+            at("c", "error"),
+            at("d", "signin"),
+        ];
+        order(&mut cards);
+        let ids: Vec<_> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["c", "b", "d", "a"]);
+    }
+
+    fn card(signed_in: bool) -> Card {
+        Card {
+            id: "x".into(),
+            name: "x".into(),
+            target: "https://x.example/mcp".into(),
+            env: Vec::new(),
+            tools: Vec::new(),
+            status: "signin",
+            uses: vec![Use {
+                client: Client::Claude,
+                name: "x".into(),
+                scope: None,
+                file: String::new(),
+                status: "signin",
+                error: None,
+                own: None,
+                cli: Some(("x".into(), false)),
+                signed_in,
+                at_url: true,
+            }],
+            own: None,
+        }
+    }
+
+    /// Only a server no client has signed in to goes in the sign-in list.
+    #[test]
+    fn a_server_needs_a_sign_in_until_a_client_has_one() {
+        assert!(card(false).sign_in_needed());
+        assert!(!card(true).sign_in_needed());
+        let ready = Card {
+            status: "ready",
+            ..card(false)
+        };
+        assert!(!ready.sign_in_needed());
+        // Patchwork was refused, and no CLI has signed in yet.
+        let refused = Card {
+            status: "cli",
+            ..card(false)
+        };
+        assert!(refused.sign_in_needed());
+        assert!(
+            !Card {
+                status: "cli",
+                ..card(true)
+            }
+            .sign_in_needed()
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! The running servers: starting them, their tools, and calling those tools for an API turn.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use crate::system::Locked;
 use crate::Error;
@@ -29,7 +29,7 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
     let servers: BTreeMap<String, McpServer> = read_config()
         .mcp_servers
         .into_iter()
-        .filter(|(_, s)| !s.disabled)
+        .filter(|(name, s)| super::oauth::runs_here(name, s))
         .map(|(name, s)| {
             let config = resolved(&name, &s);
             (name, config)
@@ -43,6 +43,7 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
             .map(|(name, config)| {
                 let entry = Arc::clone(pool.entry(name.clone()).or_insert_with(|| {
                     Arc::new(Entry {
+                        name: name.clone(),
                         config,
                         conn: Mutex::new(None),
                         failed_at: Mutex::new(None),
@@ -144,7 +145,7 @@ pub fn turn_tools() -> Vec<TurnTool> {
 /// Returns an error when the server cannot be started or does not answer the initialize and
 /// tool-list requests.
 pub fn probe(config: &McpServer) -> Result<Vec<ToolInfo>, Error> {
-    Conn::start(config, Arc::default()).map(|conn| conn.tool_infos())
+    Conn::start(config, None, Arc::default()).map(|conn| conn.tool_infos())
 }
 
 /// A name with only the characters tool names allow.
@@ -226,6 +227,8 @@ pub fn call(
 }
 
 pub(super) struct Entry {
+    /// The server's name, which its sign-in is kept under.
+    pub(super) name: String,
     pub(super) config: McpServer,
     /// None until started; held while starting, so callers wait for one start.
     pub(super) conn: Mutex<Option<Result<Arc<Conn>, Error>>>,
@@ -262,7 +265,7 @@ impl Entry {
         }
         let started = conn
             .get_or_insert_with(|| {
-                Conn::start(&self.config, Arc::clone(&self.notices)).map(Arc::new)
+                Conn::start(&self.config, Some(&self.name), Arc::clone(&self.notices)).map(Arc::new)
             })
             .clone();
         if started.is_err() && failed_at.is_none_or(|at| at.elapsed() >= RETRY_AFTER) {
@@ -297,7 +300,7 @@ enum Transport {
 }
 
 impl Conn {
-    fn start(config: &McpServer, notices: Notices) -> Result<Conn, Error> {
+    fn start(config: &McpServer, name: Option<&str>, notices: Notices) -> Result<Conn, Error> {
         let transport = match (&config.command, &config.url) {
             (Some(command), _) => Transport::Stdio(StdioServer::spawn(
                 command,
@@ -305,7 +308,9 @@ impl Conn {
                 &config.env,
                 notices,
             )?),
-            (None, Some(url)) => Transport::Http(HttpServer::new(url, &config.headers, notices)),
+            (None, Some(url)) => {
+                Transport::Http(HttpServer::new(url, &config.headers, name, notices))
+            }
             (None, None) => return Err("No command or URL".into()),
         };
         let mut conn = Conn {

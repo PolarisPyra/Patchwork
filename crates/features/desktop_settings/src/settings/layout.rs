@@ -6,10 +6,14 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::base::Dialog;
+use gpui::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui::component::{ActiveTheme as _, ThemeStyled as _};
-use gpui::{AnyElement, FontWeight, Role, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
+    SharedString, Window, div, prelude::*, px,
+};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{fs_xl, fs_xs, radius_lg, theme};
+use patchwork_design_theme::{Theme, fs_xl, fs_xs, radius_lg, theme};
 use super::dialog::{SettingsDialog, SettingsEvent};
 use super::pages::{PAGES, page};
 use super::chat;
@@ -91,14 +95,60 @@ impl SettingsDialog {
     }
 }
 
+/// `el` with the mouse's side buttons going back and forward through the pages, as they do in
+/// the app, which does not see them while Settings is open.
+fn side_buttons<E: InteractiveElement>(el: E, cx: &mut Context<SettingsDialog>) -> E {
+    el.on_mouse_down(
+        MouseButton::Navigate(NavigationDirection::Back),
+        cx.listener(|d, _: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            d.go_back(cx);
+        }),
+    )
+    .on_mouse_down(
+        MouseButton::Navigate(NavigationDirection::Forward),
+        cx.listener(|d, _: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            d.go_forward(cx);
+        }),
+    )
+}
+
 /// Sections from more than one source, one under the other.
 fn stack(parts: Vec<AnyElement>) -> AnyElement {
     div().flex().flex_col().children(parts).into_any_element()
 }
 
+/// Where the page is: its group, the page, and the inner page open on it. With an inner page
+/// open, the page is a link back to its list.
+fn breadcrumb(
+    group: &'static str,
+    title: &'static str,
+    inner: Option<String>,
+    back: impl Fn(&mut App) + 'static,
+    t: &Theme,
+) -> Breadcrumb {
+    let item = |label: SharedString| BreadcrumbItem::new(label).text_color(t.text_subtle);
+    let crumbs = Breadcrumb::new()
+        .gap_1()
+        .min_w_0()
+        .text_size(px(fs_xs()))
+        .child(item(group.into()));
+    match inner {
+        None => crumbs.child(item(title.into())),
+        Some(inner) => crumbs
+            .child(item(title.into()).on_click(move |_, _, cx| back(cx)))
+            .child(item(inner.into()).min_w_0().truncate()),
+    }
+}
+
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
+        let dialog = cx.entity().downgrade();
+        let back = move |cx: &mut App| {
+            let _ = dialog.update(cx, SettingsDialog::back_to_page_list);
+        };
         let nav_focus = self
             .general
             .nav_focus
@@ -106,6 +156,7 @@ impl Render for SettingsDialog {
             .clone();
         let page = page(self.section).or_else(|| PAGES.first());
         let (group, title) = page.map_or(("", ""), |p| (p.group, p.label));
+        let inner = self.sub_page_label();
         // A found row fades over several frames; keep drawing until it is done.
         if controls::flashing() {
             window.request_animation_frame();
@@ -126,15 +177,27 @@ impl Render for SettingsDialog {
             .focus_handle(self.focus.clone())
             .accessibility_label("Settings")
             .close_on_escape(false)
-            .backdrop(div().size_full().bg(cx.theme().overlay))
+            // The dialog draws over the rest and its backdrop takes every press, so the side
+            // buttons are caught on the popup and on the backdrop, not around the dialog.
+            .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
             .on_cancel(move |_, _, cx| {
                 let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
                 false
             })
-            .popup(
+            .popup(side_buttons(
                 div()
                     .id("settings")
                     .occlude()
+                    // A press on nothing that takes the focus leaves the control holding it, such
+                    // as a dropdown, for the dialog, as a press outside a field does on the web.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|d, _: &MouseDownEvent, window, cx| {
+                            if !window.default_prevented() {
+                                window.focus(&d.focus, cx);
+                            }
+                        }),
+                    )
                     .popover_style(cx)
                     .rounded(px(radius_lg()))
                     .bg(t.bg_elevated)
@@ -198,12 +261,7 @@ impl Render for SettingsDialog {
                                             .flex_col()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(
-                                                div()
-                                                    .text_size(px(fs_xs()))
-                                                    .text_color(t.text_subtle)
-                                                    .child(format!("{group} › {title}")),
-                                            )
+                                            .child(breadcrumb(group, title, inner, back, &t))
                                             .child(
                                                 div()
                                                     .id("settings-title")
@@ -267,7 +325,8 @@ impl Render for SettingsDialog {
                                     .vertical_scrollbar(&self.scroll),
                             ),
                     ),
-            );
+                cx,
+            ));
         div()
             .size_full()
             .key_context("Settings")
@@ -283,5 +342,74 @@ impl Render for SettingsDialog {
                 }),
             )
             .child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::base::TestSupportExt as _;
+    use gpui::test::TestWindowExt as _;
+    use gpui::{Modifiers, TestAppContext, Window, div, point, prelude::*, px};
+    use patchwork_design_theme::Theme;
+
+    use super::breadcrumb;
+
+    /// A breadcrumb, with how many times its page was clicked to go back.
+    struct Crumbs {
+        inner: Option<String>,
+        backs: Rc<Cell<usize>>,
+    }
+
+    impl Render for Crumbs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let backs = Rc::clone(&self.backs);
+            div()
+                .id("crumbs")
+                .test_support()
+                .w(px(320.))
+                .child(breadcrumb(
+                    "Tools",
+                    "MCP servers",
+                    self.inner.clone(),
+                    move |_| backs.set(backs.get() + 1),
+                    &Theme::dark(),
+                ))
+        }
+    }
+
+    /// Draws a breadcrumb with `inner` open, clicks along it from end to end, and says how often
+    /// a click went back. The kit's items carry no id to click them by.
+    fn backs_after_clicking_along(inner: Option<&str>, cx: &mut TestAppContext) -> usize {
+        cx.update(gpui::init);
+        cx.update(|cx| cx.set_global(gpui::component::Theme::default()));
+        let backs = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Crumbs {
+            inner: inner.map(str::to_string),
+            backs: Rc::clone(&backs),
+        });
+        let crumbs = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("crumbs").bounds()
+        });
+        let mut x = crumbs.left();
+        while x < crumbs.right() {
+            // Along the line of text, at the top of the window-high box.
+            cx.simulate_click(point(x, crumbs.top() + px(6.)), Modifiers::none());
+            x += px(4.);
+        }
+        backs.get()
+    }
+
+    #[gpui::test]
+    fn the_page_goes_back_to_its_list_from_an_inner_page(cx: &mut TestAppContext) {
+        assert!(backs_after_clicking_along(Some("GitHub"), cx) > 0);
+    }
+
+    #[gpui::test]
+    fn the_page_is_not_a_link_on_the_list_itself(cx: &mut TestAppContext) {
+        assert_eq!(backs_after_clicking_along(None, cx), 0);
     }
 }

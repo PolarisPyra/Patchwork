@@ -152,6 +152,7 @@ fn font_row(
     let state = font_state(d, window, cx);
     let select = Select::new(&state)
         .id("font")
+        .cursor_pointer()
         .accessibility_label(TITLE)
         .search_placeholder("Search fonts")
         .menu_width(px(MENU_W))

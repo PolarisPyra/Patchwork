@@ -8,10 +8,15 @@
 //! header values go to the system credential store, as API keys do, and the file keeps only their
 //! names; a value typed into the file by hand is used as is until the server is next saved.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 pub mod clis;
 pub mod overrides;
+mod export;
+mod launch;
+mod plugins;
+mod signin;
+pub mod oauth;
 mod config;
 mod pool;
 mod stdio;
@@ -33,6 +38,13 @@ pub use pool::{tool_budget, turn_tools, probe, call};
 use pool::{pool, live_servers, Notices, announce, Answer, Waiters};
 use stdio::StdioServer;
 use http::HttpServer;
+#[doc(inline)]
+pub use export::register;
+#[doc(inline)]
+pub use signin::{cancel_sign_in, sign_in, sign_out};
+#[doc(inline)]
+pub use launch::{HEADERS_ARG, LAUNCH_ARG, run_headers, run_launch};
+pub(crate) use launch::launched;
 #[doc(inline)]
 pub use relay::{OWN_SERVER, PROXY_ARG, own_relay_file, relay_endpoint, relay_file, run_proxy};
 pub(crate) use relay::{Handlers, call_own, install, own_turn_tools};

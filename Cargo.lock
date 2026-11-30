@@ -5978,6 +5978,7 @@ version = "26.11.178"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "dirs 6.0.0",
  "ignore",
  "image",
  "libc",
@@ -5998,6 +5999,7 @@ dependencies = [
  "patchwork-sidecars",
  "patchwork-themes",
  "patchwork-vault",
+ "portable-pty",
  "pulldown-cmark",
  "regex",
  "resvg 0.46.0",

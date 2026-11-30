@@ -1,6 +1,6 @@
 //! The shape of the app's settings.
 
-// Rust guideline compliant 2026-11-23
+// Rust guideline compliant 2026-11-29
 
 use std::collections::HashMap;
 
@@ -159,6 +159,10 @@ pub struct Settings {
     pub android_sdk: Option<String>,
     /// Whether an agent may run the app on Android devices, look at their screens and touch them.
     pub android_use: bool,
+    /// Whether Claude Code and Codex started outside Patchwork get Patchwork's skills and MCP
+    /// servers: the skills are linked into their skills folders, and each enabled server is written
+    /// into their user config under its own name.
+    pub share_with_clis: bool,
     /// The chat apps Patchwork answers on.
     pub gateway: crate::gateway::GatewaySettings,
     pub vault: crate::vault::VaultSettings,
@@ -222,6 +226,7 @@ impl Default for Settings {
             worktrees: WorktreeSettings::default(),
             android_sdk: None,
             android_use: false,
+            share_with_clis: false,
             gateway: crate::gateway::GatewaySettings::default(),
             vault: crate::vault::VaultSettings::default(),
         }

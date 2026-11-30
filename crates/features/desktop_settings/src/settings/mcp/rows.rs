@@ -3,10 +3,11 @@
 // Rust guideline compliant 2026-11-29
 
 use patchwork_views_logos::agent_logo;
+use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_model::provider::AgentKind;
-use patchwork_client::local::core::provider::mcp::ToolInfo;
+use patchwork_client::local::core::provider::mcp::{self, ToolInfo, clis};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::letter_badge;
 use patchwork_design_icons::IconName;
@@ -54,18 +55,23 @@ pub(super) fn logo_disc(
 }
 
 /// One server in the list: its name, status, command or matching tools, clients and tool count.
-/// `(ix, rows)` is its place in a list of `rows` rows.
+/// `(ix, rows)` is its place in a list of `rows` rows; `over` says the tools on are over the
+/// budget, and `signing` is the sign-in waiting on the browser, if any.
 pub(super) fn server_row(
     (ix, rows): (usize, usize),
     card: &Card,
     matches: &[&ToolInfo],
-    over: bool,
+    (over, signing): (bool, Option<&(Client, String)>),
     app_icon: &SharedString,
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let mut clients: Vec<Client> = Vec::new();
-    for u in &card.uses {
+    // Only a client that runs it or has signed in to it shows its logo; one still waiting on a
+    // sign-in, or that cannot sign in, shows none.
+    let active =
+        |u: &&super::Use| u.signed_in || matches!(u.status, "ready" | "starting" | "listing");
+    for u in card.uses.iter().filter(active) {
         if !clients.contains(&u.client) {
             clients.push(u.client);
         }
@@ -73,35 +79,39 @@ pub(super) fn server_row(
     let on = card.on_tools().len();
     let warn = over && card.own.as_ref().is_some_and(|o| o.status == "ready") && on > 0;
     let muted = t.text_muted;
-    let tally = match card.status {
-        "error" => div().text_color(t.danger).child("Error"),
-        "starting" | "listing" => div().text_color(muted).child("…"),
-        "unapproved" => div().text_color(muted).child("Not approved"),
-        "signin" if card.tools.is_empty() => {
-            let signed_in = card.uses.iter().any(|u| u.signed_in);
-            div()
-                .text_color(muted)
-                .child(if signed_in { "Signed in" } else { "Signs in" })
-        }
-        _ => {
-            let total = card.tools.len();
-            let unit = if on < total {
-                format!("of {total} tools")
-            } else if on == 1 {
-                "tool".into()
-            } else {
-                "tools".into()
-            };
-            div()
-                .flex()
-                .justify_end()
-                .gap_1()
-                .child(
-                    div()
-                        .when(warn, |d| d.text_color(t.warning))
-                        .child(on.to_string()),
-                )
-                .child(div().text_color(muted).child(unit))
+    let sign_in_needed = card.sign_in_needed();
+    let target = card.sign_in_target().filter(|_| sign_in_needed);
+    let tally = if let Some(target) = target {
+        sign_in_tally(card, target, signing, t, cx)
+    } else {
+        match card.status {
+            "error" => error_tally(card, t, cx),
+            "starting" | "listing" => div().text_color(muted).child("…"),
+            "unapproved" => div().text_color(muted).child("Not approved"),
+            "cli" => div().text_color(muted).child("Claude Code and Codex only"),
+            "signin" if sign_in_needed => div().text_color(t.warning).child("Sign-in needed"),
+            "signin" if card.tools.is_empty() => div().text_color(muted).child("Signed in"),
+            _ => {
+                let total = card.tools.len();
+                let unit = if on < total {
+                    format!("of {total} tools")
+                } else if on == 1 {
+                    "tool".into()
+                } else {
+                    "tools".into()
+                };
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        div()
+                            // Accent, not warning: warning is the sign-in colour.
+                            .when(warn, |d| d.text_color(t.accent_text))
+                            .child(on.to_string()),
+                    )
+                    .child(div().text_color(muted).child(unit))
+            }
         }
     };
     let id = card.id.clone();
@@ -147,13 +157,13 @@ pub(super) fn server_row(
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(card.name.clone()),
                                 )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(dot(card.status, t)),
-                                ),
+                                .child(div().flex_none().size(px(6.)).rounded_full().bg(
+                                    if sign_in_needed {
+                                        t.warning
+                                    } else {
+                                        dot(card.status, t)
+                                    },
+                                )),
                         )
                         .when(!matches.is_empty(), |col| {
                             col.child(
@@ -193,7 +203,8 @@ pub(super) fn server_row(
                 )
                 .child(
                     div()
-                        .w(px(112.))
+                        // Wider for a long status, which the name gives way to.
+                        .min_w(px(112.))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -210,6 +221,8 @@ pub(super) fn server_row(
                 ),
         )
         .on_click(cx.listener(move |d, _, _, cx| {
+            // Back comes back to the list where it was left.
+            d.remember_scroll();
             d.mcp.open_id = Some(id.clone());
             d.mcp.tool_query.clear();
             d.drop_fields("mcp-tools-filter");
@@ -217,4 +230,104 @@ pub(super) fn server_row(
             cx.notify();
         }))
         .into_any_element()
+}
+
+/// The list's way to sign in to a server waiting on one: Sign in, or, while the browser is open,
+/// a note and Cancel. `target` is the client to sign in, with its key.
+fn sign_in_tally(
+    card: &Card,
+    (client, key): (Client, String),
+    signing: Option<&(Client, String)>,
+    t: &Theme,
+    cx: &mut Context<SettingsDialog>,
+) -> gpui::Div {
+    let name = card.name.clone();
+    let waiting = signing == Some(&(client, key.clone()));
+    let button =
+        patchwork_design_theme::button(SharedString::from(format!("mcp-row-signin-{}", card.id)))
+            .small();
+    if !waiting {
+        return div().child(
+            button
+                .primary()
+                .accessibility_label(format!("Sign {} in to {name}", client.label()))
+                .tooltip("Opens the server's sign-in page in your browser")
+                .child("Sign in")
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    // The row under it opens the server's page; this only signs in.
+                    cx.stop_propagation();
+                    d.mcp_sign_in(client, key.clone(), name.clone(), cx);
+                })),
+        );
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .id(SharedString::from(format!("mcp-row-waiting-{}", card.id)))
+                .role(gpui::Role::Status)
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_muted)
+                .child("Waiting for the browser…"),
+        )
+        .child(
+            button
+                .accessibility_label(format!("Cancel signing in to {name}"))
+                .child("Cancel")
+                .on_click(cx.listener(|d, _, _, cx| {
+                    cx.stop_propagation();
+                    d.mcp_cancel_sign_in(cx);
+                })),
+        )
+}
+
+/// A failed server's tally: Error, and Retry, whose tooltip says what went wrong.
+fn error_tally(card: &Card, t: &Theme, cx: &mut Context<SettingsDialog>) -> gpui::Div {
+    let failed = card.uses.iter().find(|u| u.status == "error");
+    let reason = failed
+        .and_then(|u| u.error.as_deref())
+        .and_then(|e| e.lines().next())
+        .unwrap_or("It could not start")
+        .to_string();
+    // Patchwork starts its own again; a CLI's is listed again.
+    let own = failed.and_then(|u| u.own.as_ref()).map(|o| o.name.clone());
+    let cli = failed
+        .and_then(|u| u.cli.as_ref())
+        .map(|(key, _)| key.clone());
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(div().text_color(t.danger).child("Error"))
+        .when(own.is_some() || cli.is_some(), |d| {
+            d.child(
+                patchwork_design_theme::button(SharedString::from(format!(
+                    "mcp-row-retry-{}",
+                    card.id
+                )))
+                .ghost()
+                .small()
+                .icon(IconName::ArrowClockwise)
+                .accessibility_label(format!("Retry {}", card.name))
+                .tooltip(format!("Retry: {reason}"))
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    cx.stop_propagation();
+                    let (own, cli, projects) =
+                        (own.clone(), cli.clone(), d.settings.projects.clone());
+                    d.mcp_run(
+                        move || {
+                            if let Some(name) = own {
+                                mcp::restart(&name);
+                            } else if let Some(key) = cli {
+                                clis::refresh(&key, &projects);
+                            }
+                            Ok(())
+                        },
+                        cx,
+                    );
+                })),
+            )
+        })
 }

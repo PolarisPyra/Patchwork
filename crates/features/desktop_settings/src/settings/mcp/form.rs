@@ -172,6 +172,10 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         let focus_name = draft.name.is_empty();
+        // Back comes back to the list or page where it was left.
+        self.remember_scroll();
+        // A new form replaces the one Back set aside.
+        self.mcp.set_aside = None;
         self.drop_fields(PREFIX);
         self.mcp.editing = Some(draft);
         self.mcp.error = None;
@@ -181,6 +185,36 @@ impl SettingsDialog {
         if focus_name && let Some(focus) = self.field_focus(&format!("{PREFIX}name"), cx) {
             window.focus(&focus, cx);
         }
+        cx.notify();
+    }
+
+    /// Whether the server form is open, and if so whether it is saving.
+    pub(in crate::settings) fn mcp_form(&self) -> Option<bool> {
+        self.mcp.editing.as_ref().map(|d| d.busy)
+    }
+
+    /// The form's title, as the breadcrumb shows it.
+    pub(in crate::settings) fn mcp_form_title(&self) -> String {
+        match self.mcp.editing.as_ref().and_then(|d| d.previous.as_ref()) {
+            Some(name) => format!("Edit {name}"),
+            None => "Add server".into(),
+        }
+    }
+
+    /// Closes the form, as Back does, keeping its draft for Forward to open again.
+    pub(in crate::settings) fn set_mcp_form_aside(&mut self, cx: &mut Context<Self>) {
+        self.mcp.set_aside = self.mcp.editing.take();
+        self.close_mcp_form(cx);
+    }
+
+    /// Opens the form set aside by Back again, as it was left.
+    pub(in crate::settings) fn reopen_mcp_form(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.mcp.set_aside.take() else {
+            return;
+        };
+        self.drop_fields(PREFIX);
+        self.mcp.editing = Some(draft);
+        self.mcp.error = None;
         cx.notify();
     }
 

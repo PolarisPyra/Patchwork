@@ -112,6 +112,7 @@ fn swatch(
     // The kit's unstyled radio carries the role, the checked state and the focus. Tab stops on
     // one card only, which the handle says.
     Radio::new(id)
+        .cursor_pointer()
         .accessibility_label(name.clone())
         .checked(checked)
         .track_focus(focus)
