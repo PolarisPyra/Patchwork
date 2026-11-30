@@ -134,7 +134,7 @@ impl Core {
         let reply = chat
             .resumable_reply()
             .filter(|m| m.status == MessageStatus::Error)?;
-        let known = self.usage.known(chat.agent);
+        let known = self.known_usage(chat);
         if let Some(reset) = known.as_ref().and_then(used_up_until) {
             return Some(reset);
         }

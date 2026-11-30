@@ -83,11 +83,14 @@ impl Core {
         let chat_id = chat_id.to_string();
         let text = text.to_string();
         let tokens = self.store.settings().tokens;
+        // A chat whose account was removed is not named on another one.
+        let account = self.chat_account(&chat_id);
+        let enabled = tokens.generate_titles && account.is_ok();
         let writer = title::Writer {
             model: tokens.title_model.clone(),
             local_only: tokens.titles_local_only,
+            account: account.ok().flatten(),
         };
-        let enabled = tokens.generate_titles;
         std::thread::spawn(move || {
             let first_line = title_from(&text);
             let generated = if !enabled || first_line.starts_with('/') || text.trim().is_empty() {

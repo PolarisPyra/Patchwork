@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::cli_info::{CliPage, CliReading, InfoCommand};
 use super::line_reader::{LineReader, Plain};
 use super::{AgentKind, AgentStatus, ModelOption, Parsed, Prompt, TurnSpec};
+use crate::accounts::ClaudeAccount;
 use crate::Core;
 use crate::chats::{AccessMode, BackgroundTask, ResumePoint, ToolCall};
 use crate::extensions::agents::Agent;
@@ -76,7 +77,14 @@ pub trait AgentProvider: Send + Sync + Debug {
     }
 
     /// Clears a goal of the agent's own that session `session_id` would restore.
-    fn clear_own_goal(&self, _session_id: &str, _root: &str, _compact_window: u64) {}
+    fn clear_own_goal(
+        &self,
+        _session_id: &str,
+        _root: &str,
+        _compact_window: u64,
+        _account: Option<&ClaudeAccount>,
+    ) {
+    }
 
     /// Where the installed CLI is: the path the user chose, else the one found by its name.
     fn locate(&self) -> Option<PathBuf> {

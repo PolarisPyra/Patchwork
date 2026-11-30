@@ -20,7 +20,7 @@ use std::sync::Mutex;
 
 use crate::orchestration::changes::attribution::Attribution;
 use crate::extensions::hooks::HookEvent;
-use crate::provider::{self, ProviderKind, TurnSpec};
+use crate::provider::{self, AgentKind, ProviderKind, TurnSpec};
 use crate::system::processes::scope;
 use crate::Core;
 use crate::events::ChatEvent;
@@ -162,6 +162,23 @@ impl Runner {
             )
         };
         let sends_context = context.is_some();
+        // Checked before anything of Claude's runs, so none of it runs on another account.
+        let account = if agent == AgentKind::Claude {
+            core.chat_account(&chat_id)?
+        } else {
+            None
+        };
+        if let Some(account) = &account {
+            if crate::system::ssh::is_remote(&root) {
+                return Err(format!(
+                    "{} is signed in on this computer, so it can't run a task on an SSH host. Pick \
+                     Claude Code's own account for this task",
+                    account.name
+                )
+                .into());
+            }
+            account.check()?;
+        }
         // Claude restores a goal of its own on resume, which Patchwork's would run beside. Each
         // session is checked once.
         let checked = format!("claude-goal-checked:{chat_id}");
@@ -172,7 +189,7 @@ impl Runner {
         {
             agent
                 .provider()
-                .clear_own_goal(session, &root, compact_window);
+                .clear_own_goal(session, &root, compact_window, account.as_ref());
             if let Err(e) = core.store.set_state(&checked, session) {
                 log::warn!(error:% = e; "failed to note a checked Claude session: {{error}}");
             }
@@ -381,6 +398,10 @@ impl Runner {
         let vision = spec.vision_model.map(|vision| vision.agent);
         for var in provider::withheld_env(agent, vision) {
             cmd.env_remove(var);
+        }
+        // Last, so nothing above signs Claude in to another account.
+        if let Some(account) = &account {
+            account.apply(&mut cmd);
         }
         let mut cmd = crate::system::ssh::supervised(cmd)?;
         cmd.stdin(if input.is_empty() {

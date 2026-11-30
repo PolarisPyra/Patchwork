@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use patchwork_provider_claude::env::{CODE_MODE_ENTRYPOINT, code_mode};
 use serde_json::Value;
 
+use crate::accounts::ClaudeAccount;
 use crate::events::ChatEvent;
 use crate::permissions::Target;
 use crate::extensions::skills::Skill;
@@ -129,8 +130,14 @@ impl AgentProvider for Claude {
         None
     }
 
-    fn clear_own_goal(&self, session_id: &str, root: &str, compact_window: u64) {
-        super::launch::clear_own_goal(session_id, root, compact_window);
+    fn clear_own_goal(
+        &self,
+        session_id: &str,
+        root: &str,
+        compact_window: u64,
+        account: Option<&ClaudeAccount>,
+    ) {
+        super::launch::clear_own_goal(session_id, root, compact_window, account);
     }
 
     fn command_env(&self, _remote: bool) -> Vec<(&'static str, String)> {

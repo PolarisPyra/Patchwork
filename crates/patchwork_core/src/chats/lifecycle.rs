@@ -99,6 +99,7 @@ impl Core {
         };
         self.give_project_granular(&mut chat);
         self.store.insert_chats(vec![chat.clone()])?;
+        self.give_default_account(&chat.id)?;
         note(
             &chat.id,
             format!(
@@ -195,6 +196,7 @@ impl Core {
             ..source
         };
         self.store.insert_chats(vec![chat.clone()])?;
+        self.copy_account(chat_id, &chat.id)?;
         if let Some((_, point)) = &branch {
             self.set_resume_point(&chat.id, Some(point))?;
         }
@@ -245,6 +247,7 @@ impl Core {
         self.remove_checkpoints(id);
         self.remove_chat_worktree(id);
         self.remove_api_session(id);
+        self.forget_account(id);
         crate::logging::CHAT_LOG.forget(id);
     }
 

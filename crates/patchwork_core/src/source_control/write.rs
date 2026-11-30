@@ -68,9 +68,14 @@ impl Core {
         input: &str,
     ) -> Option<Value> {
         let tokens = self.store.settings().tokens;
+        let account = match chat_id {
+            Some(id) => self.chat_account(id).ok()?,
+            None => None,
+        };
         let writer = Writer {
             model: tokens.title_model,
             local_only: tokens.titles_local_only,
+            account,
         };
         let chat = chat_id.and_then(|id| self.store.chat(id));
         let request = Request {

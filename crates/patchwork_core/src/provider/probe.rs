@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::accounts::ClaudeAccount;
 use super::{AgentKind, AgentStatus, ModelOption, ProviderKind, agent_command, located};
 
 #[doc(inline)]
@@ -35,6 +36,23 @@ pub fn probe_until(kind: AgentKind, args: &[&str], done: impl Fn(&str) -> bool) 
 pub fn probe_in(kind: AgentKind, args: &[&str], dir: &Path, timeout: Duration) -> Option<Probe> {
     let mut cmd = agent_command(kind).ok()?;
     cmd.current_dir(dir);
+    probe_command(cmd, args, timeout, |_| false)
+}
+
+/// Like `probe_in`, for Claude on `account`, or on Claude Code's own with None.
+#[must_use]
+pub fn probe_claude(
+    account: Option<&ClaudeAccount>,
+    args: &[&str],
+    dir: &Path,
+    timeout: Duration,
+) -> Option<Probe> {
+    let mut cmd = agent_command(AgentKind::Claude).ok()?;
+    cmd.current_dir(dir);
+    if let Some(account) = account {
+        account.check().ok()?;
+        account.apply(&mut cmd);
+    }
     probe_command(cmd, args, timeout, |_| false)
 }
 

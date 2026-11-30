@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-11-29
 
+pub mod accounts;
 pub mod android;
 pub mod quilts;
 pub mod backgrounds;
@@ -65,6 +66,8 @@ pub type WindowSink = Box<dyn Fn(ToWindow) + Send + Sync>;
 pub struct Core {
     pub(crate) store: Store,
     pub usage: usage::UsageCache,
+    /// The limits of the Claude accounts added beside Claude Code's own.
+    account_usage: accounts::AccountUsage,
     runner: Runner,
     /// Parent of the scratch folders that project-less chats run in.
     chats_dir: PathBuf,
@@ -191,6 +194,7 @@ impl Core {
         let core = Arc::new_cyclic(|me| Self {
             store,
             usage: usage::UsageCache::default(),
+            account_usage: accounts::AccountUsage::default(),
             runner: Runner::default(),
             chats_dir: data_dir.join("chats"),
             pasted_dir: data_dir.join("pasted"),
