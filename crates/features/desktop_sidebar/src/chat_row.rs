@@ -76,6 +76,7 @@ pub(crate) fn tree_row(
         .text_color(t.text)
         .bg(fill)
         .hover(move |s| s.bg(hover))
+        .cursor_pointer()
 }
 
 /// A 24px icon button a row shows while hovered.
@@ -253,6 +254,7 @@ pub(crate) fn chat_row(
         .text_color(t.text)
         .bg(fill)
         .hover(move |s| s.bg(hover))
+        .cursor_pointer()
         .relative()
         // Where a task dragged in the tree lands: a straight line in the gap above this row.
         .when(drop_here, |row| {

@@ -485,6 +485,7 @@ fn tab<W: ChatWindow>(
                 w.close_tab(&close_id, cx);
             }));
     Tab::new()
+        .cursor_pointer()
         .label(title.clone())
         .aria_label(format!("{title}, tab {} of {count}", i + 1))
         .prefix(lead)
