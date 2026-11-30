@@ -11,7 +11,7 @@ use gpui::component::input::Input;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, Role, div, prelude::*, rems};
-use patchwork_design_icons::IconName;
+use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, tabular_figures};
 
 use crate::Canvas;
@@ -204,7 +204,11 @@ impl Canvas {
             .child(
                 div().w(rems(14.)).flex_none().child(
                     Input::new(&self.diff_find)
-                        .small()
+                        .prefix(
+                            div()
+                                .text_color(t.text_subtle)
+                                .child(icon(IconName::MagnifyingGlass, 14.)),
+                        )
                         .cleanable(true)
                         .aria_label("Find in the diff"),
                 ),

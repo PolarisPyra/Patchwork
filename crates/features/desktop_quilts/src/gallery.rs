@@ -2,7 +2,7 @@
 //! where it was made, searched, and grouped with the pinned first, then by project, with tiles
 //! that start a chat making a new one.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::Button;
@@ -28,7 +28,9 @@ use super::patch::{Act, patch};
 use super::layout::kind_icon;
 use super::catalog::{QuiltsPage, Place};
 use patchwork_design_icons::IconName;
-use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, fs_xxl, radius, radius_sm, tabular_figures};
+use patchwork_design_theme::{
+    Theme, fs_lg, fs_md, fs_sm, fs_xxl, radius, radius_sm, tabular_figures, theme,
+};
 use patchwork_design_text::format_relative;
 use patchwork_design_icons::icon;
 
@@ -48,6 +50,7 @@ impl QuiltsPage {
     /// The title, the search, and the switch between cards and rows.
     fn top(&self, sad: bool, cx: &mut Context<Self>) -> Div {
         let grid = self.grid;
+        let subtle = theme(cx).text_subtle;
         div()
             .flex()
             .items_center()
@@ -73,7 +76,11 @@ impl QuiltsPage {
             .child(
                 Input::new(&self.search)
                     .w_80()
-                    .prefix(icon(IconName::MagnifyingGlass, 16.))
+                    .prefix(
+                        div()
+                            .text_color(subtle)
+                            .child(icon(IconName::MagnifyingGlass, 14.)),
+                    )
                     .aria_label("Search quilts"),
             )
             .child(

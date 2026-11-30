@@ -2,7 +2,7 @@
 //! the matches in the active shell's screen and the lines it keeps, marks them, and steps through
 //! them with Enter, Shift+Enter or its arrows, scrolling the current one into view. Esc closes it.
 
-// Rust guideline compliant 2026-11-28
+// Rust guideline compliant 2026-11-29
 
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -284,6 +284,11 @@ impl Dock {
                 .child(
                     Input::new(&field)
                         .xsmall()
+                        .prefix(
+                            div()
+                                .text_color(t.text_subtle)
+                                .child(icon(IconName::MagnifyingGlass, 12.)),
+                        )
                         .w(px(FIELD_W))
                         .aria_label("Find in terminal"),
                 )

@@ -448,6 +448,7 @@ pub fn render(
             "Filter tools",
             FieldKind {
                 live: true,
+                search: true,
                 ..Default::default()
             },
             |d, text, cx| {

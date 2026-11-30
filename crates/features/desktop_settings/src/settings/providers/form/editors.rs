@@ -1,6 +1,6 @@
 //! The form's fields: a text field, the list of models, and the extra headers.
 
-// Rust guideline compliant 2026-10-09
+// Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
@@ -124,7 +124,10 @@ impl SettingsDialog {
                 "Search models",
                 &typed_query,
                 &format!("Search {n} models"),
-                FieldKind::default(),
+                FieldKind {
+                    search: true,
+                    ..Default::default()
+                },
                 |f, text| f.query = text,
                 window,
                 cx,
@@ -209,16 +212,10 @@ impl SettingsDialog {
                 .border_color(t.border)
                 .children(search.map(|s| {
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
                         .border_b_1()
                         .border_color(t.border)
-                        .px_2()
-                        .py_1()
-                        .text_color(t.text_subtle)
-                        .child(icon(IconName::MagnifyingGlass, 14.))
-                        .child(s)
+                        .p_2()
+                        .child(s.w_full())
                 }))
                 .child(
                     div()
