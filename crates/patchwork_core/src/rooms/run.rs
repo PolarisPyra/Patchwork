@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use super::{Known, MAX_HANDOVERS, Room};
 use crate::accounts::OWN_FOLDER_NAME;
-use crate::chats::{Chat, MessageStatus, Role};
+use crate::chats::{Chat, Message, MessageExt, MessageStatus, Role};
 use crate::events::{ChatEvent, ChatEventEnvelope};
-use crate::orchestration::TurnRequest;
+use crate::orchestration::{TurnRequest, publish};
 use crate::provider::AgentKind;
 use crate::{Core, Error};
 
@@ -16,8 +16,21 @@ const END_WAIT: Duration = Duration::from_secs(10);
 
 const END_POLL: Duration = Duration::from_millis(100);
 
+const PREFIX: &str = "room:";
+
 fn key(chat_id: &str) -> String {
-    format!("room:{chat_id}")
+    format!("{PREFIX}{chat_id}")
+}
+
+/// What posting to a shared chat came to, with the name of the member the post addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Posted {
+    /// It addresses none.
+    Only,
+    /// That member is replying to it.
+    Asked(String),
+    /// Members handed over as often as they may.
+    Waits(String),
 }
 
 impl Core {
@@ -59,6 +72,9 @@ impl Core {
         let Some(id) = id else {
             return Ok(OWN_FOLDER_NAME.to_owned());
         };
+        if let Some(window) = crate::desktop::window_name(id) {
+            return Ok(window.to_owned());
+        }
         self.store
             .settings()
             .claude_accounts
@@ -103,6 +119,59 @@ impl Core {
         }
         self.runner.retire_idle(chat_id);
         self.save_room(chat_id, room)
+    }
+
+    /// The chats that are shared, by id.
+    pub(crate) fn shared_chats(&self) -> Vec<String> {
+        let keys = self.store.state_keys(PREFIX);
+        keys.iter()
+            .filter_map(|key| key.strip_prefix(PREFIX))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Adds `text` to shared chat `chat_id` as the member on `account`, and has the member it
+    /// addresses at a line's start reply to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the account is not a member, a member is replying, or the change
+    /// cannot be saved.
+    pub(crate) fn post_to_room(
+        self: &Arc<Self>,
+        chat_id: &str,
+        account: &str,
+        text: &str,
+    ) -> Result<Posted, Error> {
+        let (message_id, called) = self.runner.between_turns(chat_id, || {
+            let room = self.room(chat_id).ok_or("That chat isn't shared")?;
+            let mut room = Room::clone(&room);
+            let member = room
+                .at(Some(account))
+                .ok_or("That member isn't in this chat")?;
+            // An idle Claude would not be told of it.
+            self.runner.retire_idle(chat_id);
+            let mut message =
+                Message::new(Role::Assistant, text.to_owned(), MessageStatus::Complete);
+            message.finished_at = Some(message.created_at);
+            let last = self.chat(chat_id)?.messages.last().map(|m| m.id.clone());
+            room.post(member, last, &message.id);
+            let called = room
+                .called(text, true)
+                .map(|at| room.members[at].name.clone());
+            self.save_room(chat_id, room)?;
+            let id = message.id.clone();
+            publish(self, chat_id, ChatEvent::MessageStarted { message });
+            Ok((id, called))
+        })?;
+        let Some(name) = called else {
+            return Ok(Posted::Only);
+        };
+        Ok(if self.hand_over(chat_id, &message_id)? {
+            Posted::Asked(name)
+        } else {
+            Posted::Waits(name)
+        })
     }
 
     /// Makes the member on `account` the one the shared chat's next message goes to.
@@ -243,31 +312,34 @@ impl Core {
         });
     }
 
-    fn hand_over(self: &Arc<Self>, chat_id: &str, message_id: &str) -> Result<(), Error> {
+    /// Hands shared chat `chat_id` over to the member its last message, `message_id`, addresses, and
+    /// returns whether it did.
+    fn hand_over(self: &Arc<Self>, chat_id: &str, message_id: &str) -> Result<bool, Error> {
         let until = Instant::now() + END_WAIT;
         while self.turn_live(chat_id) {
             if Instant::now() >= until {
-                return Ok(());
+                return Ok(false);
             }
             std::thread::sleep(END_POLL);
         }
         let (Some(room), chat) = (self.room(chat_id), self.chat(chat_id)?) else {
-            return Ok(());
+            return Ok(false);
         };
         // Whatever the person sent meanwhile goes first.
         let Some(reply) = chat.messages.last().filter(|m| m.id == message_id) else {
-            return Ok(());
+            return Ok(false);
         };
-        let from = room.members[room.speaker].name.clone();
+        let from = room.with(&chat.messages, chat.messages.len() - 1);
         let Some(member) = room
             .called(&reply.text, true)
-            .filter(|member| *member != room.speaker)
+            .filter(|member| *member != from)
         else {
-            return Ok(());
+            return Ok(false);
         };
+        let from = room.members[from].name.clone();
         if room.handovers >= MAX_HANDOVERS {
             log::info!(chat:% = chat_id; "{{chat}} waits for the person after its handovers");
-            return Ok(());
+            return Ok(false);
         }
         let mut room = Room::clone(&room);
         room.handovers += 1;
@@ -285,6 +357,7 @@ impl Core {
                 images: Vec::new(),
                 resumes: true,
             },
-        )
+        )?;
+        Ok(true)
     }
 }

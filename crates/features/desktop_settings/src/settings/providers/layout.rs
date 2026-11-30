@@ -10,6 +10,7 @@ use crate::settings::controls::{Section, alert, token_row};
 use patchwork_design_theme::theme;
 use super::accounts;
 use super::cli;
+use super::desktop;
 use super::form;
 use super::local;
 
@@ -46,6 +47,7 @@ pub fn render(
         .contains(&AgentKind::Api)
         .then(|| token_row("Vision model", &t).child(d.vision_picker(cx)));
     let accounts = accounts::render(d, cx);
+    let windows = desktop::render(cx);
     let presets = d.preset_grid(cx);
     let local = local::render(d, window, cx);
     let cloud = (!cloud_rows.is_empty() || vision.is_some()).then(|| {
@@ -64,6 +66,7 @@ pub fn render(
         )
         .child(Section::new("Agent CLIs").children(cli_rows))
         .child(accounts)
+        .children(windows)
         .children(cloud)
         .child(Section::new("Add a provider").bare().child(presets))
         .child(Section::new("Local providers").bare().child(local))

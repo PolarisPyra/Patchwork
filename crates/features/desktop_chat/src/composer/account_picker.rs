@@ -2,11 +2,12 @@
 //! checked. A draft's pick is also what later chats start on.
 //!
 //! In a chat that has started, the others can be invited to share it; a shared chat lists its
-//! members, and the ones left to invite.
+//! members, and the ones left to invite, Claude Desktop's connected windows among them.
 
 use gpui::Context;
 use patchwork_client::AppState;
 use patchwork_client::local::core::accounts::OWN_FOLDER;
+use patchwork_client::local::core::desktop;
 use patchwork_client::local::core::settings::Settings;
 use patchwork_design_icons::IconName;
 use patchwork_model::provider::AgentKind;
@@ -60,7 +61,13 @@ impl Composer {
             })
             .collect();
         if started.is_some() {
-            let invited = accounts.iter().filter(|(id, _)| match &room {
+            let windows: Vec<(Option<String>, String)> = desktop::windows()
+                .into_iter()
+                .filter(|w| w.connected)
+                .map(|w| (Some(w.id()), format!("{} (Claude Desktop)", w.name)))
+                .collect();
+            let others = accounts.iter().chain(&windows);
+            let invited = others.filter(|(id, _)| match &room {
                 Some(room) => !room.has(id.as_deref()),
                 None => current != id.as_deref(),
             });

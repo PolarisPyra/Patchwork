@@ -124,7 +124,7 @@ impl SettingsDialog {
     }
 
     /// Shows the accounts as they are saved now, or why a change to them was not made.
-    fn accounts_changed(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    pub(super) fn accounts_changed(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
         self.providers.error = done.err();
         self.settings = self.core.settings();
         cx.emit(SettingsEvent::Changed);

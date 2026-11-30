@@ -11,6 +11,7 @@ pub mod agents;
 pub mod board;
 pub mod checks;
 pub mod costs;
+pub mod desktop;
 pub mod events;
 pub mod extensions;
 pub mod gateway;
@@ -25,6 +26,7 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
     match arg {
         provider::mcp::LAUNCH_ARG => Some(provider::mcp::run_launch),
         provider::mcp::HEADERS_ARG => Some(provider::mcp::run_headers),
+        desktop::BRIDGE_ARG => Some(desktop::run_bridge),
         _ => harness::helper_role(arg),
     }
 }
@@ -248,6 +250,7 @@ impl Core {
         let hook = Arc::downgrade(self);
         let tool = Arc::downgrade(self);
         let list = Arc::downgrade(self);
+        let desktop = Arc::downgrade(self);
         let raise = Arc::clone(&self.sink);
         provider::mcp::install(provider::mcp::Handlers {
             hook: Box::new(move |request| match hook.upgrade() {
@@ -262,6 +265,10 @@ impl Core {
                 list.upgrade()
                     .map(|core| core.own_tools(chat_id))
                     .unwrap_or_default()
+            }),
+            desktop: Box::new(move |request| match desktop.upgrade() {
+                Some(core) => core.answer_desktop(request),
+                None => serde_json::json!({"error": "Patchwork is closing"}),
             }),
             raise: Box::new(move || raise(ToWindow::Command(WindowCommand::Raise))),
         });
