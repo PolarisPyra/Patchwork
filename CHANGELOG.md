@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.184] - 2026-11-30
+
+## What's Changed
+* docs(agents): Running things describes the Rust dev build by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/439
+* fix(chat): copied chat text is plain text, through gpui-kit's selection by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/440
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.183...26.11.184
+
 ## [26.11.183] - 2026-11-30
 
 ## What's Changed
