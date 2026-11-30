@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.11.183] - 2026-11-30
+
+## What's Changed
+* fix(claude): Code Mode turns on when its variable is set on the Details page by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/438
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.182...26.11.183
+
 ## [26.11.182] - 2026-11-30
 
 ## What's Changed
