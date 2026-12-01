@@ -1,8 +1,8 @@
-//! The phone's microphone and files: speech recognition and the system file picker, which only
-//! Java can reach.
+//! The phone's microphone, files and installer: speech recognition, the system file picker and
+//! installing an update of the app, which only Java can reach.
 //!
 //! `PatchworkActivity` (apps/android/java) runs Android's `SpeechRecognizer` and the picker on its
-//! UI thread and sends what they give back through two natives. Those land in an inbox here, and
+//! UI thread and sends what they give back through natives. Those land in an inbox here, and
 //! the main loop hands them to the app's handler, set with [`on_device_event`], between frames.
 
 // Rust guideline compliant 2026-10-09
@@ -31,6 +31,21 @@ pub enum DeviceEvent {
         /// What it holds.
         data: Option<Vec<u8>>,
     },
+    /// An update of the app, started with [`install_update`], moved on.
+    Install(Install),
+}
+
+/// How an update of the app is going.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Install {
+    /// Downloading, this share done, from 0 to 1; below 0 when the size is unknown.
+    Downloading(f32),
+    /// Downloaded: Android is installing it, or asking the person to allow it.
+    Installing,
+    /// The person turned the install down.
+    Cancelled,
+    /// It failed, for this reason, in words for the screen.
+    Failed(String),
 }
 
 /// What speech recognition reported.
@@ -103,6 +118,11 @@ pub(crate) fn register() {
                     sig: "(Ljava/lang/String;[B)V".into(),
                     fn_ptr: native_file as *mut c_void,
                 },
+                NativeMethod {
+                    name: "nativeInstall".into(),
+                    sig: "(ILjava/lang/String;F)V".into(),
+                    fn_ptr: native_install as *mut c_void,
+                },
             ],
         )
     });
@@ -162,6 +182,42 @@ extern "system" fn native_file(
         env.convert_byte_array(&data).ok()
     };
     post(DeviceEvent::File { name, data });
+}
+
+/// `PatchworkActivity.nativeInstall`, on Java's updater or UI thread. `kind` says what `text` and
+/// `value` hold: 0 the share downloaded, 1 installing, 2 cancelled, 3 why it failed.
+extern "system" fn native_install(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    kind: jint,
+    text: JString<'_>,
+    value: jfloat,
+) {
+    let install = match kind {
+        0 => Install::Downloading(value),
+        1 => Install::Installing,
+        2 => Install::Cancelled,
+        3 => {
+            let why = if text.is_null() {
+                String::new()
+            } else {
+                env.get_string(&text).map(Into::into).unwrap_or_default()
+            };
+            Install::Failed(why)
+        }
+        _ => return,
+    };
+    post(DeviceEvent::Install(install));
+}
+
+/// Downloads the APK at `url` and asks Android to install it over this app, which needs the same
+/// signing key. How it goes arrives as [`DeviceEvent::Install`].
+pub fn install_update(url: &str) {
+    keyboard::call(
+        "installUpdate",
+        "(Ljava/lang/String;)V",
+        &[keyboard::Argument::Text(url)],
+    );
 }
 
 /// Opens the system's file picker; each file picked arrives as a [`DeviceEvent::File`].

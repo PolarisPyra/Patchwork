@@ -21,7 +21,8 @@ use std::rc::Rc;
 use android_activity::AndroidApp;
 
 pub use device::{
-    DeviceEvent, Speech, on_device_event, pick_files, speech_cancel, speech_start, speech_stop,
+    DeviceEvent, Install, Speech, install_update, on_device_event, pick_files, speech_cancel,
+    speech_start, speech_stop,
 };
 pub use display::refresh_rate;
 pub use window::{absorb_fling, finger};

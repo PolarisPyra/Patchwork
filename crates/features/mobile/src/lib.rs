@@ -12,6 +12,7 @@ pub mod chats;
 pub mod drawer;
 mod hold;
 pub mod hud;
+pub mod install;
 pub mod overlay;
 pub mod pairing;
 pub mod projects;

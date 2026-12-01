@@ -26,9 +26,9 @@ mod fling;
 
 #[cfg(target_os = "android")]
 pub use android::{
-    AndroidPlatform, DeviceEvent, Patchwork_onCreate, Speech, absorb_fling, current_platform,
-    finger, haptic, init, on_device_event, pick_files, presented, refresh_rate, speech_cancel,
-    speech_start, speech_stop,
+    AndroidPlatform, DeviceEvent, Install, Patchwork_onCreate, Speech, absorb_fling,
+    current_platform, finger, haptic, init, install_update, on_device_event, pick_files, presented,
+    refresh_rate, speech_cancel, speech_start, speech_stop,
 };
 
 #[cfg(target_os = "android")]
