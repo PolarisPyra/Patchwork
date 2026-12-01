@@ -51,7 +51,7 @@ fn capitalized(word: &str) -> String {
 #[must_use]
 pub fn this_phone(app: &patchwork_android_platform::android_activity::AndroidApp) -> DeviceAbout {
     use jni::JavaVM;
-    use jni::objects::{JObject, JString};
+    use jni::objects::{JObject, JString, JValueGen};
 
     let read = || -> Option<[Option<String>; 3]> {
         // SAFETY: android-activity sets the VM before it starts the app and keeps it for the
@@ -61,7 +61,7 @@ pub fn this_phone(app: &patchwork_android_platform::android_activity::AndroidApp
         let mut field = |class: &str, name: &str| -> Option<String> {
             let value = env
                 .get_static_field(class, name, "Ljava/lang/String;")
-                .and_then(|v| v.l());
+                .and_then(JValueGen::l);
             let Ok(value) = value else {
                 drop(env.exception_clear());
                 return None;
