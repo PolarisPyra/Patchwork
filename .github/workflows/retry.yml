@@ -1,10 +1,17 @@
 name: Retry
 
-# Re-runs a failed Release run whose failed jobs never started: GitHub had no runner free for them
-# (most often the arm64 Mac), so they show as cancelled or failed with no steps. A job that started
-# and failed is a real failure, so a run with one is left alone for a person to read. A run is
-# retried at most twice; GitHub then re-runs its failed jobs and the ones that depend on them, so
-# publish runs once the Mac is built. docs/release.md explains it.
+# Re-runs a failed Release run when every failed job failed for the runner's sake, not the code's:
+#
+# - A job that never started had no runner free for it (most often the arm64 Mac), so it shows as
+#   cancelled or failed with no steps.
+# - The Mac job fails on the runner itself now and then: hdiutil's "Resource busy" while packaging,
+#   a download in setup, a runner that goes away mid-job. So a Mac failure anywhere but its
+#   "Build the app" step is re-run. A failure in that step is the code's, as is one that started
+#   on Linux, Windows or Android, and a run with one is left alone for a person to read.
+#
+# A run is retried at most twice; GitHub re-runs only its failed jobs and the ones that depend on
+# them, so the other builds are kept and publish runs once the Mac is built. docs/release.md
+# explains it.
 
 on:
   workflow_run:
@@ -20,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Re-run the jobs that never started
+      - name: Re-run the jobs that failed for the runner's sake
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.event.workflow_run.id }}
@@ -28,12 +35,15 @@ jobs:
         run: |
           failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
             --paginate --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
-              | "\(.name)\t\(.steps | length)"')
+              | "\(.name)\t\(.steps | length)\t\([.steps[] | select(.conclusion == "failure") | .name][0] // "")"')
           echo "$failed"
           [ -n "$failed" ] || { echo "No failed jobs."; exit 0; }
-          if awk -F'\t' '$2 != 0 { found = 1 } END { exit !found }' <<< "$failed"; then
-            echo "A job failed after it started, so the run is left for a person to read."
+          # name, steps, failed step: code failures are a started job other than the Mac, or the
+          # Mac's build step.
+          if awk -F'\t' '$2 != 0 && ($1 != "macos" || $3 == "Build the app") { found = 1 }
+              END { exit !found }' <<< "$failed"; then
+            echo "A job failed in its code, so the run is left for a person to read."
             exit 0
           fi
-          echo "::notice::No runner picked up the failed jobs; re-running them (attempt $((ATTEMPT + 1)))."
+          echo "::notice::Re-running the failed jobs (attempt $((ATTEMPT + 1)))."
           gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
