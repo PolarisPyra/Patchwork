@@ -150,6 +150,21 @@ impl Pull {
         &self.scroll
     }
 
+    /// Ends any pull a finger had in flight without refreshing, as when the menu shuts mid-drag.
+    pub(crate) fn cancel(&mut self) {
+        self.step(TouchPhase::Cancelled, 0., false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_refreshing(&self) -> bool {
+        self.refreshing
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> f32 {
+        self.shown
+    }
+
     /// How tall the gap above the rows should be.
     fn gap(&self) -> f32 {
         if self.refreshing {
@@ -359,8 +374,14 @@ pub(crate) fn on_pull<V: 'static>(
     cx.listener(
         move |view, event: &ScrollEvent, _, cx| match pull(view).take(event) {
             Step::Ignored => {}
-            Step::Moved => cx.notify(),
+            Step::Moved => {
+                if event.touch_phase == TouchPhase::Ended {
+                    crate::absorb_fling(cx);
+                }
+                cx.notify();
+            }
             Step::Refresh => {
+                crate::absorb_fling(cx);
                 reload(cx);
                 cx.notify();
                 cx.spawn(async move |view, cx| {

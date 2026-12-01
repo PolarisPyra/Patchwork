@@ -94,6 +94,8 @@ pub(crate) struct WindowState {
     modifiers: Cell<Modifiers>,
     last_touch: Cell<Point<Pixels>>,
     touch_base: Cell<u64>,
+    /// The primary touch currently open in GPUI, so a dropped release or focus loss can cancel it.
+    active_touch: Cell<Option<(TouchId, Point<Pixels>)>>,
     /// The touch under way and the fling it leaves, to stop a fling that holds up a tap.
     fling: RefCell<FlingWatch>,
     dirty: Cell<bool>,
@@ -214,6 +216,7 @@ impl AndroidWindow {
             modifiers: Cell::new(Modifiers::default()),
             last_touch: Cell::new(Point::default()),
             touch_base: Cell::new(0),
+            active_touch: Cell::new(None),
             fling: RefCell::default(),
             dirty: Cell::new(true),
             input_handler: CallbackSlot::default(),
@@ -294,6 +297,7 @@ impl WindowState {
 
     /// Releases the surface before Android destroys the `ANativeWindow` under it.
     pub(crate) fn detach(&self) {
+        self.cancel_active_touch();
         self.renderer.borrow_mut().unconfigure_surface();
         self.native.replace(None);
         self.set_visibility(WindowVisibility::Hidden);
@@ -347,6 +351,9 @@ impl WindowState {
     }
 
     pub(crate) fn set_active(&self, active: bool) {
+        if !active {
+            self.cancel_active_touch();
+        }
         if self.active.replace(active) != active {
             self.active_status.with(|callback| callback(active));
         }
@@ -424,10 +431,28 @@ impl WindowState {
         self.dispatch(&PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     }
 
+    /// Cancels any touch still open in GPUI so an interrupted gesture or focus loss cannot leave
+    /// GPUI's recognizer non-idle and ignoring subsequent touches.
+    fn cancel_active_touch(&self) {
+        if let Some((id, position)) = self.active_touch.take() {
+            FINGER.set(None);
+            ABSORBED.set(false);
+            self.fling.borrow_mut().cancel();
+            self.dispatch(&PlatformInput::Touch(TouchEvent {
+                id,
+                phase: TouchPhase::Cancelled,
+                position,
+                predicted_position: None,
+                force: None,
+            }));
+        }
+    }
+
     /// Handles one motion event, returning whether GPUI used it.
     pub(crate) fn handle_motion(&self, event: &android_activity::input::MotionEvent<'_>) -> bool {
         use android_activity::input::MotionAction;
         if matches!(event.action(), MotionAction::Down) {
+            self.cancel_active_touch();
             // Android reuses pointer ids from 0 in every gesture; GPUI needs fresh ids.
             self.touch_base
                 .set(self.touch_base.get().wrapping_add(1 << 32));
@@ -438,45 +463,76 @@ impl WindowState {
         if matches!(event.action(), MotionAction::Down) {
             ABSORBED.set(false);
         }
-        if let (MotionAction::Down, Some(touch)) = (event.action(), touches.first())
-            && self.fling.borrow_mut().down(touch.position, now)
-        {
-            self.stop_fling(touch.position);
+        if let (MotionAction::Down, Some(touch)) = (event.action(), touches.first()) {
+            self.active_touch.set(Some((touch.id, touch.position)));
+            if self.fling.borrow_mut().down(touch.id, touch.position, now) {
+                self.stop_fling();
+            }
         }
-        if let (MotionAction::Move, Some(touch)) = (event.action(), touches.first()) {
-            self.fling.borrow_mut().moved(touch.position, now);
+        if matches!(event.action(), MotionAction::Move)
+            && let Some((active_id, _)) = self.active_touch.get()
+            && let Some(touch) = touches.iter().find(|t| t.id == active_id)
+        {
+            self.active_touch.set(Some((active_id, touch.position)));
+            self.fling
+                .borrow_mut()
+                .moved(active_id, touch.position, now);
         }
         let mut handled = false;
+        let active_id = self.active_touch.get().map(|(id, _)| id);
         for touch in &touches {
             self.last_touch.set(touch.position);
-            FINGER.set(
-                matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved)
-                    .then_some(touch.position),
-            );
+            if active_id.is_none() || active_id == Some(touch.id) {
+                FINGER.set(
+                    matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved)
+                        .then_some(touch.position),
+                );
+            }
             handled |= self.dispatch(&PlatformInput::Touch(touch.clone()));
         }
         match event.action() {
-            MotionAction::Up => self.fling.borrow_mut().up(now),
-            MotionAction::Cancel => self.fling.borrow_mut().cancel(),
+            MotionAction::Up | MotionAction::PointerUp => {
+                let primary_ended = active_id.filter(|id| touches.iter().any(|t| t.id == *id));
+                let stop = if let Some(id) = primary_ended {
+                    self.active_touch.set(None);
+                    FINGER.set(None);
+                    self.fling.borrow_mut().up(id, now)
+                } else {
+                    if matches!(event.action(), MotionAction::Up) {
+                        self.active_touch.set(None);
+                        FINGER.set(None);
+                    }
+                    false
+                };
+                let absorbed = (primary_ended.is_some()
+                    || matches!(event.action(), MotionAction::Up))
+                    && ABSORBED.take();
+                if stop || absorbed {
+                    self.stop_fling();
+                }
+            }
+            MotionAction::Cancel => {
+                self.active_touch.set(None);
+                FINGER.set(None);
+                ABSORBED.set(false);
+                self.fling.borrow_mut().cancel();
+            }
             _ => {}
-        }
-        if let (MotionAction::Up, Some(touch)) = (event.action(), touches.first())
-            && ABSORBED.take()
-        {
-            self.stop_fling(touch.position);
         }
         handled
     }
 
     /// Stops the fling gpui runs: a touch that lands on it and is called off at once catches it,
-    /// as a finger does, without tapping. The touch's id is no finger's.
-    fn stop_fling(&self, at: Point<Pixels>) {
+    /// as a finger does, without tapping. The touch's id is no finger's and its position is off
+    /// screen so it never offers a touch drag to visible controls.
+    fn stop_fling(&self) {
         let id = TouchId(self.touch_base.get().wrapping_add(STOP_TOUCH));
+        let off_screen = Point::new(gpui::px(-1.), gpui::px(-1.));
         for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
             self.dispatch(&PlatformInput::Touch(TouchEvent {
                 id,
                 phase,
-                position: at,
+                position: off_screen,
                 predicted_position: None,
                 force: None,
             }));

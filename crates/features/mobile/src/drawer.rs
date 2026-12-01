@@ -28,6 +28,7 @@ use crate::actions::{self, chat_key, project_key, title_of};
 use crate::chats::hold;
 use crate::hold::{Hold, Run, on_hold};
 use crate::overlay;
+use crate::pull::{Pull, on_pull, pull_gap};
 use crate::{CONTROL_RADIUS, TOUCH, field_box, live_dot, matches, round_button};
 
 /// How many recent chats the menu lists.
@@ -98,6 +99,8 @@ pub fn search_chats<'a>(chats: &'a [Chat], query: &str) -> Vec<&'a Chat> {
 pub struct DrawerScreen {
     /// The search field at the top.
     search: Entity<InputState>,
+    /// The menu list's scroll position and pull to refresh.
+    pull: Pull,
     /// Redraws the menu whenever the session changes, and as the search is typed in.
     _subscriptions: [Subscription; 2],
 }
@@ -124,12 +127,15 @@ impl DrawerScreen {
         });
         Self {
             search,
+            pull: Pull::default(),
             _subscriptions: [cx.observe_global::<Session>(|_, cx| cx.notify()), typed],
         }
     }
 
-    /// Clears the search and puts the keyboard away, as the menu shuts.
+    /// Clears the search, cancels any in-flight pull, and puts the keyboard away, as the menu
+    /// shuts.
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.pull.cancel();
         self.search
             .update(cx, |field, cx| field.set_value("", window, cx));
         if self.search.focus_handle(cx).is_focused(window) {
@@ -364,6 +370,7 @@ impl DrawerScreen {
 impl Render for DrawerScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = *theme(cx);
+        let gap = pull_gap(&mut self.pull, &t, window);
         let session = Session::get(cx);
         let query = self.search.read(cx).value().to_string();
         let chats = session.chats.list.clone();
@@ -470,16 +477,34 @@ impl Render for DrawerScreen {
         let search = self.search_field(window, &t, cx);
         v_flex()
             .size_full()
+            // The pull opens above the search field, so the whole menu slides down with the finger.
+            .child(gap)
             .child(div().flex_none().px_3().pt_3().pb_2().child(search))
             .child(
                 div()
-                    .id("drawer.rows")
+                    .id("drawer.list")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .px_2()
-                    .pb_2()
-                    .overflow_y_scrollbar()
-                    .child(v_flex().w_full().children(body)),
+                    .flex()
+                    .flex_col()
+                    .on_scroll(on_pull(
+                        |this: &mut Self| &mut this.pull,
+                        Session::reload,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .id("drawer.rows")
+                            .flex_1()
+                            .min_h_0()
+                            .px_2()
+                            .pb_2()
+                            .track_scroll(self.pull.scroll())
+                            .overflow_y_scroll()
+                            .child(v_flex().w_full().min_h_full().children(body)),
+                    )
+                    .vertical_scrollbar(self.pull.scroll()),
             )
             .child(
                 // As Claude's: the round settings button where its profile picture is, and the
@@ -560,5 +585,74 @@ mod tests {
         gone.archived_at = Some(6);
         let chats = vec![chat("Fix tests", 1), chat("Write docs", 2), gone];
         assert_eq!(ids(&search_chats(&chats, "fix")), ["Fix tests"]);
+    }
+
+    #[gpui::test]
+    fn pulling_down_in_the_sidebar_opens_the_gap_and_refreshes(cx: &mut gpui::TestAppContext) {
+        use gpui::{
+            AppContext as _, Bounds, InputEvent as _, Modifiers, Point, ScrollDelta, ScrollEvent,
+            ScrollSource, TouchPhase, WindowBounds, WindowOptions, point, px, size,
+        };
+        use patchwork_client::Session;
+        use patchwork_design_theme::Theme;
+
+        use super::DrawerScreen;
+
+        let (window, drawer) = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            Session::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(320.), px(700.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, |window, cx| {
+                cx.new(|cx| DrawerScreen::new(window, cx))
+            })
+            .expect("a test window")
+        });
+        let draw = |cx: &mut gpui::TestAppContext| {
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .expect("the window is open");
+            cx.run_until_parked();
+        };
+        let scroll = |cx: &mut gpui::TestAppContext, phase: TouchPhase, dy: f32| {
+            cx.update_window(window, |_, window, cx| {
+                let event = ScrollEvent {
+                    position: point(px(160.), px(260.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                    modifiers: Modifiers::none(),
+                    touch_phase: phase,
+                    source: ScrollSource::Touch,
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+            })
+            .expect("the window is open");
+            draw(cx);
+        };
+
+        draw(cx);
+        assert_eq!(drawer.read_with(cx, |d, _| d.pull.shown()), 0.);
+        assert!(!drawer.read_with(cx, |d, _| d.pull.is_refreshing()));
+
+        // A pull interrupted by closing the drawer cancels without starting a refresh.
+        scroll(cx, TouchPhase::Started, 0.);
+        scroll(cx, TouchPhase::Moved, 80.);
+        assert!(drawer.read_with(cx, |d, _| d.pull.shown()) > 0.);
+        cx.update_window(window, |_, window, cx| {
+            drawer.update(cx, |d, cx| d.reset(window, cx));
+        })
+        .expect("the window is open");
+        assert!(!drawer.read_with(cx, |d, _| d.pull.is_refreshing()));
+
+        // A full pull down past the top even with no chats loaded opens the gap and refreshes.
+        scroll(cx, TouchPhase::Started, 0.);
+        scroll(cx, TouchPhase::Moved, 180.);
+        assert!(drawer.read_with(cx, |d, _| d.pull.shown()) >= 64.);
+        scroll(cx, TouchPhase::Ended, 0.);
+        assert!(drawer.read_with(cx, |d, _| d.pull.is_refreshing()));
     }
 }

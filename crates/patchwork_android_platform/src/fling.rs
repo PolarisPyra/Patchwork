@@ -17,12 +17,20 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use gpui::{GestureTuning, Pixels, Point, ScrollPhysics, px};
+use gpui::{GestureTuning, Pixels, Point, ScrollPhysics, TouchId, px};
 
 /// How far a finger travels before its touch is a pan rather than a tap, as in [`tuning`].
-const TOUCH_SLOP: f32 = 8.;
+///
+/// GPUI recognizes pans across the whole window rather than inside scrollables alone, so a tight
+/// slop turns thumb roll on corner buttons into a dead scroll. Twelve logical pixels tolerates a
+/// one-handed tap while still matching the drawer swipe's start and carrying the full movement
+/// into the first scroll step once exceeded.
+const TOUCH_SLOP: f32 = 12.;
 /// How fast a finger has to be moving when it lets go to fling, in pixels a second.
 const MIN_FLING: f32 = 50.;
+/// Lower speed threshold used when watching whether GPUI may have launched a fling, so minor
+/// timestamp or axis differences never leave GPUI coasting without [`FlingWatch`] knowing.
+const WATCH_MIN_FLING: f32 = 30.;
 /// gpui's ceiling on a fling's speed, in pixels a second.
 const MAX_FLING: f32 = 8000.;
 /// How much of a fling's speed is left after each millisecond, `UIScrollView`'s rate.
@@ -34,6 +42,9 @@ const CRAWL: f32 = 150.;
 const SPEED_WINDOW: Duration = Duration::from_millis(100);
 /// A gap between steps longer than this means the finger had stopped, as in gpui.
 const STOPPED: Duration = Duration::from_millis(40);
+/// Wider pause gap used when checking whether a release had stopped, so clock skew between the
+/// platform and GPUI never misses a fling GPUI launched.
+const WATCH_STOPPED: Duration = Duration::from_millis(60);
 /// The most steps kept for a finger's speed.
 const MAX_STEPS: usize = 20;
 
@@ -54,10 +65,15 @@ pub(crate) fn tuning() -> GestureTuning {
 /// One finger's touch and the fling it left, followed the way gpui's recognizer follows them.
 #[derive(Debug, Default)]
 pub(crate) struct FlingWatch {
+    /// The touch id being followed, so secondary pointers do not overwrite its samples.
+    active: Option<TouchId>,
     /// Where the finger down now came down, while one is down.
     start: Option<Point<Pixels>>,
     /// Whether the finger down now has gone past the slop, which makes its touch a pan.
     panned: bool,
+    /// Whether this touch came down on a fast fling that GPUI caught: GPUI enters `Panning` on
+    /// any sub-slop jitter from `Caught`, so lifting without panning must kill any phantom fling.
+    caught: bool,
     /// The finger's recent steps, for its speed when it lets go.
     steps: VecDeque<(Instant, Point<Pixels>)>,
     /// When the last pan let go, and how fast its fling set off, in pixels a second.
@@ -65,20 +81,31 @@ pub(crate) struct FlingWatch {
 }
 
 impl FlingWatch {
-    /// A finger comes down at `at` at `now`: whether to stop the fling before gpui sees it, so
-    /// the touch can tap or hold.
-    pub(crate) fn down(&mut self, at: Point<Pixels>, now: Instant) -> bool {
+    /// A finger with `id` comes down at `at` at `now`: whether to stop the fling before gpui sees
+    /// it, so the touch can tap or hold.
+    pub(crate) fn down(&mut self, id: TouchId, at: Point<Pixels>, now: Instant) -> bool {
+        self.active = Some(id);
         self.start = Some(at);
         self.panned = false;
+        self.caught = false;
         self.steps.clear();
         self.steps.push_back((now, at));
-        self.fling.take().is_some_and(|(from, speed)| {
-            speed_at(speed, now.saturating_duration_since(from)) < CRAWL
-        })
+        let Some((from, speed)) = self.fling.take() else {
+            return false;
+        };
+        if speed_at(speed, now.saturating_duration_since(from)) < CRAWL {
+            true
+        } else {
+            self.caught = true;
+            false
+        }
     }
 
-    /// The finger moves to `at` at `now`.
-    pub(crate) fn moved(&mut self, at: Point<Pixels>, now: Instant) {
+    /// The finger with `id` moves to `at` at `now`.
+    pub(crate) fn moved(&mut self, id: TouchId, at: Point<Pixels>, now: Instant) {
+        if self.active != Some(id) {
+            return;
+        }
         let Some(start) = self.start else {
             return;
         };
@@ -90,24 +117,34 @@ impl FlingWatch {
         }
     }
 
-    /// The finger lets go at `now`: a pan that was still moving leaves a fling.
-    pub(crate) fn up(&mut self, now: Instant) {
+    /// The finger with `id` lets go at `now`: returns whether the platform must immediately stop
+    /// any phantom fling GPUI may have started from sub-slop jitter after catching a fast fling.
+    pub(crate) fn up(&mut self, id: TouchId, now: Instant) -> bool {
+        if self.active != Some(id) {
+            return false;
+        }
+        self.active = None;
         self.start = None;
-        if !std::mem::take(&mut self.panned) {
-            return;
+        let caught = std::mem::take(&mut self.caught);
+        let panned = std::mem::take(&mut self.panned);
+        if !panned {
+            return caught;
         }
         let stopped = self
             .steps
             .back()
-            .is_none_or(|&(last, _)| now.saturating_duration_since(last) > STOPPED);
+            .is_none_or(|&(last, _)| now.saturating_duration_since(last) > WATCH_STOPPED);
         let speed = if stopped { 0. } else { speed(&self.steps) };
-        self.fling = (speed >= MIN_FLING).then(|| (now, speed.min(MAX_FLING)));
+        self.fling = (speed >= WATCH_MIN_FLING).then(|| (now, speed.min(MAX_FLING)));
+        false
     }
 
     /// The touch was cancelled: it leaves no fling.
     pub(crate) fn cancel(&mut self) {
+        self.active = None;
         self.start = None;
         self.panned = false;
+        self.caught = false;
     }
 
     /// The platform stopped the last pan's fling, so the next touch has none to stop.
@@ -189,68 +226,166 @@ fn slope_at_newest(times: &[f64], values: &[f64]) -> Option<f64> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use gpui::{point, px};
+    use gpui::{TouchId, point, px};
 
     use super::FlingWatch;
 
     /// A flick down the screen, 60 pixels a frame for six frames, let go at once. When it let go.
-    fn flick(watch: &mut FlingWatch, start: Instant) -> Instant {
-        assert!(!watch.down(point(px(100.), px(100.)), start));
+    fn flick(watch: &mut FlingWatch, id: u64, start: Instant) -> Instant {
+        let id = TouchId(id);
+        assert!(!watch.down(id, point(px(100.), px(100.)), start));
         let mut now = start;
         for frame in 1..=6 {
             now = start + Duration::from_millis(16 * frame);
-            watch.moved(point(px(100.), px(100. + 60. * frame as f32)), now);
+            watch.moved(id, point(px(100.), px(100. + 60. * frame as f32)), now);
         }
-        watch.up(now);
+        assert!(!watch.up(id, now));
         now
     }
 
     #[test]
     fn a_touch_right_after_a_flick_only_stops_it() {
         let mut watch = FlingWatch::default();
-        let up = flick(&mut watch, Instant::now());
-        assert!(!watch.down(point(px(50.), px(50.)), up + Duration::from_millis(200)));
+        let up = flick(&mut watch, 1, Instant::now());
+        assert!(!watch.down(
+            TouchId(2),
+            point(px(50.), px(50.)),
+            up + Duration::from_millis(200)
+        ));
     }
 
     #[test]
     fn a_touch_once_the_flick_has_slowed_to_a_crawl_taps() {
         let mut watch = FlingWatch::default();
-        let up = flick(&mut watch, Instant::now());
+        let up = flick(&mut watch, 1, Instant::now());
         // 3750 px/s · 0.998^1600 ≈ 150 px/s.
-        assert!(watch.down(point(px(50.), px(50.)), up + Duration::from_millis(1700)));
+        assert!(watch.down(
+            TouchId(2),
+            point(px(50.), px(50.)),
+            up + Duration::from_millis(1700)
+        ));
     }
 
     #[test]
     fn a_fling_already_stopped_is_not_stopped_again() {
         let mut watch = FlingWatch::default();
-        let up = flick(&mut watch, Instant::now());
+        let up = flick(&mut watch, 1, Instant::now());
         watch.stopped();
-        assert!(!watch.down(point(px(50.), px(50.)), up + Duration::from_millis(1700)));
+        assert!(!watch.down(
+            TouchId(2),
+            point(px(50.), px(50.)),
+            up + Duration::from_millis(1700)
+        ));
     }
 
     #[test]
     fn a_tap_or_a_pan_that_stopped_leaves_no_fling() {
         let mut watch = FlingWatch::default();
         let now = Instant::now();
-        watch.down(point(px(10.), px(10.)), now);
-        watch.moved(point(px(12.), px(11.)), now + Duration::from_millis(30));
-        watch.up(now + Duration::from_millis(60));
-        assert!(!watch.down(point(px(10.), px(10.)), now + Duration::from_millis(100)));
+        let id = TouchId(1);
+        watch.down(id, point(px(10.), px(10.)), now);
+        watch.moved(id, point(px(12.), px(11.)), now + Duration::from_millis(30));
+        assert!(!watch.up(id, now + Duration::from_millis(60)));
+        assert!(!watch.down(
+            TouchId(2),
+            point(px(10.), px(10.)),
+            now + Duration::from_millis(100)
+        ));
 
         let mut watch = FlingWatch::default();
-        watch.down(point(px(100.), px(100.)), now);
-        watch.moved(point(px(100.), px(300.)), now + Duration::from_millis(16));
+        watch.down(id, point(px(100.), px(100.)), now);
+        watch.moved(
+            id,
+            point(px(100.), px(300.)),
+            now + Duration::from_millis(16),
+        );
         // The finger rests a while before it lets go.
-        watch.up(now + Duration::from_millis(300));
-        assert!(!watch.down(point(px(10.), px(10.)), now + Duration::from_millis(320)));
+        assert!(!watch.up(id, now + Duration::from_millis(300)));
+        assert!(!watch.down(
+            TouchId(2),
+            point(px(10.), px(10.)),
+            now + Duration::from_millis(320)
+        ));
     }
 
     #[test]
     fn a_fling_is_stopped_for_one_touch_only() {
         let mut watch = FlingWatch::default();
-        let up = flick(&mut watch, Instant::now());
-        assert!(watch.down(point(px(50.), px(50.)), up + Duration::from_millis(1700)));
-        watch.up(up + Duration::from_millis(1750));
-        assert!(!watch.down(point(px(50.), px(50.)), up + Duration::from_millis(1800)));
+        let up = flick(&mut watch, 1, Instant::now());
+        let second = TouchId(2);
+        assert!(watch.down(
+            second,
+            point(px(50.), px(50.)),
+            up + Duration::from_millis(1700)
+        ));
+        assert!(!watch.up(second, up + Duration::from_millis(1750)));
+        assert!(!watch.down(
+            TouchId(3),
+            point(px(50.), px(50.)),
+            up + Duration::from_millis(1800)
+        ));
+    }
+
+    #[test]
+    fn catching_a_fast_fling_with_sub_slop_jitter_signals_stop_on_release() {
+        let mut watch = FlingWatch::default();
+        let up = flick(&mut watch, 1, Instant::now());
+        let tap = TouchId(2);
+        let at = up + Duration::from_millis(200);
+        // Too fast to treat as a crawl: GPUI catches the fling.
+        assert!(!watch.down(tap, point(px(50.), px(50.)), at));
+        // Tiny sub-slop finger jitter (2dp in 16ms = 125 px/s) would otherwise launch a
+        // phantom momentum fling in GPUI's Caught -> Panning transition.
+        watch.moved(tap, point(px(52.), px(50.)), at + Duration::from_millis(16));
+        // Lifting without panning asks the window to kill any phantom momentum immediately.
+        assert!(watch.up(tap, at + Duration::from_millis(16)));
+        // The next tap starts from a clean slate with no lingering fling.
+        assert!(!watch.down(
+            TouchId(3),
+            point(px(50.), px(50.)),
+            at + Duration::from_millis(100)
+        ));
+    }
+
+    #[test]
+    fn catching_a_fast_fling_and_dragging_past_slop_tracks_the_new_fling() {
+        let mut watch = FlingWatch::default();
+        let up = flick(&mut watch, 1, Instant::now());
+        let drag = TouchId(2);
+        let start = up + Duration::from_millis(200);
+        assert!(!watch.down(drag, point(px(100.), px(100.)), start));
+        let mut now = start;
+        for frame in 1..=4 {
+            now = start + Duration::from_millis(16 * frame);
+            watch.moved(drag, point(px(100.), px(100. + 60. * frame as f32)), now);
+        }
+        assert!(!watch.up(drag, now));
+        // The new fling is tracked and eventually slows to a crawl.
+        assert!(watch.down(
+            TouchId(3),
+            point(px(50.), px(50.)),
+            now + Duration::from_millis(1700)
+        ));
+    }
+
+    #[test]
+    fn secondary_pointer_moves_do_not_corrupt_primary_touch() {
+        let mut watch = FlingWatch::default();
+        let now = Instant::now();
+        let primary = TouchId(1);
+        let secondary = TouchId(2);
+        watch.down(primary, point(px(10.), px(10.)), now);
+        watch.moved(
+            secondary,
+            point(px(10.), px(400.)),
+            now + Duration::from_millis(16),
+        );
+        assert!(!watch.up(secondary, now + Duration::from_millis(20)));
+        assert!(!watch.up(primary, now + Duration::from_millis(32)));
+        assert!(!watch.down(
+            TouchId(3),
+            point(px(10.), px(10.)),
+            now + Duration::from_millis(60)
+        ));
     }
 }
