@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.3] - 2026-12-01
+
+## What's Changed
+* fix(release): list the Android APK in latest.json so the app's update check finds it by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/454
+* fix(sidebar): no Open folder button under an empty Projects list by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/455
+* fix(android): light taps and holds register; a tap stops a fling instead of being lost by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/456
+* ci(release): retry the Mac packaging and re-run a Mac job the runner failed by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/457
+* ci(release): push the release tag with the deploy key so a commit that changes a workflow can be released by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/458
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.2...26.12.3
+
 ## [26.12.2] - 2026-12-01
 
 ## What's Changed
