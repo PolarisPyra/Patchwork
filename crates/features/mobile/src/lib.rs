@@ -24,6 +24,7 @@ pub mod scan;
 mod search;
 pub mod settings;
 pub mod sphere;
+mod usage;
 pub mod voice;
 
 mod time;

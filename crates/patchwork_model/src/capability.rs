@@ -84,6 +84,8 @@ impl Features {
     pub const DEVICES: Self = Self(1 << 5);
     /// Voice dictation turns from mobile clients.
     pub const VOICE: Self = Self(1 << 6);
+    /// Subscription usage limits per connected agent (`usage.list`).
+    pub const USAGE: Self = Self(1 << 7);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -94,6 +96,7 @@ impl Features {
         (Self::TURN_QUEUE, "Queued turns & steering"),
         (Self::DEVICES, "Device management"),
         (Self::VOICE, "Voice dictation"),
+        (Self::USAGE, "Usage limits"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -109,7 +112,7 @@ impl Features {
     );
 
     /// Every feature this build supports.
-    pub const ALL_CURRENT: Self = Self::BASELINE;
+    pub const ALL_CURRENT: Self = Self(Self::BASELINE.0 | Self::USAGE.0);
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.
     #[must_use]
@@ -418,7 +421,8 @@ mod tests {
         let future = Features::from_bits(Features::ALL_CURRENT.bits() | (1 << 60));
         assert!(future.contains(Features::CHATS));
         assert_eq!(future.bits() & (1 << 60), 1 << 60);
-        assert_eq!(Features::parse_wire("0x7f"), Some(Features::ALL_CURRENT));
+        assert_eq!(Features::parse_wire("0x7f"), Some(Features::BASELINE));
+        assert_eq!(Features::parse_wire("0xff"), Some(Features::ALL_CURRENT));
         assert_eq!(
             Features::parse_wire(&Features::ALL_CURRENT.bits().to_string()),
             Some(Features::ALL_CURRENT)
@@ -430,6 +434,7 @@ mod tests {
         let early_v1 = caps(1, 1, Features::EMPTY);
         assert!(early_v1.has_feature(Features::CHATS));
         assert!(early_v1.has_feature(Features::TURN_QUEUE));
+        assert!(!early_v1.has_feature(Features::USAGE));
         assert!(!early_v1.has_feature(Features::from_bits(1 << 40)));
     }
 }

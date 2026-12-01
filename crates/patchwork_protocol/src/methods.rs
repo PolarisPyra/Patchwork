@@ -11,6 +11,7 @@ use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatPar
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::Message;
 use crate::turns::{AnswerParams, QueuedParams, SendParams, Sent};
+use crate::usage::{UsageParams, UsageSnapshot};
 
 /// Declares a method marker and its [`Method`] impl.
 macro_rules! method {
@@ -107,4 +108,8 @@ method!(
 method!(
     /// `providers.list`: API providers; the app lists none to clients yet.
     ListProviders, "providers.list", NoParams, Vec<serde_json::Value>
+);
+method!(
+    /// `usage.list`: subscription usage limits for connected agents.
+    GetUsage, "usage.list", UsageParams, UsageSnapshot
 );

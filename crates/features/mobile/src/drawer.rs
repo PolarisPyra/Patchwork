@@ -19,7 +19,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextInputAction,
     Window, div, px,
 };
-use patchwork_client::Session;
+use patchwork_client::{Features, Session};
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
@@ -459,6 +459,13 @@ impl Render for DrawerScreen {
         let settings = round_button("drawer.settings", IconName::GearSix, "Settings", &t, cx)
             .debug_selector(|| "drawer.settings".into())
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowSettings)));
+        let usage = round_button("drawer.usage", IconName::Gauge, "Usage", &t, cx)
+            .debug_selector(|| "drawer.usage".into())
+            .on_click(cx.listener(|_, _, window, cx| {
+                if crate::compat::gate("check usage limits", Features::USAGE, window, cx) {
+                    overlay::usage(window, cx);
+                }
+            }));
         let new_chat = Button::new("drawer.new")
             .custom(
                 ButtonCustomVariant::new(cx)
@@ -507,15 +514,16 @@ impl Render for DrawerScreen {
                     .vertical_scrollbar(self.pull.scroll()),
             )
             .child(
-                // As Claude's: the round settings button where its profile picture is, and the
-                // new chat pill across from it.
+                // Round Settings and Usage buttons on the left, and the New chat pill across from
+                // them.
                 h_flex()
                     .flex_none()
                     .px_3()
                     .py_3()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .child(settings)
+                    .child(usage)
                     .children(crate::dev_tag(&t))
                     .child(div().flex_1())
                     .child(new_chat),

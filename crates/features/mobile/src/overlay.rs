@@ -165,11 +165,17 @@ struct Rename {
 pub struct Overlay {
     menu: Option<Menu>,
     rename: Option<Rename>,
+    /// Whether the subscription usage popup is open.
+    usage: bool,
+    /// Redraws the usage popup every second while an agent is counting down a rate limit.
+    usage_tick: Option<Task<()>>,
     toast: Option<Toast>,
     /// How many menus have opened, so each one eases in afresh, even one replacing another.
     opened: usize,
     /// The focus a sheet keeps while it is up, so it is the one that hears Escape and Back.
     focus: FocusHandle,
+    /// Redraws the usage popup as [`Session::usage`] updates.
+    _session: Subscription,
 }
 
 impl std::fmt::Debug for Overlay {
@@ -177,6 +183,7 @@ impl std::fmt::Debug for Overlay {
         f.debug_struct("Overlay")
             .field("menu", &self.menu.as_ref().map(|m| m.items.len()))
             .field("renaming", &self.rename.as_ref().map(|r| &r.chat_id))
+            .field("usage", &self.usage)
             .field("toast", &self.toast.as_ref().map(|t| &t.text))
             .finish_non_exhaustive()
     }
@@ -193,31 +200,57 @@ impl Overlay {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         let current = Current(cx.weak_entity());
         cx.set_global(current);
+        let session = cx.observe_global::<Session>(|this, cx| {
+            if this.usage {
+                cx.notify();
+            }
+        });
         Self {
             menu: None,
             rename: None,
+            usage: false,
+            usage_tick: None,
             toast: None,
             opened: 0,
             focus: cx.focus_handle(),
+            _session: session,
         }
     }
 
-    /// Whether a menu or the rename field is up, which Back shuts before it goes anywhere.
+    /// Whether a menu, the usage popup, or the rename field is up, which Back shuts first.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.menu.is_some() || self.rename.is_some()
+        self.menu.is_some() || self.rename.is_some() || self.usage
     }
 
-    /// Shuts the menu or the rename field, and puts the keyboard away.
+    /// Shuts the menu, the usage popup, or the rename field, and puts the keyboard away.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.rename.take().is_some() {
             window.dismiss_virtual_keyboard();
         }
+        self.usage = false;
+        self.usage_tick = None;
         // Lists light the row whose menu is up, so they draw again when it shuts.
         if self.menu.take().is_some() {
             window.refresh();
         }
         cx.notify();
+    }
+
+    /// Schedules a 1-second redraw while the usage popup shows a rate-limit countdown.
+    fn ensure_usage_tick(&mut self, cx: &mut Context<'_, Self>) {
+        if self.usage_tick.is_some() {
+            return;
+        }
+        self.usage_tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.usage_tick = None;
+                if this.usage {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// The key of the row whose menu is up.
@@ -250,12 +283,28 @@ fn with(cx: &mut App, change: impl FnOnce(&mut Overlay, &mut Context<'_, Overlay
 pub(crate) fn menu(menu: Menu, window: &mut Window, cx: &mut App) {
     with(cx, |this, cx| {
         this.rename = None;
+        this.usage = false;
+        this.usage_tick = None;
         this.menu = Some(menu);
         this.opened += 1;
         this.focus.focus(window, cx);
         window.refresh();
         cx.notify();
     });
+}
+
+/// Opens the subscription usage popup over the screen and loads current limits from the host.
+pub(crate) fn usage(window: &mut Window, cx: &mut App) {
+    with(cx, |this, cx| {
+        this.menu = None;
+        this.rename = None;
+        this.usage = true;
+        this.usage_tick = None;
+        this.opened += 1;
+        this.focus.focus(window, cx);
+        cx.notify();
+    });
+    Session::load_usage(false, None, cx);
 }
 
 /// Shows `text` at the bottom for a few seconds, with Undo running `undo` when there is one.
@@ -297,6 +346,8 @@ pub(crate) fn rename(chat_id: String, title: &str, window: &mut Window, cx: &mut
         });
         window.request_virtual_keyboard();
         this.menu = None;
+        this.usage = false;
+        this.usage_tick = None;
         this.rename = Some(Rename {
             chat_id,
             field,
@@ -375,6 +426,41 @@ impl Render for Overlay {
                         .into_any_element(),
                 ),
             };
+            Some(
+                Sheet::new(cx)
+                    .focus_handle(self.focus.clone())
+                    .overlay(scrim)
+                    .surface(surface)
+                    .on_close(shut),
+            )
+        } else if self.usage {
+            let store = Session::get(cx).usage.clone();
+            let now = crate::usage::now_ms();
+            if crate::usage::has_rate_limit(&store, now) {
+                self.ensure_usage_tick(cx);
+            }
+            let scrim = scrim
+                .with_animation(
+                    ("overlay.usage.scrim.in", opened),
+                    Animation::new(EASE_IN).with_easing(ease_out_quint()),
+                    gpui::Styled::opacity,
+                )
+                .into_any_element();
+            let surface = crate::usage::card(
+                &store,
+                now,
+                f32::from(safe.top),
+                f32::from(safe.bottom),
+                window,
+                &t,
+                cx,
+            )
+            .with_animation(
+                ("overlay.usage.in", opened),
+                Animation::new(EASE_IN).with_easing(ease_out_quint()),
+                |card, delta| card.opacity(delta).mt(px(RISE * 2. * (1. - delta))),
+            )
+            .into_any_element();
             Some(
                 Sheet::new(cx)
                     .focus_handle(self.focus.clone())

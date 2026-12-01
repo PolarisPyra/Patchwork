@@ -16,18 +16,19 @@ use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
 };
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, ListAgents,
-    ListChats, ListMessages, ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn,
-    StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUsage,
+    ListAgents, ListChats, ListMessages, ListProjects, ListProviders, RemoveProject, SendTurn,
+    SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
+use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWindow};
 use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
 use super::wire::{agent_id, client_chat, client_message};
 use super::{Handler, PairingStore, Touched, events};
 use patchwork_core::chats::{AccessMode, NewChat};
-use patchwork_core::provider::AgentKind;
+use patchwork_core::provider::{AgentKind, detect_agent};
 use patchwork_core::Core;
 use patchwork_platform::Error;
 
@@ -159,6 +160,7 @@ impl Handler for Core {
                     .collect())
             }),
             ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
+            GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
     }
@@ -233,4 +235,98 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         compact_window: None,
     })?;
     Ok(client_chat(core, &chat))
+}
+
+/// Every agent the Usage popup shows, in the same order as desktop.
+const USAGE_AGENTS: [AgentKind; 4] = [
+    AgentKind::Claude,
+    AgentKind::Codex,
+    AgentKind::Antigravity,
+    AgentKind::OpenCode,
+];
+
+/// `usage.list`: reads subscription usage limits for the connected agents (or one requested agent).
+fn usage(core: &Arc<Core>, params: &UsageParams) -> UsageSnapshot {
+    let settings = core.store().settings();
+    let shown: Vec<AgentKind> = USAGE_AGENTS
+        .into_iter()
+        .filter(|kind| settings.agents.contains(kind))
+        .collect();
+    let configured = !shown.is_empty();
+    let requested: Vec<AgentKind> = match params.agent.as_deref() {
+        Some(id) => shown
+            .into_iter()
+            .filter(|&kind| agent_id(kind) == id)
+            .collect(),
+        None => shown,
+    };
+    let refresh = params.refresh;
+    let agents: Vec<AgentUsage> = std::thread::scope(|scope| {
+        let handles: Vec<_> = requested
+            .into_iter()
+            .map(|kind| scope.spawn(move || probe_agent_usage(core, kind, refresh)))
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .filter(|entry| entry.installed || params.agent.is_some())
+            .collect()
+    });
+    let api_usable = settings.agents.contains(&AgentKind::Api)
+        && patchwork_core::provider::api::providers()
+            .iter()
+            .any(|p| p.enabled && !p.models.is_empty());
+    UsageSnapshot {
+        agents,
+        configured,
+        api_usable,
+    }
+}
+
+/// Probes one agent's install/sign-in status and subscription usage limits.
+fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage {
+    let (status, usage) = if kind == AgentKind::Antigravity {
+        // agy's `/usage` runs beside its slow sign-in check, matching desktop.
+        let (status, usage) = std::thread::scope(|s| {
+            let usage = s.spawn(|| core.usage.get(kind, refresh));
+            (detect_agent(kind), usage.join().ok())
+        });
+        let ready = status.installed && status.signed_in;
+        (status, usage.filter(|_| ready))
+    } else {
+        let status = detect_agent(kind);
+        let usage = (status.installed && status.signed_in).then(|| core.usage.get(kind, refresh));
+        (status, usage)
+    };
+    let status_detail = (!status.detail.is_empty()).then_some(status.detail);
+    let (plan, windows, error, updated_at, retry_at) = match usage {
+        Some(u) => (
+            u.plan,
+            u.windows
+                .into_iter()
+                .map(|w| UsageWindow {
+                    label: w.label,
+                    group: w.group,
+                    used_percent: w.used_percent,
+                    resets_at: w.resets_at,
+                })
+                .collect(),
+            u.error,
+            u.updated_at,
+            u.retry_at,
+        ),
+        None => (None, Vec::new(), None, None, None),
+    };
+    AgentUsage {
+        id: agent_id(kind),
+        name: kind.identity().name.to_string(),
+        installed: status.installed,
+        signed_in: status.signed_in,
+        status_detail,
+        plan,
+        windows,
+        error,
+        updated_at,
+        retry_at,
+    }
 }

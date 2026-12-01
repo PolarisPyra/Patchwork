@@ -15,16 +15,17 @@ use patchwork_protocol::app::ProjectParams;
 use patchwork_protocol::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DescribeDevice, GetServerInfo, ListChats,
-    ListDevices, ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn,
-    StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DescribeDevice, GetServerInfo, GetUsage,
+    ListChats, ListDevices, ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn,
+    SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Upload};
+use patchwork_protocol::usage::UsageParams;
 
 use crate::stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore, Pairing,
-    PendingApproval, RemoteProjectsStore,
+    PendingApproval, RemoteProjectsStore, UsageStore,
 };
 use crate::transport::{ClientError, RemoteTransport, Transport};
 
@@ -52,6 +53,8 @@ pub struct Session {
     pub approvals: ApprovalsStore,
     /// The devices paired with the Patchwork, once Settings loads them.
     pub devices: DevicesStore,
+    /// Subscription usage limits per connected agent, once Usage loads them.
+    pub usage: UsageStore,
     /// The Patchwork's version and platform, loaded on each connect.
     pub server: Option<ServerInfo>,
     /// What this device is: its model, system and app version, which it tells the Patchwork
@@ -648,6 +651,87 @@ impl Session {
             }
             Err(e) => session.devices.error = Some(e.to_string()),
         });
+    }
+
+    /// Loads subscription usage limits from the Patchwork. When `agent` is `Some`, refreshes only
+    /// that agent and briefly shows "Up to date" if `refresh` returned unchanged percentages.
+    pub fn load_usage(refresh: bool, agent: Option<String>, cx: &mut App) {
+        const UP_TO_DATE_FOR: Duration = Duration::from_millis(1200);
+
+        let session = Self::get(cx);
+        let Some(transport) = session.connection.transport.clone() else {
+            return;
+        };
+        if let Some(id) = agent.as_deref() {
+            if session.usage.pending.contains(id) {
+                return;
+            }
+        } else if session.usage.loading {
+            return;
+        }
+
+        let agent_for_state = agent.clone();
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(id) = agent_for_state {
+                if session.usage.up_to_date.as_deref() == Some(id.as_str()) {
+                    session.usage.up_to_date = None;
+                }
+                session.usage.pending.insert(id);
+            } else {
+                session.usage.loading = true;
+                session.usage.error = None;
+            }
+        });
+
+        let source = Arc::downgrade(&transport);
+        let params = UsageParams {
+            refresh,
+            agent: agent.clone(),
+        };
+        let task = cx.background_spawn(async move { transport.call::<GetUsage>(&params) });
+        cx.spawn(async move |cx| {
+            let answer = task.await;
+            let clear_up_to_date = cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return None;
+                }
+                let mut flash = None;
+                cx.update_global::<Self, _>(|session, _| match answer {
+                    Ok(snapshot) => {
+                        let unchanged =
+                            session
+                                .usage
+                                .apply(snapshot, agent.as_deref(), refresh, now_ms());
+                        if unchanged && let Some(id) = agent {
+                            session.usage.up_to_date = Some(id.clone());
+                            flash = Some(id);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(id) = agent {
+                            session.usage.pending.remove(&id);
+                        } else {
+                            session.usage.loading = false;
+                        }
+                        session.usage.error = Some(e.to_string());
+                    }
+                });
+                flash
+            });
+            if let Some(id) = clear_up_to_date {
+                cx.background_executor().timer(UP_TO_DATE_FOR).await;
+                cx.update(|cx| {
+                    if Self::get(cx).connection.is_through(&source) {
+                        cx.update_global::<Self, _>(|session, _| {
+                            if session.usage.up_to_date.as_deref() == Some(id.as_str()) {
+                                session.usage.up_to_date = None;
+                            }
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// Loads the Patchwork's version and platform.

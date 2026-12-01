@@ -22,6 +22,7 @@ use patchwork_protocol::messages::{
 };
 use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{SendParams, Sent};
+use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWindow};
 use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 use serde_json::{Value, json};
 
@@ -409,4 +410,40 @@ fn malformed_known_parts_still_fail_deserialization() {
     };
     let wire: Value = serde_json::to_value(&unknown_roundtrip).expect("serialize unknown part");
     assert_eq!(wire, json!({ "kind": "quilt" }));
+}
+
+#[test]
+fn usage_wire_types_roundtrip_and_default_cleanly() {
+    let params: UsageParams = serde_json::from_value(json!({})).expect("empty usage params");
+    assert!(!params.refresh);
+    assert_eq!(params.agent, None);
+
+    let snapshot = UsageSnapshot {
+        agents: vec![AgentUsage {
+            id: "claude".into(),
+            name: "Claude".into(),
+            installed: true,
+            signed_in: true,
+            status_detail: None,
+            plan: Some("max".into()),
+            windows: vec![UsageWindow {
+                label: "Session (5h)".into(),
+                group: None,
+                used_percent: 42.5,
+                resets_at: Some(1_700_000_000_000),
+            }],
+            error: None,
+            updated_at: Some(1_699_999_000_000),
+            retry_at: None,
+        }],
+        configured: true,
+        api_usable: false,
+    };
+    let wire = serde_json::to_value(&snapshot).expect("serialize usage snapshot");
+    assert_eq!(wire["agents"][0]["signedIn"], json!(true));
+    assert_eq!(wire["agents"][0]["windows"][0]["usedPercent"], json!(42.5));
+    assert_eq!(wire["apiUsable"], json!(false));
+    let decoded: UsageSnapshot = serde_json::from_value(wire).expect("deserialize usage snapshot");
+    assert_eq!(decoded, snapshot);
+    assert!(Features::ALL_CURRENT.contains(Features::USAGE));
 }
