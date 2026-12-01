@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.4] - 2026-12-01
+
+## What's Changed
+* ci(linux): pin the AppImage runtime so packaging does not download it each build by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/459
+* ci(release): skip the notes upload in the run the release tag starts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/460
+* feat(android): swipe the open menu leftward to shut it by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/461
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.3...26.12.4
+
 ## [26.12.3] - 2026-12-01
 
 ## What's Changed
