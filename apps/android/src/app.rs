@@ -28,6 +28,7 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
     );
     let data = app.internal_data_path();
     let camera = std::sync::Arc::new(crate::camera::BackCamera::new(app.clone()));
+    let about = crate::about::this_phone(&app);
     patchwork_android_platform::init(app);
     Application::with_platform(Rc::new(patchwork_android_platform::AndroidPlatform::new()))
         .with_assets(patchwork_design_theme::Assets)
@@ -37,8 +38,9 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             }
             gpui::init(cx);
             Session::init(cx);
+            // Before the saved pairing connects, which tells the Patchwork what this phone is.
+            Session::set_about(about, cx);
             patchwork_mobile::scan::set_camera(camera, cx);
-            patchwork_mobile::set_finger(patchwork_android_platform::finger, cx);
             patchwork_mobile::set_haptic(patchwork_android_platform::haptic, cx);
             crate::voice::connect(cx);
             if let Some(dir) = data {
@@ -85,10 +87,12 @@ fn keep_hud(dir: PathBuf, cx: &mut App) {
 /// Connects with the pairing kept in `dir`, when there is one, and keeps each new pairing there,
 /// so the phone pairs once and not on every launch. Unpairing in Settings forgets it.
 fn keep_pairing(dir: PathBuf, cx: &mut App) {
-    if let Some((address, token)) = saved::load(&dir) {
+    // The pairing loaded counts as kept, so a token the Patchwork refuses on this first connect
+    // is forgotten too.
+    let mut kept = saved::load(&dir);
+    if let Some((address, token)) = kept.clone() {
         Session::resume(address, token, cx);
     }
-    let mut kept: Option<(String, String)> = None;
     cx.observe_global::<Session>(move |cx| {
         let connection = &Session::get(cx).connection;
         if connection.pairing == Pairing::Unpaired && kept.take().is_some() {

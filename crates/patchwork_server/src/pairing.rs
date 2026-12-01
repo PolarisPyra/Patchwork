@@ -11,6 +11,7 @@ use base64::Engine as _;
 use chacha20poly1305::aead::OsRng;
 use chacha20poly1305::aead::rand_core::RngCore;
 use patchwork_platform::{Error, Locked};
+use patchwork_protocol::devices::DeviceAbout;
 use sha2::{Digest, Sha256};
 
 use super::{Device, PairedDevice, PairingStore, scopes};
@@ -187,6 +188,7 @@ pub(crate) fn claim(
     code: &str,
     name: &str,
     platform: &str,
+    about: DeviceAbout,
     now_ms: i64,
 ) -> Result<(String, PairedDevice), Error> {
     let now = Instant::now();
@@ -214,6 +216,7 @@ pub(crate) fn claim(
             scopes,
             created_at_ms: now_ms,
             last_seen_ms: None,
+            about,
         },
         token_hint: token.chars().take(HINT_CHARS).collect(),
     };

@@ -146,7 +146,13 @@ impl PairingScreen {
         let address = self.address.read(cx).value().trim().to_string();
         let code = self.code.read(cx).value().trim().to_string();
         if !address.is_empty() && !code.is_empty() {
-            Session::pair(address, code, "Android phone".into(), cx);
+            // The phone goes by its model where it said one, so two phones are told apart.
+            let name = Session::get(cx)
+                .about
+                .model
+                .clone()
+                .unwrap_or_else(|| "Android phone".into());
+            Session::pair(address, code, name, cx);
         }
     }
 
@@ -454,15 +460,18 @@ impl Render for PairingScreen {
         let t = *theme(cx);
         let pairing = &Session::get(cx).connection.pairing;
         let connecting = matches!(pairing, Pairing::Connecting);
-        let failure = match pairing {
-            Pairing::Failed(reason) => Some(
-                div()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.danger)
-                    .child(reason.clone()),
-            ),
-            Pairing::Unpaired | Pairing::Connecting | Pairing::Connected(_) => None,
+        // Unpaired with an error is unpaired from the computer's side, which says so here.
+        let reason = match pairing {
+            Pairing::Failed(reason) => Some(reason.clone()),
+            Pairing::Unpaired => Session::get(cx).connection.error.clone(),
+            Pairing::Connecting | Pairing::Connected(_) => None,
         };
+        let failure = reason.map(|reason| {
+            div()
+                .text_size(px(fs_sm()))
+                .text_color(t.danger)
+                .child(reason)
+        });
         let can_scan = scan::camera(cx).is_some();
         let (title, hint) = if self.scan.is_some() {
             (

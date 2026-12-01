@@ -20,7 +20,9 @@ use patchwork_client::local::server::{
     CoreServer, Device, PairCode, ServerInfo, qr_logo_space, qr_modules,
 };
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, alert, empty_described, switch, token_row};
+use crate::settings::controls::{
+    Section, alert, described_token_row, empty_described, switch, token_row,
+};
 use patchwork_design_theme::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, tabular_figures, theme};
 
 /// A device row while the devices are read: a bar for the name and one for the Revoke button.
@@ -39,6 +41,29 @@ fn device_skeleton(at: usize) -> AnyElement {
         .child(div().flex_1())
         .child(Skeleton::new().secondary().w_16().h_6())
         .into_any_element()
+}
+
+/// The line under a paired device's name: what it said it is, such as `Samsung SM-S926U ·
+/// Android 16 · Patchwork 26.12.0`, or else the system it runs, for one that never said more.
+fn described(device: &Device) -> String {
+    device
+        .about
+        .summary()
+        .unwrap_or_else(|| platform_name(&device.platform))
+}
+
+/// `platform` as people write it, such as `Android` for `android`.
+fn platform_name(platform: &str) -> String {
+    match platform {
+        "android" => "Android".into(),
+        "ios" => "iOS".into(),
+        "web" => "Browser".into(),
+        "linux" => "Linux".into(),
+        "macos" | "darwin" => "macOS".into(),
+        "windows" | "win32" => "Windows".into(),
+        "" | "unknown" => "Unknown system".into(),
+        other => other.into(),
+    }
 }
 
 /// The smallest one square of the QR code is drawn, which a phone camera still reads off a screen.
@@ -495,25 +520,30 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .map(|device| {
                 let sure = confirm.as_deref() == Some(device.id.as_str());
                 let id = device.id.clone();
-                token_row(device.name.clone(), &t)
-                    .child(
-                        patchwork_design_theme::action_button(SharedString::from(format!(
-                            "devices-revoke-{}",
-                            device.id
-                        )))
-                        .accessibility_label(format!("Revoke {}", device.name))
-                        .danger()
-                        .label(if sure { "Revoke?" } else { "Revoke" })
-                        .on_click(cx.listener(move |d, _, _, cx| {
-                            if sure {
-                                d.revoke(id.clone(), cx);
-                            } else {
-                                d.devices.confirm = Some(id.clone());
-                                cx.notify();
-                            }
-                        })),
-                    )
-                    .into_any_element()
+                described_token_row(
+                    device.id.clone(),
+                    device.name.clone(),
+                    described(device),
+                    &t,
+                )
+                .child(
+                    patchwork_design_theme::action_button(SharedString::from(format!(
+                        "devices-revoke-{}",
+                        device.id
+                    )))
+                    .accessibility_label(format!("Revoke {}", device.name))
+                    .danger()
+                    .label(if sure { "Revoke?" } else { "Revoke" })
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        if sure {
+                            d.revoke(id.clone(), cx);
+                        } else {
+                            d.devices.confirm = Some(id.clone());
+                            cx.notify();
+                        }
+                    })),
+                )
+                .into_any_element()
             })
             .collect(),
     };
@@ -532,4 +562,42 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .child(pair)
         .child(paired)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_client::local::server::Device;
+    use patchwork_model::device::DeviceAbout;
+
+    use super::described;
+
+    fn phone(about: DeviceAbout) -> Device {
+        Device {
+            id: "d1".into(),
+            name: "Android phone".into(),
+            platform: "android".into(),
+            scopes: Vec::new(),
+            created_at_ms: 0,
+            last_seen_ms: None,
+            about,
+        }
+    }
+
+    #[test]
+    fn a_device_shows_what_it_said_it_is() {
+        let about = DeviceAbout {
+            model: Some("Samsung SM-S926U".into()),
+            os: Some("Android 16".into()),
+            app_version: Some("26.12.0".into()),
+        };
+        assert_eq!(
+            described(&phone(about)),
+            "Samsung SM-S926U · Android 16 · Patchwork 26.12.0"
+        );
+    }
+
+    #[test]
+    fn a_device_that_said_nothing_shows_its_system() {
+        assert_eq!(described(&phone(DeviceAbout::default())), "Android");
+    }
 }

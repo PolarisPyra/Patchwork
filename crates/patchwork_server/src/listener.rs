@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use patchwork_protocol::devices::DeviceAbout;
 use patchwork_protocol::frames::{Answer, ErrorMessage, Failure, Health, PushFrame, Rejected};
 use patchwork_platform::{Error, Locked};
 use serde_json::Value;
@@ -510,6 +511,7 @@ fn pair_over_form(
         field("code"),
         field("name"),
         "web",
+        DeviceAbout::default(),
         now_ms(),
     ) {
         Ok((token, paired)) if live.web_dir.is_some() => {

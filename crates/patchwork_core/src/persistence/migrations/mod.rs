@@ -262,6 +262,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "renamed_fields",
         sql: include_str!("0048_renamed_fields.sql"),
     },
+    Migration {
+        id: 49,
+        name: "device_about",
+        sql: include_str!("0049_device_about.sql"),
+    },
 ];
 
 fn fail(m: &Migration, e: impl std::fmt::Display) -> Error {

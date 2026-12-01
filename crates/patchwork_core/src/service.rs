@@ -131,6 +131,17 @@ impl Chats<'_> {
         Ok(())
     }
 
+    /// Pins a chat to the top of the lists, or unpins it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the chat is unknown, is in no project, or cannot be saved.
+    pub fn pin(self, chat_id: &str, pinned: bool) -> Result<(), Error> {
+        self.core.set_chat_pinned(chat_id, pinned)?;
+        self.announce(chat_id, ChatEvent::OptionsChanged);
+        Ok(())
+    }
+
     /// Archives a chat, which stops its turn, or brings it back to the list.
     ///
     /// # Errors

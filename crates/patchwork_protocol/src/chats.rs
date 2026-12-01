@@ -49,6 +49,19 @@ pub struct ArchiveParams {
     pub archived: bool,
 }
 
+/// The params of `chats.update`: which chat, and what changes. A field left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateChatParams {
+    pub chat_id: String,
+    /// The chat's new title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Whether the chat is pinned to the top of the lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+}
+
 /// The params of `chats.create`; what is left out comes from the settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

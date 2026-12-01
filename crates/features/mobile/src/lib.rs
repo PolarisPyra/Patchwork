@@ -4,10 +4,15 @@
 
 // Rust guideline compliant 2026-10-09
 
+mod actions;
 pub mod approvals;
+pub mod archived;
 pub mod chat;
 pub mod chats;
+pub mod drawer;
+mod hold;
 pub mod hud;
+pub mod overlay;
 pub mod pairing;
 pub mod projects;
 mod pull;
@@ -16,17 +21,18 @@ pub mod scan;
 mod search;
 pub mod settings;
 pub mod sphere;
-mod swipe;
 pub mod voice;
 
 mod time;
 
 pub use approvals::{ApprovalsEvent, ApprovalsScreen};
+pub use archived::{ArchivedEvent, ArchivedScreen};
 pub use chat::{ChatEvent, ChatScreen};
 pub use chats::{ChatsEvent, ChatsScreen};
+pub use drawer::{DrawerEvent, DrawerScreen};
+pub use overlay::Overlay;
 pub use pairing::{PairingEvent, PairingScreen};
 pub use projects::{ProjectsEvent, ProjectsScreen};
-pub use rail::set_finger;
 pub use settings::{SettingsEvent, SettingsScreen};
 
 use gpui::component::Sizable as _;
@@ -59,6 +65,29 @@ const PULSE: Duration = Duration::from_millis(1400);
 const MARK: f32 = 44.;
 /// The size of a screen's large title.
 const TITLE: f32 = 32.;
+/// How strongly a lit row (the open chat, or the row whose menu is up) shows: the text color at
+/// this opacity, a light grey over the dark palettes and a soft one over the light.
+const LIT: f32 = 0.14;
+
+/// The light grey behind a lit row: the chat that is open, or the row a hold opened a menu for.
+fn lit(t: &Theme) -> gpui::Hsla {
+    t.text.opacity(LIT)
+}
+
+/// Whether this is the dev build, made by `scripts/cargo-android --dev` and installed beside the
+/// release app.
+pub const DEV_BUILD: bool = option_env!("PATCHWORK_ANDROID_DEV").is_some();
+
+/// The "Dev" tag the dev build shows beside its name, so it is not mistaken for the release app.
+/// None in the release app.
+fn dev_tag(t: &Theme) -> Option<gpui::component::tag::Tag> {
+    DEV_BUILD.then(|| {
+        gpui::component::tag::Tag::custom(t.warning_soft, t.warning, t.warning)
+            .xsmall()
+            .rounded_full()
+            .child("Dev")
+    })
+}
 
 /// The box a field's text sits in, 44 tall, its border brighter while it has the keyboard.
 fn field_box(focused: bool, t: &Theme) -> Div {
@@ -109,6 +138,16 @@ fn round_button(
 /// A back button with `id`: a round chevron, named "Back" for screen readers.
 fn back_button(id: impl Into<ElementId>, t: &Theme, cx: &App) -> Button {
     round_button(id, IconName::CaretLeft, "Back", t, cx)
+}
+
+/// The button at a screen's top left: one that opens the app's menu when `menu`, as on the first
+/// screen, else a back button.
+fn lead_button(id: impl Into<ElementId>, menu: bool, t: &Theme, cx: &App) -> Button {
+    if menu {
+        round_button(id, IconName::TextAlignLeft, "Open menu", t, cx)
+    } else {
+        back_button(id, t, cx)
+    }
 }
 
 /// The top of a list screen: a row with `left`'s button at the start and `right`'s buttons at the

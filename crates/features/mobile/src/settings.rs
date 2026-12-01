@@ -1,5 +1,5 @@
-//! Settings: the paired Patchwork, its devices, this app's version and frame-rate HUD, and
-//! unpairing.
+//! Settings: the paired Patchwork, its devices, this app's version under About, the frame-rate
+//! HUD under Debug, and unpairing.
 //!
 //! Each paired device can be unpaired here, and this app's version shows an Update button when
 //! a newer one is out.
@@ -16,25 +16,34 @@ use gpui::component::{h_flex, v_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Subscription, Styled as _, Window, div, px,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Subscription,
+    Styled as _, Window, div, px,
 };
 use patchwork_client::{AppRelease, Pairing, Session, is_newer, latest_android_release};
-use patchwork_design_icons::IconName;
+use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::devices::Device;
 
 use crate::hud::Hud;
 use crate::time::{now_ms, short_ms};
-use crate::{MARK, TOUCH, back_button, dot, list_head, mark};
+use crate::{TOUCH, dev_tag, lead_button};
 
-/// The corner radius of a settings group.
-const GROUP_RADIUS: f32 = 16.;
+/// The corner radius of a settings card, as round as Claude's.
+const CARD_RADIUS: f32 = 22.;
+/// The gap between the rows of a card, which shows the page through as a thin line.
+const ROW_GAP: f32 = 3.;
+/// The size of a row's glyph.
+const GLYPH: f32 = 22.;
+/// The size of the title in the top bar.
+const BAR_TITLE: f32 = 20.;
 
 /// What the settings screen asks the app for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsEvent {
     /// Go back to the project list.
     Back,
+    /// Open the app's menu, when the settings are the first screen.
+    Menu,
 }
 
 /// Which unpairing is waiting for a second tap.
@@ -95,6 +104,8 @@ pub struct SettingsScreen {
     confirm: Confirm,
     /// Where checking for a newer version of this app stands.
     update: Update,
+    /// Whether the settings are the first screen, so the top left opens the menu.
+    menu: bool,
     /// Redraws the screen whenever the session or the HUD's setting changes.
     _subscriptions: [Subscription; 2],
 }
@@ -115,6 +126,7 @@ impl SettingsScreen {
         Self {
             confirm: Confirm::Nothing,
             update: Update::Unchecked,
+            menu: false,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 cx.observe_global::<Hud>(|_, cx| cx.notify()),
@@ -154,9 +166,9 @@ impl SettingsScreen {
         .detach();
     }
 
-    /// The group about this app: its version, and an Update button when a newer one is out,
-    /// which downloads it in the browser for Android to install.
-    fn this_app(&self, t: &Theme, cx: &App) -> Div {
+    /// The About group: this app's version, tagged Dev in the dev build, and an Update button
+    /// when a newer one is out, which downloads it in the browser for Android to install.
+    fn about(&self, t: &Theme) -> Div {
         let button = match &self.update {
             Update::Available(release) => {
                 let url = release.download_url.clone();
@@ -173,19 +185,36 @@ impl SettingsScreen {
             }
             Update::Unchecked | Update::Checking | Update::Current | Update::Failed(_) => None,
         };
+        let title = h_flex()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .truncate()
+                    .child(format!("Patchwork for Android {VERSION}")),
+            )
+            .children(dev_tag(t));
         group(
-            "This app",
+            Some("About"),
             vec![
                 row(
-                    mark(IconName::DeviceMobile, MARK, t),
-                    format!("Patchwork for Android {VERSION}"),
+                    IconName::DeviceMobile,
+                    title,
                     self.update.detail(),
                     div().children(button),
                     t,
                 )
                 .into_any_element(),
-                Self::frame_rate(t, cx).into_any_element(),
             ],
+            t,
+        )
+    }
+
+    /// The Debug group: tools for looking into the app, such as the frame-rate HUD.
+    fn debug(t: &Theme, cx: &App) -> Div {
+        group(
+            Some("Debug"),
+            vec![Self::frame_rate(t, cx).into_any_element()],
             t,
         )
     }
@@ -205,13 +234,7 @@ impl SettingsScreen {
                     cx,
                 );
             });
-        row(
-            mark(IconName::Gauge, MARK, t),
-            "Framerate",
-            "A FPS overlay",
-            switch,
-            t,
-        )
+        row(IconName::Gauge, "Framerate", "A FPS overlay", switch, t)
     }
 
     /// Asks for a second tap before `confirm`.
@@ -230,7 +253,8 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The group about the Patchwork: its version and address, and whether it is reachable.
+    /// The card at the top about the Patchwork, as Claude's names the account: its version and
+    /// address, with a pill that says whether it is reachable.
     fn computer(t: &Theme, cx: &App) -> Div {
         let session = Session::get(cx);
         let address = match &session.connection.pairing {
@@ -242,25 +266,47 @@ impl SettingsScreen {
             |s| format!("Patchwork {}", s.version),
         );
         let reconnecting = session.connection.error.as_deref() == Some("Reconnecting");
-        let status =
-            h_flex()
-                .flex_none()
-                .gap_1p5()
-                .children((!reconnecting).then(|| dot(t)))
-                .child(div().text_size(px(fs_sm())).text_color(t.text_muted).child(
-                    if reconnecting {
-                        "Reconnecting"
-                    } else {
-                        "Connected"
-                    },
-                ));
-        group(
-            "Computer",
-            vec![
-                row(mark(IconName::Desktop, MARK, t), title, address, status, t).into_any_element(),
-            ],
-            t,
-        )
+        let pill = div()
+            .flex_none()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .text_size(px(fs_sm()))
+            .font_weight(FontWeight::SEMIBOLD)
+            .map(|pill| {
+                if reconnecting {
+                    pill.bg(t.bg_hover)
+                        .text_color(t.text_muted)
+                        .child("Reconnecting")
+                } else {
+                    pill.bg(t.text).text_color(t.bg_app).child("Connected")
+                }
+            });
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .p_4()
+            .rounded(px(CARD_RADIUS))
+            .border_1()
+            .border_color(t.border)
+            .child(icon(IconName::Desktop, GLYPH).text_color(t.text))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child(title),
+                    )
+                    .children((!address.is_empty()).then(|| note(address, t).truncate())),
+            )
+            .child(pill)
     }
 
     /// The group of paired devices, each with its unpair button and, once tapped, its
@@ -290,9 +336,9 @@ impl SettingsScreen {
             };
             rows.push(
                 row(
-                    mark(device_icon(&device.platform), MARK, t),
+                    device_icon(&device.platform),
                     device.name.clone(),
-                    seen(device, now),
+                    detail(device, now),
                     trailing,
                     t,
                 )
@@ -330,7 +376,7 @@ impl SettingsScreen {
                     .into_any_element(),
             );
         }
-        group("Paired devices", rows, t)
+        group(Some("Paired devices"), rows, t)
     }
 
     /// Unpairing this phone, and its confirmation once tapped.
@@ -342,24 +388,33 @@ impl SettingsScreen {
                 cx,
             )
         });
-        let button = Button::new("settings.unpair-this-phone")
-            .w_full()
-            .h(px(TOUCH))
-            .rounded_full()
-            .label("Unpair this phone")
+        let button = div()
+            .id("settings.unpair-this-phone")
             .debug_selector(|| "settings.unpair-this-phone".into())
-            .text_color(t.danger)
-            .on_click(cx.listener(|this, _, _, cx| this.ask(Confirm::ThisPhone, cx)));
-        v_flex()
-            .gap_3()
-            .child(section_label("This phone", t))
-            .child(button)
-            .children(confirm)
+            .cursor_pointer()
+            .active(|row| row.bg(t.bg_hover))
+            .on_click(cx.listener(|this, _, _, cx| this.ask(Confirm::ThisPhone, cx)))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .p_4()
+                    .child(icon(IconName::Plugs, GLYPH).text_color(t.danger))
+                    .child(
+                        div()
+                            .text_size(px(fs_md()))
+                            .text_color(t.danger)
+                            .child("Unpair this phone"),
+                    ),
+            );
+        let mut rows = vec![button.into_any_element()];
+        rows.extend(confirm.map(IntoElement::into_any_element));
+        group(None, rows, t)
     }
 
     /// The line under a tapped Unpair: what happens, then Cancel and Unpair.
     fn confirmation(text: String, t: &Theme, cx: &mut Context<'_, Self>) -> Div {
-        v_flex().gap_3().px_4().pb_4().child(note(text, t)).child(
+        v_flex().gap_3().p_4().child(note(text, t)).child(
             h_flex()
                 .gap_3()
                 .child(
@@ -385,73 +440,110 @@ impl SettingsScreen {
     }
 }
 
+impl SettingsScreen {
+    /// Makes the button at the top left open the app's menu, when `menu`, or go back.
+    pub fn set_menu(&mut self, menu: bool, cx: &mut Context<'_, Self>) {
+        if self.menu != menu {
+            self.menu = menu;
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<SettingsEvent> for SettingsScreen {}
 
 impl Render for SettingsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = *theme(cx);
-        let back = back_button("settings.back", &t, cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back)));
+        let back = lead_button("settings.back", self.menu, &t, cx).on_click(cx.listener(
+            |this, _, _, cx| {
+                cx.emit(if this.menu {
+                    SettingsEvent::Menu
+                } else {
+                    SettingsEvent::Back
+                });
+            },
+        ));
         let computer = Self::computer(&t, cx);
         let devices = self.devices(&t, cx);
-        let this_app = self.this_app(&t, cx);
+        let about = self.about(&t);
+        let debug = Self::debug(&t, cx);
         let this_phone = self.this_phone(&t, cx);
-        v_flex()
-            .size_full()
-            .child(list_head(back, None, Vec::new(), "Settings", &t))
-            .child(
-                div()
-                    .id("settings")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .child(
-                        v_flex()
-                            .gap_6()
-                            .px_4()
-                            .pt_2()
-                            .pb_6()
-                            .child(computer)
-                            .child(devices)
-                            .child(this_app)
-                            .child(this_phone),
-                    ),
-            )
-    }
-}
-
-/// A group: its label, then its rows on one panel, a hairline between each.
-fn group(label: &'static str, rows: Vec<AnyElement>, t: &Theme) -> Div {
-    let mut panel = v_flex()
-        .rounded(px(GROUP_RADIUS))
-        .bg(t.bg_panel)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden();
-    for (i, row) in rows.into_iter().enumerate() {
-        // A hairline above every row after the first.
-        panel = panel.child(
+        v_flex().size_full().child(top_bar(back, &t)).child(
             div()
-                .when(i > 0, |d| d.border_t_1().border_color(t.border))
-                .child(row),
-        );
+                .id("settings")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(
+                    v_flex()
+                        .gap_6()
+                        .px_4()
+                        .pt_2()
+                        .pb_6()
+                        .child(computer)
+                        .child(devices)
+                        .child(about)
+                        .child(debug)
+                        .child(this_phone),
+                ),
+        )
     }
-    v_flex().gap_2().child(section_label(label, t)).child(panel)
 }
 
-/// A group's label, quiet, above its panel.
+/// The bar at the top, as Claude's: the button at the left and the title in the middle.
+fn top_bar(left: impl IntoElement, t: &Theme) -> Div {
+    h_flex()
+        .flex_none()
+        .px_4()
+        .pt_3()
+        .pb_2()
+        .gap_2()
+        .items_center()
+        .child(left)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_center()
+                .text_size(px(BAR_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child("Settings"),
+        )
+        // As wide as the button, so the title stands in the middle of the window.
+        .child(div().flex_none().size(px(TOUCH)))
+}
+
+/// A group: its label, when it has one, then its rows on one rounded card, each row its own tile
+/// with a thin gap between, as Claude's settings show them.
+fn group(label: Option<&'static str>, rows: Vec<AnyElement>, t: &Theme) -> Div {
+    let card = v_flex()
+        .gap(px(ROW_GAP))
+        .rounded(px(CARD_RADIUS))
+        .overflow_hidden()
+        .children(rows.into_iter().map(|row| div().bg(t.bg_panel).child(row)));
+    v_flex()
+        .gap_2()
+        .children(label.map(|label| section_label(label, t)))
+        .child(card)
+}
+
+/// A group's label, quiet, above its card.
 fn section_label(text: &'static str, t: &Theme) -> Div {
     div()
-        .px_1()
-        .text_size(px(fs_sm()))
+        .px_4()
+        .text_size(px(fs_md()))
         .text_color(t.text_muted)
         .child(text)
 }
 
-/// One row: the mark, the title with a quiet line under it, and `trailing` at the end.
+/// One row: the glyph, the title with a quiet line under it when there is one, and `trailing`
+/// at the end.
 fn row(
-    mark: Div,
-    title: impl Into<SharedString>,
+    glyph: IconName,
+    title: impl IntoElement,
     detail: impl Into<SharedString>,
     trailing: impl IntoElement,
     t: &Theme,
@@ -460,9 +552,9 @@ fn row(
     h_flex()
         .w_full()
         .min_w_0()
-        .gap_3()
+        .gap_4()
         .p_4()
-        .child(mark)
+        .child(icon(glyph, GLYPH).text_color(t.text))
         .child(
             v_flex()
                 .flex_1()
@@ -472,9 +564,8 @@ fn row(
                     div()
                         .truncate()
                         .text_size(px(fs_md()))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text)
-                        .child(title.into()),
+                        .child(title),
                 )
                 .children((!detail.is_empty()).then(|| note(detail, t).truncate())),
         )
@@ -509,6 +600,15 @@ fn device_icon(platform: &str) -> IconName {
     }
 }
 
+/// The line under a paired device's name: what it said it is, such as `Samsung SM-S926U ·
+/// Android 16 · Patchwork 26.12.0`, then when it was last seen, as of `now`.
+fn detail(device: &Device, now: u64) -> String {
+    match device.about.summary() {
+        Some(about) => format!("{about} · {}", seen(device, now)),
+        None => seen(device, now),
+    }
+}
+
 /// When `device` was last seen, or else when it was paired, as of `now`.
 fn seen(device: &Device, now: u64) -> String {
     let ms = |at: i64| u64::try_from(at).unwrap_or(0);
@@ -534,9 +634,9 @@ mod tests {
     use patchwork_client::Session;
     use patchwork_design_icons::IconName;
     use patchwork_design_theme::Theme;
-    use patchwork_protocol::devices::Device;
+    use patchwork_protocol::devices::{Device, DeviceAbout};
 
-    use super::{Confirm, Update, VERSION, SettingsScreen, device_icon, explain, seen};
+    use super::{Confirm, Update, VERSION, SettingsScreen, detail, device_icon, explain, seen};
 
     fn device(id: &str, last_seen_at: Option<i64>) -> Device {
         Device {
@@ -547,6 +647,7 @@ mod tests {
             created_at: 1_000,
             last_seen_at,
             token_hint: String::new(),
+            about: DeviceAbout::default(),
         }
     }
 
@@ -555,6 +656,22 @@ mod tests {
         let now = 1_000;
         assert!(seen(&device("a", Some(1_000)), now).starts_with("Last seen "));
         assert!(seen(&device("a", None), now).starts_with("Paired "));
+    }
+
+    #[test]
+    fn a_device_shows_what_it_said_it_is_before_when_it_was_seen() {
+        let now = 1_000;
+        let mut phone = device("a", Some(1_000));
+        assert!(detail(&phone, now).starts_with("Last seen "));
+        phone.about = DeviceAbout {
+            model: Some("Samsung SM-S926U".into()),
+            os: Some("Android 16".into()),
+            app_version: Some("26.12.0".into()),
+        };
+        assert!(
+            detail(&phone, now)
+                .starts_with("Samsung SM-S926U · Android 16 · Patchwork 26.12.0 · Last seen ")
+        );
     }
 
     #[test]

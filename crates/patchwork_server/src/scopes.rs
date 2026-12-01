@@ -43,6 +43,9 @@ const LIST_DEVICES: &str = "auth.devices";
 /// Unpairing a device, which a device that may change things may do, as it deletes a chat. A
 /// device may always unpair itself; the server checks that before the scope.
 pub const REVOKE_DEVICE: &str = "auth.devices.revoke";
+/// A device saying what it is: its model, system and app version. Any device may say it of
+/// itself, whatever its scopes; the server answers it before checking them.
+pub const DESCRIBE_DEVICE: &str = "auth.devices.describe";
 
 /// Methods, or method prefixes ending in `.`, only an administrator may call.
 const ADMIN_ONLY: &[&str] = &[

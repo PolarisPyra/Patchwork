@@ -97,6 +97,7 @@ mod tests {
             created_at: 0,
             last_seen_at: None,
             token_hint: hint.into(),
+            about: patchwork_protocol::devices::DeviceAbout::default(),
         }
     }
 
