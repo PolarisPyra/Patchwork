@@ -1,12 +1,12 @@
 //! The turn rail of a chat on the phone: a pill of short strips, one for each message sent, on
 //! gpui-kit's slider, so a thumb drawn up or down it scrubs through the chat a turn at a time.
 //!
-//! The pill stays out of the way until a finger swipes leftward from the transcript's right edge, and
-//! the same finger, still down, then scrubs it as it moves up or down. It slides back out a moment
-//! after the finger lets go (the chat screen times that), or at a tap anywhere else. It is drawn as glass, so the transcript shows
-//! through it. The strips of the turns on screen are lit, and the turn being read has the longest. A finger on the pill covers the strips
-//! under it, so while it is held a card at the transcript's top shows the turn the finger is on,
-//! and the strips near it reach out from under the finger.
+//! The pill stays out of the way until the turns button in the chat's top bar brings it out, and
+//! stays out until that button puts it away. A finger on it scrubs it as it moves up or down. It
+//! is drawn as glass, so the transcript shows through it. The strips of the turns on screen are
+//! lit, and the turn being read has the longest. A finger on the pill covers the strips under it,
+//! so while it is held a card at the transcript's top shows the turn the finger is on, and the
+//! strips near it reach out from under the finger.
 
 // Rust guideline compliant 2026-10-09
 
@@ -15,11 +15,9 @@ use std::rc::Rc;
 
 use gpui::base::slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext as _, Axis, DispatchPhase, Div, ElementId,
-    Entity, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement, MouseDownEvent,
-    ParentElement as _, Pixels, Point, ScrollEvent, ScrollSource, SpringAnimation, SpringConfig,
-    BoxShadow, Styled, TouchPhase, Window, black, canvas, div, point, prelude::FluentBuilder as _,
-    px,
+    AnimationExt as _, AnyElement, App, AppContext as _, Axis, BoxShadow, Div, ElementId, Entity,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SpringAnimation,
+    SpringConfig, Styled, black, div, point, prelude::FluentBuilder as _, px,
 };
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs};
 use patchwork_protocol::messages::{Message, Part, Role};
@@ -43,11 +41,6 @@ const PAD: f32 = 16.;
 const MARGIN: f32 = 8.;
 /// How far past the pill's sides a touch still takes it, so a thumb needs no aim.
 const SLACK: f32 = 16.;
-/// How far leftward a finger travels before the pill comes out.
-const SWIPE: f32 = 40.;
-/// How far in from the transcript's right edge a swipe has to start to bring the pill out: the
-/// strip the pill stands in.
-const EDGE: f32 = MARGIN + PILL + SLACK;
 /// A strip's length: a turn off screen, the turn being read, and the one under a holding finger.
 const SHORT: f32 = 10.;
 const LONG: f32 = 16.;
@@ -153,25 +146,6 @@ fn strip_groups(tops: &[f32]) -> Vec<(usize, usize, f32)> {
     groups
 }
 
-/// Where a pan over the transcript stands with the rail.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-enum Sweep {
-    /// No pan, or one the rail leaves alone.
-    #[default]
-    Idle,
-    /// A pan that has gone this far sideways, and may yet be a swipe.
-    Watching(f32),
-    /// A pan that scrubs the rail, after a swipe brought it out or while it was out: the finger's
-    /// height when it took the thumb, and the thumb's, and whether the finger has moved the thumb.
-    Scrubbing { from: f32, thumb: f32, moved: bool },
-    /// A swipe whose finger has let go, while the pan's fling runs out.
-    Coasting,
-}
-
-/// The state of the pan over the transcript, kept from one frame to the next.
-#[derive(Debug, Default)]
-struct Swipe(Rc<Cell<Sweep>>);
-
 /// Where a strip sits in the track, and how it looks.
 struct Strip {
     left: f32,
@@ -210,8 +184,6 @@ pub(crate) struct Rail {
     /// Whether the pill is out, or sliding out. The layer over the transcript reads it too, as a
     /// pan that starts while the pill is out scrubs it.
     shown: Rc<Cell<bool>>,
-    /// The pan over the transcript that may swipe it out.
-    swipe: Swipe,
 }
 
 impl Rail {
@@ -223,7 +195,6 @@ impl Rail {
             sent: None,
             stands: None,
             shown: Rc::default(),
-            swipe: Swipe::default(),
         }
     }
 
@@ -243,6 +214,11 @@ impl Rail {
     /// Brings the pill out.
     pub(crate) fn show(&mut self) {
         self.shown.set(true);
+    }
+
+    /// Whether the pill is out.
+    pub(crate) fn is_out(&self) -> bool {
+        self.shown.get()
     }
 
     /// Puts the pill away unless a finger holds it. Whether that changed anything.
@@ -281,15 +257,13 @@ impl Rail {
     }
 
     /// The pill for `turns`, at the right of a transcript `view` tall with rows `seen` in it, and
-    /// while it is held, the card that shows the turn under the finger. A tap outside the pill
-    /// calls `dismiss`. `None` for a chat with too few turns or a transcript too short to hold
+    /// while it is held, the card that shows the turn under the finger. `None` for a chat with too few turns or a transcript too short to hold
     /// the pill. Call [`Rail::sync`] after it.
     pub(crate) fn render(
         &mut self,
         turns: &[Turn<'_>],
         seen: Option<(usize, usize)>,
         view: f32,
-        dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         t: &Theme,
     ) -> Option<(AnyElement, Option<AnyElement>)> {
         let count = turns.len();
@@ -419,7 +393,6 @@ impl Rail {
             .h(px(tall))
             .map(|pill| glass(pill, PILL_FILL, t))
             .rounded_full()
-            .on_mouse_down_out(dismiss)
             .child(slider)
             .with_spring(
                 ElementId::from("chat.rail.spring"),
@@ -530,170 +503,6 @@ fn glass<E: Styled>(el: E, fill: f32, t: &Theme) -> E {
         ])
 }
 
-/// Where the finger on the screen is, as the platform last saw it: `None` with no finger down.
-///
-/// gpui locks a pan to the way it first moved, so a finger that swipes sideways and then moves up
-/// or down is told only its sideways movement; the rail asks the platform where it is instead.
-struct Finger(Rc<dyn Fn() -> Option<Point<Pixels>>>);
-
-impl Global for Finger {}
-
-/// Tells the turn rail how to find the finger on the screen, so a finger that swipes the rail out
-/// can go on to scrub it. Without it a swipe still brings the rail out.
-pub fn set_finger(finger: impl Fn() -> Option<Point<Pixels>> + 'static, cx: &mut App) {
-    cx.set_global(Finger(Rc::new(finger)));
-}
-
-impl Rail {
-    /// The layer over a transcript that watches its pans: one that starts at its right edge and
-    /// goes leftward calls `on_swipe` and takes the rest of the pan, so the finger then scrubs the
-    /// rail as it moves up or down, and calls `on_lift` when that finger lets go. While the pill
-    /// is out, any pan on it scrubs the rail from the start. Other pans up and down pass on to the
-    /// transcript. It draws nothing and takes no taps.
-    pub(crate) fn sweep(
-        &self,
-        on_swipe: impl Fn(&mut Window, &mut App) + 'static,
-        on_lift: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
-        let (on_swipe, on_lift) = (Rc::new(on_swipe), Rc::new(on_lift));
-        let (state, slider, shown) = (
-            Rc::clone(&self.swipe.0),
-            self.slider.clone(),
-            Rc::clone(&self.shown),
-        );
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                let (on_swipe, on_lift, state, slider, shown) = (
-                    Rc::clone(&on_swipe),
-                    Rc::clone(&on_lift),
-                    Rc::clone(&state),
-                    slider.clone(),
-                    Rc::clone(&shown),
-                );
-                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
-                        return;
-                    }
-                    let now = match event.touch_phase {
-                        TouchPhase::Started if bounds.contains(&event.position) => {
-                            let at_edge = f32::from(bounds.right() - event.position.x) <= EDGE;
-                            match finger(cx).filter(|_| shown.get()) {
-                                // The pill is out: the finger takes the thumb where it stands,
-                                // which holds the pill out until the finger lets go.
-                                Some(at) => {
-                                    cx.stop_propagation();
-                                    let (from, thumb) = (f32::from(at.y), thumb_y(slider.read(cx)));
-                                    let moved = scrub(&slider, thumb, from, window, cx);
-                                    state.set(Sweep::Scrubbing { from, thumb, moved });
-                                    return;
-                                }
-                                None if at_edge => Sweep::Watching(0.),
-                                None => Sweep::Idle,
-                            }
-                        }
-                        TouchPhase::Started => Sweep::Idle,
-                        _ => state.get(),
-                    };
-                    let next = match now {
-                        Sweep::Idle => Sweep::Idle,
-                        Sweep::Watching(sideways) => {
-                            let sideways = sideways + f32::from(event.delta.pixel_delta(px(1.)).x);
-                            if sideways > 0. {
-                                // Rightward is back, not the rail's.
-                                Sweep::Idle
-                            } else if -sideways >= SWIPE {
-                                cx.stop_propagation();
-                                on_swipe(window, cx);
-                                finger(cx).map_or(Sweep::Coasting, |at| Sweep::Scrubbing {
-                                    from: f32::from(at.y),
-                                    thumb: thumb_y(slider.read(cx)),
-                                    moved: false,
-                                })
-                            } else if matches!(
-                                event.touch_phase,
-                                TouchPhase::Ended | TouchPhase::Cancelled
-                            ) {
-                                Sweep::Idle
-                            } else {
-                                Sweep::Watching(sideways)
-                            }
-                        }
-                        Sweep::Scrubbing { from, thumb, moved } => {
-                            cx.stop_propagation();
-                            match event.touch_phase {
-                                TouchPhase::Ended | TouchPhase::Cancelled => {
-                                    if moved {
-                                        slider.update(cx, SliderState::handle_release);
-                                    }
-                                    on_lift(window, cx);
-                                    Sweep::Coasting
-                                }
-                                TouchPhase::Started | TouchPhase::Moved => {
-                                    let moved = scrub(&slider, thumb, from, window, cx) || moved;
-                                    Sweep::Scrubbing { from, thumb, moved }
-                                }
-                            }
-                        }
-                        // The fling after the finger lets go is the swipe's too. A swipe with no
-                        // finger to scrub with lets go here.
-                        Sweep::Coasting => {
-                            cx.stop_propagation();
-                            if matches!(
-                                event.touch_phase,
-                                TouchPhase::Ended | TouchPhase::Cancelled
-                            ) {
-                                on_lift(window, cx);
-                            }
-                            Sweep::Coasting
-                        }
-                    };
-                    state.set(next);
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
-    }
-}
-
-/// Moves the slider's thumb with the finger, from `thumb` where it stood when the finger was at
-/// height `from`, wherever on the screen the finger is now. Whether the finger was found.
-fn scrub(
-    slider: &Entity<SliderState>,
-    thumb: f32,
-    from: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let Some(at) = finger(cx) else {
-        return false;
-    };
-    let y = thumb + f32::from(at.y) - from;
-    let x = slider.read(cx).bounds().center().x;
-    slider.update(cx, |slider, cx| {
-        slider.update_value_by_position(Axis::Vertical, point(x, px(y)), false, window, cx);
-    });
-    true
-}
-
-/// Where the finger is, when the app said how to find it.
-fn finger(cx: &App) -> Option<Point<Pixels>> {
-    cx.try_global::<Finger>().and_then(|finger| (finger.0)())
-}
-
-/// How far down the window the slider's thumb stands: its lowest value is at the bottom.
-fn thumb_y(slider: &SliderState) -> f32 {
-    let bounds = slider.bounds();
-    let span = slider.max_value() - slider.min_value();
-    let share = if span > 0. {
-        ((slider.value().end() - slider.min_value()) / span).clamp(0., 1.)
-    } else {
-        0.
-    };
-    f32::from(bounds.bottom()) - share * f32::from(bounds.size.height)
-}
-
 #[cfg(test)]
 mod tests {
     use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
@@ -709,7 +518,7 @@ mod tests {
     use gpui::base::slider::SliderEvent;
     use patchwork_design_theme::Theme;
 
-    use super::{Rail, current_turn, flipped, set_finger, strip_groups, turns_of};
+    use super::{Rail, current_turn, flipped, strip_groups, turns_of};
 
     fn sent(role: Role, parts: Vec<Part>) -> Message {
         Message {
@@ -789,9 +598,6 @@ mod tests {
     struct Host {
         rail: Rail,
         messages: Vec<Message>,
-        swiped: Rc<Cell<usize>>,
-        /// How many times a finger that swiped or scrubbed the rail let go.
-        lifted: Rc<Cell<usize>>,
         /// The pans the transcript under the rail was told of.
         scrolled: Rc<Cell<usize>>,
     }
@@ -802,23 +608,15 @@ mod tests {
             let turns = turns_of(&self.messages);
             let rail = self
                 .rail
-                .render(&turns, None, view, |_, _, _| {}, &Theme::dark())
+                .render(&turns, None, view, &Theme::dark())
                 .map(|(rail, _)| rail);
             self.rail.sync(cx);
-            let (swiped, lifted, scrolled) = (
-                Rc::clone(&self.swiped),
-                Rc::clone(&self.lifted),
-                Rc::clone(&self.scrolled),
-            );
+            let scrolled = Rc::clone(&self.scrolled);
             div()
                 .id("transcript")
                 .size_full()
                 .relative()
                 .on_scroll(move |_, _, _| scrolled.set(scrolled.get() + 1))
-                .child(self.rail.sweep(
-                    move |_, _| swiped.set(swiped.get() + 1),
-                    move |_, _| lifted.set(lifted.get() + 1),
-                ))
                 .children(rail)
         }
     }
@@ -839,8 +637,6 @@ mod tests {
         cx.add_window_view(|_, cx| Host {
             rail: Rail::new(cx),
             messages,
-            swiped: Rc::default(),
-            lifted: Rc::default(),
             scrolled: Rc::default(),
         })
     }
@@ -862,149 +658,39 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Where the finger is in the tests, which have no platform to ask.
-    fn fake_finger(cx: &mut VisualTestContext) -> Rc<Cell<Option<gpui::Point<gpui::Pixels>>>> {
-        let at = Rc::new(Cell::new(None));
-        let finger = Rc::clone(&at);
-        cx.update(|_, cx| set_finger(move || finger.get(), cx));
-        at
-    }
-
-    /// Moves the fake finger to `x`, `y` and tells the window, as the platform does.
-    fn finger_at(
-        cx: &mut VisualTestContext,
-        finger: &Cell<Option<gpui::Point<gpui::Pixels>>>,
-        phase: TouchPhase,
-        x: f32,
-        y: f32,
-    ) {
-        finger.set(
-            matches!(phase, TouchPhase::Started | TouchPhase::Moved).then(|| point(px(x), px(y))),
-        );
-        touch(cx, phase, x, y);
-    }
-
     #[gpui::test]
-    fn a_leftward_swipe_from_the_right_edge_brings_the_pill_out_and_the_same_finger_scrubs_it(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_pan_on_the_transcript_scrolls_it_and_leaves_the_pill_out(cx: &mut TestAppContext) {
         let (host, cx) = host(5, cx);
-        let finger = fake_finger(cx);
-        let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let slider = host.read_with(cx, |host, _| host.rail.slider().clone());
-        let _seen = cx.update(|_, cx| {
-            let (host, rows) = (host.clone(), Rc::clone(&rows));
-            cx.subscribe(&slider, move |_, event: &SliderEvent, cx| {
-                host.update(cx, |host, _| {
-                    if let Some(row) = host.rail.moved(event) {
-                        rows.borrow_mut().push(row);
-                    }
-                });
-            })
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let size = cx.update(|window, _| window.viewport_size());
-        let (x, y) = (f32::from(size.width) - 24., f32::from(size.height) / 2.);
-        // Leftward from the edge: the pill comes out and takes the pan.
-        finger_at(cx, &finger, TouchPhase::Started, x, y);
-        finger_at(cx, &finger, TouchPhase::Moved, x - 48., y);
-        assert_eq!(host.read_with(cx, |host, _| host.swiped.get()), 1);
-        // Then up, still down: the thumb leaves the newest turn at the bottom for the ones above,
-        // and stops at the first.
-        finger_at(cx, &finger, TouchPhase::Moved, x - 48., y - 40.);
-        finger_at(cx, &finger, TouchPhase::Moved, x - 48., y - 400.);
-        finger_at(cx, &finger, TouchPhase::Ended, x - 48., y - 400.);
-        assert_eq!(rows.borrow().as_slice(), [4, 0]);
-        assert_eq!(host.read_with(cx, |host, _| host.scrolled.get()), 0);
-    }
-
-    #[gpui::test]
-    fn after_a_swipe_lets_go_a_new_pan_scrubs_the_pill_until_it_goes(cx: &mut TestAppContext) {
-        let (host, cx) = host(5, cx);
-        let finger = fake_finger(cx);
-        let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let slider = host.read_with(cx, |host, _| host.rail.slider().clone());
-        let _seen = cx.update(|_, cx| {
-            let (host, rows) = (host.clone(), Rc::clone(&rows));
-            cx.subscribe(&slider, move |_, event: &SliderEvent, cx| {
-                host.update(cx, |host, _| {
-                    if let Some(row) = host.rail.moved(event) {
-                        rows.borrow_mut().push(row);
-                    }
-                });
-            })
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let size = cx.update(|window, _| window.viewport_size());
-        let (x, y) = (f32::from(size.width) / 3., f32::from(size.height) / 2.);
-        // A swipe from the edge brings the pill out, and the finger lets go without scrubbing.
-        let edge = f32::from(size.width) - 24.;
-        finger_at(cx, &finger, TouchPhase::Started, edge, y);
-        finger_at(cx, &finger, TouchPhase::Moved, edge - 48., y);
-        finger_at(cx, &finger, TouchPhase::Ended, edge - 48., y);
-        // Letting go is the cue to put the pill away; here it is brought out again by hand.
-        assert_eq!(host.read_with(cx, |host, _| host.lifted.get()), 1);
         host.update(cx, |host, cx| {
             host.rail.show();
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        // A new pan straight up, while the pill is out, scrubs it and leaves the transcript be.
-        finger_at(cx, &finger, TouchPhase::Started, x, y);
-        finger_at(cx, &finger, TouchPhase::Moved, x, y - 60.);
-        finger_at(cx, &finger, TouchPhase::Moved, x, y - 400.);
-        finger_at(cx, &finger, TouchPhase::Ended, x, y - 400.);
-        assert_eq!(rows.borrow().last(), Some(&0));
-        assert_eq!(host.read_with(cx, |host, _| host.scrolled.get()), 0);
-        // Once the pill has gone, a pan up scrolls the transcript again.
+        let size = cx.update(|window, _| window.viewport_size());
+        let (x, y) = (f32::from(size.width) / 3., f32::from(size.height) / 2.);
+        touch(cx, TouchPhase::Started, x, y);
+        touch(cx, TouchPhase::Moved, x, y - 60.);
+        touch(cx, TouchPhase::Moved, x, y - 120.);
+        touch(cx, TouchPhase::Ended, x, y - 120.);
+        host.read_with(cx, |host, _| {
+            assert!(host.rail.is_out());
+            assert!(host.scrolled.get() > 0);
+        });
+    }
+
+    #[gpui::test]
+    fn the_pill_stays_out_after_a_tap_beside_it(cx: &mut TestAppContext) {
+        let (host, cx) = host(5, cx);
         host.update(cx, |host, cx| {
-            assert!(host.rail.hide());
+            host.rail.show();
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        finger_at(cx, &finger, TouchPhase::Started, x, y);
-        finger_at(cx, &finger, TouchPhase::Moved, x, y - 60.);
-        finger_at(cx, &finger, TouchPhase::Moved, x, y - 120.);
-        finger_at(cx, &finger, TouchPhase::Ended, x, y - 120.);
-        assert!(host.read_with(cx, |host, _| host.scrolled.get()) > 0);
-    }
-
-    #[gpui::test]
-    fn a_swipe_rightward_or_away_from_the_edge_leaves_the_pill_away(cx: &mut TestAppContext) {
-        let (host, cx) = host(5, cx);
-        let finger = fake_finger(cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let size = cx.update(|window, _| window.viewport_size());
-        let (width, y) = (f32::from(size.width), f32::from(size.height) / 2.);
-        let swipes = [
-            (width / 3., width / 3. - 120.),
-            (width / 3., width / 3. + 120.),
-            (width - 24., width - 24. + 20.),
-            (8., 200.),
-        ];
-        for (from, to) in swipes {
-            finger_at(cx, &finger, TouchPhase::Started, from, y);
-            finger_at(cx, &finger, TouchPhase::Moved, to, y);
-            finger_at(cx, &finger, TouchPhase::Ended, to, y);
-        }
-        assert_eq!(host.read_with(cx, |host, _| host.swiped.get()), 0);
-    }
-
-    #[gpui::test]
-    fn a_pan_up_or_down_scrolls_the_transcript_and_leaves_the_pill_away(cx: &mut TestAppContext) {
-        let (host, cx) = host(5, cx);
-        let finger = fake_finger(cx);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
         let size = cx.update(|window, _| window.viewport_size());
         let (x, y) = (f32::from(size.width) / 3., f32::from(size.height) / 2.);
-        finger_at(cx, &finger, TouchPhase::Started, x, y);
-        finger_at(cx, &finger, TouchPhase::Moved, x + 4., y - 60.);
-        finger_at(cx, &finger, TouchPhase::Moved, x + 30., y - 120.);
-        finger_at(cx, &finger, TouchPhase::Ended, x + 30., y - 120.);
-        host.read_with(cx, |host, _| {
-            assert_eq!(host.swiped.get(), 0);
-            assert!(host.scrolled.get() > 0);
-        });
+        touch(cx, TouchPhase::Started, x, y);
+        touch(cx, TouchPhase::Ended, x, y);
+        assert!(host.read_with(cx, |host, _| host.rail.is_out()));
     }
 
     #[gpui::test]

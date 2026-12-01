@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use patchwork_model::device::DeviceAbout;
 use rusqlite::{OptionalExtension, Row, params};
 
 use super::store::Store;
@@ -21,6 +22,8 @@ pub struct Device {
     pub created_at_ms: i64,
     /// When it last connected, when it has.
     pub last_seen_ms: Option<i64>,
+    /// Its model, system and Patchwork version, as it last said.
+    pub about: DeviceAbout,
 }
 
 /// A paired device as stored: with a short hint of its token so two devices with the same name
@@ -36,7 +39,8 @@ pub struct PairedDevice {
 pub type CodeGrant = (Vec<String>, Option<String>);
 
 /// The columns `device` reads, in its order.
-const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint";
+const COLUMNS: &str =
+    "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version";
 
 /// How long a device's last-seen time may lag behind, in milliseconds, so a device making many
 /// requests writes the database about once a minute rather than on every one.
@@ -52,6 +56,11 @@ fn device(row: &Row<'_>) -> rusqlite::Result<PairedDevice> {
             scopes: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
             created_at_ms: row.get(4)?,
             last_seen_ms: row.get(5)?,
+            about: DeviceAbout {
+                model: row.get(7)?,
+                os: row.get(8)?,
+                app_version: row.get(9)?,
+            },
         },
         token_hint: row.get(6)?,
     })
@@ -123,8 +132,9 @@ impl Store {
             .conn
             .execute(
                 "INSERT INTO devices
-                     (id, name, platform, scopes, token_hash, token_hint, created_at, last_seen_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     (id, name, platform, scopes, token_hash, token_hint, created_at, last_seen_at,
+                      model, os, app_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     d.id,
                     d.name,
@@ -134,6 +144,9 @@ impl Store {
                     paired.token_hint,
                     d.created_at_ms,
                     d.last_seen_ms,
+                    d.about.model,
+                    d.about.os,
+                    d.about.app_version,
                 ],
             )
             .map_err(err)?;
@@ -202,6 +215,25 @@ impl Store {
                 "UPDATE devices SET last_seen_at = ?1
                  WHERE id = ?2 AND (last_seen_at IS NULL OR last_seen_at < ?1 - ?3)",
                 params![now_ms, id, SEEN_EVERY_MS],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Keeps what device `id` says about itself, as it says it on connecting; a part it leaves
+    /// out keeps what it said before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error> {
+        self.lock()
+            .conn
+            .execute(
+                "UPDATE devices SET model = COALESCE(?2, model), os = COALESCE(?3, os),
+                     app_version = COALESCE(?4, app_version)
+                 WHERE id = ?1",
+                params![id, about.model, about.os, about.app_version],
             )
             .map_err(err)?;
         Ok(())

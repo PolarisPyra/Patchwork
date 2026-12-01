@@ -11,6 +11,15 @@ pub struct ChatsStore {
     pub list: Vec<Chat>,
     /// The chat whose messages are loaded.
     pub open: Option<String>,
+    /// A chat begun here that the Patchwork has not made yet; the first message makes it.
+    pub draft: Option<Draft>,
+}
+
+/// A chat begun on this device and not made yet, so one left empty leaves nothing behind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    /// The project the chat is made in; `None` for no project.
+    pub project_id: Option<String>,
 }
 
 impl ChatsStore {
@@ -44,10 +53,79 @@ impl ChatsStore {
     /// Drops chat `id`, and closes it when it is open. Returns whether it was open.
     pub fn remove(&mut self, id: &str) -> bool {
         self.list.retain(|c| c.id != id);
+        self.close(id)
+    }
+
+    /// Closes chat `id` when it is the open one. Returns whether it was.
+    pub fn close(&mut self, id: &str) -> bool {
         let was_open = self.is_open(id);
         if was_open {
             self.open = None;
         }
         was_open
+    }
+
+    /// Applies `change` to chat `id` in place. Returns whether the chat is listed.
+    pub fn update(&mut self, id: &str, change: impl FnOnce(&mut Chat)) -> bool {
+        self.list
+            .iter_mut()
+            .find(|c| c.id == id)
+            .map(change)
+            .is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_protocol::chats::{AccessMode, Chat, ChatStatus};
+
+    use super::ChatsStore;
+
+    fn chat(id: &str) -> Chat {
+        Chat {
+            id: id.to_string(),
+            project_id: None,
+            title: id.to_string(),
+            agent: "claude".to_string(),
+            model: None,
+            access_mode: AccessMode::default(),
+            session_id: None,
+            effort: None,
+            status: ChatStatus::Idle,
+            position: 0,
+            created_at: 0,
+            updated_at: 0,
+            archived_at: None,
+            pinned: false,
+            worktree_path: None,
+            branch: None,
+            checkpoint_ref: None,
+        }
+    }
+
+    #[test]
+    fn closing_a_chat_that_is_not_open_leaves_the_open_one() {
+        let mut store = ChatsStore {
+            list: vec![chat("a"), chat("b")],
+            open: Some("a".to_string()),
+            draft: None,
+        };
+        assert!(!store.close("b"));
+        assert_eq!(store.open.as_deref(), Some("a"));
+        assert!(store.close("a"));
+        assert_eq!(store.open, None);
+    }
+
+    #[test]
+    fn an_update_changes_only_the_named_chat() {
+        let mut store = ChatsStore {
+            list: vec![chat("a"), chat("b")],
+            open: None,
+            draft: None,
+        };
+        assert!(store.update("b", |c| c.pinned = true));
+        assert!(!store.list[0].pinned);
+        assert!(store.list[1].pinned);
+        assert!(!store.update("gone", |c| c.pinned = true));
     }
 }

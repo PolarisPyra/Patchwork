@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::frames::PushFrame;
 
+pub use patchwork_model::device::DeviceAbout;
+
 /// A paired device, as the web client's `Device` type has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +22,9 @@ pub struct Device {
     pub last_seen_at: Option<i64>,
     /// The token's first few characters.
     pub token_hint: String,
+    /// Its model, system and Patchwork version, as it last said; empty from an older app.
+    #[serde(default)]
+    pub about: DeviceAbout,
 }
 
 /// The params of `auth.devices.revoke`: the device to unpair.

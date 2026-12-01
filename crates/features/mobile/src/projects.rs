@@ -1,43 +1,41 @@
-//! The list of a Patchwork's projects, each with its newest chat. A tap shows its chats, the search
-//! button at the top opens a field that filters them, and the plus starts a chat in no project.
+//! The list of a Patchwork's projects, each with its newest chat.
+//!
+//! A tap shows its chats and a long press opens its menu beside it; the button at the top left opens the app's menu, which holds the search,
+//! and the plus starts a chat in no project.
 
 // Rust guideline compliant 2026-10-09
 
 use std::rc::Rc;
 
 use gpui::component::list::ListItem;
+use gpui::prelude::FluentBuilder as _;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::{h_flex, v_flex};
+use gpui::component::v_flex;
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Subscription,
-    Styled as _, Window, div, px,
+    Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Subscription, Styled as _, Window, div, px,
 };
 use patchwork_client::{RemoteProjectsStore, Session};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
+use crate::actions::{self, project_key};
+use crate::hold::{Hold, Run, on_hold};
+use crate::overlay;
 use crate::pull::{Pull, on_pull, pull_gap};
-use crate::search::Search;
-use crate::swipe::{Action, Run, Swipes};
 use crate::time::{now_ms, short_ms};
-use crate::{
-    BUTTON_GAP, DOT, MARK, count, empty_state, mark, list_head, list_row, matches, round_button,
-    search_button,
-};
+use crate::{MARK, count, empty_state, lead_button, list_head, list_row, mark, round_button};
 
 /// What the list asks the app for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectsEvent {
     /// Show this project's chats, or with `None` the chats in no project.
     Open(Option<String>),
-    /// Start a chat in no project.
-    New,
-    /// Show the approvals waiting.
-    ShowApprovals,
-    /// Show the settings.
-    ShowSettings,
+    /// Start a chat in this project, or with `None` in no project.
+    New(Option<String>),
+    /// Open the app's menu.
+    Menu,
 }
 
 /// The project a chat is listed under: its own when the Patchwork has it, else none.
@@ -103,64 +101,40 @@ pub fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Vec<Proje
 
 /// The project list, drawn from [`Session`].
 pub struct ProjectsScreen {
-    /// The search pill, which filters the list by name.
-    search: Search,
     /// The list's scroll position and pull to refresh.
     pull: Pull,
-    /// The row swiped open to show Archive and Delete.
-    swipes: Swipes,
-    /// Redraws the screen whenever the session changes, and as the search is typed in.
-    _subscriptions: [Subscription; 2],
+    /// Redraws the screen whenever the session changes.
+    _session: Subscription,
 }
 
 impl std::fmt::Debug for ProjectsScreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProjectsScreen")
-            .field("search", &self.search)
-            .finish_non_exhaustive()
+        f.debug_struct("ProjectsScreen").finish_non_exhaustive()
     }
 }
 
 impl ProjectsScreen {
     /// Makes the list, which draws again whenever the session changes.
     #[must_use]
-    pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        let (search, typed) = Search::new("Search projects", search_of, window, cx);
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
         Self {
-            search,
             pull: Pull::default(),
-            swipes: Swipes::default(),
-            _subscriptions: [cx.observe_global::<Session>(|_, cx| cx.notify()), typed],
+            _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
         }
     }
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsScreen {}
 
-impl Focusable for ProjectsScreen {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
-    }
-}
-
-/// The search in `screen`.
-fn search_of(screen: &mut ProjectsScreen) -> &mut Search {
-    &mut screen.search
-}
-
 impl Render for ProjectsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let t = *theme(cx);
         let gap = pull_gap(&mut self.pull, &t, window);
         let session = Session::get(cx);
-        let waiting = session.approvals.list.len();
         let notice = session.connection.error.clone();
         let now = now_ms();
-        let query = self.search.query(cx);
-        let listed = project_rows(&session.projects, &session.chats.list)
-            .into_iter()
-            .filter(|row| matches(&row.name, &query))
-            .collect::<Vec<_>>();
+        let listed = project_rows(&session.projects, &session.chats.list);
+        let lit_key = overlay::held(cx);
         let mut items = Vec::with_capacity(listed.len());
         for row in listed {
             items.push({
@@ -176,65 +150,49 @@ impl Render for ProjectsScreen {
                     |(title, _)| title.clone(),
                 );
                 let id = row.id;
-                let key = SharedString::from(format!("projects.project:{key}"));
-                // A tap on a row swiped open shuts it, and opens nothing.
-                let open: Run = {
-                    let (this, id) = (cx.entity().downgrade(), id.clone());
-                    Rc::new(move |window, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if !this.swipes.shut(window) {
-                                cx.emit(ProjectsEvent::Open(id.clone()));
-                            }
-                        });
-                    })
-                };
-                let item = ListItem::new(key.clone())
+                let lit = id
+                    .as_deref()
+                    .is_some_and(|id| lit_key.as_deref() == Some(project_key(id).as_str()));
+                let item = ListItem::new(SharedString::from(format!("projects.project:{key}")))
                     .px_4()
                     .py_2p5()
+                    .when(lit, |item| item.bg(crate::lit(&t)))
                     .child(list_row(
                         mark(IconName::FolderSimple, MARK, &t),
-                        row.name,
+                        row.name.clone(),
                         time,
                         preview,
                         live,
                         &t,
                     ))
                     .on_click({
-                        let open = Rc::clone(&open);
-                        move |_, window, cx| open(window, cx)
+                        let id = id.clone();
+                        cx.listener(move |_, _, _, cx| cx.emit(ProjectsEvent::Open(id.clone())))
                     });
-                // Archive puts every chat in the row away. Delete removes a project from Patchwork
-                // with its chats, its folder staying on the computer; on "Other chats", which is
-                // no project, it deletes those chats.
-                let archive = row.ids.clone();
-                let delete = (id.clone(), row.ids);
-                let actions = vec![
-                    Action::archive(move |_, cx| {
-                        for chat in &archive {
-                            Session::archive_chat(chat.clone(), cx);
-                        }
-                    }),
-                    Action::delete(move |_, cx| match &delete {
-                        (Some(project), _) => Session::remove_project(project.clone(), cx),
-                        (None, chats) => {
-                            for chat in chats {
-                                Session::delete_chat(chat.clone(), cx);
-                            }
-                        }
-                    }),
-                ];
-                self.swipes.row(key, item, actions, open, &t, window, cx)
+                // A long press opens the project's menu beside the row, which stays lit
+                // meanwhile. "Other chats" is no project, so it has no menu.
+                let hold = id.map(|project| {
+                    let (this, name) = (cx.entity().downgrade(), row.name.clone());
+                    let hold: Hold = Rc::new(move |at, window, cx| {
+                        let this = this.clone();
+                        let chat_in = project.clone();
+                        let new_chat: Run = Rc::new(move |_, cx| {
+                            let _ = this.update(cx, |_, cx| {
+                                cx.emit(ProjectsEvent::New(Some(chat_in.clone())));
+                            });
+                        });
+                        actions::project_menu(project.clone(), &name, new_chat, at, window, cx);
+                    });
+                    on_hold(hold)
+                });
+                div().relative().child(item).children(hold)
             });
         }
         // Until the projects first arrive the list stays blank, not "No projects yet".
         let loaded = session.projects.loaded;
         let empty = (items.is_empty() && loaded).then(|| {
             empty_state(
-                if query.is_empty() {
-                    "No projects yet"
-                } else {
-                    "No projects match"
-                },
+                "No projects yet. Add a folder in Patchwork on your computer, or tap + to chat.",
                 &t,
             )
         });
@@ -246,48 +204,15 @@ impl Render for ProjectsScreen {
                 .text_color(t.text_muted)
                 .child(text)
         });
-        // The bell opens the approvals; a dot on it says some are waiting.
-        let badge = (waiting > 0).then(|| {
-            div()
-                .absolute()
-                .top(px(2.))
-                .right(px(2.))
-                .size(px(DOT + 4.))
-                .rounded_full()
-                .border_2()
-                .border_color(t.bg_app)
-                .bg(t.accent)
-        });
-        let bell = div()
-            .relative()
-            .child(
-                round_button("projects.approvals", IconName::Bell, "Approvals", &t, cx)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::ShowApprovals))),
-            )
-            .children(badge);
-        let gear = round_button("projects.settings", IconName::GearSix, "Settings", &t, cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::ShowSettings)));
-        let left = h_flex().gap(px(BUTTON_GAP)).child(gear).child(bell);
-        let search = self.search.pill("projects.search", window, &t, cx);
-        let find = search_button("projects.find", self.search.is_open(), &t, cx).on_click(
-            cx.listener(|this, _, window, cx| {
-                this.search.toggle(window, cx);
-                cx.notify();
-            }),
-        );
-        let new = round_button("projects.new", IconName::Plus, "New chat", &t, cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::New)));
+        let menu = lead_button("projects.menu", true, &t, cx)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Menu)));
+        let new = round_button("projects.new", IconName::NotePencil, "New chat", &t, cx)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::New(None))));
         v_flex()
             .size_full()
             // The pull opens above the title, so the whole page slides down with the finger.
             .child(gap)
-            .child(list_head(
-                left,
-                Some(search),
-                vec![find, new],
-                "Projects",
-                &t,
-            ))
+            .child(list_head(menu, None, vec![new], "Projects", &t))
             .child(
                 div()
                     .id("projects")

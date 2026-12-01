@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use patchwork_protocol::devices::Claimed;
+use patchwork_protocol::devices::{Claimed, DeviceAbout};
 use patchwork_protocol::frames::{Answer, Failure, PushFrame, Rejected};
 use patchwork_protocol::pushes::Push;
 use serde_json::{Value, json};
@@ -93,7 +93,8 @@ impl RemoteTransport {
     }
 
     /// Claims pairing `code` at the Patchwork at `base_url`, as the device `name` on
-    /// `platform` (such as `android`). The answer holds the device's token, shown only once.
+    /// `platform` (such as `android`), which says `about` itself. The answer holds the
+    /// device's token, shown only once.
     ///
     /// # Errors
     ///
@@ -104,6 +105,7 @@ impl RemoteTransport {
         code: &str,
         name: &str,
         platform: &str,
+        about: &DeviceAbout,
     ) -> Result<Claimed, ClientError> {
         let base = http_base(base_url)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -114,7 +116,14 @@ impl RemoteTransport {
         let payload = json!({
             "id": 1,
             "method": CLAIM,
-            "params": { "code": code, "name": name, "platform": platform },
+            "params": {
+                "code": code,
+                "name": name,
+                "platform": platform,
+                "model": about.model,
+                "os": about.os,
+                "appVersion": about.app_version,
+            },
         });
         let mut response = agent
             .post(&format!("{base}/rpc"))

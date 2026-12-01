@@ -6,24 +6,31 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{h_flex, v_flex};
 use gpui::{
-    App, Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Subscription, Styled as _, Window, div, px,
+    Context, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Subscription, Styled as _, Window, div,
+    px,
 };
 use patchwork_client::{PendingApproval, Session};
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 
-use crate::{TOUCH, back_button, empty_state, list_head};
+use crate::{TOUCH, empty_state, lead_button, list_head};
 
 /// What the approvals screen asks the app for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalsEvent {
     /// Go back to the project list.
     Back,
+    /// Open the app's menu, when the approvals are the first screen.
+    Menu,
+    /// Open the chat that asks.
+    Open(String),
 }
 
 /// The approvals waiting, drawn from [`Session`].
 pub struct ApprovalsScreen {
+    /// Whether the approvals are the first screen, so the top left opens the menu.
+    menu: bool,
     /// Redraws the screen whenever the session changes.
     _session: Subscription,
 }
@@ -39,7 +46,18 @@ impl ApprovalsScreen {
     #[must_use]
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         Self {
+            menu: false,
             _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
+        }
+    }
+}
+
+impl ApprovalsScreen {
+    /// Makes the button at the top left open the app's menu, when `menu`, or go back.
+    pub fn set_menu(&mut self, menu: bool, cx: &mut Context<'_, Self>) {
+        if self.menu != menu {
+            self.menu = menu;
+            cx.notify();
         }
     }
 }
@@ -51,9 +69,21 @@ impl Render for ApprovalsScreen {
         let t = *theme(cx);
         let approvals = Session::get(cx).approvals.list.clone();
         let cards: Vec<_> = approvals.iter().map(|a| card(a, &t, cx)).collect();
-        let empty = cards.is_empty().then(|| empty_state("Nothing waiting", &t));
-        let back = back_button("approvals.back", &t, cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ApprovalsEvent::Back)));
+        let empty = cards.is_empty().then(|| {
+            empty_state(
+                "Nothing waiting. Agents that ask before they act show here.",
+                &t,
+            )
+        });
+        let back = lead_button("approvals.back", self.menu, &t, cx).on_click(cx.listener(
+            |this, _, _, cx| {
+                cx.emit(if this.menu {
+                    ApprovalsEvent::Menu
+                } else {
+                    ApprovalsEvent::Back
+                });
+            },
+        ));
         v_flex()
             .size_full()
             .child(list_head(back, None, Vec::new(), "Approvals", &t))
@@ -75,14 +105,20 @@ impl Render for ApprovalsScreen {
     }
 }
 
-/// One approval: the chat that asks, what it asks, and the buttons that answer it.
-fn card(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + use<> {
+/// One approval: the chat that asks, which a tap opens, what it asks, and the buttons that
+/// answer it.
+fn card(
+    approval: &PendingApproval,
+    t: &Theme,
+    cx: &mut Context<'_, ApprovalsScreen>,
+) -> impl IntoElement + use<> {
     let chat = Session::get(cx)
         .chats
         .list
         .iter()
         .find(|c| c.id == approval.chat_id)
         .map_or_else(String::new, |c| c.title.clone());
+    let opened = approval.chat_id.clone();
     let allowed = approval.clone();
     let denied = approval.clone();
     let detail = (!approval.detail.is_empty()).then(|| {
@@ -98,16 +134,27 @@ fn card(approval: &PendingApproval, t: &Theme, cx: &App) -> impl IntoElement + u
         .bg(t.bg_panel)
         .child(
             h_flex()
+                .id(SharedString::from(format!(
+                    "approvals.chat:{}",
+                    approval.id
+                )))
+                .min_h(px(TOUCH))
                 .gap_2()
                 .min_w_0()
                 .child(icon(IconName::ChatCircle, 16.).text_color(t.text_muted))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .truncate()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
                         .child(chat),
-                ),
+                )
+                .child(icon(IconName::CaretRight, 14.).text_color(t.text_subtle))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ApprovalsEvent::Open(opened.clone()));
+                })),
         )
         .child(
             div()

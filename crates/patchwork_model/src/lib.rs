@@ -8,6 +8,7 @@
 
 pub mod backgrounds;
 pub mod chats;
+pub mod device;
 pub mod goal;
 pub mod import;
 pub mod logging;

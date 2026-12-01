@@ -22,9 +22,10 @@ pub mod transport;
 pub mod local;
 
 pub use app_update::{AppRelease, is_newer, latest_android_release};
+pub use patchwork_protocol::devices::DeviceAbout;
 pub use session::Session;
 pub use stores::{
-    ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
+    ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore, Pairing,
     PendingApproval, RemoteProjectsStore,
 };
 pub use transport::{ClientError, RemoteTransport, Transport};

@@ -1,12 +1,14 @@
-//! The chats in one project, newest first as the Patchwork orders them. A tap opens one, the
-//! search button at the top opens a field that filters them, and the plus starts another in the
-//! project.
+//! The chats in one project, pinned ones first, then newest first as the Patchwork orders them.
+//!
+//! A tap opens one and a long press opens its menu beside it; the search button at the top opens a field
+//! that filters them, and the plus starts another in the project.
 
 // Rust guideline compliant 2026-10-09
 
 use std::rc::Rc;
 
 use gpui::component::list::ListItem;
+use gpui::prelude::FluentBuilder as _;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::v_flex;
 use gpui::{
@@ -19,13 +21,15 @@ use patchwork_design_icons::IconName;
 use patchwork_design_theme::theme;
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
+use crate::actions::{self, chat_key, title_of};
+use crate::overlay;
+use crate::hold::{Hold, on_hold};
 use crate::projects::project_of;
 use crate::pull::{Pull, on_pull, pull_gap};
 use crate::search::Search;
-use crate::swipe::{Action, Run, Swipes};
 use crate::time::{now_ms, short_ms};
 use crate::{
-    MARK, back_button, empty_state, mark, list_head, list_row, matches, round_button, search_button,
+    MARK, empty_state, lead_button, list_head, list_row, mark, matches, round_button, search_button,
 };
 
 /// How many chats at the top of a project's list fetch their messages when the list opens.
@@ -40,6 +44,8 @@ pub enum ChatsEvent {
     New(Option<String>),
     /// Go back to the project list.
     Back,
+    /// Open the app's menu, when the list is the first screen.
+    Menu,
 }
 
 /// One project's chats, drawn from [`Session`].
@@ -50,8 +56,8 @@ pub struct ChatsScreen {
     search: Search,
     /// The list's scroll position and pull to refresh.
     pull: Pull,
-    /// The row swiped open to show Archive and Delete.
-    swipes: Swipes,
+    /// Whether the list is the first screen, so its top left opens the menu, not goes back.
+    menu: bool,
     /// Redraws the screen whenever the session changes, and as the search is typed in.
     _subscriptions: [Subscription; 2],
 }
@@ -74,8 +80,16 @@ impl ChatsScreen {
             project: None,
             search,
             pull: Pull::default(),
-            swipes: Swipes::default(),
+            menu: false,
             _subscriptions: [cx.observe_global::<Session>(|_, cx| cx.notify()), typed],
+        }
+    }
+
+    /// Makes the button at the top left open the app's menu, when `menu`, or go back.
+    pub fn set_menu(&mut self, menu: bool, cx: &mut Context<'_, Self>) {
+        if self.menu != menu {
+            self.menu = menu;
+            cx.notify();
         }
     }
 
@@ -145,7 +159,7 @@ impl Render for ChatsScreen {
             .map_or_else(|| "Other chats".to_string(), |p| p.name.clone());
         let now = now_ms();
         let query = self.search.query(cx);
-        let chats = session
+        let mut chats = session
             .chats
             .list
             .iter()
@@ -153,63 +167,40 @@ impl Render for ChatsScreen {
             .filter(|c| matches(&c.title, &query))
             .cloned()
             .collect::<Vec<_>>();
+        // Pinned chats come first, each part in the Patchwork's order.
+        chats.sort_by_key(|c| !c.pinned);
+        let held = overlay::held(cx);
         let mut rows = Vec::with_capacity(chats.len());
         for chat in &chats {
-            rows.push({
-                let id = chat.id.clone();
-                let live = chat.status == ChatStatus::Running;
-                let time = if live {
-                    "Now".to_string()
-                } else {
-                    short_ms(chat.updated_at, now)
-                };
-                let key = SharedString::from(format!("chats.chat:{}", chat.id));
-                // A tap on a row swiped open shuts it, and opens nothing.
-                let open: Run = {
-                    let (this, id) = (cx.entity().downgrade(), id.clone());
-                    Rc::new(move |window, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if !this.swipes.shut(window) {
-                                cx.emit(ChatsEvent::Open(id.clone()));
-                            }
-                        });
-                    })
-                };
-                let item = ListItem::new(key.clone())
-                    .px_4()
-                    .py_2p5()
-                    .child(list_row(
-                        mark(IconName::ChatCircle, MARK, &t),
-                        chat.title.clone(),
-                        time,
-                        preview(chat, &t),
-                        live,
-                        &t,
-                    ))
-                    .on_click({
-                        let open = Rc::clone(&open);
-                        move |_, window, cx| open(window, cx)
-                    });
-                let (archive, delete) = (id.clone(), id);
-                let actions = vec![
-                    Action::archive(move |_, cx| Session::archive_chat(archive.clone(), cx)),
-                    Action::delete(move |_, cx| Session::delete_chat(delete.clone(), cx)),
-                ];
-                self.swipes.row(key, item, actions, open, &t, window, cx)
-            });
+            let id = chat.id.clone();
+            let lit = held.as_deref() == Some(chat_key(&id).as_str());
+            let item = ListItem::new(SharedString::from(format!("chats.chat:{id}")))
+                .px_4()
+                .py_2p5()
+                .when(lit, |item| item.bg(crate::lit(&t)))
+                .child(chat_row(chat, now, &t))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatsEvent::Open(id.clone()))));
+            // A long press opens the chat's menu beside the row, which stays lit meanwhile.
+            rows.push(div().relative().child(item).child(on_hold(hold(chat))));
         }
         let empty = rows.is_empty().then(|| {
             empty_state(
                 if query.is_empty() {
-                    "No chats yet"
+                    "No chats here yet. Tap + to start one."
                 } else {
                     "No chats match"
                 },
                 &t,
             )
         });
-        let back = back_button("chats.back", &t, cx)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatsEvent::Back)));
+        let back =
+            lead_button("chats.back", self.menu, &t, cx).on_click(cx.listener(|this, _, _, cx| {
+                cx.emit(if this.menu {
+                    ChatsEvent::Menu
+                } else {
+                    ChatsEvent::Back
+                });
+            }));
         let search = self.search.pill("chats.search", window, &t, cx);
         let find = search_button("chats.find", self.search.is_open(), &t, cx).on_click(
             cx.listener(|this, _, window, cx| {
@@ -255,6 +246,38 @@ impl Render for ChatsScreen {
                     .vertical_scrollbar(self.pull.scroll()),
             )
     }
+}
+
+/// What a long press on chat `chat`'s row does: open its menu beside the row.
+pub(crate) fn hold(chat: &Chat) -> Hold {
+    let chat = chat.clone();
+    Rc::new(move |at, window, cx| actions::chat_menu(&chat, at, window, cx))
+}
+
+/// The inside of chat `chat`'s row in a list, at `now`: its mark, a pin when pinned, its title
+/// and when it last changed, and what it is doing.
+pub(crate) fn chat_row(chat: &Chat, now: u64, t: &patchwork_design_theme::Theme) -> gpui::Div {
+    let live = chat.status == ChatStatus::Running;
+    let time = if live {
+        "Now".to_string()
+    } else {
+        short_ms(chat.updated_at, now)
+    };
+    let glyph = if chat.pinned {
+        IconName::PushPin
+    } else if chat.archived_at.is_some() {
+        IconName::Archive
+    } else {
+        IconName::ChatCircle
+    };
+    list_row(
+        mark(glyph, MARK, t),
+        title_of(chat),
+        time,
+        preview(chat, t),
+        live,
+        t,
+    )
 }
 
 /// An agent's id as a name, such as `claude` as "Claude".

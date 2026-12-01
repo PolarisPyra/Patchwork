@@ -37,6 +37,7 @@ mod tests {
             created_at: 0,
             last_seen_at: None,
             token_hint: String::new(),
+            about: patchwork_protocol::devices::DeviceAbout::default(),
         }
     }
 

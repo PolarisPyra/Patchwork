@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, Once, Weak};
 
 use patchwork_platform::Locked;
+use patchwork_protocol::devices::DeviceAbout;
 use patchwork_protocol::pushes::Push;
 
 pub use listener::{DEFAULT_PORT, Options};
@@ -228,6 +229,10 @@ impl PairingStore for Store {
 
     fn touch_device(&self, id: &str, now_ms: i64) -> Result<(), Error> {
         Store::touch_device(self, id, now_ms)
+    }
+
+    fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error> {
+        Store::describe_device(self, id, about)
     }
 
     fn add_pair_code(

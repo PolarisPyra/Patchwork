@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use patchwork_protocol::devices::{Claimed, Device, EventsSince, PairingCode, PairingInfo};
+use patchwork_protocol::devices::{Claimed, Device, DeviceAbout, EventsSince, PairingCode, PairingInfo};
 use patchwork_platform::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -75,6 +75,13 @@ pub trait PairingStore: Send + Sync {
     ///
     /// Returns an error when the backing store cannot be written.
     fn touch_device(&self, id: &str, now_ms: i64) -> Result<(), Error>;
+
+    /// Keeps what device `id` says about itself; a part it leaves out keeps what it said before.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the backing store cannot be written.
+    fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error>;
 
     /// Saves a pairing code, expiring any older codes at or before `now_ms`.
     ///
@@ -223,6 +230,7 @@ pub(crate) fn dispatch(
             text(params, method, "code")?,
             params["name"].as_str().unwrap_or_default(),
             params["platform"].as_str().unwrap_or_default(),
+            about(params),
             now_ms(),
         )?;
         return value(&Claimed {
@@ -233,6 +241,14 @@ pub(crate) fn dispatch(
     let Some(caller) = caller else {
         return Err("Unauthorized".into());
     };
+    // A device may always say what it is, whatever its scopes, as it may always unpair itself.
+    if method == scopes::DESCRIBE_DEVICE {
+        let Some(id) = caller.device() else {
+            return Ok(Value::Null);
+        };
+        store.describe_device(id, &about(params))?;
+        return Ok(Value::Null);
+    }
     if !caller.may_call(method) && !unpairs_itself(caller, method, params) {
         return Err(format!("This device's token may not call {method}").into());
     }
@@ -334,6 +350,26 @@ fn text<'a>(params: &'a Value, method: &str, name: &str) -> Result<&'a str, Erro
         .ok_or_else(|| format!("Bad params for {method}: {name} is required").into())
 }
 
+/// What a device says about itself in `params`: its `model`, `os` and `appVersion`, each
+/// trimmed and capped, and None when missing or blank.
+fn about(params: &Value) -> DeviceAbout {
+    let part = |name: &str| {
+        params[name]
+            .as_str()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| p.chars().take(ABOUT_CHARS).collect())
+    };
+    DeviceAbout {
+        model: part("model"),
+        os: part("os"),
+        app_version: part("appVersion"),
+    }
+}
+
+/// The most characters kept of each part of what a device says about itself.
+const ABOUT_CHARS: usize = 80;
+
 /// A device as the wire `Device` type has it.
 fn device(paired: &PairedDevice) -> Device {
     let d = &paired.device;
@@ -345,6 +381,7 @@ fn device(paired: &PairedDevice) -> Device {
         created_at: d.created_at_ms,
         last_seen_at: d.last_seen_ms,
         token_hint: paired.token_hint.clone(),
+        about: d.about.clone(),
     }
 }
 

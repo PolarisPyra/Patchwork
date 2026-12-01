@@ -227,6 +227,49 @@ pub fn empty_icon_action(
 ) -> Div {
     empty_frame(icon_header(glyph, text, t), Some(action.into_any_element()))
 }
+/// A row like [`token_row`] with a quiet second line under its name, for a row that names
+/// something and says more of it, as a paired device and what it runs. `key` keeps two rows
+/// of the same name apart.
+pub fn described_token_row(
+    key: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    t: &Theme,
+) -> Stateful<Div> {
+    let (title, detail) = (title.into(), detail.into());
+    let row = div().id(SharedString::from(format!("row-{}", key.into())));
+    anchored(row, &title)
+        .role(Role::Group)
+        .aria_label(format!("{title}, {detail}"))
+        .flex()
+        .items_center()
+        .gap_6()
+        .min_h_12()
+        .px_4()
+        .py_2p5()
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(fs_md()))
+                        .text_color(t.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_subtle)
+                        .child(detail),
+                ),
+        )
+}
 
 fn plain_header(text: impl Into<SharedString>, t: &Theme) -> EmptyHeader {
     EmptyHeader::new().title(empty_title(text, t))

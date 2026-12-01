@@ -17,7 +17,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::base::input::EditorScrollbarContext;
-use gpui::base::slider::SliderEvent;
 use gpui::component::attachment::{
     Attachment, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia,
     AttachmentStatus, AttachmentTitle,
@@ -32,9 +31,9 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Autocapitalize, Context, Div,
     Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight, Hsla, ImageSource,
     InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Subscription, Styled as _, Task, TextInputAction, Window, canvas, div, ease_out_quint, img,
-    list, prelude::FluentBuilder as _, px, relative,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Subscription,
+    Styled as _, TextInputAction, Window, canvas, div, ease_out_quint, img, list,
+    prelude::FluentBuilder as _, px, relative,
 };
 use patchwork_client::Session;
 use patchwork_design_icons::IconName;
@@ -48,7 +47,7 @@ use patchwork_views_chat::image_markdown::without_image_markdown;
 use crate::rail::{Rail, turns_of};
 use crate::{sphere, voice};
 use crate::time::{needs_stamp, now_ms, stamp_ms};
-use crate::{PRESSED, TOUCH, back_button, count, live_dot, tick};
+use crate::{PRESSED, TOUCH, count, lead_button, live_dot, round_button, tick};
 
 /// What the empty composer says.
 const PLACEHOLDER: &str = "Type or hold to talk";
@@ -91,8 +90,6 @@ const BUBBLE_RADIUS: f32 = 12.;
 const BUBBLE_WIDTH: f32 = 0.8;
 /// The side of the square in the stop disc.
 const STOP_SQUARE: f32 = 10.;
-/// How long the turn rail stays out after the finger on it lets go.
-const LINGER: Duration = Duration::from_millis(1500);
 /// The room above and below the button row inside the composer.
 const INSET: f32 = 4.;
 /// How far above and below the screen the list lays out messages ahead of a scroll, in pixels.
@@ -114,6 +111,8 @@ const FADE: Duration = Duration::from_millis(260);
 pub enum ChatEvent {
     /// Go back to the chat list.
     Back,
+    /// Open the app's menu, when the chat is the first screen.
+    Menu,
 }
 
 /// The open chat, drawn from [`Session`].
@@ -127,8 +126,6 @@ pub struct ChatScreen {
     shown: (Option<String>, Vec<u64>),
     /// The turn rail at the transcript's right edge.
     rail: Rail,
-    /// Puts the rail away a while after the finger on it lets go; dropped to keep it out.
-    linger: Option<Task<()>>,
     /// What the rows draw beyond the messages, shared with the list, which draws them.
     view: Rc<RefCell<RowsView>>,
     /// The reply streaming in, revealed a little each frame.
@@ -143,6 +140,8 @@ pub struct ChatScreen {
     voice: Voice,
     /// When the sphere was last drawn, and how far through its loop it is.
     sphere: (Instant, f32),
+    /// Whether the chat is the first screen, so its top left opens the menu, not goes back.
+    menu: bool,
     /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
     /// the turn the rail is moved to, and puts what the microphone hears in the draft.
     _subscriptions: [Subscription; 4],
@@ -218,12 +217,6 @@ impl ChatScreen {
                     offset_in_item: px(0.),
                 });
             }
-            // A finger on the rail keeps it out; it goes a while after the finger leaves.
-            if matches!(event, SliderEvent::Release(_)) {
-                this.linger_rail(cx);
-            } else {
-                this.linger = None;
-            }
             cx.notify();
         });
         Self {
@@ -231,7 +224,6 @@ impl ChatScreen {
             list: following(ListState::new(0, ListAlignment::Bottom, px(OVERDRAW))),
             shown: (None, Vec::new()),
             rail,
-            linger: None,
             view: Rc::default(),
             reveal: None,
             grow: Rc::default(),
@@ -239,6 +231,7 @@ impl ChatScreen {
             speech,
             voice: Voice::Off,
             sphere: (Instant::now(), 0.),
+            menu: false,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 typed,
@@ -246,27 +239,6 @@ impl ChatScreen {
                 heard,
             ],
         }
-    }
-
-    /// Brings the turn rail out, until a while after the finger that swiped it out lets go.
-    fn show_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.linger = None;
-        self.rail.show();
-        cx.notify();
-    }
-
-    /// Puts the turn rail away `LINGER` after the finger on it lets go, so the pill stays to be
-    /// read. A finger back on it before then keeps it out.
-    fn linger_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.linger = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LINGER).await;
-            let _ = this.update(cx, |this, cx| {
-                this.linger = None;
-                if this.rail.hide() {
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     /// Sends the draft and the files picked, when there are any, and shows the newest message.
@@ -648,6 +620,16 @@ fn row(ix: usize, view: &RowsView, toggle: &Toggle, cx: &App) -> AnyElement {
     div().px_4().pt_3().child(body).into_any_element()
 }
 
+impl ChatScreen {
+    /// Makes the button at the top left open the app's menu, when `menu`, or go back.
+    pub fn set_menu(&mut self, menu: bool, cx: &mut Context<'_, Self>) {
+        if self.menu != menu {
+            self.menu = menu;
+            cx.notify();
+        }
+    }
+}
+
 impl EventEmitter<ChatEvent> for ChatScreen {}
 
 impl Focusable for ChatScreen {
@@ -662,7 +644,18 @@ impl Render for ChatScreen {
         let t = *theme(cx);
         let session = Session::get(cx);
         let chat = session.chats.open_chat();
-        let title = chat.map_or_else(String::new, |c| c.title.clone());
+        // A chat begun here and not sent yet is titled as the lists title it.
+        let drafting = session.chats.draft.is_some();
+        let title = chat.map_or_else(
+            || {
+                if drafting {
+                    crate::actions::UNTITLED.to_string()
+                } else {
+                    String::new()
+                }
+            },
+            crate::actions::title_of,
+        );
         let running = chat.is_some_and(|c| c.status == ChatStatus::Running);
         let messages = &session.messages.list;
         let open = session.chats.open.clone();
@@ -685,37 +678,38 @@ impl Render for ChatScreen {
         self.sync(open, rows);
         let view = f32::from(self.list.viewport_bounds().size.height);
         let seen = rows_in_view(&self.list, messages.len());
-        let dismiss = cx.listener(|this, _: &MouseDownEvent, _, cx| {
-            if this.rail.hide() {
-                cx.notify();
-            }
-        });
         let (rail, card) = self
             .rail
-            .render(&turns_of(messages), seen, view, dismiss, &t)
+            .render(&turns_of(messages), seen, view, &t)
             .map_or((None, None), |(rail, card)| (Some(rail), card));
-        // A sideways swipe anywhere on the transcript brings the rail out, and the same finger then
-        // scrubs it.
-        let me = cx.entity().downgrade();
-        let swipe = rail.is_some().then(|| {
-            let lift = me.clone();
-            self.rail.sweep(
-                move |_, cx| {
-                    let _ = me.update(cx, ChatScreen::show_rail);
-                },
-                move |_, cx| {
-                    let _ = lift.update(cx, ChatScreen::linger_rail);
-                },
+        // The turns button in the top bar brings the rail out, and the rail stays until the button
+        // puts it away. It shows once there are turns enough for a rail.
+        let turns = rail.is_some().then(|| {
+            round_button("chat.turns", IconName::ListNumbers, "Turns", &t, cx).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if this.rail.is_out() {
+                        this.rail.hide();
+                    } else {
+                        this.rail.show();
+                    }
+                    cx.notify();
+                }),
             )
         });
         self.rail.sync(cx);
-        let back = back_button("chat.back", &t, cx).on_click(cx.listener(|_, _, _, cx| {
-            Session::close(cx);
-            cx.emit(ChatEvent::Back);
-        }));
+        // The menu leaves the chat open behind it; going back closes it.
+        let back =
+            lead_button("chat.back", self.menu, &t, cx).on_click(cx.listener(|this, _, _, cx| {
+                if this.menu {
+                    cx.emit(ChatEvent::Menu);
+                } else {
+                    Session::close(cx);
+                    cx.emit(ChatEvent::Back);
+                }
+            }));
         v_flex()
             .size_full()
-            .child(header(back, &title, &t))
+            .child(header(back, &title, turns, &t))
             .child(
                 div()
                     .relative()
@@ -734,7 +728,7 @@ impl Render for ChatScreen {
                         .size_full()
                         .pb_4(),
                     )
-                    .children(swipe)
+                    .children(drafting.then(|| greeting(&t)))
                     .children(rail)
                     .children(card),
             )
@@ -742,8 +736,23 @@ impl Render for ChatScreen {
     }
 }
 
+/// What a new chat shows before its first message, as the Claude app greets one.
+fn greeting(t: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px_8()
+        .text_center()
+        .text_size(px(patchwork_design_theme::fs_xl()))
+        .text_color(t.text_muted)
+        .child("How can I help?")
+}
+
 /// The chat's top bar: a round back button, and the chat's title in the middle.
-fn header(back: Button, title: &str, t: &Theme) -> impl IntoElement {
+fn header(back: Button, title: &str, end: Option<Button>, t: &Theme) -> impl IntoElement {
     let slot = || div().flex_none().w(px(TOUCH));
     h_flex()
         .flex_none()
@@ -763,7 +772,7 @@ fn header(back: Button, title: &str, t: &Theme) -> impl IntoElement {
                     .child(title.to_string()),
             ),
         )
-        .child(slot())
+        .child(slot().children(end))
 }
 
 /// The time above a group of messages, centered and quiet.

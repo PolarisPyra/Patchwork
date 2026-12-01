@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Builds the Android client and opens it on a device.
 #
-# Usage: scripts/cargo-android [--release] [--abi x86_64|arm64-v8a]... [--no-run]
+# Usage: scripts/cargo-android [--release] [--dev] [--abi x86_64|arm64-v8a]... [--no-run]
+#
+# --dev builds "Patchwork Dev", installed as its own app beside the release one, with its own
+# settings and pairing, so a build signed with the debug key needs no uninstall of the release.
+# It is built with PATCHWORK_ANDROID_DEV=1, so the app tags itself Dev.
 #
 # With no device connected it starts an emulator first: $PATCHWORK_AVD, or the first AVD. It builds
 # the connected device's ABI unless --abi is given. --no-run only writes target/android/Patchwork.apk,
@@ -21,13 +25,16 @@ cd "$(dirname "$(readlink -f "$0")")/.."
 
 sdk=${ANDROID_HOME:-$HOME/Android/Sdk}
 package=dev.patchwork.ade.android
+label=Patchwork
 min_api=30
 profile=debug
 abis=()
 run=true
+dev=false
 while (($#)); do
   case $1 in
     --release) profile=release ;;
+    --dev) package=dev.patchwork.ade.android.dev; label="Patchwork Dev"; dev=true ;;
     --abi) abis+=("$2"); shift ;;
     --no-run) run=false ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -80,7 +87,9 @@ for abi in "${abis[@]}"; do
   esac
   env_triple=${triple//-/_}
   clang=$toolchain/$triple$min_api-clang
-  env "CC_$env_triple=$clang" "CXX_$env_triple=$clang++" "AR_$env_triple=$toolchain/llvm-ar" \
+  dev_env=(-u PATCHWORK_ANDROID_DEV)
+  $dev && dev_env=(PATCHWORK_ANDROID_DEV=1)
+  env "${dev_env[@]}" "CC_$env_triple=$clang" "CXX_$env_triple=$clang++" "AR_$env_triple=$toolchain/llvm-ar" \
     "CARGO_TARGET_${env_triple^^}_LINKER=$clang" \
     cargo build -p patchwork-android --target "$triple" "${cargo_flags[@]}"
   mkdir -p "$out/apk/lib/$abi"
@@ -104,8 +113,12 @@ fi
 
 # The launcher icon and the rest of apps/android/res, compiled for the link below.
 "$build_tools/aapt2" compile --dir apps/android/res -o "$out/res.zip"
+# The dev app takes another id and name; its activity keeps its class, so the Java code stays.
+sed "s|android:label=\"Patchwork\"|android:label=\"$label\"|" apps/android/AndroidManifest.xml \
+  >"$out/AndroidManifest.xml"
 "$build_tools/aapt2" link -o "$out/unaligned.apk" -I "$platform/android.jar" \
-  --manifest apps/android/AndroidManifest.xml -R "$out/res.zip" --auto-add-overlay \
+  --manifest "$out/AndroidManifest.xml" -R "$out/res.zip" --auto-add-overlay \
+  --rename-manifest-package "$package" \
   --version-name "$version" --version-code "$version_code"
 # The activity's Java code in apps/android/java, compiled to dex.
 rm -rf "$out/classes" "$out/dex"
@@ -129,5 +142,5 @@ echo "built $out/Patchwork.apk"
 
 if $run; then
   adb install -r "$out/Patchwork.apk"
-  adb shell am start -n "$package/.PatchworkActivity"
+  adb shell am start -n "$package/dev.patchwork.ade.android.PatchworkActivity"
 fi

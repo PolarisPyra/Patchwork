@@ -7,8 +7,8 @@
 
 use crate::{Method, NoParams};
 use crate::app::{AgentInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
-use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams};
-use crate::devices::{Device, DeviceParams};
+use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
+use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::Message;
 use crate::turns::{AnswerParams, QueuedParams, SendParams, Sent};
 
@@ -50,6 +50,10 @@ method!(
 method!(
     /// `chats.archive`: moves a chat to the archive, which stops its turn, or brings it back.
     ArchiveChat, "chats.archive", ArchiveParams, ()
+);
+method!(
+    /// `chats.update`: renames a chat, or pins or unpins it.
+    UpdateChat, "chats.update", UpdateChatParams, ()
 );
 method!(
     /// `chats.delete`: deletes a chat for good, with its subagents' chats.
@@ -94,6 +98,11 @@ method!(
 method!(
     /// `auth.devices.revoke`: unpairs a device, which is cut off at once.
     RevokeDevice, "auth.devices.revoke", DeviceParams, ()
+);
+method!(
+    /// `auth.devices.describe`: the calling device says what it is, which the lists of paired
+    /// devices show under its name.
+    DescribeDevice, "auth.devices.describe", DeviceAbout, ()
 );
 method!(
     /// `providers.list`: API providers; the app lists none to clients yet.

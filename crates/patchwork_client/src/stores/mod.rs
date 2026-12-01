@@ -13,7 +13,7 @@ mod messages;
 mod projects;
 
 pub use approvals::{ApprovalsStore, PendingApproval};
-pub use chats::ChatsStore;
+pub use chats::{ChatsStore, Draft};
 pub use connection::{ConnectionState, Pairing};
 pub use devices::DevicesStore;
 pub use messages::MessagesStore;

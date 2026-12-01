@@ -12,11 +12,13 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{AgentInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
-use patchwork_protocol::chats::{self as client, ArchiveParams, ChatParams, NewChatParams};
+use patchwork_protocol::chats::{
+    self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
+};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, ListAgents,
     ListChats, ListMessages, ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn,
-    StopTurn, UnqueueTurn,
+    StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
 use patchwork_protocol::{Method, decode, encode};
@@ -65,6 +67,15 @@ impl Handler for Core {
             CreateChat::NAME => answer::<CreateChat>(params, |new| create_chat(core, new)),
             ArchiveChat::NAME => answer::<ArchiveChat>(params, |p: ArchiveParams| {
                 core.chats().archive(&p.chat_id, p.archived)
+            }),
+            UpdateChat::NAME => answer::<UpdateChat>(params, |p: UpdateChatParams| {
+                if let Some(title) = &p.title {
+                    core.chats().rename(&p.chat_id, title)?;
+                }
+                if let Some(pinned) = p.pinned {
+                    core.chats().pin(&p.chat_id, pinned)?;
+                }
+                Ok(())
             }),
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
                 core.chats().delete(&chat_id)
