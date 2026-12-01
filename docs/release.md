@@ -60,9 +60,11 @@ The Release workflow (`.github/workflows/release.yml`) runs these jobs:
 2. `linux`, `windows`, `macos` and `android` build the four apps and the helpers at that
    version, side by side. `android` builds `Patchwork_android.apk` for arm64 and x86_64 phones with
    `scripts/cargo-android`, signed with the Android release key (below).
-3. `publish` starts once all four are built. It signs every file, publishes the release with all
-   of them at once, announces it on Discord, and commits the version and the notes to `main` as
-   "Release YY.M.N".
+3. `publish` starts once all four are built. It signs every file, pushes the tag with the release
+   deploy key, publishes the release with all of them at once, announces it on Discord, and commits
+   the version and the notes to `main` as "Release YY.M.N". The tag is pushed with the deploy key
+   because `GITHUB_TOKEN` may not tag a commit that changes a workflow file. Its message, "Made by
+   release run N", tells the Release run that the tag's push starts to do nothing.
 
 Until step 3, nothing is published: the app's update check and the website's download links
 (`releases/latest/download/…`) keep pointing at the previous release.
