@@ -44,8 +44,10 @@ pub struct Upload {
 pub struct Sent {
     pub message_id: String,
     /// It went into the running turn.
+    #[serde(default)]
     pub steered: bool,
     /// It waits for the running turn to end.
+    #[serde(default)]
     pub queued: bool,
 }
 

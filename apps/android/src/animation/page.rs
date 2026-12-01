@@ -1,5 +1,5 @@
-//! A page sliding off to the right as the app goes back, with the page it was opened from sliding
-//! in under it.
+//! A page sliding in from the right when pushed or sliding off to the right as the app goes back,
+//! with the page underneath shifting with parallax and dimming/brightening beneath it.
 
 // Rust guideline compliant 2026-10-09
 
@@ -7,12 +7,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::ease_out;
+use super::fast_out_slow_in;
 
-/// How long a page takes to slide off.
-const LENGTH: Duration = Duration::from_millis(240);
-/// How far the page underneath stands to the left when the slide starts, as a share of its width,
-/// so it slides in a little as the page above slides off.
+/// How long a page takes to push in or slide off, matching Claude Android's Push transition.
+const LENGTH: Duration = Duration::from_millis(280);
+/// How far the page underneath stands to the left when covered, as a share of its width, so it
+/// glides with subtle parallax during push and pop.
 pub(crate) const PARALLAX: f32 = 0.3;
 
 /// What a frame of the slide shows.
@@ -24,44 +24,116 @@ pub(crate) enum Frame {
     Gone,
 }
 
-#[derive(Debug, Default)]
-struct State {
-    offset: f32,
-    /// Where the slide set out from and when, while it runs.
-    from: Option<(f32, Instant)>,
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Motion {
+    /// Sliding in from the right (`pos`: `from` -> `0.0`).
+    Enter { from: f32, start: Instant },
+    /// Sliding off to the right (`pos`: `from` -> `1.0`).
+    Leave { from: f32, start: Instant },
 }
 
-/// The shown page's slide off to the right.
+#[derive(Debug, Default)]
+struct State {
+    /// Normalized position right of home (`0.0` = settled home, `1.0` = offscreen right).
+    pos: f32,
+    motion: Option<Motion>,
+}
+
+impl State {
+    fn sample_pos(&self, now: Instant) -> f32 {
+        match self.motion {
+            Some(Motion::Enter { from, start }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+                if x < 1. {
+                    from * (1. - fast_out_slow_in(x))
+                } else {
+                    0.
+                }
+            }
+            Some(Motion::Leave { from, start }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+                if x < 1. {
+                    from + (1. - from) * fast_out_slow_in(x)
+                } else {
+                    1.
+                }
+            }
+            None => self.pos,
+        }
+    }
+}
+
+/// The shown page's horizontal push/pop slide.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageSlide(Rc<RefCell<State>>);
 
 impl PageSlide {
-    /// Slides the page off to the right from wherever it stands.
+    /// Slides a newly pushed page in from the right edge (`+width -> 0`).
+    pub(crate) fn enter(&self) {
+        let mut state = self.0.borrow_mut();
+        state.pos = 1.;
+        state.motion = Some(Motion::Enter {
+            from: 1.,
+            start: Instant::now(),
+        });
+    }
+
+    /// Slides the page off to the right from wherever it currently stands.
     pub(crate) fn leave(&self) {
         let mut state = self.0.borrow_mut();
-        state.from = Some((state.offset, Instant::now()));
+        if matches!(state.motion, Some(Motion::Leave { .. })) {
+            return;
+        }
+        let now = Instant::now();
+        let from = state.sample_pos(now);
+        state.pos = from;
+        state.motion = Some(Motion::Leave { from, start: now });
+    }
+
+    /// Resets the slide immediately to home, as when switching root screens with no history.
+    pub(crate) fn reset(&self) {
+        *self.0.borrow_mut() = State::default();
     }
 
     /// Where the page stands at `now`, on a page `width` wide. Once it has slid off, the slide
     /// starts over, so the page shown next stands home.
     pub(crate) fn frame(&self, now: Instant, width: f32) -> Frame {
         let mut state = self.0.borrow_mut();
-        let Some((from, start)) = state.from else {
-            return Frame::At {
-                offset: state.offset,
+        match state.motion {
+            Some(Motion::Enter { from, start }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+                if x < 1. {
+                    state.pos = from * (1. - fast_out_slow_in(x));
+                    Frame::At {
+                        offset: state.pos * width,
+                        moving: true,
+                    }
+                } else {
+                    *state = State::default();
+                    Frame::At {
+                        offset: 0.,
+                        moving: false,
+                    }
+                }
+            }
+            Some(Motion::Leave { from, start }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+                if x < 1. {
+                    state.pos = from + (1. - from) * fast_out_slow_in(x);
+                    Frame::At {
+                        offset: state.pos * width,
+                        moving: true,
+                    }
+                } else {
+                    *state = State::default();
+                    Frame::Gone
+                }
+            }
+            None => Frame::At {
+                offset: state.pos * width,
                 moving: false,
-            };
-        };
-        let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
-        if x < 1. {
-            state.offset = from + (width - from) * ease_out(x);
-            return Frame::At {
-                offset: state.offset,
-                moving: true,
-            };
+            },
         }
-        *state = State::default();
-        Frame::Gone
     }
 }
 
@@ -69,7 +141,7 @@ impl PageSlide {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Frame, PageSlide};
+    use super::{Frame, LENGTH, PageSlide};
 
     const WIDTH: f32 = 400.;
 
@@ -78,6 +150,30 @@ mod tests {
         let slide = PageSlide::default();
         assert_eq!(
             slide.frame(Instant::now(), WIDTH),
+            Frame::At {
+                offset: 0.,
+                moving: false
+            }
+        );
+    }
+
+    #[test]
+    fn entering_slides_the_page_in_from_the_right_and_settles_home() {
+        let slide = PageSlide::default();
+        slide.enter();
+        let now = Instant::now();
+        let start = slide.frame(now, WIDTH);
+        assert!(matches!(
+            start,
+            Frame::At { offset, moving: true } if offset > WIDTH * 0.9
+        ));
+        let mid = slide.frame(now + LENGTH / 2, WIDTH);
+        assert!(matches!(
+            mid,
+            Frame::At { offset, moving: true } if offset > 0. && offset < WIDTH * 0.5
+        ));
+        assert_eq!(
+            slide.frame(now + LENGTH + Duration::from_millis(10), WIDTH),
             Frame::At {
                 offset: 0.,
                 moving: false
@@ -101,5 +197,29 @@ mod tests {
             slide.frame(Instant::now() + Duration::from_secs(2), WIDTH),
             Frame::At { offset, moving: false } if offset == 0.
         ));
+    }
+
+    #[test]
+    fn leaving_mid_enter_reverses_from_current_offset() {
+        let slide = PageSlide::default();
+        slide.enter();
+        std::thread::sleep(Duration::from_millis(60));
+        let mid_before = match slide.frame(Instant::now(), WIDTH) {
+            Frame::At { offset, .. } => offset,
+            Frame::Gone => panic!("should still be entering"),
+        };
+        slide.leave();
+        let rev_start = match slide.frame(Instant::now(), WIDTH) {
+            Frame::At { offset, moving } => {
+                assert!(moving);
+                offset
+            }
+            Frame::Gone => panic!("should be reversing out"),
+        };
+        assert!((rev_start - mid_before).abs() < 30.);
+        assert_eq!(
+            slide.frame(Instant::now() + Duration::from_secs(1), WIDTH),
+            Frame::Gone
+        );
     }
 }

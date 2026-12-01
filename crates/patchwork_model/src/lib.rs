@@ -7,6 +7,7 @@
 // Rust guideline compliant 2026-11-27
 
 pub mod backgrounds;
+pub mod capability;
 pub mod chats;
 pub mod device;
 pub mod goal;

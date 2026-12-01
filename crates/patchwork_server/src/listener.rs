@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use patchwork_protocol::Capabilities;
 use patchwork_protocol::devices::DeviceAbout;
 use patchwork_protocol::frames::{Answer, ErrorMessage, Failure, Health, PushFrame, Rejected};
 use patchwork_platform::{Error, Locked};
@@ -430,6 +431,7 @@ fn serve(live: &Arc<Live>, mut stream: TcpStream) {
                 ok: true,
                 version: patchwork_platform::VERSION.to_string(),
                 seq: live.shared.next_seq(),
+                capabilities: Capabilities::current(),
             },
         ),
         ("POST", "/rpc") => rpc_over_http(live, &backend, &mut stream, &request),
@@ -464,7 +466,8 @@ fn rpc_over_http(
         return;
     };
     let method = frame["method"].as_str().unwrap_or_default();
-    let caller = rpc::caller(live, backend.pairing_store(), request.token());
+    let peer = request.capabilities();
+    let caller = rpc::caller(live, backend.pairing_store(), request.token(), peer);
     if caller.is_none() && method != CLAIM {
         http::respond_json(
             stream,
@@ -476,7 +479,7 @@ fn rpc_over_http(
         return;
     }
     let params = params_of(&frame);
-    match rpc::dispatch(live, backend, caller.as_ref(), method, &params) {
+    match rpc::dispatch(live, backend, caller.as_ref(), peer, method, &params) {
         Ok(result) => {
             let id = frame.get("id").cloned().unwrap_or(Value::Null);
             http::respond_json(stream, 200, &Answer { id, result });
@@ -509,9 +512,12 @@ fn pair_over_form(
         store,
         &live.shared.guesses,
         field("code"),
-        field("name"),
-        "web",
-        DeviceAbout::default(),
+        pairing::ClaimingDevice {
+            name: field("name"),
+            platform: "web",
+            about: DeviceAbout::default(),
+            capabilities: request.capabilities(),
+        },
         now_ms(),
     ) {
         Ok((token, paired)) if live.web_dir.is_some() => {
@@ -599,10 +605,11 @@ fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
     }
     // A short read timeout lets the thread look for pushes between the client's frames.
     let _ = stream.set_read_timeout(Some(SOCKET_POLL));
+    let peer_caps = request.capabilities();
     let caller = live
         .backend
         .upgrade()
-        .and_then(|backend| rpc::caller(live, backend.pairing_store(), request.token()));
+        .and_then(|backend| rpc::caller(live, backend.pairing_store(), request.token(), peer_caps));
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
@@ -643,7 +650,7 @@ fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
         }
         match ws.read() {
             Ok(Message::Text(text)) => {
-                let answer = answer(live, &caller, &text);
+                let answer = answer(live, &caller, peer_caps, &text);
                 if ws.send(Message::text(answer)).is_err() {
                     return;
                 }
@@ -690,7 +697,7 @@ fn drain(ws: &mut WebSocket<TcpStream>) {
 }
 
 /// The answer to one frame from a socket.
-fn answer(live: &Live, caller: &Caller, text: &str) -> String {
+fn answer(live: &Live, caller: &Caller, peer_caps: Option<Capabilities>, text: &str) -> String {
     let Ok(frame) = serde_json::from_str::<Value>(text) else {
         return frame_text(&failure(Value::Null, "Not JSON"));
     };
@@ -712,7 +719,14 @@ fn answer(live: &Live, caller: &Caller, text: &str) -> String {
         },
     };
     let method = frame["method"].as_str().unwrap_or_default();
-    match rpc::dispatch(live, &backend, Some(&caller), method, &params_of(&frame)) {
+    match rpc::dispatch(
+        live,
+        &backend,
+        Some(&caller),
+        peer_caps,
+        method,
+        &params_of(&frame),
+    ) {
         Ok(result) => frame_text(&Answer { id, result }),
         Err(e) => failed(&e.to_string()),
     }

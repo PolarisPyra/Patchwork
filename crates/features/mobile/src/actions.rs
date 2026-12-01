@@ -6,12 +6,13 @@
 use std::rc::Rc;
 
 use gpui::{App, Bounds, Pixels, Window};
-use patchwork_client::Session;
+use patchwork_client::{Features, Session};
 use patchwork_design_icons::IconName;
 use patchwork_protocol::chats::Chat;
 
-use crate::overlay::{self, Item, Menu};
+use crate::compat;
 use crate::hold::Run;
+use crate::overlay::{self, Item, Menu};
 
 /// The title a chat with none is listed under.
 pub(crate) const UNTITLED: &str = "New chat";
@@ -26,24 +27,43 @@ pub(crate) fn title_of(chat: &Chat) -> String {
 }
 
 /// Archives chat `chat_id` and says so at the bottom, with Undo bringing it back.
-pub(crate) fn archive(chat_id: String, cx: &mut App) {
+pub(crate) fn archive(chat_id: String, window: &mut Window, cx: &mut App) {
+    if !compat::gate("archive chats", Features::CHATS, window, cx) {
+        return;
+    }
     Session::archive_chat(chat_id.clone(), cx);
-    let undo: Run = Rc::new(move |_, cx| Session::unarchive_chat(chat_id.clone(), cx));
+    let undo: Run = Rc::new(move |window, cx| {
+        if compat::gate("restore chats", Features::CHATS, window, cx) {
+            Session::unarchive_chat(chat_id.clone(), cx);
+        }
+    });
     overlay::toast("Chat archived", Some(undo), cx);
 }
 
 /// Brings archived chat `chat_id` back to its list and says so, with Undo archiving it again.
-pub(crate) fn restore(chat_id: String, cx: &mut App) {
+pub(crate) fn restore(chat_id: String, window: &mut Window, cx: &mut App) {
+    if !compat::gate("restore chats", Features::CHATS, window, cx) {
+        return;
+    }
     Session::unarchive_chat(chat_id.clone(), cx);
-    let undo: Run = Rc::new(move |_, cx| Session::archive_chat(chat_id.clone(), cx));
+    let undo: Run = Rc::new(move |window, cx| {
+        if compat::gate("archive chats", Features::CHATS, window, cx) {
+            Session::archive_chat(chat_id.clone(), cx);
+        }
+    });
     overlay::toast("Chat restored", Some(undo), cx);
 }
 
 /// Asks whether to delete chat `chat_id`, titled `title`, for good, and deletes it if so.
 pub(crate) fn confirm_delete(chat_id: String, title: &str, window: &mut Window, cx: &mut App) {
-    let delete = Item::new("Delete", IconName::Trash, move |_, cx| {
-        Session::delete_chat(chat_id.clone(), cx);
-        overlay::toast("Chat deleted", None, cx);
+    if !compat::gate("delete chats", Features::CHATS, window, cx) {
+        return;
+    }
+    let delete = Item::new("Delete", IconName::Trash, move |window, cx| {
+        if compat::gate("delete chats", Features::CHATS, window, cx) {
+            Session::delete_chat(chat_id.clone(), cx);
+            overlay::toast("Chat deleted", None, cx);
+        }
     })
     .danger();
     let menu = Menu::confirm(
@@ -73,30 +93,40 @@ pub(crate) fn chat_menu(chat: &Chat, at: Bounds<Pixels>, window: &mut Window, cx
     if chat.project_id.is_some() && chat.archived_at.is_none() {
         let (id, pinned) = (chat.id.clone(), chat.pinned);
         items.push(if pinned {
-            Item::new("Unpin", IconName::PushPinSlash, move |_, cx| {
-                Session::pin_chat(id.clone(), false, cx);
+            Item::new("Unpin", IconName::PushPinSlash, move |window, cx| {
+                if compat::gate("unpin chats", Features::CHATS, window, cx) {
+                    Session::pin_chat(id.clone(), false, cx);
+                }
             })
         } else {
-            Item::new("Pin", IconName::PushPin, move |_, cx| {
-                Session::pin_chat(id.clone(), true, cx);
+            Item::new("Pin", IconName::PushPin, move |window, cx| {
+                if compat::gate("pin chats", Features::CHATS, window, cx) {
+                    Session::pin_chat(id.clone(), true, cx);
+                }
             })
         });
     }
     items.push({
         let (id, title) = (chat.id.clone(), chat.title.clone());
         Item::new("Rename", IconName::PencilSimple, move |window, cx| {
-            overlay::rename(id.clone(), &title, window, cx);
+            if compat::gate("rename chats", Features::CHATS, window, cx) {
+                overlay::rename(id.clone(), &title, window, cx);
+            }
         })
     });
     items.push({
         let id = chat.id.clone();
         if chat.archived_at.is_some() {
-            Item::new("Restore", IconName::ArrowCounterClockwise, move |_, cx| {
-                restore(id.clone(), cx);
-            })
+            Item::new(
+                "Restore",
+                IconName::ArrowCounterClockwise,
+                move |window, cx| {
+                    restore(id.clone(), window, cx);
+                },
+            )
         } else {
-            Item::new("Archive", IconName::Archive, move |_, cx| {
-                archive(id.clone(), cx);
+            Item::new("Archive", IconName::Archive, move |window, cx| {
+                archive(id.clone(), window, cx);
             })
         }
     });
@@ -113,13 +143,18 @@ pub(crate) fn chat_menu(chat: &Chat, at: Bounds<Pixels>, window: &mut Window, cx
 /// Asks whether to remove project `project_id`, named `name`, from Patchwork, and removes it
 /// if so. Its folder stays on the computer.
 pub(crate) fn confirm_remove(project_id: String, name: &str, window: &mut Window, cx: &mut App) {
-    let remove = Item::new("Remove", IconName::X, move |_, cx| {
-        Session::remove_project(project_id.clone(), cx);
-        overlay::toast(
-            "Project removed. Its folder is still on your computer.",
-            None,
-            cx,
-        );
+    if !compat::gate("remove projects", Features::CHATS, window, cx) {
+        return;
+    }
+    let remove = Item::new("Remove", IconName::X, move |window, cx| {
+        if compat::gate("remove projects", Features::CHATS, window, cx) {
+            Session::remove_project(project_id.clone(), cx);
+            overlay::toast(
+                "Project removed. Its folder is still on your computer.",
+                None,
+                cx,
+            );
+        }
     })
     .danger();
     let menu = Menu::confirm(

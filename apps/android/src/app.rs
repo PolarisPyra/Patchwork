@@ -8,15 +8,17 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Application, WindowOptions};
 use patchwork_android_platform::android_activity::AndroidApp;
 use patchwork_client::{Pairing, Session};
-use patchwork_themes::{Applied, Paint, Palette};
 
 use patchwork_mobile::hud::Hud;
+use patchwork_mobile::prefs::MobilePrefs;
 
 use crate::nav::Nav;
 use crate::saved;
 
 /// The file in the app's data folder that keeps the frame-rate HUD's setting.
 const HUD_FILE: &str = "hud";
+/// The file in the app's data folder that keeps mobile appearance and haptic preferences.
+const PREFS_FILE: &str = "prefs";
 
 /// Runs the app. `android-activity` calls this on its own thread once the activity starts.
 #[unsafe(no_mangle)]
@@ -44,22 +46,45 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             patchwork_mobile::set_haptic(patchwork_android_platform::haptic, cx);
             crate::voice::connect(cx);
             if let Some(dir) = data {
+                keep_prefs(dir.clone(), cx);
                 keep_hud(dir.clone(), cx);
                 keep_pairing(dir, cx);
             }
             let opened = cx.open_window(WindowOptions::default(), |window, cx| {
-                // True black, which an OLED screen draws by leaving its pixels off.
-                let applied = Applied {
-                    paint: Paint::Fixed(Palette::Oled),
-                    ..Applied::default()
-                };
-                patchwork_design_theme::apply(applied, window.appearance(), cx);
+                patchwork_design_theme::apply(
+                    MobilePrefs::get(cx).applied(),
+                    window.appearance(),
+                    cx,
+                );
                 cx.new(|cx| Nav::new(window, cx))
             });
             if let Err(error) = opened {
                 log::error!("failed to open the window: {error:#}");
             }
         });
+}
+
+/// Loads mobile appearance and haptic preferences kept in `dir`, and writes them back whenever
+/// Settings changes them.
+fn keep_prefs(dir: PathBuf, cx: &mut App) {
+    let path = dir.join(PREFS_FILE);
+    let kept = std::fs::read_to_string(&path)
+        .map_or_else(|_| MobilePrefs::default(), |t| MobilePrefs::from_text(&t));
+    MobilePrefs::set(kept, cx);
+    let mut last = kept;
+    cx.observe_global::<MobilePrefs>(move |cx| {
+        let prefs = MobilePrefs::get(cx);
+        if prefs == last {
+            return;
+        }
+        last = prefs;
+        if let Err(error) =
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, prefs.to_text()))
+        {
+            log::error!("failed to keep mobile preferences: {error:#}");
+        }
+    })
+    .detach();
 }
 
 /// Loads the frame-rate HUD's setting kept in `dir`, and keeps it there each time it changes.

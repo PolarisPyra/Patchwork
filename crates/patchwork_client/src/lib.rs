@@ -21,8 +21,9 @@ pub mod transport;
 #[cfg(feature = "local")]
 pub mod local;
 
-pub use app_update::{AppRelease, is_newer, latest_android_release};
+pub use app_update::{AppRelease, is_newer};
 pub use patchwork_protocol::devices::DeviceAbout;
+pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 pub use session::Session;
 pub use stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore, Pairing,

@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use patchwork_model::capability::{Capabilities, CapabilityVersion, Features};
 use patchwork_model::device::DeviceAbout;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -24,6 +25,8 @@ pub struct Device {
     pub last_seen_ms: Option<i64>,
     /// Its model, system and Patchwork version, as it last said.
     pub about: DeviceAbout,
+    /// Its last advertised wire capability version range and feature bitmask.
+    pub capabilities: Option<Capabilities>,
 }
 
 /// A paired device as stored: with a short hint of its token so two devices with the same name
@@ -39,14 +42,28 @@ pub struct PairedDevice {
 pub type CodeGrant = (Vec<String>, Option<String>);
 
 /// The columns `device` reads, in its order.
-const COLUMNS: &str =
-    "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version";
+const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features";
 
 /// How long a device's last-seen time may lag behind, in milliseconds, so a device making many
 /// requests writes the database about once a minute rather than on every one.
 const SEEN_EVERY_MS: i64 = 60_000;
 
 fn device(row: &Row<'_>) -> rusqlite::Result<PairedDevice> {
+    let cap_current: Option<i64> = row.get(10)?;
+    let cap_min: Option<i64> = row.get(11)?;
+    let cap_features: Option<i64> = row.get(12)?;
+    let capabilities = cap_current.and_then(|current| {
+        let current = u32::try_from(current).ok()?;
+        let min = cap_min.and_then(|m| u32::try_from(m).ok()).unwrap_or(0);
+        let features = cap_features
+            .map(i64::cast_unsigned)
+            .map_or(Features::EMPTY, Features::from_bits);
+        Some(Capabilities {
+            current: CapabilityVersion(current),
+            min: CapabilityVersion(min),
+            features,
+        })
+    });
     Ok(PairedDevice {
         device: Device {
             id: row.get(0)?,
@@ -61,6 +78,7 @@ fn device(row: &Row<'_>) -> rusqlite::Result<PairedDevice> {
                 os: row.get(8)?,
                 app_version: row.get(9)?,
             },
+            capabilities,
         },
         token_hint: row.get(6)?,
     })
@@ -128,13 +146,16 @@ impl Store {
     /// Returns an error when the database write fails.
     pub fn add_device(&self, paired: &PairedDevice, token_hash: &str) -> Result<(), Error> {
         let d = &paired.device;
+        let cap_current = d.capabilities.map(|c| i64::from(c.current.number()));
+        let cap_min = d.capabilities.map(|c| i64::from(c.min.number()));
+        let cap_features = d.capabilities.map(|c| c.features.bits().cast_signed());
         self.lock()
             .conn
             .execute(
                 "INSERT INTO devices
                      (id, name, platform, scopes, token_hash, token_hint, created_at, last_seen_at,
-                      model, os, app_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                      model, os, app_version, cap_current, cap_min, cap_features)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     d.id,
                     d.name,
@@ -147,6 +168,9 @@ impl Store {
                     d.about.model,
                     d.about.os,
                     d.about.app_version,
+                    cap_current,
+                    cap_min,
+                    cap_features,
                 ],
             )
             .map_err(err)?;
@@ -239,6 +263,28 @@ impl Store {
         Ok(())
     }
 
+    /// Saves the capability version range and feature bitmask that device `id` advertised.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_device_capabilities(&self, id: &str, caps: Capabilities) -> Result<(), Error> {
+        self.lock()
+            .conn
+            .execute(
+                "UPDATE devices SET cap_current = ?2, cap_min = ?3, cap_features = ?4
+                 WHERE id = ?1",
+                params![
+                    id,
+                    i64::from(caps.current.number()),
+                    i64::from(caps.min.number()),
+                    caps.features.bits().cast_signed(),
+                ],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
     /// Saves a pairing code, dropping the ones that have expired by `now_ms`.
     ///
     /// # Errors
@@ -290,5 +336,94 @@ impl Store {
         Ok(found
             .filter(|(_, _, expires_at)| *expires_at > now_ms)
             .map(|(scopes, name, _)| (serde_json::from_str(&scopes).unwrap_or_default(), name)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_model::capability::{Capabilities, CapabilityVersion, Features};
+    use patchwork_model::device::DeviceAbout;
+
+    use super::{Device, PairedDevice, Store};
+
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-devices")
+                .join(format!("{name}-{}-{nanos}", std::process::id()));
+            Self(dir)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn device_capabilities_and_feature_bitmask_round_trip_through_sqlite() {
+        let dir = TestDir::new("caps");
+        let store = Store::open(&dir.0).expect("open store");
+        let caps = Capabilities {
+            current: CapabilityVersion(3),
+            min: CapabilityVersion(2),
+            features: Features::from_bits(Features::ALL_CURRENT.bits() | (1u64 << 63)),
+        };
+        let paired = PairedDevice {
+            device: Device {
+                id: "dev-1".into(),
+                name: "Pixel".into(),
+                platform: "android".into(),
+                scopes: vec!["read".into(), "write".into()],
+                created_at_ms: 1000,
+                last_seen_ms: None,
+                about: DeviceAbout::default(),
+                capabilities: Some(caps),
+            },
+            token_hint: "abcd".into(),
+        };
+        store.add_device(&paired, "hash-1").expect("add device");
+
+        let loaded = store
+            .paired_device("dev-1")
+            .expect("read device")
+            .expect("device exists");
+        assert_eq!(loaded.device.capabilities, Some(caps));
+
+        let updated = Capabilities::current();
+        store
+            .set_device_capabilities("dev-1", updated)
+            .expect("update capabilities");
+        let reloaded = store
+            .paired_device("dev-1")
+            .expect("read updated")
+            .expect("device exists");
+        assert_eq!(reloaded.device.capabilities, Some(updated));
+
+        let legacy = PairedDevice {
+            device: Device {
+                id: "dev-legacy".into(),
+                name: "Browser".into(),
+                platform: "web".into(),
+                scopes: vec!["read".into()],
+                created_at_ms: 2000,
+                last_seen_ms: None,
+                about: DeviceAbout::default(),
+                capabilities: None,
+            },
+            token_hint: "efgh".into(),
+        };
+        store.add_device(&legacy, "hash-2").expect("add legacy");
+        let loaded_legacy = store
+            .paired_device("dev-legacy")
+            .expect("read legacy")
+            .expect("legacy exists");
+        assert_eq!(loaded_legacy.device.capabilities, None);
     }
 }

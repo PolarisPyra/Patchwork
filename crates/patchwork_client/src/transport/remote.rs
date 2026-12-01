@@ -10,6 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use patchwork_protocol::capability::{
+    CAP_HEADER, CAP_PARAM, Capabilities, FEATURES_HEADER, FEATURES_PARAM, MIN_CAP_HEADER,
+    MIN_CAP_PARAM,
+};
 use patchwork_protocol::devices::{Claimed, DeviceAbout};
 use patchwork_protocol::frames::{Answer, Failure, PushFrame, Rejected};
 use patchwork_protocol::pushes::Push;
@@ -125,9 +129,13 @@ impl RemoteTransport {
                 "appVersion": about.app_version,
             },
         });
+        let caps = Capabilities::current();
         let mut response = agent
             .post(&format!("{base}/rpc"))
             .header("Content-Type", "application/json")
+            .header(CAP_HEADER, &caps.current.to_string())
+            .header(MIN_CAP_HEADER, &caps.min.to_string())
+            .header(FEATURES_HEADER, &caps.features.bits().to_string())
             .send(payload.to_string())?;
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_string()?;
@@ -297,7 +305,12 @@ fn socket_url(base_url: &str, token: &str) -> Result<Url, ClientError> {
     if !path.ends_with("/ws") {
         url.set_path(&format!("{path}/ws"));
     }
-    url.query_pairs_mut().append_pair("token", token);
+    let caps = Capabilities::current();
+    url.query_pairs_mut()
+        .append_pair("token", token)
+        .append_pair(CAP_PARAM, &caps.current.to_string())
+        .append_pair(MIN_CAP_PARAM, &caps.min.to_string())
+        .append_pair(FEATURES_PARAM, &caps.features.bits().to_string());
     Ok(url)
 }
 
@@ -317,4 +330,22 @@ fn timed_out(error: &tungstenite::Error) -> bool {
         tungstenite::Error::Io(io)
             if matches!(io.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_protocol::capability::{CAP_PARAM, Capabilities, FEATURES_PARAM, MIN_CAP_PARAM};
+
+    use super::socket_url;
+
+    #[test]
+    fn socket_url_carries_token_and_current_capabilities() {
+        let url = socket_url("http://127.0.0.1:7703", "tok").expect("valid socket url");
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        let caps = Capabilities::current();
+        assert!(pairs.contains(&("token".into(), "tok".into())));
+        assert!(pairs.contains(&(CAP_PARAM.into(), caps.current.to_string())));
+        assert!(pairs.contains(&(MIN_CAP_PARAM.into(), caps.min.to_string())));
+        assert!(pairs.contains(&(FEATURES_PARAM.into(), caps.features.bits().to_string())));
+    }
 }

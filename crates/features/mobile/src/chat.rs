@@ -35,7 +35,7 @@ use gpui::{
     Styled as _, TextInputAction, Window, canvas, div, ease_out_quint, img, list,
     prelude::FluentBuilder as _, px, relative,
 };
-use patchwork_client::{Session, is_newer};
+use patchwork_client::{Features, Session};
 use patchwork_design_icons::IconName;
 use patchwork_design_text::markdown::markdown;
 use patchwork_design_icons::icon;
@@ -44,14 +44,11 @@ use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
 use patchwork_views_chat::image_markdown::without_image_markdown;
 
-use crate::overlay::{self, Menu};
+use crate::compat;
 use crate::rail::{Rail, turns_of};
 use crate::{sphere, voice};
 use crate::time::{needs_stamp, now_ms, stamp_ms};
 use crate::{PRESSED, TOUCH, count, lead_button, live_dot, round_button, tick};
-
-/// This app's version, which has to be the Patchwork's for the app to send to it.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What the empty composer says.
 const PLACEHOLDER: &str = "Type or hold to talk";
 /// The most a message's files may hold together: the Patchwork takes about 16 MB a message, and
@@ -247,12 +244,26 @@ impl ChatScreen {
     /// Sends the draft and the files picked, when there are any, and shows the newest message.
     /// Files that can't be sent stay behind, so their chips say why.
     fn send(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(gap) = send_gap(cx) {
-            warn(gap, window, cx);
+        let ready = self.files.iter().any(|file| file.data.is_ok());
+        let queuing = running(cx);
+        let mut required = Features::CHATS | Features::STREAMING;
+        if ready {
+            required |= Features::ATTACHMENTS;
+        }
+        if queuing {
+            required |= Features::TURN_QUEUE;
+        }
+        let action = if ready {
+            "send attachments"
+        } else if queuing {
+            "queue messages"
+        } else {
+            "send messages"
+        };
+        if !compat::gate(action, required, window, cx) {
             return;
         }
         let text = self.draft.read(cx).value();
-        let ready = self.files.iter().any(|file| file.data.is_ok());
         if !text.trim().is_empty() || ready {
             self.draft
                 .update(cx, |draft, cx| draft.set_value("", window, cx));
@@ -264,7 +275,7 @@ impl ChatScreen {
                 .into_iter()
                 .filter_map(|file| Some((file.name, file.data.ok()?)))
                 .collect();
-            Session::send(text.trim().to_string(), files, running(cx), cx);
+            Session::send(text.trim().to_string(), files, queuing, cx);
             self.list.set_follow_mode(FollowMode::Tail);
         }
         cx.notify();
@@ -348,16 +359,21 @@ impl ChatScreen {
             (Voice::Talking, SpeechEvent::Final(said)) => {
                 self.draft
                     .update(cx, |draft, cx| draft.set_value("", window, cx));
-                if let Some(gap) = send_gap(cx) {
+                let queuing = running(cx);
+                let mut required = Features::CHATS | Features::STREAMING | Features::VOICE;
+                if queuing {
+                    required |= Features::TURN_QUEUE;
+                }
+                if let Some(gap) = compat::check("use voice mode", required, cx) {
                     // Voice mode can't send, so it ends rather than listen on.
                     self.voice = Voice::Off;
                     self.speech.update(cx, SpeechState::cancel);
-                    warn(gap, window, cx);
+                    compat::warn(gap, window, cx);
                     cx.notify();
                     return;
                 }
                 if !said.trim().is_empty() {
-                    Session::send(said.trim().to_string(), Vec::new(), running(cx), cx);
+                    Session::send(said.trim().to_string(), Vec::new(), queuing, cx);
                     self.list.set_follow_mode(FollowMode::Tail);
                 }
                 // Listens for the next phrase until the sphere is tapped.
@@ -586,6 +602,7 @@ fn fingerprint(m: &Message, parts: &[Part], stamped: bool, open: &BTreeSet<Strin
             Part::Tool { summary, .. } => summary.hash(&mut hash),
             Part::Approval { title, .. } => title.hash(&mut hash),
             Part::Error { text } => text.hash(&mut hash),
+            Part::Unknown { kind } => kind.hash(&mut hash),
             Part::Reasoning { .. } | Part::Plan { .. } => {}
         }
     }
@@ -749,70 +766,6 @@ impl Render for ChatScreen {
             )
             .child(self.composer(running, &t, window, cx))
     }
-}
-
-/// Why this app can't send to a Patchwork: a warning's title, and a note saying what to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Gap {
-    title: String,
-    note: String,
-}
-
-/// Why this app can't send to the Patchwork it is connected to, when it can't.
-fn send_gap(cx: &App) -> Option<Gap> {
-    let desktop = Session::get(cx).server.as_ref().map(|s| s.version.as_str());
-    version_gap(VERSION, desktop, crate::DEV_BUILD)
-}
-
-/// Why an app at version `app` can't send to a Patchwork at version `desktop`, when it can't.
-///
-/// The app and the Patchwork have to be the same release, so a message is never sent across a
-/// change in how they talk. Until the Patchwork's version is known (`desktop` is `None`) the
-/// app can't tell, so it doesn't send. A dev build (`dev`) sends to any version.
-fn version_gap(app: &str, desktop: Option<&str>, dev: bool) -> Option<Gap> {
-    if dev {
-        return None;
-    }
-    let Some(desktop) = desktop else {
-        return Some(Gap {
-            title: "Couldn't check Patchwork's version".into(),
-            note: format!(
-                "Patchwork for Android sends only to the same version of Patchwork on your \
-                 computer, and it couldn't ask that version yet. This app is {app}. Check the \
-                 computer is on and reachable, then send again."
-            ),
-        });
-    };
-    if desktop == app {
-        return None;
-    }
-    let (title, update) = if is_newer(desktop, app) {
-        (
-            "Update this app",
-            format!("Update Patchwork for Android to {desktop}"),
-        )
-    } else {
-        (
-            "Update Patchwork on your computer",
-            format!("Update Patchwork on your computer to {app}"),
-        )
-    };
-    Some(Gap {
-        title: title.into(),
-        note: format!(
-            "Patchwork for Android has to be the same version as Patchwork on your computer. \
-             This app is {app}, and your computer has {desktop}. {update} to send messages."
-        ),
-    })
-}
-
-/// Warns that the message wasn't sent, and why. The draft stays, to send once the versions
-/// match. When the Patchwork's version isn't known yet, it asks again.
-fn warn(gap: Gap, window: &mut Window, cx: &mut App) {
-    if Session::get(cx).server.is_none() {
-        Session::load_server_info(cx);
-    }
-    overlay::menu(Menu::warning(gap.title, gap.note), window, cx);
 }
 
 /// What a new chat shows before its first message, as the Claude app greets one.
@@ -1029,7 +982,10 @@ impl ChatScreen {
                         .bg(t.text_on_accent),
                 )
                 .accessibility_label("Stop the reply")
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|_, _, window, cx| {
+                    if !compat::gate("stop replies", Features::STREAMING, window, cx) {
+                        return;
+                    }
                     tick(cx);
                     Session::stop(cx);
                 }))
@@ -1273,7 +1229,11 @@ fn queued(messages: &[Message], t: &Theme) -> Option<impl IntoElement> {
                     .rounded_full()
                     .label("Steer")
                     .accessibility_label("Send it into the running reply now")
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
+                        if !compat::gate("steer queued messages", Features::TURN_QUEUE, window, cx)
+                        {
+                            return;
+                        }
                         tick(cx);
                         Session::steer(steer.clone(), cx);
                     }),
@@ -1284,7 +1244,10 @@ fn queued(messages: &[Message], t: &Theme) -> Option<impl IntoElement> {
                     .rounded_full()
                     .icon(IconName::XBold)
                     .accessibility_label("Take it back")
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
+                        if !compat::gate("unqueue messages", Features::TURN_QUEUE, window, cx) {
+                            return;
+                        }
                         tick(cx);
                         Session::unqueue(drop.clone(), cx);
                     }),
@@ -1360,6 +1323,8 @@ enum Block<'a> {
     Approval(&'a str),
     /// An error the turn ended with.
     Error(&'a str),
+    /// A part kind added by a newer Patchwork that this build cannot render yet.
+    Unsupported,
 }
 
 /// The blocks `parts` show. Tool calls in a row fold into one block; reasoning and plans are not
@@ -1378,6 +1343,7 @@ fn blocks(parts: &[Part]) -> Vec<Block<'_>> {
             }
             Part::Approval { title, .. } => Block::Approval(title),
             Part::Error { text } => Block::Error(text),
+            Part::Unknown { .. } => Block::Unsupported,
             Part::Reasoning { .. } | Part::Plan { .. } => continue,
         };
         out.push(block);
@@ -1504,6 +1470,11 @@ fn message(
                 t,
             )
             .into_any_element(),
+            Block::Unsupported => div()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_muted)
+                .child("Unsupported content · update Patchwork to view")
+                .into_any_element(),
         })
         .enumerate()
         .map(|(i, line)| {
@@ -1575,7 +1546,7 @@ mod tests {
 
     use super::{
         Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent, fingerprint, message,
-        queued, revealed, tools_key, version_gap,
+        queued, revealed, tools_key,
     };
     use gpui::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui::{
@@ -1601,34 +1572,22 @@ mod tests {
     }
 
     #[test]
-    fn the_app_sends_only_to_a_patchwork_of_its_own_version() {
-        assert_eq!(version_gap("26.12.4", Some("26.12.4"), false), None);
-        let unknown = version_gap("26.12.4", None, false).expect("blocked");
-        assert_eq!(unknown.title, "Couldn't check Patchwork's version");
-        let behind = version_gap("26.12.3", Some("26.12.4"), false).expect("blocked");
-        assert_eq!(behind.title, "Update this app");
-        assert!(
-            behind
-                .note
-                .ends_with("Update Patchwork for Android to 26.12.4 to send messages."),
-            "{}",
-            behind.note
+    fn unknown_parts_become_an_unsupported_block_instead_of_dropping_the_message() {
+        let parts = [
+            text("before"),
+            Part::Unknown {
+                kind: "futureWidget".into(),
+            },
+            text("after"),
+        ];
+        assert_eq!(
+            blocks(&parts),
+            [
+                Block::Text("before"),
+                Block::Unsupported,
+                Block::Text("after"),
+            ]
         );
-        let ahead = version_gap("26.12.4", Some("26.12.3"), false).expect("blocked");
-        assert_eq!(ahead.title, "Update Patchwork on your computer");
-        assert!(
-            ahead
-                .note
-                .contains("This app is 26.12.4, and your computer has 26.12.3."),
-            "{}",
-            ahead.note
-        );
-    }
-
-    #[test]
-    fn a_dev_build_sends_to_any_patchwork() {
-        assert_eq!(version_gap("26.12.4", Some("26.11.1"), true), None);
-        assert_eq!(version_gap("26.12.4", None, true), None);
     }
 
     #[test]

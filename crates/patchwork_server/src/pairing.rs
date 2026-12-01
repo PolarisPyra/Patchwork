@@ -11,6 +11,7 @@ use base64::Engine as _;
 use chacha20poly1305::aead::OsRng;
 use chacha20poly1305::aead::rand_core::RngCore;
 use patchwork_platform::{Error, Locked};
+use patchwork_protocol::Capabilities;
 use patchwork_protocol::devices::DeviceAbout;
 use sha2::{Digest, Sha256};
 
@@ -181,14 +182,20 @@ pub fn start(
     })
 }
 
+/// Details describing the device claiming a pairing code.
+pub(crate) struct ClaimingDevice<'a> {
+    pub name: &'a str,
+    pub platform: &'a str,
+    pub about: DeviceAbout,
+    pub capabilities: Option<Capabilities>,
+}
+
 /// Trades a pairing code for a new device and its token. The code works once.
 pub(crate) fn claim(
     store: &dyn PairingStore,
     guesses: &Guesses,
     code: &str,
-    name: &str,
-    platform: &str,
-    about: DeviceAbout,
+    claiming: ClaimingDevice<'_>,
     now_ms: i64,
 ) -> Result<(String, PairedDevice), Error> {
     let now = Instant::now();
@@ -203,9 +210,9 @@ pub(crate) fn claim(
     };
     let token = new_token(TOKEN_BYTES);
     let name = named
-        .or_else(|| Some(name.trim().to_string()).filter(|n| !n.is_empty()))
+        .or_else(|| Some(claiming.name.trim().to_string()).filter(|n| !n.is_empty()))
         .unwrap_or_else(|| "Device".into());
-    let platform = Some(platform.trim().to_string())
+    let platform = Some(claiming.platform.trim().to_string())
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "unknown".into());
     let paired = PairedDevice {
@@ -216,7 +223,8 @@ pub(crate) fn claim(
             scopes,
             created_at_ms: now_ms,
             last_seen_ms: None,
-            about,
+            about: claiming.about,
+            capabilities: claiming.capabilities,
         },
         token_hint: token.chars().take(HINT_CHARS).collect(),
     };

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::capability::Capabilities;
 use crate::frames::PushFrame;
 
 pub use patchwork_model::device::DeviceAbout;
@@ -17,14 +18,21 @@ pub struct Device {
     /// What it runs, such as `ios`, `android` or `web`.
     pub platform: String,
     /// What its token may do: `read`, `write`, `terminal`, `admin`.
+    #[serde(default)]
     pub scopes: Vec<String>,
+    #[serde(default)]
     pub created_at: i64,
+    #[serde(default)]
     pub last_seen_at: Option<i64>,
     /// The token's first few characters.
+    #[serde(default)]
     pub token_hint: String,
     /// Its model, system and Patchwork version, as it last said; empty from an older app.
     #[serde(default)]
     pub about: DeviceAbout,
+    /// Its last advertised wire capabilities and feature bitmask; None if never reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
 }
 
 /// The params of `auth.devices.revoke`: the device to unpair.
