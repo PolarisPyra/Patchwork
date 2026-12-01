@@ -33,6 +33,9 @@ pub struct Message {
     pub parts: Vec<Part>,
     pub status: MessageStatus,
     pub files: Vec<String>,
+    /// The names of the files the person attached.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
     pub created_at: u64,
     pub ended_at: Option<u64>,
     pub usage: Option<Usage>,

@@ -3,6 +3,8 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::rc::Rc;
+
 use gpui::component::list::ListItem;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::{h_flex, v_flex};
@@ -18,6 +20,7 @@ use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::pull::{Pull, on_pull, pull_gap};
 use crate::search::Search;
+use crate::swipe::{Action, Run, Swipes};
 use crate::time::{now_ms, short_ms};
 use crate::{
     BUTTON_GAP, DOT, MARK, count, empty_state, mark, list_head, list_row, matches, round_button,
@@ -54,6 +57,8 @@ pub struct ProjectRow {
     pub name: String,
     /// How many chats it has that are not archived.
     pub chats: usize,
+    /// Those chats' ids.
+    pub ids: Vec<String>,
     /// How many of them run a turn now.
     pub running: usize,
     /// The chat changed last, by title, and when, in milliseconds since the Unix epoch.
@@ -73,6 +78,7 @@ pub fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Vec<Proje
             id: id.map(str::to_string),
             name: name.to_string(),
             chats: mine.len(),
+            ids: mine.iter().map(|c| c.id.clone()).collect(),
             running: mine
                 .iter()
                 .filter(|c| c.status == ChatStatus::Running)
@@ -101,6 +107,8 @@ pub struct ProjectsScreen {
     search: Search,
     /// The list's scroll position and pull to refresh.
     pull: Pull,
+    /// The row swiped open to show Archive and Delete.
+    swipes: Swipes,
     /// Redraws the screen whenever the session changes, and as the search is typed in.
     _subscriptions: [Subscription; 2],
 }
@@ -121,6 +129,7 @@ impl ProjectsScreen {
         Self {
             search,
             pull: Pull::default(),
+            swipes: Swipes::default(),
             _subscriptions: [cx.observe_global::<Session>(|_, cx| cx.notify()), typed],
         }
     }
@@ -148,10 +157,13 @@ impl Render for ProjectsScreen {
         let notice = session.connection.error.clone();
         let now = now_ms();
         let query = self.search.query(cx);
-        let items = project_rows(&session.projects, &session.chats.list)
+        let listed = project_rows(&session.projects, &session.chats.list)
             .into_iter()
             .filter(|row| matches(&row.name, &query))
-            .map(|row| {
+            .collect::<Vec<_>>();
+        let mut items = Vec::with_capacity(listed.len());
+        for row in listed {
+            items.push({
                 let key = row.id.clone().unwrap_or_default();
                 let live = row.running > 0;
                 let time = match (&row.latest, live) {
@@ -164,7 +176,19 @@ impl Render for ProjectsScreen {
                     |(title, _)| title.clone(),
                 );
                 let id = row.id;
-                ListItem::new(SharedString::from(format!("projects.project:{key}")))
+                let key = SharedString::from(format!("projects.project:{key}"));
+                // A tap on a row swiped open shuts it, and opens nothing.
+                let open: Run = {
+                    let (this, id) = (cx.entity().downgrade(), id.clone());
+                    Rc::new(move |window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.swipes.shut(window) {
+                                cx.emit(ProjectsEvent::Open(id.clone()));
+                            }
+                        });
+                    })
+                };
+                let item = ListItem::new(key.clone())
                     .px_4()
                     .py_2p5()
                     .child(list_row(
@@ -175,11 +199,33 @@ impl Render for ProjectsScreen {
                         live,
                         &t,
                     ))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(ProjectsEvent::Open(id.clone()));
-                    }))
-            })
-            .collect::<Vec<_>>();
+                    .on_click({
+                        let open = Rc::clone(&open);
+                        move |_, window, cx| open(window, cx)
+                    });
+                // Archive puts every chat in the row away. Delete removes a project from Patchwork
+                // with its chats, its folder staying on the computer; on "Other chats", which is
+                // no project, it deletes those chats.
+                let archive = row.ids.clone();
+                let delete = (id.clone(), row.ids);
+                let actions = vec![
+                    Action::archive(move |_, cx| {
+                        for chat in &archive {
+                            Session::archive_chat(chat.clone(), cx);
+                        }
+                    }),
+                    Action::delete(move |_, cx| match &delete {
+                        (Some(project), _) => Session::remove_project(project.clone(), cx),
+                        (None, chats) => {
+                            for chat in chats {
+                                Session::delete_chat(chat.clone(), cx);
+                            }
+                        }
+                    }),
+                ];
+                self.swipes.row(key, item, actions, open, &t, window, cx)
+            });
+        }
         // Until the projects first arrive the list stays blank, not "No projects yet".
         let loaded = session.projects.loaded;
         let empty = (items.is_empty() && loaded).then(|| {
@@ -319,14 +365,15 @@ mod tests {
     fn row(
         id: Option<&str>,
         name: &str,
-        chats: usize,
+        ids: &[&str],
         running: usize,
         latest: Option<&str>,
     ) -> ProjectRow {
         ProjectRow {
             id: id.map(str::to_string),
             name: name.into(),
-            chats,
+            chats: ids.len(),
+            ids: ids.iter().map(|id| (*id).to_string()).collect(),
             running,
             latest: latest.map(|title| (title.to_string(), 0)),
         }
@@ -346,8 +393,8 @@ mod tests {
         assert_eq!(
             project_rows(&projects, &chats),
             [
-                row(Some("a"), "A", 2, 1, Some("2")),
-                row(Some("b"), "B", 1, 0, Some("3"))
+                row(Some("a"), "A", &["1", "2"], 1, Some("2")),
+                row(Some("b"), "B", &["3"], 0, Some("3"))
             ]
         );
     }
@@ -368,8 +415,8 @@ mod tests {
         assert_eq!(
             project_rows(&projects, &chats),
             [
-                row(Some("a"), "A", 0, 0, None),
-                row(None, "Other chats", 2, 0, Some("2"))
+                row(Some("a"), "A", &[], 0, None),
+                row(None, "Other chats", &["1", "2"], 0, Some("2"))
             ]
         );
     }
@@ -382,7 +429,7 @@ mod tests {
         };
         assert_eq!(
             project_rows(&projects, &[]),
-            [row(Some("a"), "A", 0, 0, None)]
+            [row(Some("a"), "A", &[], 0, None)]
         );
     }
 }

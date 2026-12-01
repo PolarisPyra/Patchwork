@@ -4,6 +4,8 @@
 //! are done the dots gather into a disc that pops, sparks and shows a check with "Up to date",
 //! and the gap closes. It is drawn in the page's own text colors on the page's background, so it
 //! reads as part of the page rather than a banner over it. The gap follows the finger, and eases to its next height once the finger lifts.
+//! After a refresh, "Up to date" fades out first and only then does the gap close, so the rows never
+//! slide up over it.
 
 // Rust guideline compliant 2026-10-09
 
@@ -32,12 +34,11 @@ const STRETCH: f32 = 96.;
 /// How tall the gap stays while the lists load and while "Up to date" shows.
 const LOADING: f32 = 56.;
 
-/// How quickly the gap eases to its next height once the finger lifts: the time it takes to
-/// close about two thirds of the way.
-const EASE: Duration = Duration::from_millis(70);
+/// How long the gap takes to ease to its next height once the finger lifts.
+const SETTLE: Duration = Duration::from_millis(280);
 
-/// The longest step one frame of easing takes, so a late frame does not make the gap jump.
-const LONGEST_STEP: Duration = Duration::from_millis(32);
+/// How long the gap takes to close once "Up to date" has faded.
+const CLOSE: Duration = Duration::from_millis(420);
 
 /// How long the comet sweeps after a refresh starts before the lists count as loaded. The
 /// session says nothing when its answers arrive, so this is long enough for a computer on the
@@ -74,8 +75,11 @@ const SPARK_MS: (f32, f32) = (180., 620.);
 const CHECK_MS: (f32, f32) = (300., 450.);
 const LABEL_MS: (f32, f32) = (420., 640.);
 
-/// How long "Up to date" shows before the gap closes.
+/// How long "Up to date" shows before it fades.
 const DONE_SHOW: Duration = Duration::from_millis(1300);
+
+/// How long "Up to date" takes to fade before the gap closes.
+const FADE: Duration = Duration::from_millis(220);
 
 /// What one scroll event did to a pull.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +90,37 @@ pub(crate) enum Step {
     Moved,
     /// The finger lifted far enough: load the lists again.
     Refresh,
+}
+
+/// One timed move of the gap's height, from `from` to `to` along `curve`.
+#[derive(Debug, Clone, Copy)]
+struct Tween {
+    /// The height it starts at.
+    from: f32,
+    /// The height it ends at.
+    to: f32,
+    /// When it started.
+    start: Instant,
+    /// How long it takes.
+    length: Duration,
+    /// How far along the height is for a share of the time, both from 0 to 1.
+    curve: fn(f32) -> f32,
+}
+
+impl Tween {
+    /// The height at `now`, and whether the move has finished.
+    fn at(&self, now: Instant) -> (f32, bool) {
+        let share =
+            now.saturating_duration_since(self.start).as_secs_f32() / self.length.as_secs_f32();
+        if share >= 1. {
+            (self.to, true)
+        } else {
+            (
+                self.from + (self.to - self.from) * (self.curve)(share),
+                false,
+            )
+        }
+    }
 }
 
 /// A list's scroll position and how far it is pulled down past its top.
@@ -101,8 +136,8 @@ pub(crate) struct Pull {
     refreshing: bool,
     /// The gap's height as drawn, which eases toward [`Pull::gap`] once the finger lifts.
     shown: f32,
-    /// When the gap was last drawn, to ease it by the time since.
-    drawn_at: Option<Instant>,
+    /// The move easing the gap toward its height, while there is one.
+    tween: Option<Tween>,
     /// When the comet started sweeping, from the first frame after a refresh.
     loading_since: Option<Instant>,
     /// When the lists were loaded: the gap shows "Up to date" from then until it has closed.
@@ -213,35 +248,42 @@ impl Pull {
         if self.refreshing && self.loading_since.is_none() {
             self.loading_since = Some(now);
         }
+        // "Up to date" fades before the gap starts closing.
         if self
             .done_since
-            .is_some_and(|done| now.saturating_duration_since(done) >= DONE_SHOW)
+            .is_some_and(|done| now.saturating_duration_since(done) >= DONE_SHOW + FADE)
         {
             self.refreshing = false;
         }
         let target = self.gap();
-        let step = self
-            .drawn_at
-            .map_or(Duration::ZERO, |then| now.saturating_duration_since(then))
-            .min(LONGEST_STEP);
-        self.drawn_at = Some(now);
         if self.touching {
             self.shown = target;
+            self.tween = None;
         } else {
-            let eased = 1. - (-step.as_secs_f32() / EASE.as_secs_f32()).exp();
-            self.shown += (target - self.shown) * eased;
-            if (target - self.shown).abs() < 0.5 {
-                self.shown = target;
+            let heading = self.tween.map_or(self.shown, |tween| tween.to);
+            if (heading - target).abs() > f32::EPSILON {
+                let closing = self.done_since.is_some() && target < self.shown;
+                self.tween = Some(Tween {
+                    from: self.shown,
+                    to: target,
+                    start: now,
+                    length: if closing { CLOSE } else { SETTLE },
+                    curve: if closing { ease_in_out } else { ease_out },
+                });
+            }
+            if let Some(tween) = self.tween {
+                let (height, finished) = tween.at(now);
+                self.shown = height;
+                if finished {
+                    self.tween = None;
+                }
             }
         }
         if self.shown <= 0. && !self.refreshing {
             self.loading_since = None;
             self.done_since = None;
         }
-        let moving = (target - self.shown).abs() > 0.;
-        if !moving {
-            self.drawn_at = None;
-        }
+        let moving = self.tween.is_some();
         // The comet and the done animation move on their own while the gap holds still.
         moving || self.refreshing
     }
@@ -289,6 +331,15 @@ fn progress(ms: f32, span: (f32, f32)) -> f32 {
 /// Starts fast and slows into the end.
 fn ease_out(x: f32) -> f32 {
     1. - (1. - x).powi(3)
+}
+
+/// Starts slowly, speeds up, and slows into the end.
+fn ease_in_out(x: f32) -> f32 {
+    if x < 0.5 {
+        4. * x.powi(3)
+    } else {
+        1. - (-2. * x + 2.).powi(3) / 2.
+    }
 }
 
 /// Overshoots the end a little and settles back, for the disc's pop.
@@ -349,6 +400,13 @@ pub(crate) fn pull_gap(
         ),
         Mark::Done(ms) => (Some(up_to_date(ms, t)), "Up to date"),
     };
+    // "Up to date" fades out after it has shown, before the gap closes over it.
+    let shown_ms = DONE_SHOW.as_secs_f32() * 1000.;
+    let opacity = match mark {
+        Mark::Done(ms) => 1. - progress(ms, (shown_ms, shown_ms + FADE.as_secs_f32() * 1000.)),
+        Mark::Dots(_) | Mark::Comet(_) => 1.,
+    };
+    let content = content.map(|content| div().opacity(opacity).child(content));
     v_flex()
         .id("pull")
         .role(Role::Status)
@@ -503,6 +561,12 @@ mod tests {
             "up to date shows before the gap closes"
         );
         pull.advance(now + DONE_SHOW);
+        assert_eq!(
+            pull.gap(),
+            LOADING,
+            "up to date fades before the gap closes"
+        );
+        pull.advance(now + DONE_SHOW + FADE);
         assert_eq!(pull.gap(), 0.);
     }
 
@@ -616,8 +680,8 @@ mod tests {
         assert!(matches!(pull.mark(loaded), Mark::Done(ms) if ms.abs() < f32::EPSILON));
         let shut = run_until(&mut pull, loaded, 0.);
         assert!(
-            shut >= loaded + DONE_SHOW,
-            "up to date showed before the gap closed"
+            shut >= loaded + DONE_SHOW + FADE + CLOSE,
+            "up to date faded before the gap closed"
         );
         assert!(!pull.advance(shut), "nothing moves once the gap has shut");
         assert!(matches!(pull.mark(shut), Mark::Dots(r) if r.abs() < f32::EPSILON));

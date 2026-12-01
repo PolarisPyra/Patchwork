@@ -375,6 +375,12 @@ impl Core {
         (self.sink)(ToWindow::Event(event));
     }
 
+    /// Tells the window the settings changed outside it, as when a phone removes a project, so it
+    /// reads them again.
+    pub fn reload_window_settings(&self) {
+        self.command(WindowCommand::ReloadSettings);
+    }
+
     /// Asks the window to do something. Only the window hears of it, and the log.
     pub(crate) fn command(&self, command: WindowCommand) {
         orchestration::log_command(&command);

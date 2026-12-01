@@ -2,11 +2,15 @@
 
 // Rust guideline compliant 2026-10-09
 
+mod device;
 mod dispatcher;
 mod display;
 mod frames;
 mod input;
 mod insets;
+mod java;
+mod keyboard;
+mod links;
 mod platform;
 mod queue;
 mod window;
@@ -16,6 +20,9 @@ use std::rc::Rc;
 
 use android_activity::AndroidApp;
 
+pub use device::{
+    DeviceEvent, Speech, on_device_event, pick_files, speech_cancel, speech_start, speech_stop,
+};
 pub use display::refresh_rate;
 pub use window::finger;
 pub use frames::{Patchwork_onCreate, presented};
@@ -30,9 +37,16 @@ thread_local! {
     static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
 }
 
+/// Taps the phone's vibration motor once, the click a pressed button gives.
+pub fn haptic() {
+    keyboard::call("haptic", "()V", &[]);
+}
+
 /// Hands the activity to GPUI. Call it first in `android_main`, before building the application.
 pub fn init(app: AndroidApp) {
     APP.with_borrow_mut(|slot| *slot = Some(app));
+    keyboard::register();
+    device::register();
 }
 
 /// Returns the activity this thread's `android_main` gave to [`init`].

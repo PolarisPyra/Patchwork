@@ -7,6 +7,7 @@
 pub mod approvals;
 pub mod chat;
 pub mod chats;
+pub mod hud;
 pub mod pairing;
 pub mod projects;
 mod pull;
@@ -14,6 +15,9 @@ mod rail;
 pub mod scan;
 mod search;
 pub mod settings;
+pub mod sphere;
+mod swipe;
+pub mod voice;
 
 mod time;
 
@@ -29,9 +33,12 @@ use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::{h_flex, v_flex};
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Global, IntoElement,
+    ParentElement as _, SharedString, Styled as _, div, pulsating_between, px,
 };
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm};
@@ -46,6 +53,8 @@ const PRESSED: f32 = 0.16;
 const CONTROL_RADIUS: f32 = 10.;
 /// The size of the dot that marks an agent running a turn.
 const DOT: f32 = 6.;
+/// How long the live dot takes to fade and come back once.
+const PULSE: Duration = Duration::from_millis(1400);
 /// The size of a list row's mark.
 const MARK: f32 = 44.;
 /// The size of a screen's large title.
@@ -180,9 +189,39 @@ fn empty_state(title: &'static str, t: &Theme) -> Empty {
     )
 }
 
-/// The dot that marks an agent running a turn, the one place the accent shows in a list.
-fn live_dot(t: &Theme) -> Div {
+/// A still accent dot, as the one that marks a live connection.
+fn dot(t: &Theme) -> Div {
     div().flex_none().size(px(DOT)).rounded_full().bg(t.accent)
+}
+
+/// The dot that marks an agent running a turn, the one place the accent shows in a list. It
+/// breathes, fading and coming back, while the agent works; `id` keeps its place in the pulse.
+fn live_dot(id: impl Into<ElementId>, t: &Theme) -> impl IntoElement {
+    dot(t).with_animation(
+        id,
+        Animation::new(PULSE)
+            .repeat()
+            .with_easing(pulsating_between(0.3, 1.)),
+        gpui::Styled::opacity,
+    )
+}
+
+/// How the app taps the phone's vibration motor.
+struct Haptic(Rc<dyn Fn()>);
+
+impl Global for Haptic {}
+
+/// Tells the screens how to tap the phone's vibration motor, which a press on send or on a swiped
+/// row's action does. Without it they stay silent.
+pub fn set_haptic(tick: impl Fn() + 'static, cx: &mut App) {
+    cx.set_global(Haptic(Rc::new(tick)));
+}
+
+/// Taps the vibration motor once, as a pressed button does, when the app gave a way to.
+fn tick(cx: &App) {
+    if let Some(haptic) = cx.try_global::<Haptic>() {
+        (haptic.0)();
+    }
 }
 
 /// A list row's mark `size` across: `glyph` in a round tile, in the theme's greys, so the
@@ -233,7 +272,7 @@ fn list_row(
                         h_flex()
                             .flex_none()
                             .gap_1p5()
-                            .children(live.then(|| live_dot(t)))
+                            .children(live.then(|| live_dot("live", t)))
                             .child(
                                 div()
                                     .text_size(px(fs_sm()))

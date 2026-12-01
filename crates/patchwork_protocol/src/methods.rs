@@ -6,11 +6,11 @@
 // Rust guideline compliant 2026-10-09
 
 use crate::{Method, NoParams};
-use crate::app::{AgentInfo, ProjectInfo, ServerInfo, Settings};
-use crate::chats::{Chat, ChatParams, NewChatParams};
+use crate::app::{AgentInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
+use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams};
 use crate::devices::{Device, DeviceParams};
 use crate::messages::Message;
-use crate::turns::{AnswerParams, SendParams, Sent};
+use crate::turns::{AnswerParams, QueuedParams, SendParams, Sent};
 
 /// Declares a method marker and its [`Method`] impl.
 macro_rules! method {
@@ -48,8 +48,28 @@ method!(
     CreateChat, "chats.create", NewChatParams, Chat
 );
 method!(
+    /// `chats.archive`: moves a chat to the archive, which stops its turn, or brings it back.
+    ArchiveChat, "chats.archive", ArchiveParams, ()
+);
+method!(
+    /// `chats.delete`: deletes a chat for good, with its subagents' chats.
+    DeleteChat, "chats.delete", ChatParams, ()
+);
+method!(
+    /// `projects.remove`: removes a project and its chats from Patchwork; its folder stays.
+    RemoveProject, "projects.remove", ProjectParams, ()
+);
+method!(
     /// `turn.send`: a message to a chat, which starts, steers or queues a turn.
     SendTurn, "turn.send", SendParams, Sent
+);
+method!(
+    /// `turn.steer`: sends a queued message into the running turn now.
+    SteerTurn, "turn.steer", QueuedParams, ()
+);
+method!(
+    /// `turn.unqueue`: takes back a queued message the agent has not seen.
+    UnqueueTurn, "turn.unqueue", QueuedParams, ()
 );
 method!(
     /// `turn.stop`: stops a chat's running turn.

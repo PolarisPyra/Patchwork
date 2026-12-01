@@ -299,11 +299,16 @@ impl Platform for AndroidPlatform {
                 break;
             }
             state.handle_input();
+            if let Some(window) = state.window() {
+                window.take_keyboard_input();
+            }
+            super::device::deliver();
             state.run_main_tasks();
             if last_frame.elapsed() >= frame_interval {
                 last_frame = Instant::now();
                 if let Some(window) = state.window() {
                     window.request_frame();
+                    window.sync_keyboard();
                 }
             }
         }
@@ -368,7 +373,7 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        log::warn!("opening links is not supported on Android yet: {url}");
+        super::links::open(url);
     }
 
     fn on_open_urls(&self, _callback: Box<dyn FnMut(Vec<String>)>) {}

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app has no Java code: NativeActivity loads libpatchwork_android.so and runs android_main.
-     scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
+<!-- PatchworkActivity (apps/android/java) is NativeActivity, which loads libpatchwork_android.so
+     and runs android_main, plus the view the software keyboard binds to. scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.patchwork.ade.android">
 
@@ -11,16 +11,27 @@
     <!-- Reads the pairing QR code. A phone without a camera still pairs by typing. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Hears the person in the composer: holding the mic dictates, and voice mode sends each
+         phrase. A phone without a microphone still types. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- From Android 11 an app sees only the services it names; this one is the phone's speech
+         recognizer. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:label="Patchwork"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:hasCode="false"
+        android:hasCode="true"
         android:debuggable="true"
         android:extractNativeLibs="false">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".PatchworkActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"

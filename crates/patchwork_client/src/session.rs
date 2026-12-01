@@ -12,14 +12,16 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
 use patchwork_protocol::Method;
 use patchwork_protocol::NoParams;
 use patchwork_protocol::app::ServerInfo;
-use patchwork_protocol::chats::{ChatParams, NewChatParams};
+use patchwork_protocol::app::ProjectParams;
+use patchwork_protocol::chats::{ArchiveParams, ChatParams, NewChatParams};
 use patchwork_protocol::devices::DeviceParams;
 use patchwork_protocol::methods::{
-    AnswerApproval, CreateChat, GetServerInfo, ListChats, ListDevices, ListMessages, ListProjects,
-    RevokeDevice, SendTurn, StopTurn,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, ListChats, ListDevices,
+    ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn, StopTurn,
+    UnqueueTurn,
 };
 use patchwork_protocol::pushes::Push;
-use patchwork_protocol::turns::{AnswerParams, SendParams};
+use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Upload};
 
 use crate::stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
@@ -244,12 +246,23 @@ impl Session {
         Self::call::<ListChats>(NoParams {}, cx, |session, chats| session.chats.list = chats);
     }
 
-    /// Opens chat `chat_id` and loads its messages.
+    /// Opens chat `chat_id` and loads its messages. Messages kept from an earlier visit, or
+    /// fetched ahead, show at once while the Patchwork's answer brings them up to date.
     pub fn open(chat_id: String, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
-            session.chats.open = Some(chat_id.clone());
-            session.messages.clear();
+            let was = session.chats.open.replace(chat_id.clone());
+            session.messages.switch(was.as_deref(), Some(&chat_id));
         });
+        Self::load_messages(chat_id, cx);
+    }
+
+    /// Fetches chat `chat_id`'s messages ahead of its opening, unless they are kept already, so
+    /// it opens at once.
+    pub fn prefetch(chat_id: String, cx: &mut App) {
+        let session = Self::get(cx);
+        if session.chats.is_open(&chat_id) || session.messages.has_kept(&chat_id) {
+            return;
+        }
         Self::load_messages(chat_id, cx);
     }
 
@@ -257,8 +270,8 @@ impl Session {
     /// it once made.
     pub fn create_chat(project_id: Option<String>, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
-            session.chats.open = None;
-            session.messages.clear();
+            let was = session.chats.open.take();
+            session.messages.switch(was.as_deref(), None);
         });
         let params = NewChatParams {
             project_id,
@@ -270,35 +283,127 @@ impl Session {
         });
     }
 
-    /// Loads chat `chat_id`'s messages, while it is the open one.
+    /// Moves chat `chat_id` to the archive on the Patchwork. The list drops it at once; a failure
+    /// loads the chats again, which brings it back.
+    pub fn archive_chat(chat_id: String, cx: &mut App) {
+        // Archived chats are not listed, so the list drops it; the Patchwork's push brings it back
+        // marked archived.
+        cx.update_global::<Self, _>(|session, _| {
+            session.messages.forget(&chat_id);
+            if session.chats.remove(&chat_id) {
+                session.messages.clear();
+            }
+        });
+        let params = ArchiveParams {
+            chat_id,
+            archived: true,
+        };
+        Self::change::<ArchiveChat>(params, cx);
+    }
+
+    /// Deletes chat `chat_id` for good on the Patchwork. The list drops it at once; a failure
+    /// loads the chats again, which brings it back.
+    pub fn delete_chat(chat_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.approvals.forget_chat(&chat_id);
+            session.messages.forget(&chat_id);
+            if session.chats.remove(&chat_id) {
+                session.messages.clear();
+            }
+        });
+        Self::change::<DeleteChat>(ChatParams { chat_id }, cx);
+    }
+
+    /// Removes project `project_id` and its chats from the Patchwork; the folder stays on the
+    /// computer. The list drops it at once; a failure loads the list again, which brings it back.
+    pub fn remove_project(project_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.projects.list.retain(|p| p.id != project_id);
+            session
+                .chats
+                .list
+                .retain(|c| c.project_id.as_deref() != Some(project_id.as_str()));
+        });
+        Self::change::<RemoveProject>(ProjectParams { project_id }, cx);
+    }
+
+    /// Loads chat `chat_id`'s messages: the open chat shows them, and another keeps them for
+    /// when it opens.
     fn load_messages(chat_id: String, cx: &mut App) {
         let params = ChatParams {
             chat_id: chat_id.clone(),
         };
         Self::call::<ListMessages>(params, cx, move |session, messages| {
+            for message in &messages {
+                session.approvals.note(message);
+            }
             if session.chats.is_open(&chat_id) {
-                for message in &messages {
-                    session.approvals.note(message);
-                }
                 session.messages.list = messages;
+            } else {
+                session.messages.keep(&chat_id, messages);
             }
         });
     }
 
-    /// Closes the open chat.
+    /// Closes the open chat, keeping its messages for when it opens again.
     pub fn close(cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
-            session.chats.open = None;
-            session.messages.clear();
+            let was = session.chats.open.take();
+            session.messages.switch(was.as_deref(), None);
         });
     }
 
-    /// Sends `text` to the open chat.
-    pub fn send(text: String, cx: &mut App) {
+    /// Sends `text` to the open chat, with `files`, each a name and what it holds. While a turn
+    /// runs it steers that turn, or with `queue` waits for it to end.
+    pub fn send(text: String, files: Vec<(String, Vec<u8>)>, queue: bool, cx: &mut App) {
+        use base64::Engine as _;
         let Some(chat_id) = Self::get(cx).chats.open.clone() else {
             return;
         };
-        Self::call::<SendTurn>(SendParams { chat_id, text }, cx, |_, _| {});
+        let uploads = files
+            .into_iter()
+            .map(|(name, bytes)| Upload {
+                name,
+                data: base64::prelude::BASE64_STANDARD.encode(bytes),
+            })
+            .collect();
+        let params = SendParams {
+            chat_id,
+            text,
+            uploads,
+            queue,
+        };
+        Self::call::<SendTurn>(params, cx, |_, _| {});
+    }
+
+    /// Sends the open chat's queued message `message_id` into its running turn now.
+    pub fn steer(message_id: String, cx: &mut App) {
+        let Some(chat_id) = Self::get(cx).chats.open.clone() else {
+            return;
+        };
+        Self::call::<SteerTurn>(
+            QueuedParams {
+                chat_id,
+                message_id,
+            },
+            cx,
+            |_, ()| {},
+        );
+    }
+
+    /// Takes the open chat's queued message `message_id` back before the agent sees it.
+    pub fn unqueue(message_id: String, cx: &mut App) {
+        let Some(chat_id) = Self::get(cx).chats.open.clone() else {
+            return;
+        };
+        Self::call::<UnqueueTurn>(
+            QueuedParams {
+                chat_id,
+                message_id,
+            },
+            cx,
+            |_, ()| {},
+        );
     }
 
     /// Stops the open chat's turn.
@@ -400,6 +505,33 @@ impl Session {
         });
     }
 
+    /// Calls `M`, a change the lists already show, off the UI thread. A failure keeps its error
+    /// and loads everything again, so the lists show what the Patchwork still has.
+    fn change<M: Method<Output = ()>>(params: M::Params, cx: &mut App)
+    where
+        M::Params: Send + 'static,
+    {
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            return;
+        };
+        let source = Arc::downgrade(&transport);
+        let task = cx.background_spawn(async move { transport.call::<M>(&params) });
+        cx.spawn(async move |cx| {
+            let Err(e) = task.await else {
+                return;
+            };
+            cx.update(|cx| {
+                if Self::get(cx).connection.is_through(&source) {
+                    cx.update_global::<Self, _>(|session, _| {
+                        session.connection.error = Some(e.to_string());
+                    });
+                    Self::reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Calls `M` off the UI thread and hands its answer or its error to `done`, while the
     /// session still calls through the same transport.
     fn call_then<M: Method>(
@@ -432,6 +564,7 @@ impl Session {
             Push::ChatUpserted(chat) => self.chats.upsert(chat),
             Push::ChatDeleted(gone) => {
                 self.approvals.forget_chat(&gone.id);
+                self.messages.forget(&gone.id);
                 if self.chats.remove(&gone.id) {
                     self.messages.clear();
                 }
@@ -440,6 +573,8 @@ impl Session {
                 self.approvals.note(&message);
                 if self.chats.is_open(&message.chat_id) {
                     self.messages.upsert(message);
+                } else {
+                    self.messages.upsert_kept(message);
                 }
             }
             Push::MessageDeleted(gone) => {

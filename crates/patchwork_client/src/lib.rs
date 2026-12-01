@@ -13,6 +13,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+mod app_update;
 mod session;
 mod stores;
 pub mod transport;
@@ -20,6 +21,7 @@ pub mod transport;
 #[cfg(feature = "local")]
 pub mod local;
 
+pub use app_update::{AppRelease, is_newer, latest_android_release};
 pub use session::Session;
 pub use stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,

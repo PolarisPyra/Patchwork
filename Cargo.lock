@@ -6010,6 +6010,7 @@ dependencies = [
 name = "patchwork-client"
 version = "26.12.0"
 dependencies = [
+ "base64 0.22.1",
  "futures",
  "gpui-kit",
  "log",

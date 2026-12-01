@@ -75,6 +75,33 @@ impl Core {
         self.save_pasted(text.as_bytes(), "txt")
     }
 
+    /// Saves a file sent from another device as `name` and attaches it. Only the last part of
+    /// `name` is kept, so it cannot reach outside the pasted folder; a picture in a format agents
+    /// do not take is saved as a PNG, as a pasted one is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be written.
+    pub fn attach_upload(&self, name: &str, bytes: &[u8]) -> Result<Attachment, Error> {
+        let taken = matches!(
+            image::guess_format(bytes),
+            Ok(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)
+        );
+        if !taken && image::guess_format(bytes).is_ok() && image::load_from_memory(bytes).is_ok() {
+            return self.attach_image(bytes);
+        }
+        let name = upload_name(name);
+        // Each upload gets a folder named by what it holds, so two files of one name both stay.
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let dir = self.pasted_dir.join(&hash[..HASH_DIGITS]);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(name);
+        if !path.is_file() {
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        }
+        Attachment::from_path(&path.to_string_lossy())
+    }
+
     /// Writes pasted `bytes` to the pasted folder and attaches the file.
     fn save_pasted(&self, bytes: &[u8], extension: &str) -> Result<Attachment, Error> {
         // Named by what it holds, so pasting the same thing twice keeps one file.
@@ -89,6 +116,22 @@ impl Core {
     }
 }
 
+/// The file name an upload called `name` is saved as: its last part, without characters that
+/// could not be in a file name, or `file` when nothing is left.
+fn upload_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = last
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let clean = clean.trim().trim_start_matches('.');
+    if clean.is_empty() {
+        "file".into()
+    } else {
+        clean.into()
+    }
+}
+
 /// The most characters a paste puts in the message field; a longer one is attached as a file.
 const LONG_PASTE: usize = 5_000;
 
@@ -99,4 +142,19 @@ const HASH_DIGITS: usize = 16;
 #[must_use]
 pub fn is_long_paste(text: &str) -> bool {
     text.chars().count() > LONG_PASTE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upload_name;
+
+    #[test]
+    fn an_uploads_name_keeps_only_its_last_part() {
+        assert_eq!(upload_name("photo.jpg"), "photo.jpg");
+        assert_eq!(upload_name("../../etc/passwd"), "passwd");
+        assert_eq!(upload_name("C:\\Users\\a\\notes.txt"), "notes.txt");
+        assert_eq!(upload_name("..."), "file");
+        assert_eq!(upload_name(""), "file");
+        assert_eq!(upload_name(".hidden"), "hidden");
+    }
 }

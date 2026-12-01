@@ -34,6 +34,13 @@ pub struct ProjectInfo {
     pub exists: bool,
 }
 
+/// Params naming one project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectParams {
+    pub project_id: String,
+}
+
 /// The settings `settings.get` gives a client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

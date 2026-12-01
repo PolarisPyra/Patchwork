@@ -63,6 +63,7 @@ pub(super) fn client_message(chat_id: &str, m: &Message) -> wire::Message {
         parts: parts(m),
         status,
         files: m.files.clone(),
+        attachments: m.attachments.iter().map(|a| a.name.clone()).collect(),
         created_at: m.created_at,
         ended_at: m.finished_at,
         usage: m.usage.map(|u| wire::Usage {

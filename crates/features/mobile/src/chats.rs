@@ -4,6 +4,8 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::rc::Rc;
+
 use gpui::component::list::ListItem;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::v_flex;
@@ -20,10 +22,14 @@ use patchwork_protocol::chats::{Chat, ChatStatus};
 use crate::projects::project_of;
 use crate::pull::{Pull, on_pull, pull_gap};
 use crate::search::Search;
+use crate::swipe::{Action, Run, Swipes};
 use crate::time::{now_ms, short_ms};
 use crate::{
     MARK, back_button, empty_state, mark, list_head, list_row, matches, round_button, search_button,
 };
+
+/// How many chats at the top of a project's list fetch their messages when the list opens.
+const PREFETCH: usize = 6;
 
 /// What the list asks the app for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +50,8 @@ pub struct ChatsScreen {
     search: Search,
     /// The list's scroll position and pull to refresh.
     pull: Pull,
+    /// The row swiped open to show Archive and Delete.
+    swipes: Swipes,
     /// Redraws the screen whenever the session changes, and as the search is typed in.
     _subscriptions: [Subscription; 2],
 }
@@ -66,6 +74,7 @@ impl ChatsScreen {
             project: None,
             search,
             pull: Pull::default(),
+            swipes: Swipes::default(),
             _subscriptions: [cx.observe_global::<Session>(|_, cx| cx.notify()), typed],
         }
     }
@@ -80,6 +89,22 @@ impl ChatsScreen {
     ) {
         self.project = project;
         self.search.shut(window, cx);
+        // The chats at the list's top are the likeliest to open, so their messages come ahead.
+        let session = Session::get(cx);
+        let ahead: Vec<String> = session
+            .chats
+            .list
+            .iter()
+            .filter(|c| {
+                c.archived_at.is_none()
+                    && project_of(c, &session.projects) == self.project.as_deref()
+            })
+            .take(PREFETCH)
+            .map(|c| c.id.clone())
+            .collect();
+        for id in ahead {
+            Session::prefetch(id, cx);
+        }
         cx.notify();
     }
 }
@@ -120,13 +145,17 @@ impl Render for ChatsScreen {
             .map_or_else(|| "Other chats".to_string(), |p| p.name.clone());
         let now = now_ms();
         let query = self.search.query(cx);
-        let rows = session
+        let chats = session
             .chats
             .list
             .iter()
             .filter(|c| c.archived_at.is_none() && project_of(c, &session.projects) == project)
             .filter(|c| matches(&c.title, &query))
-            .map(|chat| {
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut rows = Vec::with_capacity(chats.len());
+        for chat in &chats {
+            rows.push({
                 let id = chat.id.clone();
                 let live = chat.status == ChatStatus::Running;
                 let time = if live {
@@ -134,7 +163,19 @@ impl Render for ChatsScreen {
                 } else {
                     short_ms(chat.updated_at, now)
                 };
-                ListItem::new(SharedString::from(format!("chats.chat:{}", chat.id)))
+                let key = SharedString::from(format!("chats.chat:{}", chat.id));
+                // A tap on a row swiped open shuts it, and opens nothing.
+                let open: Run = {
+                    let (this, id) = (cx.entity().downgrade(), id.clone());
+                    Rc::new(move |window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.swipes.shut(window) {
+                                cx.emit(ChatsEvent::Open(id.clone()));
+                            }
+                        });
+                    })
+                };
+                let item = ListItem::new(key.clone())
                     .px_4()
                     .py_2p5()
                     .child(list_row(
@@ -145,9 +186,18 @@ impl Render for ChatsScreen {
                         live,
                         &t,
                     ))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatsEvent::Open(id.clone()))))
-            })
-            .collect::<Vec<_>>();
+                    .on_click({
+                        let open = Rc::clone(&open);
+                        move |_, window, cx| open(window, cx)
+                    });
+                let (archive, delete) = (id.clone(), id);
+                let actions = vec![
+                    Action::archive(move |_, cx| Session::archive_chat(archive.clone(), cx)),
+                    Action::delete(move |_, cx| Session::delete_chat(delete.clone(), cx)),
+                ];
+                self.swipes.row(key, item, actions, open, &t, window, cx)
+            });
+        }
         let empty = rows.is_empty().then(|| {
             empty_state(
                 if query.is_empty() {

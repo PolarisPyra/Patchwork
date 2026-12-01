@@ -4,11 +4,14 @@
 
 #[cfg(target_os = "android")]
 mod app;
+mod back_swipe;
 #[cfg(target_os = "android")]
 mod camera;
 mod fps;
 mod nav;
 pub mod saved;
+#[cfg(target_os = "android")]
+mod voice;
 
 pub use nav::Nav;
 
