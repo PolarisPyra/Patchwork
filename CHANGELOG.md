@@ -3,6 +3,19 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.0] - 2026-12-01
+
+## What's Changed
+* site: plainer design, the Android app, and screenshots of the current app by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/441
+* fix(projects): typed and pasted paths open in Add a project by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/443
+* feat(android): projects, QR pairing, turn rail and settings in the phone app by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/445
+* feat(chat): background commands show in the composer, and sending no longer waits for them by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/444
+* build: fewer dependencies and a smaller release binary by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/442
+* ci: lint the Android app and build its APK in releases by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/446
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.11.184...26.12.0
+
 ## [26.11.184] - 2026-11-30
 
 ## What's Changed
