@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.2] - 2026-12-01
+
+## What's Changed
+* site: social card shows the current homepage by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/450
+* fix(sidebar): no New agent button under an empty Agents list; the heading's + adds one by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/451
+* fix(claude): Sign in opens Claude's sign-in on Windows by @RithiumIsTaken in https://github.com/PolarisPyra/Patchwork/pull/452
+* feat(android): Claude-style menu and settings, hold menus, device details and unpair from both ends by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/453
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.1...26.12.2
+
 ## [26.12.1] - 2026-12-01
 
 ## What's Changed
