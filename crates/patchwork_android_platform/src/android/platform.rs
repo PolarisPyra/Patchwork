@@ -15,9 +15,9 @@ use futures::channel::oneshot;
 use gpui::{
     Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem, CursorStyle,
     DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformInfo, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, Result, RunnableVariant, Task, ThermalState,
-    WindowAppearance, WindowParams,
+    PlatformDisplay, PlatformGestures, PlatformInfo, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Result, RunnableVariant, Task,
+    ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_wgpu::{CosmicTextSystem, GpuContext};
 use ndk::configuration::UiModeNight;
@@ -241,6 +241,15 @@ impl State {
         } else {
             InputStatus::Unhandled
         }
+    }
+}
+
+/// The feel of touches on Android, which gpui's own recognizers read.
+struct AndroidGestures;
+
+impl PlatformGestures for AndroidGestures {
+    fn tuning(&self) -> gpui::GestureTuning {
+        crate::fling::tuning()
     }
 }
 
@@ -496,6 +505,10 @@ impl Platform for AndroidPlatform {
 
     fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
         Task::ready(Ok(()))
+    }
+
+    fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
+        Some(Rc::new(AndroidGestures))
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {

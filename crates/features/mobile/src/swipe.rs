@@ -1,4 +1,4 @@
-//! Swipe a list row left to show its actions, such as Archive and Delete, at its right edge.
+//! Swipe a list row left to show its actions, such as Archive, Delete or Remove, at its right edge.
 //!
 //! A row follows the finger as it moves sideways, then settles open or shut with an ease, by how
 //! far it went. One row is open at a time: a touch anywhere else, or a tap on the open row, shuts
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::{
     AnyElement, App, DispatchPhase, Hsla, IntoElement, ParentElement as _, ScrollEvent,
-    ScrollSource, SharedString, Styled as _, TouchPhase, Window, canvas, div, px,
+    prelude::FluentBuilder as _, ScrollSource, SharedString, Styled as _, TouchPhase, Window,
+    canvas, div, px,
 };
 use patchwork_design_theme::{Theme, fs_sm};
 
@@ -28,6 +29,9 @@ const PAST: f32 = 0.25;
 const SLOP: f32 = 16.;
 /// How much of its actions a drag has to show, or hide, for the row to go that way when let go.
 const DECIDE: f32 = 0.35;
+/// How much of the row a drag has to cross for a row with a full-swipe action to run it when let
+/// go.
+const FULL: f32 = 0.6;
 
 /// What one action behind a row, or the row itself, does when tapped.
 pub(crate) type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -41,6 +45,8 @@ enum Step {
     Row,
     /// The finger lifted where it came down, on a touch that caught the row's fling: a tap.
     Tap,
+    /// The finger let go of a row swiped most of the way across: its full-swipe action runs.
+    Full,
 }
 
 /// One action behind a row: its label, its fill and the color of its label, and what a tap on it
@@ -51,15 +57,44 @@ pub(crate) struct Action {
     confirm: Option<&'static str>,
     fill: Hsla,
     ink: Hsla,
+    /// Whether a swipe across most of the row runs it, as the action at the row's edge.
+    full: bool,
     run: Run,
 }
 
 impl Action {
-    /// Archive, in a bright grey, which runs on the first tap.
+    /// Archive, in a bright grey, which runs on the first tap, or on a swipe across most of the
+    /// row when it is the row's last action.
     pub(crate) fn archive(run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            full: true,
+            ..Self::new(
+                "Archive",
+                (gpui::rgb(0x008e_8e93).into(), gpui::white()),
+                run,
+            )
+        }
+    }
+
+    /// Restore, in a bright blue, which brings an archived item back on the first tap, or on a
+    /// swipe across most of the row when it is the row's last action.
+    pub(crate) fn restore(run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            full: true,
+            ..Self::new(
+                "Restore",
+                (gpui::rgb(0x0000_7aff).into(), gpui::white()),
+                run,
+            )
+        }
+    }
+
+    /// Remove, in a bright red, which takes an item out of Patchwork and leaves its files on
+    /// disk. It runs on the first tap; `run` asks first, saying what stays.
+    pub(crate) fn remove(run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self::new(
-            "Archive",
-            (gpui::rgb(0x008e_8e93).into(), gpui::white()),
+            "Remove",
+            (gpui::rgb(0x00ff_3b30).into(), gpui::white()),
             run,
         )
     }
@@ -88,6 +123,7 @@ impl Action {
             confirm: None,
             fill,
             ink,
+            full: false,
             run: Rc::new(run),
         }
     }
@@ -134,6 +170,9 @@ struct State {
     offset: f32,
     /// How wide the row's actions are, from its last frame.
     width: f32,
+    /// How far the open row can be swiped: its own width when its last action runs on a full
+    /// swipe, else none.
+    reach: f32,
     settle: Option<Settle>,
     gesture: Gesture,
     /// The row and action that asked to be confirmed.
@@ -150,6 +189,7 @@ impl Default for Swipes {
             row: None,
             offset: 0.,
             width: 0.,
+            reach: 0.,
             settle: None,
             gesture: Gesture::Idle,
             confirm: None,
@@ -194,6 +234,13 @@ impl Swipes {
         }
         let key = key.into();
         let width = ACTION * actions.len() as f32;
+        // Only the action at the row's edge runs on a full swipe.
+        let full = actions
+            .last()
+            .filter(|action| action.full)
+            .map(|action| Rc::clone(&action.run));
+        let last = actions.len() - 1;
+        let has_full = full.is_some();
         let offset = {
             let mut state = self.0.borrow_mut();
             if state.advance(Instant::now()) {
@@ -236,7 +283,10 @@ impl Swipes {
                 )
                 .rounded_none()
                 .h_full()
-                .w(px(ACTION))
+                .when(has_full && ix == last, |button| {
+                    button.flex_1().min_w(px(ACTION))
+                })
+                .when(!has_full || ix != last, |button| button.w(px(ACTION)))
                 .text_size(px(fs_sm()))
                 .label(label)
                 .on_click(move |_, window, cx| {
@@ -260,16 +310,28 @@ impl Swipes {
             canvas(
                 |_, _, _| {},
                 move |bounds, (), window, _| {
-                    let (swipes, key) = (swipes.clone(), key.clone());
+                    let (swipes, key, full) = (swipes.clone(), key.clone(), full.clone());
+                    let reach = if full.is_some() {
+                        f32::from(bounds.size.width)
+                    } else {
+                        0.
+                    };
                     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
                             return;
                         }
                         let inside = bounds.contains(&event.position);
                         let dx = f32::from(event.delta.pixel_delta(px(1.)).x);
-                        match swipes.pan(&key, event.touch_phase, inside, dx, width) {
+                        match swipes.pan(&key, event.touch_phase, inside, dx, width, reach) {
                             Step::List => {}
                             Step::Row => cx.stop_propagation(),
+                            Step::Full => {
+                                cx.stop_propagation();
+                                if let Some(run) = &full {
+                                    crate::tick(cx);
+                                    run(window, cx);
+                                }
+                            }
                             Step::Tap => {
                                 cx.stop_propagation();
                                 tap(window, cx);
@@ -291,7 +353,7 @@ impl Swipes {
                     .top_0()
                     .bottom_0()
                     .right_0()
-                    .w(px(width))
+                    .w(px(width.max(offset)))
                     .flex()
                     .children(buttons),
             )
@@ -308,7 +370,8 @@ impl Swipes {
 
     /// Takes one step of a touch pan for row `key`, whose actions are `width` wide: its
     /// `phase`, whether it is `inside` the row, and its sideways movement `dx`, rightward
-    /// positive. Returns what the step comes to: the list's, the row's, or a tap.
+    /// positive. `reach` is the row's width when its last action runs on a full swipe, else 0.
+    /// Returns what the step comes to: the list's, the row's, a tap, or a full swipe.
     fn pan(
         &self,
         key: &SharedString,
@@ -316,6 +379,7 @@ impl Swipes {
         inside: bool,
         dx: f32,
         width: f32,
+        reach: f32,
     ) -> Step {
         let mut state = self.0.borrow_mut();
         match (phase, state.gesture.clone()) {
@@ -367,6 +431,7 @@ impl Swipes {
                 let dx = sideways - SLOP.copysign(sideways);
                 state.row = Some(key.clone());
                 state.width = width;
+                state.reach = reach;
                 state.settle = None;
                 state.confirm = None;
                 state.gesture = Gesture::Dragging {
@@ -374,7 +439,7 @@ impl Swipes {
                     from,
                     moved: -dx,
                 };
-                state.offset = follow(from - dx, width);
+                state.offset = follow(from - dx, width, reach);
                 Step::Row
             }
             (TouchPhase::Moved, Gesture::Dragging { row, from, moved }) if row == *key => {
@@ -384,15 +449,23 @@ impl Swipes {
                     from,
                     moved,
                 };
-                state.offset = follow(from + moved, width);
+                state.offset = follow(from + moved, width, state.reach);
                 Step::Row
             }
             (TouchPhase::Ended | TouchPhase::Cancelled, Gesture::Dragging { row, moved, .. })
                 if row == *key =>
             {
+                state.gesture = Gesture::Coasting;
+                if state.reach > width && state.offset >= state.reach * FULL {
+                    // The row's action runs, and the row shuts behind it.
+                    state.row = None;
+                    state.offset = 0.;
+                    state.settle = None;
+                    state.confirm = None;
+                    return Step::Full;
+                }
                 let to = rest(state.offset, width, moved < 0.);
                 state.settle_to(to);
-                state.gesture = Gesture::Coasting;
                 Step::Row
             }
             (TouchPhase::Ended | TouchPhase::Cancelled, Gesture::Watching { row, caught, .. })
@@ -442,12 +515,15 @@ impl State {
 }
 
 /// How far a row dragged to `wanted` opens, for actions `width` wide: as far as the finger
-/// goes up to fully open, a little past it, and never the other way.
-fn follow(wanted: f32, width: f32) -> f32 {
+/// goes up to fully open, then a little past it, or on to `reach` when the row has a
+/// full-swipe action, and never the other way.
+fn follow(wanted: f32, width: f32, reach: f32) -> f32 {
     if wanted <= 0. {
         0.
     } else if wanted <= width {
         wanted
+    } else if reach > width {
+        wanted.min(reach)
     } else {
         width + (wanted - width) * PAST
     }
@@ -476,9 +552,45 @@ mod tests {
 
     #[test]
     fn a_row_follows_the_finger_and_gives_only_a_little_past_open() {
-        assert_eq!(follow(-20., 168.), 0.);
-        assert_eq!(follow(100., 168.), 100.);
-        assert_eq!(follow(168. + 40., 168.), 178.);
+        assert_eq!(follow(-20., 168., 0.), 0.);
+        assert_eq!(follow(100., 168., 0.), 100.);
+        assert_eq!(follow(168. + 40., 168., 0.), 178.);
+    }
+
+    #[test]
+    fn a_row_with_a_full_swipe_action_follows_the_finger_to_its_edge() {
+        assert_eq!(follow(300., 168., 400.), 300.);
+        assert_eq!(follow(500., 168., 400.), 400.);
+    }
+
+    #[test]
+    fn a_swipe_across_most_of_the_row_runs_its_full_action() {
+        let swipes = Swipes::default();
+        let row = SharedString::from("a");
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 400.);
+        swipes.pan(&row, TouchPhase::Moved, true, -40., 168., 400.);
+        swipes.pan(&row, TouchPhase::Moved, true, -280., 168., 400.);
+        assert_eq!(
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 400.),
+            Step::Full
+        );
+        let state = swipes.0.borrow();
+        assert_eq!(state.row, None);
+        assert_eq!(state.offset, 0.);
+    }
+
+    #[test]
+    fn a_swipe_short_of_the_full_line_only_opens_the_row() {
+        let swipes = Swipes::default();
+        let row = SharedString::from("a");
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 400.);
+        swipes.pan(&row, TouchPhase::Moved, true, -40., 168., 400.);
+        swipes.pan(&row, TouchPhase::Moved, true, -150., 168., 400.);
+        assert_eq!(
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 400.),
+            Step::Row
+        );
+        assert_eq!(swipes.0.borrow().settle.map(|s| s.to), Some(168.));
     }
 
     #[test]
@@ -503,20 +615,20 @@ mod tests {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Started, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.),
             Step::List
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, -60., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, -60., 168., 0.),
             Step::Row
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, -50., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, -50., 168., 0.),
             Step::Row
         );
         assert_eq!(swipes.0.borrow().offset, 110. - super::SLOP);
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Ended, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.),
             Step::Row
         );
         let state = swipes.0.borrow();
@@ -528,20 +640,20 @@ mod tests {
     fn a_small_wobble_or_a_pan_rightward_leaves_a_shut_row_shut() {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, -10., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, -10., 168., 0.),
             Step::List
         );
         assert_eq!(swipes.0.borrow().offset, 0.);
-        swipes.pan(&row, TouchPhase::Ended, true, 0., 168.);
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
+        swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, 60., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, 60., 168., 0.),
             Step::List
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, 60., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, 60., 168., 0.),
             Step::List
         );
         assert_eq!(swipes.0.borrow().offset, 0.);
@@ -551,13 +663,13 @@ mod tests {
     fn a_pan_up_or_down_stays_the_lists() {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, 0., 168., 0.),
             Step::List
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Moved, true, -50., 168.),
+            swipes.pan(&row, TouchPhase::Moved, true, -50., 168., 0.),
             Step::List
         );
         assert_eq!(swipes.0.borrow().offset, 0.);
@@ -567,10 +679,10 @@ mod tests {
     fn a_touch_elsewhere_shuts_the_open_row() {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
-        swipes.pan(&row, TouchPhase::Moved, true, -168., 168.);
-        swipes.pan(&row, TouchPhase::Ended, true, 0., 168.);
-        swipes.pan(&row, TouchPhase::Started, false, 0., 168.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
+        swipes.pan(&row, TouchPhase::Moved, true, -168., 168., 0.);
+        swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.);
+        swipes.pan(&row, TouchPhase::Started, false, 0., 168., 0.);
         assert_eq!(swipes.0.borrow().settle.map(|s| s.to), Some(0.));
     }
 
@@ -578,20 +690,20 @@ mod tests {
     fn a_touch_that_catches_the_rows_fling_and_lifts_is_a_tap() {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
-        swipes.pan(&row, TouchPhase::Moved, true, -168., 168.);
-        swipes.pan(&row, TouchPhase::Ended, true, 0., 168.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
+        swipes.pan(&row, TouchPhase::Moved, true, -168., 168., 0.);
+        swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.);
         // gpui ends the fling, then starts a pan for the finger that caught it.
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Ended, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.),
             Step::Row
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Started, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.),
             Step::List
         );
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Ended, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.),
             Step::Tap
         );
     }
@@ -600,9 +712,9 @@ mod tests {
     fn a_pan_that_ends_without_catching_a_fling_is_no_tap() {
         let swipes = Swipes::default();
         let row = SharedString::from("a");
-        swipes.pan(&row, TouchPhase::Started, true, 0., 168.);
+        swipes.pan(&row, TouchPhase::Started, true, 0., 168., 0.);
         assert_eq!(
-            swipes.pan(&row, TouchPhase::Ended, true, 0., 168.),
+            swipes.pan(&row, TouchPhase::Ended, true, 0., 168., 0.),
             Step::List
         );
     }
