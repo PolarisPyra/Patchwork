@@ -120,7 +120,7 @@ installed from a lockfile, `.github/signer` and `.github/deploy`, in a step of t
 the key or the deploy token is in any step's environment. `npm ci` takes only the packages a lockfile records, each checked against its hash.
 To move either to a new version, change it in that folder's `package.json` and run
 `npm install --package-lock-only --ignore-scripts` there. `scripts/build.sh` checks the
-`appimagetool` it downloads against a SHA-256 written in the script, and CI's `audit` job checks
+`appimagetool` and the AppImage runtime it downloads against SHA-256s written in the script, and CI's `audit` job checks
 `Cargo.lock` against the RustSec advisories on every change and each week.
 
 `latest.json` is signed too, as `latest.json.minisig` beside it, and the app reads a release only
@@ -135,4 +135,6 @@ scripts/build.sh
 ```
 
 It writes `target/release/Patchwork_amd64.AppImage`. appimagetool comes from PATH, or is
-downloaded to `target/` the first time.
+downloaded to `target/` the first time. The AppImage runtime, the part of the file that mounts
+and starts the app, is downloaded to `target/` the first time too, from a pinned type2-runtime
+release, so appimagetool does not fetch the newest one on every build.
