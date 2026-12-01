@@ -48,7 +48,7 @@ use crate::compat;
 use crate::rail::{Rail, turns_of};
 use crate::{sphere, voice};
 use crate::time::{needs_stamp, now_ms, stamp_ms};
-use crate::{PRESSED, TOUCH, count, lead_button, live_dot, round_button, tick};
+use crate::{PRESSED, RoundButton, TOUCH, count, lead_button, live_dot, round_button, tick};
 /// What the empty composer says.
 const PLACEHOLDER: &str = "Type or hold to talk";
 /// The most a message's files may hold together: the Patchwork takes about 16 MB a message, and
@@ -784,7 +784,7 @@ fn greeting(t: &Theme) -> impl IntoElement {
 }
 
 /// The chat's top bar: a round back button, and the chat's title in the middle.
-fn header(back: Button, title: &str, end: Option<Button>, t: &Theme) -> impl IntoElement {
+fn header(back: RoundButton, title: &str, end: Option<RoundButton>, t: &Theme) -> impl IntoElement {
     let slot = || div().flex_none().w(px(TOUCH));
     h_flex()
         .flex_none()

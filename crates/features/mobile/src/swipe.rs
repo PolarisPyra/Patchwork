@@ -317,15 +317,29 @@ impl Swipes {
                         0.
                     };
                     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                        if phase != DispatchPhase::Capture
+                            || event.source != ScrollSource::Touch
+                            || event.position.x < px(0.)
+                            || event.position.y < px(0.)
+                        {
                             return;
                         }
                         let inside = bounds.contains(&event.position);
                         let dx = f32::from(event.delta.pixel_delta(px(1.)).x);
+                        let ended =
+                            matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
                         match swipes.pan(&key, event.touch_phase, inside, dx, width, reach) {
                             Step::List => {}
-                            Step::Row => cx.stop_propagation(),
+                            Step::Row => {
+                                if ended && crate::absorb_fling(cx) {
+                                    swipes.0.borrow_mut().gesture = Gesture::Idle;
+                                }
+                                cx.stop_propagation();
+                            }
                             Step::Full => {
+                                if crate::absorb_fling(cx) {
+                                    swipes.0.borrow_mut().gesture = Gesture::Idle;
+                                }
                                 cx.stop_propagation();
                                 if let Some(run) = &full {
                                     crate::tick(cx);
@@ -333,6 +347,7 @@ impl Swipes {
                                 }
                             }
                             Step::Tap => {
+                                crate::absorb_fling(cx);
                                 cx.stop_propagation();
                                 tap(window, cx);
                             }

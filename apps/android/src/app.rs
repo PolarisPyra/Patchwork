@@ -44,6 +44,7 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             Session::set_about(about, cx);
             patchwork_mobile::scan::set_camera(camera, cx);
             patchwork_mobile::set_haptic(patchwork_android_platform::haptic, cx);
+            patchwork_mobile::set_absorb_fling(patchwork_android_platform::absorb_fling, cx);
             crate::voice::connect(cx);
             if let Some(dir) = data {
                 keep_prefs(dir.clone(), cx);
