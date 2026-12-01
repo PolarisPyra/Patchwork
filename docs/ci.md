@@ -103,6 +103,7 @@ as above.
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Site | Deploying to the `patchwork-site` Pages project. Without the token the workflow fails. |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Release (`publish`) | Signing the release's files |
+| `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | Release (`android`) | Signing the APK. The keystore is base64; every release must use the same one, or phones refuse the update. A release without it fails; a build check signs with a throwaway key |
 | `RELEASE_DEPLOY_KEY` | Release | Pushing the release commit to `main` without a PR |
 | `DISCORD_RELEASE_WEBHOOK_URL` | Release | Announcing the release; without it nothing is posted |
 

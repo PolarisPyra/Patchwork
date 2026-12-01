@@ -1,7 +1,7 @@
 name: CI
 
 # Checks every PR, a run started by hand and a weekly run on main. Two jobs side by side: check
-# (rustfmt and clippy) and audit (Cargo.lock against the RustSec
+# (rustfmt, clippy, and clippy on the Android app for the phone's target) and audit (Cargo.lock against the RustSec
 # advisories, so an advisory on something the app ships is seen without anyone having to look).
 # On a PR that touches no Rust inputs (docs, site, other workflows), check skips the Rust build and
 # finishes in seconds while still satisfying the ruleset on main.
@@ -79,6 +79,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt, clippy
+          targets: aarch64-linux-android
 
       # Saved only from main, so a run by hand on another branch starts from main's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -94,6 +95,21 @@ jobs:
       - name: Lint
         if: steps.changed.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The Android app and its platform build only for Android, where much of their code is. The
+      # runner image has the NDK, whose clang compiles their C.
+      - name: Lint Android
+        if: steps.changed.outputs.rust == 'true'
+        run: |
+          ndk=$ANDROID_NDK_LATEST_HOME
+          bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
+          export ANDROID_NDK_HOME=$ndk
+          export CC_aarch64_linux_android=$bin/aarch64-linux-android30-clang
+          export CXX_aarch64_linux_android=$bin/aarch64-linux-android30-clang++
+          export AR_aarch64_linux_android=$bin/llvm-ar
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
+          cargo clippy -p patchwork-android -p patchwork-android-platform -p patchwork-mobile \
+            --target aarch64-linux-android --all-targets -- -D warnings
 
   audit:
     runs-on: ubuntu-24.04

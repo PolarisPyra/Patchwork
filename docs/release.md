@@ -26,7 +26,7 @@ link to the release's page.
 1. Merge the PRs the release should have. A release ships whatever is on `origin/main` when it
    starts; a PR still waiting on its checks is not in it.
 2. Start the Release workflow on `main`. It picks the next `YY.M.N` version this month (or `0` in a
-   new month), writes the notes, builds all three platforms, signs and publishes the release,
+   new month), writes the notes, builds all four platforms, signs and publishes the release,
    creates the git tag on that commit, and commits `Release YY.M.N` to `main`:
 
    ```sh
@@ -57,9 +57,10 @@ The Release workflow (`.github/workflows/release.yml`) runs these jobs:
 
 1. `notes` writes the notes, sets the tag's version in `Cargo.toml` and `Cargo.lock`, and puts the
    notes at the top of `CHANGELOG.md` as `## [YY.M.N] - YYYY-MM-DD`, for the builds only.
-2. `linux`, `windows` and `macos` build the three apps and the helpers at that version, side by
-   side.
-3. `publish` starts once all three are built. It signs every file, publishes the release with all
+2. `linux`, `windows`, `macos` and `android` build the four apps and the helpers at that
+   version, side by side. `android` builds `Patchwork_android.apk` for arm64 and x86_64 phones with
+   `scripts/cargo-android`, signed with the Android release key (below).
+3. `publish` starts once all four are built. It signs every file, publishes the release with all
    of them at once, announces it on Discord, and commits the version and the notes to `main` as
    "Release YY.M.N".
 
@@ -86,7 +87,7 @@ gh run rerun <run-id> --failed                 # re-run the failed jobs
 
 ### Build checks
 
-A "Release build check" run builds the three apps and publishes nothing. It refreshes the Rust
+A "Release build check" run builds the four apps and publishes nothing. It refreshes the Rust
 caches that tag runs restore and shows a broken release build before a tag does
 ([CI and deploys](ci.md#caches)). A release never needs one first. To run one now, for example after changing a dependency or the workflow:
 

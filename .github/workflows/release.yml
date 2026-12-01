@@ -2,16 +2,16 @@ name: Release
 
 # Triggering a release (via `gh workflow run release.yml` or pushing a tag YY.M.N) runs three steps:
 #
-#   notes  →  linux, windows, macos  →  publish
+#   notes  →  linux, windows, macos, android  →  publish
 #
 # notes picks the next YY.M.N version when started by hand, writes the release notes and updates
-# the version for the builds. The three builds run side by side. publish waits for all three, signs
+# the version for the builds. The four builds run side by side. publish waits for all four, signs
 # everything, publishes the GitHub release (creating the tag if needed) with the latest.json the
 # app's update check reads, announces it on Discord and commits "Release YY.M.N" to main. Nothing
 # is published until every platform is built, so a release is never missing a download. A Mac
 # runner that never starts is re-run by retry.yml. docs/release.md explains it.
 #
-# A manual `mode=check` run is a "Release build check": it builds all three and publishes nothing,
+# A manual `mode=check` run is a "Release build check": it builds all four and publishes nothing,
 # to catch a broken release build or refresh the Rust caches after a dependency change.
 #
 # Actions are pinned to commits; the comment after each names the version it was.
@@ -338,14 +338,69 @@ jobs:
             dmg/Patchwork.app/Contents/MacOS/patchwork-remote-*
           if-no-files-found: error
 
+  android:
+    needs: notes
+    # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
+    if: ${{ !failure() && !cancelled() }}
+    # The runner image has the Android SDK, an NDK and a JDK, which scripts/cargo-android finds.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-  # Publishes the release once all three platforms are built, and only then: the release stays a
+      # The release's version and notes, from the notes job. The APK takes its version from them.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.notes.result == 'success'
+        with:
+          name: notes
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      # Saved only by runs on main. A cache saved from a tag can be read by that tag alone, and each
+      # release's three filled the repository's 10 GB and pushed out the ones main had saved.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # A release is signed with the Android release key (the ANDROID_KEYSTORE secret, base64, with
+      # ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS), so each release installs over the last.
+      # A build check without the key signs with a throwaway debug key instead.
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PATCHWORK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PATCHWORK_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASING: ${{ needs.notes.result == 'success' }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE" ]; then
+            echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export PATCHWORK_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          elif [ "$RELEASING" = true ]; then
+            echo "::error::ANDROID_KEYSTORE is not set, so the APK cannot be signed for a release"
+            exit 1
+          else
+            unset PATCHWORK_ANDROID_KEYSTORE_PASSWORD PATCHWORK_ANDROID_KEY_ALIAS
+          fi
+          scripts/cargo-android --release --no-run
+          rm -f "$RUNNER_TEMP/release.keystore"
+          cp target/android/Patchwork.apk Patchwork_android.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android
+          path: Patchwork_android.apk
+          if-no-files-found: error
+
+  # Publishes the release once all four platforms are built, and only then: the release stays a
   # draft until every file is on it, so latest.json, the website's links (releases/latest/download)
   # and the app's update check never name a file that is missing. Every step can run again: a
   # re-run replaces the files of a draft, leaves a published release as it is, announces only what
   # it published itself, and commits to main only when main does not have the release yet.
   publish:
-    needs: [notes, linux, windows, macos]
+    needs: [notes, linux, windows, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -382,8 +437,9 @@ jobs:
       # Each file is signed with the release key (the TAURI_SIGNING_PRIVATE_KEY secret and its
       # password), and its signature is checked against the key built into the app, as the app
       # will check it. latest.json names each app's address, SHA-256 and signature, which the
-      # updater reads, and is signed the same way as latest.json.minisig. The SSH host helpers are
-      # signed beside the apps; the app checks them before copying one to a host.
+      # updater reads, and is signed the same way as latest.json.minisig. The SSH host helpers and
+      # the Android APK are signed beside the apps; the app checks a helper before copying it to a
+      # host. The APK is not in latest.json: the desktop updater has no use for it.
       - name: Sign the files
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -419,7 +475,7 @@ jobs:
               '. + [{name: $name, browser_download_url: $url, digest: $digest, signature: $signature}]' \
               <<< "$assets")
           done
-          for name in $helpers; do sign "$name"; done
+          for name in $helpers Patchwork_android.apk; do sign "$name"; done
           jq -n --arg tag "$TAG" --rawfile body "$RUNNER_TEMP/notes/notes.md" --argjson assets "$assets" \
             '{tag_name: $tag, body: $body, withdrawn: [], assets: $assets}' > latest.json
           sign latest.json
