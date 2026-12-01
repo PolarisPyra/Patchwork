@@ -20,14 +20,66 @@ pub struct SignIn {
 }
 
 impl SignIn {
-    /// The variables the terminal runs it with.
+    /// The variables the terminal runs it with: all of them, as a terminal starts with none but
+    /// these, without the ones that would sign it in to another account, and with the folder.
     #[must_use]
     pub fn env(&self) -> Vec<(String, String)> {
-        vec![(
-            "CLAUDE_CONFIG_DIR".to_owned(),
-            self.config_dir.to_string_lossy().into_owned(),
-        )]
+        let login = crate::system::login_env();
+        let around = crate::system::host_env()
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .chain(login.iter().cloned());
+        with_folder(around, &self.config_dir)
     }
+
+    /// Opens the sign-in in a console window of its own, where the system has them: on Windows,
+    /// where a program in Patchwork's terminal can't read the code the person pastes back. Returns
+    /// false elsewhere, to run it in a terminal tab instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when Claude Code can't be started.
+    pub fn open_in_console(&self) -> Result<bool, Error> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NEW_CONSOLE: u32 = 0x10;
+            let mut cmd = std::process::Command::new(&self.program);
+            cmd.args(&self.args)
+                .env_clear()
+                .envs(self.env())
+                .creation_flags(CREATE_NEW_CONSOLE);
+            if let Some(home) = self.config_dir.parent() {
+                cmd.current_dir(home);
+            }
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Claude Code's sign-in didn't start: {e}"))?;
+            std::thread::spawn(move || child.wait());
+            Ok(true)
+        }
+        #[cfg(not(windows))]
+        Ok(false)
+    }
+}
+
+/// `around` without the variables that would sign Claude in elsewhere, and with `dir` as its
+/// config folder.
+fn with_folder(
+    around: impl Iterator<Item = (String, String)>,
+    dir: &Path,
+) -> Vec<(String, String)> {
+    let ours = |key: &str| {
+        key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")
+            || super::KEY_VARS.iter().any(|k| key.eq_ignore_ascii_case(k))
+    };
+    around
+        .filter(|(key, _)| !ours(key))
+        .chain(std::iter::once((
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            dir.to_string_lossy().into_owned(),
+        )))
+        .collect()
 }
 
 /// The first `.claude-account<n>` in `home` that isn't signed in yet, from 2, as Claude Code's own
@@ -63,6 +115,22 @@ impl Core {
 mod tests {
     use super::*;
     use crate::system::new_id;
+
+    #[test]
+    fn the_sign_in_keeps_the_environment_but_its_account() {
+        let around = [
+            ("PATH", "/bin"),
+            ("ANTHROPIC_API_KEY", "a key"),
+            ("claude_config_dir", "another folder"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let env = with_folder(around.into_iter(), Path::new("new"));
+        assert_eq!(
+            env,
+            [("PATH", "/bin"), ("CLAUDE_CONFIG_DIR", "new")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        );
+    }
 
     #[test]
     fn a_new_folder_is_one_not_signed_in() {
