@@ -8,6 +8,7 @@
 // Rust guideline compliant 2026-10-09
 
 pub mod app;
+pub mod capability;
 pub mod chats;
 pub mod devices;
 pub mod frames;
@@ -15,6 +16,8 @@ pub mod messages;
 pub mod methods;
 pub mod pushes;
 pub mod turns;
+
+pub use capability::{Capabilities, CapabilityVersion, Compatibility, Features};
 
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;

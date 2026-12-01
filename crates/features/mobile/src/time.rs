@@ -31,20 +31,20 @@ fn days_before(at: NaiveDateTime, now: NaiveDateTime) -> i64 {
     (now.date() - at.date()).num_days()
 }
 
-/// A list row's time: "14:05" today, "Yesterday", the weekday this week, else "Nov 28".
+/// A list row's time: "2:05 PM" today, "Yesterday", the weekday this week, else "Nov 28".
 fn short(at: NaiveDateTime, now: NaiveDateTime) -> String {
     match days_before(at, now) {
-        ..=0 => at.format("%H:%M").to_string(),
+        ..=0 => at.format("%-I:%M %p").to_string(),
         1 => "Yesterday".to_string(),
         2..=6 => at.format("%a").to_string(),
         _ => at.format("%b %-d").to_string(),
     }
 }
 
-/// A chat's day stamp: "Today 14:05", "Yesterday 18:20", "Monday 9:30" this week, else
-/// "Nov 28, 18:20".
+/// A chat's day stamp: "Today 2:05 PM", "Yesterday 6:20 PM", "Monday 9:30 AM" this week, else
+/// "Nov 28, 6:20 PM".
 fn stamp(at: NaiveDateTime, now: NaiveDateTime) -> String {
-    let time = at.format("%H:%M");
+    let time = at.format("%-I:%M %p");
     match days_before(at, now) {
         ..=0 => format!("Today {time}"),
         1 => format!("Yesterday {time}"),
@@ -83,7 +83,10 @@ mod tests {
     #[test]
     fn a_row_shows_the_time_today_and_the_day_before_that() {
         let now = at(30, 14, 0);
-        assert_eq!(short(at(30, 9, 5), now), "09:05");
+        assert_eq!(short(at(30, 0, 5), now), "12:05 AM");
+        assert_eq!(short(at(30, 9, 5), now), "9:05 AM");
+        assert_eq!(short(at(30, 12, 0), now), "12:00 PM");
+        assert_eq!(short(at(30, 14, 5), now), "2:05 PM");
         assert_eq!(short(at(29, 23, 0), now), "Yesterday");
         assert_eq!(short(at(26, 8, 0), now), "Thu");
         assert_eq!(short(at(2, 8, 0), now), "Nov 2");
@@ -92,10 +95,10 @@ mod tests {
     #[test]
     fn a_day_stamp_names_the_day_and_the_time() {
         let now = at(30, 14, 0);
-        assert_eq!(stamp(at(30, 9, 41), now), "Today 09:41");
-        assert_eq!(stamp(at(29, 18, 20), now), "Yesterday 18:20");
-        assert_eq!(stamp(at(26, 8, 0), now), "Thursday 08:00");
-        assert_eq!(stamp(at(2, 8, 0), now), "Nov 2, 08:00");
+        assert_eq!(stamp(at(30, 9, 41), now), "Today 9:41 AM");
+        assert_eq!(stamp(at(29, 18, 20), now), "Yesterday 6:20 PM");
+        assert_eq!(stamp(at(26, 8, 0), now), "Thursday 8:00 AM");
+        assert_eq!(stamp(at(2, 8, 0), now), "Nov 2, 8:00 AM");
     }
 
     #[test]

@@ -21,7 +21,7 @@ use patchwork_protocol::methods::{
     StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
-use patchwork_protocol::{Method, decode, encode};
+use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
 use super::wire::{agent_id, client_chat, client_message};
@@ -45,6 +45,7 @@ impl Handler for Core {
                     platform: platform().to_string(),
                     home_dir: patchwork_platform::files::paths::home_dir(),
                     data_dir: patchwork_platform::dirs().data.clone(),
+                    capabilities: Capabilities::current(),
                 })
             }),
             ListProjects::NAME => answer::<ListProjects>(params, |_| Ok(projects(core))),

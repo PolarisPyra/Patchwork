@@ -6457,6 +6457,7 @@ dependencies = [
  "patchwork-design-text",
  "patchwork-design-theme",
  "patchwork-protocol",
+ "patchwork-themes",
  "patchwork-views-chat",
  "qrcodegen",
  "rqrr",

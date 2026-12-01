@@ -21,7 +21,9 @@ use patchwork_design_theme::{fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::actions::{self, project_key};
+use crate::compat;
 use crate::hold::{Hold, Run, on_hold};
+use crate::install;
 use crate::overlay;
 use crate::pull::{Pull, on_pull, pull_gap};
 use crate::time::{now_ms, short_ms};
@@ -103,8 +105,8 @@ pub fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Vec<Proje
 pub struct ProjectsScreen {
     /// The list's scroll position and pull to refresh.
     pull: Pull,
-    /// Redraws the screen whenever the session changes.
-    _session: Subscription,
+    /// Redraws the screen whenever the session or in-app updater changes.
+    _subscriptions: [Subscription; 2],
 }
 
 impl std::fmt::Debug for ProjectsScreen {
@@ -119,7 +121,10 @@ impl ProjectsScreen {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         Self {
             pull: Pull::default(),
-            _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
+            _subscriptions: [
+                cx.observe_global::<Session>(|_, cx| cx.notify()),
+                install::observe(cx),
+            ],
         }
     }
 }
@@ -196,6 +201,7 @@ impl Render for ProjectsScreen {
                 &t,
             )
         });
+        let banner = compat::banner(&t, cx).map(|card| div().px_3().pt_3().pb_1().child(card));
         let notice = notice.map(|text| {
             div()
                 .px_4()
@@ -237,6 +243,7 @@ impl Render for ProjectsScreen {
                                 v_flex()
                                     .w_full()
                                     .min_h_full()
+                                    .children(banner)
                                     .children(notice)
                                     .children(empty)
                                     .children(items),

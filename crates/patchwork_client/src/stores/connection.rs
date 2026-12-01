@@ -98,6 +98,7 @@ mod tests {
             last_seen_at: None,
             token_hint: hint.into(),
             about: patchwork_protocol::devices::DeviceAbout::default(),
+            capabilities: None,
         }
     }
 

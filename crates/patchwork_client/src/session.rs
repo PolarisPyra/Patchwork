@@ -9,8 +9,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::Method;
-use patchwork_protocol::NoParams;
+use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features, Method, NoParams};
 use patchwork_protocol::app::ServerInfo;
 use patchwork_protocol::app::ProjectParams;
 use patchwork_protocol::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
@@ -77,6 +76,31 @@ impl Session {
     /// Sets what this device says about itself on pairing and on each connect.
     pub fn set_about(about: DeviceAbout, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| session.about = about);
+    }
+
+    /// Whether this build and the connected Patchwork speak a common capability version, once
+    /// [`Self::server`] has loaded.
+    #[must_use]
+    pub fn compatibility(&self) -> Option<Compatibility> {
+        self.server
+            .as_ref()
+            .map(|server| Capabilities::current().check(server.capabilities))
+    }
+
+    /// Whether the connected Patchwork advertises at least `capability`.
+    #[must_use]
+    pub fn server_supports(&self, capability: CapabilityVersion) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|server| server.supports(capability))
+    }
+
+    /// Whether the connected Patchwork advertises every bit in `feature`.
+    #[must_use]
+    pub fn server_has_feature(&self, feature: Features) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|server| server.has_feature(feature))
     }
 
     /// Takes answers and pushes from `transport`, reached at `address`, and loads its projects,
@@ -192,16 +216,53 @@ impl Session {
         .detach();
     }
 
-    /// Loads the projects, the chats and the open chat's messages anew.
+    /// Loads `server.info` first to verify capability compatibility, and when compatible loads the
+    /// projects, chats, and open chat's messages. Checking `server.info` first avoids firing
+    /// parallel RPCs that would fail with noisy errors when a breaking capability bump occurs.
     pub fn reload(cx: &mut App) {
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            return;
+        };
+        let source = Arc::downgrade(&transport);
+        let task =
+            cx.background_spawn(async move { transport.call::<GetServerInfo>(&NoParams {}) });
+        cx.spawn(async move |cx| {
+            let answer = task.await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                match answer {
+                    Ok(info) => {
+                        let compatible = Capabilities::current()
+                            .check(info.capabilities)
+                            .is_compatible();
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.server = Some(info);
+                            session.connection.error = None;
+                        });
+                        if compatible {
+                            Self::reload_lists(cx);
+                        }
+                    }
+                    Err(e) => {
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.connection.error = Some(e.to_string());
+                        });
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Loads the projects, chats, and open chat's messages once compatibility has been verified.
+    fn reload_lists(cx: &mut App) {
         Self::call::<ListProjects>(NoParams {}, cx, |session, projects| {
             session.projects.list = projects;
             session.projects.loaded = true;
         });
         Self::reload_chats(cx);
-        // The app checks the version before it sends, and the Patchwork may have been updated
-        // while the socket was closed.
-        Self::load_server_info(cx);
         if let Some(open) = Self::get(cx).chats.open.clone() {
             Self::load_messages(open, cx);
         }

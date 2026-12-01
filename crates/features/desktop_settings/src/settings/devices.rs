@@ -19,6 +19,7 @@ use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, img, prelude::*
 use patchwork_client::local::server::{
     CoreServer, Device, PairCode, ServerInfo, qr_logo_space, qr_modules,
 };
+use patchwork_model::capability::{Capabilities, Compatibility};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{
     Section, alert, described_token_row, empty_described, switch, token_row,
@@ -44,12 +45,31 @@ fn device_skeleton(at: usize) -> AnyElement {
 }
 
 /// The line under a paired device's name: what it said it is, such as `Samsung SM-S926U ·
-/// Android 16 · Patchwork 26.12.0`, or else the system it runs, for one that never said more.
+/// Android 16 · Patchwork 26.12.0`, or else the system it runs, for one that never said more,
+/// followed by its persisted capability/compatibility status when reported.
 fn described(device: &Device) -> String {
-    device
+    let base = device
         .about
         .summary()
-        .unwrap_or_else(|| platform_name(&device.platform))
+        .unwrap_or_else(|| platform_name(&device.platform));
+    let Some(caps) = device.capabilities else {
+        return base;
+    };
+    let status = match Capabilities::current().check(caps) {
+        Compatibility::Compatible => {
+            let features = caps.effective_features().count();
+            if features > 0 {
+                format!("v{} · {features} features", caps.current)
+            } else {
+                format!("v{}", caps.current)
+            }
+        }
+        Compatibility::PeerTooOld { .. } => format!("Outdated (v{}) — update app", caps.current),
+        Compatibility::LocalTooOld { .. } => {
+            format!("Newer app (v{}) — update Patchwork", caps.current)
+        }
+    };
+    format!("{base} · {status}")
 }
 
 /// `platform` as people write it, such as `Android` for `android`.
@@ -567,11 +587,12 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
 #[cfg(test)]
 mod tests {
     use patchwork_client::local::server::Device;
+    use patchwork_model::capability::{Capabilities, CapabilityVersion, Features};
     use patchwork_model::device::DeviceAbout;
 
     use super::described;
 
-    fn phone(about: DeviceAbout) -> Device {
+    fn phone(about: DeviceAbout, capabilities: Option<Capabilities>) -> Device {
         Device {
             id: "d1".into(),
             name: "Android phone".into(),
@@ -580,6 +601,7 @@ mod tests {
             created_at_ms: 0,
             last_seen_ms: None,
             about,
+            capabilities,
         }
     }
 
@@ -591,13 +613,36 @@ mod tests {
             app_version: Some("26.12.0".into()),
         };
         assert_eq!(
-            described(&phone(about)),
+            described(&phone(about, None)),
             "Samsung SM-S926U · Android 16 · Patchwork 26.12.0"
         );
     }
 
     #[test]
     fn a_device_that_said_nothing_shows_its_system() {
-        assert_eq!(described(&phone(DeviceAbout::default())), "Android");
+        assert_eq!(described(&phone(DeviceAbout::default(), None)), "Android");
+    }
+
+    #[test]
+    fn a_device_with_persisted_capabilities_shows_feature_count_or_incompatibility() {
+        let current = described(&phone(
+            DeviceAbout::default(),
+            Some(Capabilities::current()),
+        ));
+        assert!(current.contains("v1"));
+        assert!(current.contains("features"));
+
+        let legacy = described(&phone(DeviceAbout::default(), Some(Capabilities::LEGACY)));
+        assert!(legacy.contains("Outdated"));
+
+        let future = described(&phone(
+            DeviceAbout::default(),
+            Some(Capabilities {
+                current: CapabilityVersion(5),
+                min: CapabilityVersion(4),
+                features: Features::ALL_CURRENT,
+            }),
+        ));
+        assert!(future.contains("Newer app"));
     }
 }

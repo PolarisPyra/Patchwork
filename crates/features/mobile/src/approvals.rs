@@ -10,10 +10,11 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement as _, Subscription, Styled as _, Window, div,
     px,
 };
-use patchwork_client::{PendingApproval, Session};
+use patchwork_client::{Features, PendingApproval, Session};
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 
+use crate::compat;
 use crate::{TOUCH, empty_state, lead_button, list_head};
 
 /// What the approvals screen asks the app for.
@@ -177,7 +178,11 @@ fn card(
                     .h(px(TOUCH))
                     .rounded_full()
                     .label("Deny")
-                    .on_click(move |_, _, cx| Session::answer(&denied, false, cx)),
+                    .on_click(move |_, window, cx| {
+                        if compat::gate("answer approvals", Features::APPROVALS, window, cx) {
+                            Session::answer(&denied, false, cx);
+                        }
+                    }),
                 )
                 .child(
                     Button::new(SharedString::from(format!(
@@ -189,7 +194,11 @@ fn card(
                     .h(px(TOUCH))
                     .rounded_full()
                     .label("Allow")
-                    .on_click(move |_, _, cx| Session::answer(&allowed, true, cx)),
+                    .on_click(move |_, window, cx| {
+                        if compat::gate("answer approvals", Features::APPROVALS, window, cx) {
+                            Session::answer(&allowed, true, cx);
+                        }
+                    }),
                 ),
         )
 }

@@ -126,6 +126,10 @@ impl Nav {
         let overlay = cx.new(Overlay::new);
         let fps = cx.new(FpsMeter::new);
         cx.observe_global::<Hud>(|_, cx| cx.notify()).detach();
+        cx.observe_window_appearance(window, |_, window, cx| {
+            patchwork_design_theme::follow(window.appearance(), cx);
+        })
+        .detach();
         cx.subscribe(&pairing, |nav, _, event, cx| match event {
             // As in the Claude app, the app opens on a new chat, with the menu at its top left.
             PairingEvent::Paired(_) => nav.new_chat(None, true, cx),
@@ -148,12 +152,12 @@ impl Nav {
                 nav.open(Screen::Chat, cx);
             }
             ChatsEvent::New(project) => nav.new_chat(project.clone(), false, cx),
-            ChatsEvent::Back => nav.back(cx),
+            ChatsEvent::Back => nav.leave(window, cx),
             ChatsEvent::Menu => nav.open_drawer(window, cx),
         })
         .detach();
         cx.subscribe_in(&chat, window, |nav, _, event, window, cx| match event {
-            ChatEvent::Back => nav.back(cx),
+            ChatEvent::Back => nav.leave(window, cx),
             ChatEvent::Menu => nav.open_drawer(window, cx),
         })
         .detach();
@@ -161,7 +165,7 @@ impl Nav {
             &approvals,
             window,
             |nav, _, event, window, cx| match event {
-                ApprovalsEvent::Back => nav.back(cx),
+                ApprovalsEvent::Back => nav.leave(window, cx),
                 ApprovalsEvent::Menu => nav.open_drawer(window, cx),
                 ApprovalsEvent::Open(chat_id) => {
                     Session::open(chat_id.clone(), cx);
@@ -171,7 +175,7 @@ impl Nav {
         )
         .detach();
         cx.subscribe_in(&archived, window, |nav, _, event, window, cx| match event {
-            ArchivedEvent::Back => nav.back(cx),
+            ArchivedEvent::Back => nav.leave(window, cx),
             ArchivedEvent::Menu => nav.open_drawer(window, cx),
             ArchivedEvent::Open(chat_id) => {
                 Session::open(chat_id.clone(), cx);
@@ -180,7 +184,7 @@ impl Nav {
         })
         .detach();
         cx.subscribe_in(&settings, window, |nav, _, event, window, cx| match event {
-            SettingsEvent::Back => nav.back(cx),
+            SettingsEvent::Back => nav.leave(window, cx),
             SettingsEvent::Menu => nav.open_drawer(window, cx),
         })
         .detach();
@@ -235,8 +239,12 @@ impl Nav {
             DrawerEvent::ShowApprovals => self.restart(Screen::Approvals, cx),
             DrawerEvent::ShowArchived => self.restart(Screen::Archived, cx),
             DrawerEvent::ShowSettings => {
+                // Match Claude Android: Settings pushes over the active screen with a Back arrow
+                // and slide-in transition, preserving any open chat underneath.
                 self.settings.update(cx, SettingsScreen::show);
-                self.restart(Screen::Settings, cx);
+                if self.shown != Screen::Settings {
+                    self.open(Screen::Settings, cx);
+                }
             }
         }
     }
@@ -263,7 +271,7 @@ impl Nav {
 
     /// Slides the app's menu open, putting the keyboard away.
     fn open_drawer(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !self.can_open_drawer() {
+        if !self.can_open_drawer(cx) {
             return;
         }
         window.blur(cx);
@@ -280,9 +288,12 @@ impl Nav {
         cx.notify();
     }
 
-    /// Whether the menu can come out: on a first screen, past pairing.
-    fn can_open_drawer(&self) -> bool {
-        self.shown != Screen::Pairing && !self.history.any()
+    /// Whether the menu can come out: on a first screen, past pairing, and not inside a Settings
+    /// sub-page.
+    fn can_open_drawer(&self, cx: &App) -> bool {
+        self.shown != Screen::Pairing
+            && !self.history.any()
+            && !(self.shown == Screen::Settings && self.settings.read(cx).in_subpage())
     }
 
     /// Whether the system back button has a step to go back. With no page behind the shown one,
@@ -294,12 +305,14 @@ impl Nav {
         }
         match self.shown {
             Screen::Pairing => self.pairing.read(cx).scanning(),
+            Screen::Settings => self.settings.read(cx).in_subpage() || self.history.any(),
             _ => self.history.any(),
         }
     }
 
     /// Goes back one step for the system back button: shuts a menu or the app's menu first,
-    /// closes the camera on pairing, else returns to the page the shown one was opened from.
+    /// closes the camera on pairing, exits a Settings sub-page, else returns to the page the
+    /// shown one was opened from.
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if overlay::is_open(cx) {
             overlay::close(window, cx);
@@ -308,6 +321,8 @@ impl Nav {
         } else if self.shown == Screen::Pairing {
             self.pairing
                 .update(cx, |pairing, cx| pairing.back(window, cx));
+        } else if self.shown == Screen::Settings && self.settings.read(cx).in_subpage() {
+            self.settings.update(cx, SettingsScreen::go_back);
         } else {
             self.back(cx);
         }
@@ -322,10 +337,13 @@ impl Nav {
         self.show(previous, cx);
     }
 
-    /// Opens `screen` over the shown one, so back returns here.
+    /// Opens `screen` over the shown one with a horizontal push slide, so back returns here.
     fn open(&mut self, screen: Screen, cx: &mut Context<'_, Self>) {
-        self.history.open(self.shown, screen);
-        self.show(screen, cx);
+        if self.shown != screen {
+            self.history.open(self.shown, screen);
+            self.pull.enter();
+            self.show(screen, cx);
+        }
     }
 
     /// Shows `screen` with nothing behind it, closing the chat when leaving it.
@@ -334,6 +352,7 @@ impl Nav {
             self.leave_chat(cx);
         }
         self.history.clear();
+        self.pull.reset();
         self.show(screen, cx);
     }
 
@@ -367,7 +386,7 @@ impl Nav {
     /// Goes back for the system back button: a page slides off to the right first, so the move
     /// reads as going back.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.can_pull() && !overlay::is_open(cx) {
+        if self.can_pull(cx) && !overlay::is_open(cx) {
             self.pull.leave();
             cx.notify();
         } else {
@@ -375,9 +394,12 @@ impl Nav {
         }
     }
 
-    /// Whether the shown page slides off to go back: any but pairing, with a page behind.
-    fn can_pull(&self) -> bool {
-        self.shown != Screen::Pairing && self.history.any()
+    /// Whether the shown page slides off to go back: any but pairing (or a Settings sub-page),
+    /// with a page behind.
+    fn can_pull(&self, cx: &App) -> bool {
+        self.shown != Screen::Pairing
+            && !(self.shown == Screen::Settings && self.settings.read(cx).in_subpage())
+            && self.history.any()
     }
 
     /// Watches the pans over a first screen for a swipe sideways, which moves the app's menu with
@@ -560,7 +582,7 @@ impl Render for Nav {
         // The swipe listens on a first screen, to draw the menu out or push it back, unless a
         // dialog or popover is up and has the touch.
         let swipe =
-            (self.can_open_drawer() && !overlay::is_open(cx)).then(|| self.swipe_listener(cx));
+            (self.can_open_drawer(cx) && !overlay::is_open(cx)).then(|| self.swipe_listener(cx));
         let t = theme(cx);
         let under = self.history.peek().filter(|_| offset > 0.);
         let screen = self.view(self.shown);
@@ -589,7 +611,7 @@ impl Render for Nav {
                         .absolute()
                         .inset_0()
                         .occlude()
-                        .bg(gpui::black().opacity(0.5 * (1. - share))),
+                        .bg(gpui::black().opacity(0.45 * (1. - share))),
                 )
             })
             .child(
@@ -600,7 +622,7 @@ impl Render for Nav {
                     .bg(t.bg_app)
                     .when(offset > 0., |page| {
                         page.shadow(vec![BoxShadow {
-                            color: gpui::black().opacity(0.4),
+                            color: gpui::black().opacity(0.35 * (1. - share)),
                             offset: point(px(0.), px(0.)),
                             blur_radius: px(24.),
                             spread_radius: px(0.),
@@ -719,10 +741,61 @@ mod tests {
         assert!(press_back(window, cx), "Android would have closed the app");
         // The page slides off first, then the one behind it shows.
         assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Chats);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(350));
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .expect("the window is open");
         assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Projects);
+    }
+
+    #[gpui::test]
+    fn settings_pushes_over_active_screen_and_slides_back(cx: &mut TestAppContext) {
+        let (window, nav) = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            Session::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(600.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, |window, cx| cx.new(|cx| Nav::new(window, cx)))
+                .expect("a test window")
+        });
+        nav.update(cx, |nav, cx| nav.restart(Screen::Chat, cx));
+        cx.update_window(window, |_, window, cx| {
+            nav.update(cx, |nav, cx| {
+                nav.go_to(&patchwork_mobile::DrawerEvent::ShowSettings, window, cx);
+            });
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window is open");
+        // Push-in slide is active immediately after opening Settings over Chat.
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Settings);
+        assert_eq!(
+            nav.read_with(cx, |nav, _| nav.history.peek()),
+            Some(Screen::Chat)
+        );
+        assert!(matches!(
+            nav.read_with(cx, |nav, _| nav.pull.frame(std::time::Instant::now(), 400.)),
+            super::Frame::At { offset, moving: true } if offset > 0.
+        ));
+        // Settle the push-in slide, then press Back to slide Settings off back to the Chat.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        cx.run_until_parked();
+        assert!(matches!(
+            nav.read_with(cx, |nav, _| nav.pull.frame(std::time::Instant::now(), 400.)),
+            super::Frame::At { offset, moving: false } if offset == 0.
+        ));
+        assert!(press_back(window, cx));
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Settings);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Chat);
     }
 
     #[gpui::test]

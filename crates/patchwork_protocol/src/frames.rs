@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::capability::Capabilities;
+
 /// A request's answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
@@ -54,9 +56,13 @@ pub struct PushFrame {
 
 /// The answer to `GET /health`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Health {
     pub ok: bool,
     pub version: String,
     /// The sequence number of the next push.
     pub seq: u64,
+    /// The capability versions this Patchwork speaks and still accepts; zero from an older app.
+    #[serde(default)]
+    pub capabilities: Capabilities,
 }

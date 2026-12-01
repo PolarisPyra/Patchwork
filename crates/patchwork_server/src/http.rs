@@ -8,6 +8,11 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
+use patchwork_protocol::capability::{
+    CAP_HEADER, CAP_PARAM, Capabilities, CapabilityVersion, FEATURES_HEADER, FEATURES_PARAM,
+    Features, MIN_CAP_HEADER, MIN_CAP_PARAM,
+};
+
 /// The most a request's line and headers may hold; real ones are well under this.
 const MAX_HEAD: usize = 16 * 1024;
 
@@ -60,6 +65,29 @@ impl Request {
     pub fn is_upgrade(&self) -> bool {
         self.header("upgrade")
             .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+    }
+
+    /// The capability versions and feature bitmask the client declared via headers
+    /// (`X-Patchwork-Cap`, `X-Patchwork-Min-Cap`, `X-Patchwork-Features`) or query parameters
+    /// (`cap`, `minCap`, `features`), if any.
+    pub fn capabilities(&self) -> Option<Capabilities> {
+        let number = |header: &str, param: &str| {
+            self.header(header)
+                .or_else(|| self.param(param))
+                .and_then(|v| v.parse::<u32>().ok())
+        };
+        let current = number(CAP_HEADER, CAP_PARAM)?;
+        let min = number(MIN_CAP_HEADER, MIN_CAP_PARAM).unwrap_or(0);
+        let features = self
+            .header(FEATURES_HEADER)
+            .or_else(|| self.param(FEATURES_PARAM))
+            .and_then(Features::parse_wire)
+            .unwrap_or(Features::EMPTY);
+        Some(Capabilities {
+            current: CapabilityVersion(current),
+            min: CapabilityVersion(min),
+            features,
+        })
     }
 }
 
@@ -366,4 +394,57 @@ pub(crate) fn paired_page(name: &str, token: &str) -> String {
             escape(token)
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use patchwork_protocol::capability::{
+        CAP_HEADER, CAP_PARAM, Capabilities, CapabilityVersion, FEATURES_HEADER, FEATURES_PARAM,
+        Features, MIN_CAP_HEADER, MIN_CAP_PARAM,
+    };
+
+    use super::Request;
+
+    #[test]
+    fn capabilities_reads_headers_or_query_params_and_ignores_missing() {
+        let none = Request::default();
+        assert_eq!(none.capabilities(), None);
+
+        let from_headers = Request {
+            headers: vec![
+                (CAP_HEADER.into(), "3".into()),
+                (MIN_CAP_HEADER.into(), "2".into()),
+                (
+                    FEATURES_HEADER.into(),
+                    Features::ALL_CURRENT.bits().to_string(),
+                ),
+            ],
+            ..Request::default()
+        };
+        assert_eq!(
+            from_headers.capabilities(),
+            Some(Capabilities {
+                current: CapabilityVersion(3),
+                min: CapabilityVersion(2),
+                features: Features::ALL_CURRENT,
+            })
+        );
+
+        let from_query = Request {
+            query: vec![
+                (CAP_PARAM.into(), "4".into()),
+                (MIN_CAP_PARAM.into(), "1".into()),
+                (FEATURES_PARAM.into(), "0x15".into()),
+            ],
+            ..Request::default()
+        };
+        assert_eq!(
+            from_query.capabilities(),
+            Some(Capabilities {
+                current: CapabilityVersion(4),
+                min: CapabilityVersion(1),
+                features: Features::from_bits(0x15),
+            })
+        );
+    }
 }

@@ -1,19 +1,15 @@
-//! Whether a newer Patchwork for Android is out, read from the latest release on GitHub: the
-//! same `latest.json` the desktop app checks, which lists every file the release ships.
+//! Where each release of Patchwork for Android downloads from, and how versions compare.
+//!
+//! The app updates to the version of the Patchwork it is paired with rather than past it, whether
+//! the update is optional (same capability range) or required after a breaking capability bump.
 
 // Rust guideline compliant 2026-10-09
 
-use std::time::Duration;
-
-/// The latest release's list of files.
-const LATEST_URL: &str =
-    "https://github.com/PolarisPyra/Patchwork/releases/latest/download/latest.json";
+/// Where the releases' files download from, one folder for each version's tag.
+const RELEASES: &str = "https://github.com/PolarisPyra/Patchwork/releases/download";
 
 /// The name the release gives the Android app.
 const APK: &str = "Patchwork_android.apk";
-
-/// The longest the check waits for GitHub.
-const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A release of the Android app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,42 +20,16 @@ pub struct AppRelease {
     pub download_url: String,
 }
 
-/// Fetches the latest release of the Android app. It blocks, so call it off the main thread.
-///
-/// # Errors
-///
-/// Returns what went wrong, in words for the screen, when GitHub cannot be reached or the
-/// release has no Android app.
-pub fn latest_android_release() -> Result<AppRelease, String> {
-    let body = ureq::get(LATEST_URL)
-        .config()
-        .timeout_global(Some(TIMEOUT))
-        .build()
-        .call()
-        .and_then(|response| response.into_body().read_to_string())
-        .map_err(|error| {
-            log::warn!("checking for an app update failed: {error}");
-            "Could not reach GitHub to check for updates".to_string()
-        })?;
-    parse_release(&body).ok_or_else(|| "The latest release has no Android app".to_string())
-}
-
-/// Reads the Android app's release out of `latest.json`.
-fn parse_release(json: &str) -> Option<AppRelease> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let version = value.get("tag_name")?.as_str()?.to_string();
-    let download_url = value
-        .get("assets")?
-        .as_array()?
-        .iter()
-        .find(|asset| asset.get("name").and_then(serde_json::Value::as_str) == Some(APK))?
-        .get("browser_download_url")?
-        .as_str()?
-        .to_string();
-    Some(AppRelease {
-        version,
-        download_url,
-    })
+impl AppRelease {
+    /// The release of the Android app at `version`, such as the Patchwork's on the computer.
+    #[must_use]
+    pub fn of(version: &str) -> Self {
+        let version = version.trim_start_matches('v');
+        Self {
+            version: version.to_string(),
+            download_url: format!("{RELEASES}/{version}/{APK}"),
+        }
+    }
 }
 
 /// Whether `latest` is a later version than `current`, comparing their dotted numbers in turn.
@@ -77,27 +47,18 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppRelease, is_newer, parse_release};
+    use super::{AppRelease, is_newer};
 
     #[test]
-    fn the_android_app_is_found_among_the_release_files() {
-        let json = r#"{"tag_name":"26.12.0","assets":[
-            {"name":"Patchwork_amd64.AppImage","browser_download_url":"https://x/a"},
-            {"name":"Patchwork_android.apk","browser_download_url":"https://x/apk"}]}"#;
+    fn a_version_downloads_from_its_own_release() {
         assert_eq!(
-            parse_release(json),
-            Some(AppRelease {
-                version: "26.12.0".into(),
-                download_url: "https://x/apk".into(),
-            })
+            AppRelease::of("26.12.5"),
+            AppRelease {
+                version: "26.12.5".into(),
+                download_url: "https://github.com/PolarisPyra/Patchwork/releases/download/26.12.5/Patchwork_android.apk".into(),
+            }
         );
-    }
-
-    #[test]
-    fn a_release_without_the_android_app_has_nothing_to_offer() {
-        let json = r#"{"tag_name":"26.12.0","assets":[{"name":"a","browser_download_url":"b"}]}"#;
-        assert_eq!(parse_release(json), None);
-        assert_eq!(parse_release("not json"), None);
+        assert_eq!(AppRelease::of("v26.12.5").version, "26.12.5");
     }
 
     #[test]

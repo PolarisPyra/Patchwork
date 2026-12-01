@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use patchwork_protocol::devices::{Claimed, Device, DeviceAbout, EventsSince, PairingCode, PairingInfo};
+use patchwork_protocol::methods::{GetServerInfo, ListDevices};
+use patchwork_protocol::{Capabilities, Compatibility, Method};
 use patchwork_platform::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -82,6 +84,13 @@ pub trait PairingStore: Send + Sync {
     ///
     /// Returns an error when the backing store cannot be written.
     fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error>;
+
+    /// Keeps the capability version range and feature bitmask advertised by device `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the backing store cannot be written.
+    fn set_device_capabilities(&self, id: &str, caps: Capabilities) -> Result<(), Error>;
 
     /// Saves a pairing code, expiring any older codes at or before `now_ms`.
     ///
@@ -188,8 +197,14 @@ impl Caller {
 }
 
 /// Who `token` belongs to: the server, a paired device, or no one. A device's scopes are read
-/// anew each time, so a revoked or narrowed device loses its rights on its next call.
-pub(crate) fn caller(live: &Live, store: &dyn PairingStore, token: Option<&str>) -> Option<Caller> {
+/// anew each time, so a revoked or narrowed device loses its rights on its next call. When `peer`
+/// carries capabilities that differ from what is stored, they are persisted to SQLite.
+pub(crate) fn caller(
+    live: &Live,
+    store: &dyn PairingStore,
+    token: Option<&str>,
+    peer: Option<Capabilities>,
+) -> Option<Caller> {
     let token = token?;
     if pairing::same_token(token, &live.token) {
         return Some(Caller::Server);
@@ -203,6 +218,12 @@ pub(crate) fn caller(live: &Live, store: &dyn PairingStore, token: Option<&str>)
     };
     if let Err(e) = store.touch_device(&paired.device.id, now_ms()) {
         log::warn!(error:% = e; "could not note when a device was last seen: {{error}}");
+    }
+    if let Some(caps) = peer
+        && paired.device.capabilities != Some(caps)
+        && let Err(e) = store.set_device_capabilities(&paired.device.id, caps)
+    {
+        log::warn!(error:% = e; "could not store device capabilities: {{error}}");
     }
     Some(Caller::Device {
         id: paired.device.id,
@@ -219,6 +240,7 @@ pub(crate) fn dispatch(
     live: &Live,
     backend: &Arc<dyn Handler>,
     caller: Option<&Caller>,
+    peer: Option<Capabilities>,
     method: &str,
     params: &Value,
 ) -> Result<Value, Error> {
@@ -228,9 +250,12 @@ pub(crate) fn dispatch(
             store,
             &live.shared.guesses,
             text(params, method, "code")?,
-            params["name"].as_str().unwrap_or_default(),
-            params["platform"].as_str().unwrap_or_default(),
-            about(params),
+            pairing::ClaimingDevice {
+                name: params["name"].as_str().unwrap_or_default(),
+                platform: params["platform"].as_str().unwrap_or_default(),
+                about: about(params),
+                capabilities: peer,
+            },
             now_ms(),
         )?;
         return value(&Claimed {
@@ -249,8 +274,17 @@ pub(crate) fn dispatch(
         store.describe_device(id, &about(params))?;
         return Ok(Value::Null);
     }
-    if !caller.may_call(method) && !unpairs_itself(caller, method, params) {
+    let self_unpair = unpairs_itself(caller, method, params);
+    if !caller.may_call(method) && !self_unpair {
         return Err(format!("This device's token may not call {method}").into());
+    }
+    // `server.info`, `auth.devices` (needed to locate self before revoking), and self-unpair stay
+    // reachable across capability bumps so an out-of-date client can always learn the computer's
+    // version and update or unpair cleanly.
+    if !is_compat_exempt(method, self_unpair)
+        && let Some(peer) = peer
+    {
+        check_peer_capabilities(Capabilities::current(), peer)?;
     }
     match method {
         "auth.devices" => value(
@@ -298,6 +332,25 @@ pub(crate) fn dispatch(
             })
         }
         _ => Arc::clone(backend).call(method, params),
+    }
+}
+
+/// Rejects calls from a peer whose declared capability range does not overlap `server`.
+fn check_peer_capabilities(server: Capabilities, peer: Capabilities) -> Result<(), Error> {
+    match server.check(peer) {
+        Compatibility::Compatible => Ok(()),
+        Compatibility::PeerTooOld { required } => Err(format!(
+            "Update your Patchwork app to talk to this computer \
+             (needs capability version {required}, app has {})",
+            peer.current
+        )
+        .into()),
+        Compatibility::LocalTooOld { required } => Err(format!(
+            "Update Patchwork on this computer to talk to this app \
+             (app needs capability version {required}, computer has {})",
+            server.current
+        )
+        .into()),
     }
 }
 
@@ -370,6 +423,12 @@ fn about(params: &Value) -> DeviceAbout {
 /// The most characters kept of each part of what a device says about itself.
 const ABOUT_CHARS: usize = 80;
 
+/// Whether `method` remains callable across incompatible capability ranges so a client can check
+/// `server.info`, locate its own device entry, and unpair itself cleanly.
+fn is_compat_exempt(method: &str, self_unpair: bool) -> bool {
+    method == GetServerInfo::NAME || method == ListDevices::NAME || self_unpair
+}
+
 /// A device as the wire `Device` type has it.
 fn device(paired: &PairedDevice) -> Device {
     let d = &paired.device;
@@ -382,6 +441,7 @@ fn device(paired: &PairedDevice) -> Device {
         last_seen_at: d.last_seen_ms,
         token_hint: paired.token_hint.clone(),
         about: d.about.clone(),
+        capabilities: d.capabilities,
     }
 }
 
@@ -392,9 +452,39 @@ fn value<T: Serialize>(answer: &T) -> Result<Value, Error> {
 
 #[cfg(test)]
 mod tests {
+    use patchwork_protocol::{Capabilities, CapabilityVersion, Features};
     use serde_json::json;
 
-    use super::{Caller, unpairs_itself};
+    use super::{Caller, check_peer_capabilities, is_compat_exempt, unpairs_itself};
+
+    #[test]
+    fn capability_check_allows_overlapping_peers_and_explains_incompatible_ones() {
+        let caps = |current, min| Capabilities {
+            current: CapabilityVersion(current),
+            min: CapabilityVersion(min),
+            features: Features::ALL_CURRENT,
+        };
+        check_peer_capabilities(caps(3, 1), caps(1, 1)).expect("compatible");
+        check_peer_capabilities(caps(1, 1), caps(3, 1)).expect("compatible");
+        let old_client = check_peer_capabilities(caps(3, 2), caps(1, 1)).unwrap_err();
+        assert!(old_client.to_string().contains("Update your Patchwork app"));
+        let old_server = check_peer_capabilities(caps(1, 1), caps(3, 2)).unwrap_err();
+        assert!(
+            old_server
+                .to_string()
+                .contains("Update Patchwork on this computer")
+        );
+    }
+
+    #[test]
+    fn incompatible_clients_can_still_check_server_info_and_unpair_themselves() {
+        assert!(is_compat_exempt("server.info", false));
+        assert!(is_compat_exempt("auth.devices", false));
+        assert!(is_compat_exempt("auth.devices.revoke", true));
+        assert!(!is_compat_exempt("auth.devices.revoke", false));
+        assert!(!is_compat_exempt("chats.list", false));
+        assert!(!is_compat_exempt("turn.send", false));
+    }
 
     #[test]
     fn a_read_only_device_may_unpair_itself_but_not_another() {
