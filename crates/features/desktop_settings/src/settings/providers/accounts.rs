@@ -59,7 +59,7 @@ pub(super) fn render(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> Se
                 div()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child("Claude Code's own sign-in, in a terminal"),
+                    .child("Claude Code's own sign-in"),
             )
             .child(
                 patchwork_design_theme::action_button("account-sign-in")
@@ -142,8 +142,13 @@ impl SettingsDialog {
 
     /// Makes a folder for another account and has Claude Code sign it in, in a terminal.
     fn sign_in_account(&mut self, cx: &mut Context<Self>) {
-        match self.core.start_claude_sign_in() {
-            Ok(sign_in) => cx.emit(SettingsEvent::RunInTerminal {
+        let started = self.core.start_claude_sign_in().and_then(|sign_in| {
+            let in_console = sign_in.open_in_console()?;
+            Ok((sign_in, in_console))
+        });
+        match started {
+            Ok((_, true)) => self.accounts_changed(Ok(()), cx),
+            Ok((sign_in, false)) => cx.emit(SettingsEvent::RunInTerminal {
                 env: sign_in.env(),
                 cwd: sign_in
                     .config_dir
