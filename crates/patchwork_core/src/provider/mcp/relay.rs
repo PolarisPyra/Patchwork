@@ -17,7 +17,7 @@ use super::config::TurnTool;
 pub use patchwork_harness::mcp_proxy::{OWN_SERVER, PROXY_ARG, run_proxy};
 use super::{CALL_TIMEOUT, REQUEST_TIMEOUT, pool};
 
-const RELAY_FILE: &str = "mcp-relay.json";
+pub(super) const RELAY_FILE: &str = "mcp-relay.json";
 static RELAY_READY: AtomicBool = AtomicBool::new(false);
 /// The id the next CLI's notification listener is kept by.
 static LISTENERS: AtomicU64 = AtomicU64::new(0);
@@ -42,6 +42,8 @@ pub(crate) struct Handlers {
     pub hook: HookHandler,
     /// Runs Patchwork's own tools.
     pub tool: ToolHandler,
+    /// Answers a Claude Desktop window's bridge (see `crate::desktop`).
+    pub desktop: HookHandler,
     /// The tools of Patchwork's own that a chat's agent has, as `tools/list` entries.
     pub list_tools: ToolLister,
     /// Shows the app's window, for a second launch of the app (see
@@ -285,6 +287,17 @@ fn relay_client(stream: std::net::TcpStream, token: &str) {
             .get()
             .map_or(json!({"deny": "Patchwork is still starting"}), |h| {
                 (h.hook)(&hello["hook"])
+            });
+        let mut stream = stream;
+        let _ = writeln!(stream, "{answer}");
+        return;
+    }
+    // A Claude Desktop window's bridge has one tool run.
+    if !hello["desktop"].is_null() {
+        let answer = HANDLERS
+            .get()
+            .map_or(json!({"error": "Patchwork is still starting"}), |h| {
+                (h.desktop)(&hello["desktop"])
             });
         let mut stream = stream;
         let _ = writeln!(stream, "{answer}");

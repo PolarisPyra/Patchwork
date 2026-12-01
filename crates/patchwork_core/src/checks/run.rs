@@ -34,6 +34,17 @@ pub struct Outcome {
 ///
 /// Returns an error when no shell is found, the command does not start, or waiting for it fails.
 pub fn run(root: &str, command: &str, limit: Duration) -> Result<Outcome, Error> {
+    run_until(root, command, limit, Vec::new(), &|| false)
+}
+
+/// [`run`] with the variables `env`, stopped as at its limit once `stopped` says so.
+pub(crate) fn run_until(
+    root: &str,
+    command: &str,
+    limit: Duration,
+    env: Vec<(&'static str, String)>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Outcome, Error> {
     let mut cmd = crate::system::ssh::shell_in(root, command)
         .ok_or_else(|| "No shell was found to run the check in.".to_string())?;
     cmd.env("CI", "1")
@@ -41,7 +52,8 @@ pub fn run(root: &str, command: &str, limit: Duration) -> Result<Outcome, Error>
         // for; every runner on this list respects one of these.
         .env("NO_COLOR", "1")
         .env("FORCE_COLOR", "0")
-        .env("CLICOLOR", "0");
+        .env("CLICOLOR", "0")
+        .envs(env);
     let cmd = crate::system::ssh::supervised(cmd)?;
     let started = Instant::now();
     let (mut child, range) = crate::system::processes::contained::spawn(cmd, Stdio::null())
@@ -58,7 +70,9 @@ pub fn run(root: &str, command: &str, limit: Duration) -> Result<Outcome, Error>
                 break (Some(status), false);
             }
             // How often the check is looked at; its own output shows progress meanwhile.
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) if Instant::now() < deadline && !stopped() => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
             Ok(None) => {
                 // All of it, so a runner that started a server or a watcher takes it along.
                 range.stop();

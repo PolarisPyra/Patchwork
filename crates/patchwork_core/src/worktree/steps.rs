@@ -194,7 +194,7 @@ impl Core {
 
     /// Records `hash`, committed in the folder `root` by a merge or update, as task
     /// `chat_id`'s commit for the graph. A failure is logged: the commit stands either way.
-    fn record_step_commit(&self, root: &str, chat_id: &str, hash: Option<&str>) {
+    pub(super) fn record_step_commit(&self, root: &str, chat_id: &str, hash: Option<&str>) {
         if let Some(hash) = hash
             && let Err(e) = self.record_commit(root, chat_id, hash)
         {

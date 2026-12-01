@@ -50,6 +50,15 @@ pub enum SettingsEvent {
         String,
         Option<patchwork_client::local::core::chats::AgentPick>,
     ),
+    /// Close Settings and run this in a new terminal tab: a program, its arguments, folder and
+    /// variables, and the tab's name.
+    RunInTerminal {
+        program: String,
+        args: Vec<String>,
+        cwd: std::path::PathBuf,
+        env: Vec<(String, String)>,
+        name: String,
+    },
     /// Close Settings and open this chat.
     OpenChat(String),
     Closed,

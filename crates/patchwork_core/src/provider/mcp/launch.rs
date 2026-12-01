@@ -160,6 +160,17 @@ fn missing_values(server: &McpServer) -> Vec<String> {
     missing
 }
 
+/// The file the app listening for this computer's agents names itself in, for a process that isn't
+/// the app.
+pub(crate) fn relay_path() -> Option<std::path::PathBuf> {
+    let folders = crate::system::Dirs::new(
+        &dirs::config_dir()?,
+        &dirs::data_local_dir()?,
+        &dirs::cache_dir()?,
+    );
+    Some(folders.state.join(super::relay::RELAY_FILE))
+}
+
 /// Sets up what reading a server and its saved values needs, without the rest of Patchwork:
 /// its folders, and its vault when it can open without the user. `false` without the folders.
 fn open_headless() -> bool {

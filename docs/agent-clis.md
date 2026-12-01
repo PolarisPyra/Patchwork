@@ -57,6 +57,7 @@ bash when it is fish or Nushell. The terminal panel always runs the chosen shell
 | Compaction | `/compact` is sent as a message, when the user sends it. |
 | Import | Sessions in `~/.claude/projects/<folder>/*.jsonl`: titles, user and assistant text, session id, and folder. |
 | Usage limits | The OAuth token from `~/.claude/.credentials.json` (or the macOS keychain), sent to `api.anthropic.com/api/oauth/usage` and `/profile`; during a turn, `rate_limit_event` updates them. The token is never refreshed or written. |
+| Accounts | Each added account is a config folder, given to its `claude` processes as `CLAUDE_CONFIG_DIR`, with the variables that would sign it in elsewhere or move it to another provider removed (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`). Before each launch, `oauthAccount.accountUuid` in the folder's `.claude.json` is compared with the one it had when it was added; a turn that would run on another account is refused. |
 
 ## Codex (`codex`)
 

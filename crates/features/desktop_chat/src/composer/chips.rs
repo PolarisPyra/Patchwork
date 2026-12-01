@@ -93,6 +93,7 @@ impl Composer {
             }
             Menu::Agent => self.agent_items(picks.role.as_deref(), cx),
             Menu::Access => self.access_items(picks.access, cx),
+            Menu::Account => self.account_items(picks.account.as_deref(), cx),
             Menu::Project => {
                 let current = self.host.project(cx).map(|p| p.id.clone());
                 self.project_rows(&AppState::get(cx).settings, current.as_deref(), cx)
@@ -209,6 +210,29 @@ impl Composer {
             return;
         }
         let chat = self.host.chat(cx).map(|t| t.id.clone());
+        if let (Some(id), Pick::Invite(account)) = (&chat, &pick) {
+            let core = Arc::clone(AppState::get(cx).core());
+            if let Err(e) = core.invite_account(id, account.as_deref()) {
+                AppState::set_error(cx, Some(e.to_string()));
+            }
+            cx.emit(ChatEvent::Reload);
+            return cx.notify();
+        }
+        if let Pick::Account(account) = pick {
+            let core = Arc::clone(AppState::get(cx).core());
+            // A draft has no chat to keep it, so it is what new chats start on.
+            let done = match &chat {
+                Some(id) => core.set_chat_account(id, account.as_deref()),
+                None => core.set_default_claude_account(account.as_deref()),
+            };
+            if let Err(e) = done {
+                AppState::set_error(cx, Some(e.to_string()));
+            }
+            // The button is drawn from these, and must name the account the next chat runs on.
+            AppState::update(cx, AppState::reload_settings);
+            cx.emit(ChatEvent::Reload);
+            return cx.notify();
+        }
         let Some(id) = chat else {
             match pick {
                 Pick::Model(agent, model) => {
@@ -220,6 +244,8 @@ impl Composer {
                 Pick::Access(mode) => self.draft.access = mode,
                 Pick::Role(role) => self.draft.role = role,
                 Pick::CompactNow
+                | Pick::Account(_)
+                | Pick::Invite(_)
                 | Pick::SendMode(_)
                 | Pick::Project(_)
                 | Pick::Attach(_)
@@ -247,6 +273,8 @@ impl Composer {
                 Ok(())
             }
             Pick::SendMode(_)
+            | Pick::Account(_)
+            | Pick::Invite(_)
             | Pick::Project(_)
             | Pick::Attach(_)
             | Pick::Format(..)

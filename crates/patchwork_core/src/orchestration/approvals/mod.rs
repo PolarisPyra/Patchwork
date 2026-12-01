@@ -5,5 +5,6 @@
 // Rust guideline compliant 2026-10-09
 
 pub(in crate::orchestration) mod answer;
-pub(in crate::orchestration) mod hooks;
+pub(in crate::orchestration) mod clash;
+mod hooks;
 pub(in crate::orchestration) mod secrets;

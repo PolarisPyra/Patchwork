@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::ClaudeAccount;
 use crate::backgrounds::ChatBackground;
 use crate::notifications::NotificationSettings;
 use crate::permissions::PermissionSettings;
@@ -52,6 +53,10 @@ pub struct Settings {
     pub agents: Vec<AgentKind>,
     /// Agent CLIs the user located by hand, used instead of searching for them.
     pub agent_paths: HashMap<AgentKind, String>,
+    /// The Claude accounts added beside the one in Claude Code's own folder.
+    pub claude_accounts: Vec<ClaudeAccount>,
+    /// The account new chats start on, by its id. None is Claude Code's own folder.
+    pub claude_account: Option<String>,
     /// What each agent CLI is told at launch after Patchwork's own instructions. API providers
     /// keep theirs with the provider.
     pub system_prompts: HashMap<AgentKind, String>,
@@ -178,6 +183,8 @@ impl Default for Settings {
             theme: Theme::default(),
             agents: Vec::new(),
             agent_paths: HashMap::new(),
+            claude_accounts: Vec::new(),
+            claude_account: None,
             system_prompts: HashMap::new(),
             agent_env: HashMap::new(),
             integrations: Integrations::default(),

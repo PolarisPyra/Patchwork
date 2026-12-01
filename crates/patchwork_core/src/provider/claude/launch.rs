@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use crate::accounts::ClaudeAccount;
 use crate::extensions::agents::{self, Agent};
 use crate::extensions::hooks::AgentHook;
 use crate::provider::AgentKind;
@@ -270,8 +271,13 @@ const GOAL_CLEAR_LIMIT: std::time::Duration = std::time::Duration::from_secs(30)
 /// neither met nor failed. Then `/goal clear` runs in the session, in `root` where it was started,
 /// which records the goal as cleared, so this runs once per session. Failures are logged, and the
 /// turn starts anyway.
-pub fn clear_own_goal(session_id: &str, root: &str, compact_window: u64) {
-    if !holds_goal(session_id) {
+pub fn clear_own_goal(
+    session_id: &str,
+    root: &str,
+    compact_window: u64,
+    account: Option<&ClaudeAccount>,
+) {
+    if !holds_goal(session_id, account) {
         return;
     }
     let Some(binary) = super::cli::binary() else {
@@ -284,6 +290,9 @@ pub fn clear_own_goal(session_id: &str, root: &str, compact_window: u64) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    if let Some(account) = account {
+        account.apply(&mut cmd);
+    }
     let child = crate::provider::command_size::spawn(&mut cmd, "Claude to clear its goal");
     let mut child = match child {
         Ok(child) => child,
@@ -314,9 +323,10 @@ pub fn clear_own_goal(session_id: &str, root: &str, compact_window: u64) {
 }
 
 /// Whether the session's transcript ends with a goal of Claude's own still being pursued.
-fn holds_goal(session_id: &str) -> bool {
+fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
     let file = format!("{session_id}.jsonl");
-    let Some(projects) = super::home().map(|h| h.join("projects")) else {
+    let home = account.map_or_else(super::home, |account| Some(account.config_dir.clone()));
+    let Some(projects) = home.map(|h| h.join("projects")) else {
         return false;
     };
     let Some(text) = std::fs::read_dir(projects)

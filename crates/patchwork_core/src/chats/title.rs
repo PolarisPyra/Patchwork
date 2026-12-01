@@ -4,6 +4,7 @@
 // Rust guideline compliant 2026-11-23
 
 use crate::Error;
+use crate::accounts::ClaudeAccount;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -45,6 +46,8 @@ pub struct Writer {
     pub model: Option<String>,
     /// Only a local model writes titles, so a chat's first message never leaves for one.
     pub local_only: bool,
+    /// The account Claude writes on. None is Claude Code's own.
+    pub account: Option<ClaudeAccount>,
 }
 
 /// Whether the API model `model`, or the default one, runs on a local provider.
@@ -122,13 +125,15 @@ pub(crate) fn ask(
     let dir = std::env::temp_dir().join(format!("patchwork-title-{}", crate::system::new_id()));
     std::fs::create_dir_all(&dir).ok()?;
     let schema = request.schema;
+    let account = writer.account.as_ref();
     let answer = match agent {
-        Some(AgentKind::Claude) => from_claude(&prompt, schema, &dir),
+        Some(AgentKind::Claude) => from_claude(&prompt, schema, &dir, account),
         Some(AgentKind::Codex) => from_codex(&prompt, schema, &dir, model),
         Some(AgentKind::Antigravity) => from_agy(&prompt, schema, &dir, model)
-            .or_else(|| from_claude(&prompt, schema, &dir))
+            .or_else(|| from_claude(&prompt, schema, &dir, account))
             .or_else(|| from_codex(&prompt, schema, &dir, None)),
-        _ => from_claude(&prompt, schema, &dir).or_else(|| from_codex(&prompt, schema, &dir, None)),
+        _ => from_claude(&prompt, schema, &dir, account)
+            .or_else(|| from_codex(&prompt, schema, &dir, None)),
     };
     let _ = std::fs::remove_dir_all(&dir);
     answer
@@ -181,7 +186,12 @@ fn from_api(request: &Request, model: Option<&str>) -> Option<Value> {
     }
 }
 
-fn from_claude(prompt: &str, schema: &str, dir: &std::path::Path) -> Option<Value> {
+fn from_claude(
+    prompt: &str,
+    schema: &str,
+    dir: &std::path::Path,
+    account: Option<&ClaudeAccount>,
+) -> Option<Value> {
     let args = [
         "-p",
         prompt,
@@ -201,7 +211,7 @@ fn from_claude(prompt: &str, schema: &str, dir: &std::path::Path) -> Option<Valu
         "--permission-mode",
         "dontAsk",
     ];
-    let out = provider::probe_in(AgentKind::Claude, &args, dir, TIMEOUT)?;
+    let out = provider::probe_claude(account, &args, dir, TIMEOUT)?;
     if !out.success {
         log::warn!(error = out.stderr.trim(); "a one-off model call failed: {{error}}");
         return None;

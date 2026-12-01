@@ -15,6 +15,7 @@ use gpui::component::tooltip::Tooltip;
 use crate::prelude::*;
 use patchwork_client::GitModel;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
@@ -22,6 +23,7 @@ use gpui::{
     StyleRefinement, Window, div, prelude::*, px,
 };
 use patchwork_platform::ssh::is_remote;
+use patchwork_client::local::core::merge_queue::MergeStage;
 use patchwork_client::local::core::worktree::WorktreeState;
 use patchwork_client::local::core::{Core, Error};
 
@@ -36,6 +38,9 @@ use crate::window::{is_working};
 
 /// The tallest the list of files grows before it scrolls.
 const FILES_MAX_HEIGHT: f32 = 140.;
+
+/// How often a queued task's place in the merge queue is read again.
+const QUEUE_POLL: Duration = Duration::from_secs(1);
 
 /// What the strip does to the task's worktree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +96,8 @@ pub struct WorktreeStrip {
     /// The last step ran out of time, so the strip offers to run it again.
     retry: Option<Step>,
     note: Option<String>,
+    /// Where the task stands in the merge queue, None when it isn't in it.
+    queued: Option<MergeStage>,
     open: bool,
 }
 
@@ -150,11 +157,13 @@ pub trait WorktreeStatusExt: ChatWindow {
                     conflicted: false,
                     retry: None,
                     note: None,
+                    queued: None,
                     open: false,
                 },
             };
             self.worktree = Some(strip);
         }
+        self.follow_merge(cx);
         let core = Arc::clone(&self.core);
         let id = key.0.clone();
         let task =
@@ -194,7 +203,11 @@ pub trait WorktreeStatusExt: ChatWindow {
         let Some(strip) = self.worktree.take() else {
             return;
         };
-        if strip.busy.is_some() || strip.error.is_some() || strip.note.is_some() || strip.conflicted
+        if strip.busy.is_some()
+            || strip.queued.is_some()
+            || strip.error.is_some()
+            || strip.note.is_some()
+            || strip.conflicted
         {
             self.parked_worktrees.insert(strip.key.0.clone(), strip);
         }
@@ -291,6 +304,77 @@ pub trait WorktreeStatusExt: ChatWindow {
         cx.notify();
     }
 
+    /// Puts the open task in the merge queue, or takes it out.
+    fn queue_worktree(&mut self, queue: bool, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let Some(strip) = self.worktree.as_mut() else {
+            return;
+        };
+        let id = strip.key.0.clone();
+        if queue {
+            strip.note = None;
+            strip.conflicted = false;
+            strip.retry = None;
+            strip.error = core.queue_merge(&id).err().map(|e| e.to_string());
+        } else {
+            core.leave_merge_queue(&id);
+        }
+        self.follow_merge(cx);
+        cx.notify();
+    }
+
+    /// Shows what came of the open task's time in the merge queue, and follows it while it is
+    /// queued.
+    fn follow_merge(&mut self, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let Some(strip) = self.worktree.as_mut() else {
+            return;
+        };
+        let id = strip.key.0.clone();
+        match core.take_merge_outcome(&id) {
+            Some(Ok(into)) => strip.note = Some(format!("Merged into {into}")),
+            Some(Err(e)) => strip.error = Some(format!("Not merged: {e}")),
+            None => {}
+        }
+        let followed = strip.queued.is_some();
+        strip.queued = core.merge_stage(&id);
+        if followed || strip.queued.is_none() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(QUEUE_POLL).await;
+                let more = this.update(cx, |this, cx| this.merge_moved(&id, cx));
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Reads where task `id` stands in the merge queue, and returns whether it still is in it.
+    fn merge_moved(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let stage = self.core.merge_stage(id);
+        let Some(strip) = self.strip_for(id) else {
+            return false;
+        };
+        if strip.queued != stage {
+            strip.queued = stage;
+            cx.notify();
+        }
+        if stage.is_some() {
+            return true;
+        }
+        // One that was set aside shows what came of it when its task opens.
+        if self.worktree.as_ref().is_some_and(|s| s.key.0 == id) {
+            self.reload_worktree(cx);
+        }
+        self.reload_worktree_marks(cx);
+        self.load_git(cx);
+        false
+    }
+
     fn discard_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(strip) = self.worktree.as_ref() else {
             return;
@@ -379,6 +463,18 @@ fn discard_detail(state: &WorktreeState) -> String {
     format!("{}.{shared}", parts.join(", and "))
 }
 
+/// Where a queued task stands.
+fn queue_label(stage: MergeStage) -> String {
+    match stage {
+        MergeStage::Waiting { ahead: 0 } => "Queued to merge".into(),
+        MergeStage::Waiting { ahead } => format!("Queued to merge · {ahead} ahead"),
+        MergeStage::Updating => "Bringing in the project…".into(),
+        MergeStage::Checking => "Running the project's checks…".into(),
+        MergeStage::Merging => "Merging…".into(),
+        MergeStage::Returned => "Queued · the agent is fixing it".into(),
+    }
+}
+
 /// "3 files changed · 1 commit · 2 behind".
 fn summary(state: &WorktreeState) -> String {
     let mut parts = Vec::new();
@@ -459,7 +555,9 @@ pub fn worktree_strip<W: ChatWindow>(
     let pending = !state.changes.is_empty() || state.commits > 0;
     let off_branch = state.off_branch.clone();
     let landed_on = state.landed_on.clone();
-    let idle = strip.busy.is_none() && !working;
+    let queued = strip.queued;
+    let idle = strip.busy.is_none() && !working && queued.is_none();
+    let can_queue = strip.busy.is_none() && queued.is_none();
     let (open, conflicted, retry) = (strip.open, strip.conflicted, strip.retry.is_some());
     let message = strip
         .error
@@ -480,7 +578,13 @@ pub fn worktree_strip<W: ChatWindow>(
         });
     let retry = idle && retry && strip.error.is_some();
     // Nothing to merge or bring in, nothing running and nothing to report: the line stays blank.
-    if !pending && state.behind == 0 && strip.busy.is_none() && message.is_none() && !conflicted {
+    if !pending
+        && state.behind == 0
+        && strip.busy.is_none()
+        && queued.is_none()
+        && message.is_none()
+        && !conflicted
+    {
         return (None, None);
     }
     let (muted, fg) = (t.text_muted, t.text);
@@ -491,6 +595,7 @@ pub fn worktree_strip<W: ChatWindow>(
     let label: SharedString = strip
         .busy
         .map(str::to_owned)
+        .or_else(|| queued.map(queue_label))
         .or_else(|| (pending || state.behind > 0).then(|| summary(&state)))
         .unwrap_or_else(|| "Worktree".to_owned())
         .into();
@@ -589,6 +694,12 @@ pub fn worktree_strip<W: ChatWindow>(
         // would replace with the bar's.
         .content(toggle)
         .content(more)
+        .when(queued.is_some_and(|q| q != MergeStage::Merging), |d| {
+            d.content(
+                strip_action("worktree-leave-queue", "Leave queue", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(false, cx))),
+            )
+        })
         .when(idle && conflicted, |d| {
             d.content(
                 strip_action("worktree-resolve", "Ask to resolve", t)
@@ -686,7 +797,7 @@ pub fn worktree_strip<W: ChatWindow>(
                 }))
             }))
     });
-    let actions = (idle && off_branch.is_none()).then(|| {
+    let actions = (can_queue && off_branch.is_none()).then(|| {
         div()
             .flex()
             .justify_end()
@@ -694,15 +805,24 @@ pub fn worktree_strip<W: ChatWindow>(
             .px_2p5()
             .py_1p5()
             .when(list.is_some(), |d| d.border_t_1().border_color(t.border))
+            .when(idle, |d| {
+                d.child(
+                    strip_action("worktree-discard", "Discard…", t)
+                        .text_color(t.danger)
+                        .on_click(cx.listener(|w, _, window, cx| w.discard_worktree(window, cx))),
+                )
+            })
             .child(
-                strip_action("worktree-discard", "Discard…", t)
-                    .text_color(t.danger)
-                    .on_click(cx.listener(|w, _, window, cx| w.discard_worktree(window, cx))),
+                strip_action("worktree-queue", "Queue merge", t)
+                    .tooltip("Merges it in its turn, once the project's checks pass on it")
+                    .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(true, cx))),
             )
-            .child(
-                strip_action("worktree-merge", "Merge", t)
-                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Merge, cx))),
-            )
+            .when(idle, |d| {
+                d.child(
+                    strip_action("worktree-merge", "Merge", t)
+                        .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Merge, cx))),
+                )
+            })
     });
     let panel = (open && can_open && (list.is_some() || actions.is_some())).then(|| {
         div()

@@ -47,5 +47,6 @@ pub use launch::{HEADERS_ARG, LAUNCH_ARG, run_headers, run_launch};
 pub(crate) use launch::launched;
 #[doc(inline)]
 pub use relay::{OWN_SERVER, PROXY_ARG, own_relay_file, relay_endpoint, relay_file, run_proxy};
+pub(crate) use launch::relay_path;
 pub(crate) use relay::{Handlers, call_own, install, own_turn_tools};
 use relay::serve_relay;

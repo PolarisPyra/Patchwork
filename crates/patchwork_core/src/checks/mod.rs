@@ -28,5 +28,6 @@ pub use detect::{command, command_at, Command};
 pub use parse::{failures, tests_ran};
 #[doc(inline)]
 pub use run::{LIMIT, Outcome, run};
+pub(crate) use run::run_until;
 use run::KEEP;
 pub(crate) use reply::worth_checking;

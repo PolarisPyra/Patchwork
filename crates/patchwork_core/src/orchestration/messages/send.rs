@@ -61,6 +61,7 @@ impl Core {
     /// Stops every running agent, and at the same time the commands Patchwork's own agent
     /// left running; for quitting the app.
     pub fn stop_agents(&self) {
+        self.empty_merge_queue();
         std::thread::scope(|s| {
             s.spawn(|| self.runner.jobs.stop_all(self));
             self.runner.stop_all();
@@ -83,11 +84,14 @@ impl Core {
         let chat_id = chat_id.to_string();
         let text = text.to_string();
         let tokens = self.store.settings().tokens;
+        // A chat whose account was removed is not named on another one.
+        let account = self.chat_account(&chat_id);
+        let enabled = tokens.generate_titles && account.is_ok();
         let writer = title::Writer {
             model: tokens.title_model.clone(),
             local_only: tokens.titles_local_only,
+            account: account.ok().flatten(),
         };
-        let enabled = tokens.generate_titles;
         std::thread::spawn(move || {
             let first_line = title_from(&text);
             let generated = if !enabled || first_line.starts_with('/') || text.trim().is_empty() {
@@ -217,6 +221,8 @@ impl Core {
         if self.runner.is_starting(&chat_id) {
             return Err(crate::orchestration::turn::start::STILL_STARTING.into());
         }
+        // In a shared chat, whoever the message addresses answers it.
+        self.address_room(&chat_id, &text)?;
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.

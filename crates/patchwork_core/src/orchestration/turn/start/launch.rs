@@ -20,7 +20,7 @@ use std::sync::Mutex;
 
 use crate::orchestration::changes::attribution::Attribution;
 use crate::extensions::hooks::HookEvent;
-use crate::provider::{self, ProviderKind, TurnSpec};
+use crate::provider::{self, AgentKind, ProviderKind, TurnSpec};
 use crate::system::processes::scope;
 use crate::Core;
 use crate::events::ChatEvent;
@@ -93,8 +93,10 @@ impl Runner {
             let point = (chat.agent.capabilities().resume_points && chat.session_id.is_some())
                 .then(|| core.resume_point(&chat_id))
                 .flatten();
-            let fresh =
-                point.is_none() && (chat.context_pending || (resumes && chat.session_id.is_none()));
+            // A shared chat's members are told who wrote what instead (`room_brief`).
+            let fresh = point.is_none()
+                && core.room(&chat_id).is_none()
+                && (chat.context_pending || (resumes && chat.session_id.is_none()));
             let context = fresh.then(|| {
                 // A resumed turn sends no new message, so everything so far came before it.
                 let end = if resumes {
@@ -162,6 +164,23 @@ impl Runner {
             )
         };
         let sends_context = context.is_some();
+        // Checked before anything of Claude's runs, so none of it runs on another account.
+        let account = if agent == AgentKind::Claude {
+            core.chat_account(&chat_id)?
+        } else {
+            None
+        };
+        if let Some(account) = &account {
+            if crate::system::ssh::is_remote(&root) {
+                return Err(format!(
+                    "{} is signed in on this computer, so it can't run a task on an SSH host. Pick \
+                     Claude Code's own account for this task",
+                    account.name
+                )
+                .into());
+            }
+            account.check()?;
+        }
         // Claude restores a goal of its own on resume, which Patchwork's would run beside. Each
         // session is checked once.
         let checked = format!("claude-goal-checked:{chat_id}");
@@ -172,7 +191,7 @@ impl Runner {
         {
             agent
                 .provider()
-                .clear_own_goal(session, &root, compact_window);
+                .clear_own_goal(session, &root, compact_window, account.as_ref());
             if let Err(e) = core.store.set_state(&checked, session) {
                 log::warn!(error:% = e; "failed to note a checked Claude session: {{error}}");
             }
@@ -208,6 +227,7 @@ impl Runner {
         let text = core.chat_app_voice(&chat_id, text, session_id.is_none(), agent);
         let text = core.agent_brief(&chat_id, text, session_id.is_none());
         let text = core.worktree_brief(&chat_id, text, session_id.is_none());
+        let text = core.room_brief(&chat_id, text, session_id.is_none(), resumes);
         let text = core.chat_app_context(&chat_id, text);
         let text = match context {
             Some(context) => format!("{context}{text}"),
@@ -381,6 +401,10 @@ impl Runner {
         let vision = spec.vision_model.map(|vision| vision.agent);
         for var in provider::withheld_env(agent, vision) {
             cmd.env_remove(var);
+        }
+        // Last, so nothing above signs Claude in to another account.
+        if let Some(account) = &account {
+            account.apply(&mut cmd);
         }
         let mut cmd = crate::system::ssh::supervised(cmd)?;
         cmd.stdin(if input.is_empty() {

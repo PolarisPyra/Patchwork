@@ -152,6 +152,17 @@ Pieces drawn from Patchwork's data. They may read `patchwork-model`, never the c
   - `src/gateway/` — the core's side of the chat apps: pairings and bindings (`records.rs`),
     personalities, credentials, and the runs they start
   - `src/checks/` — post-turn project check detection, execution, and failure parsing
+  - `src/accounts/` — Claude accounts beside Claude Code's own: a config folder each, given as
+    `CLAUDE_CONFIG_DIR`, a chat's account in `app_state`, and signing a new folder in
+  - `src/leases/` and `orchestration/approvals/clash.rs` — what each chat is writing, taken in the
+    permission hook, so two chats in one folder don't overwrite each other
+  - `src/board/` — a project's task board, which its chats add to and claim from
+  - `src/rooms/` — shared chats: one chat whose replies come from several accounts, each with its
+    own session, handed over by `@name`
+  - `src/merge_queue/` and `worktree/queued.rs` — tasks merged into their project one at a time,
+    with the project's branch brought in and its checks passing
+  - `src/desktop/` — Claude Desktop windows in shared chats: their config, the MCP server they
+    start (`--desktop-bridge`), and its tools
   - `src/import/`, `src/usage/`, `src/costs/`, `src/scheduled/`, `src/quilts/`, `src/themes/`,
     `src/source_control/`, `src/worktree/`, `src/vault/`, `src/updates/`, `src/logging/`,
     `src/events.rs`, `src/backgrounds.rs`, `src/notifications.rs`, `src/service.rs`

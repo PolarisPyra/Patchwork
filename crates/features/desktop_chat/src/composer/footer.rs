@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-11-29
 
+use patchwork_client::AppState;
 use patchwork_views_logos::agent_logo;
 use gpui::base::Popup;
 use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
@@ -12,6 +13,7 @@ use gpui::component::Disableable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_icons::icon;
 
+use super::account_picker::account_label;
 use super::chips::{chip, fill_ring, trigger};
 use super::draft::{Composer, Picks};
 use super::menus::Menu;
@@ -128,6 +130,19 @@ impl Composer {
             window,
             cx,
         );
+        // The Claude account the chat runs on, once there is more than one to pick from.
+        let account = account_label(&AppState::get(cx).settings, picks).map(|name| {
+            let button = chip(
+                "account",
+                format!("Account: {name}"),
+                icon(IconName::Key, 14.).into_any_element(),
+                name,
+                t,
+                cx,
+            )
+            .flex_shrink(1.);
+            self.chip_with_menu(Menu::Account, button, picks, s.can_compact, t, window, cx)
+        });
         let context = self.context_trigger(s, t, window, cx);
         let (access, access_icon) = s.access;
         let access = self.chip_with_menu(
@@ -194,7 +209,8 @@ impl Composer {
                     .items_center()
                     .child(attach)
                     .child(model)
-                    .child(agent_role),
+                    .child(agent_role)
+                    .children(account),
             )
             .child(
                 div()

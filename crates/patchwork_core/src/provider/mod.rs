@@ -29,7 +29,9 @@ use parsed::{
     tool_finished, tool_started,
 };
 #[doc(inline)]
-pub use probe::{Probe, cli_version, detect_agent, list_models, probe, probe_in, probe_until};
+pub use probe::{
+    Probe, cli_version, detect_agent, list_models, probe, probe_claude, probe_in, probe_until,
+};
 use probe::stop;
 #[doc(inline)]
 pub use turn::{

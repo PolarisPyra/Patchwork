@@ -48,7 +48,9 @@ impl Runner {
             return Self::refuse_blocked(core, &chat_id, &text("title"), &text("detail"), kind);
         }
         let denied = match unasked(core, &chat_id, &root, &target, !full) {
-            Unasked::Run => return json!({"deny": null}),
+            Unasked::Run => {
+                return self.claim(core, &chat_id, Path::new(&root), &text("title"), &target);
+            }
             Unasked::Refuse(decision) => Some(decision),
             Unasked::Ask => None,
         };
@@ -76,8 +78,16 @@ impl Runner {
         }
 
         // An ask rule: the call waits for the user's answer.
-        match self.hold(core, &chat_id, message_id, root, approval, Some(target)) {
-            Ok(()) => json!({"deny": null}),
+        let held = self.hold(
+            core,
+            &chat_id,
+            message_id,
+            root.clone(),
+            approval,
+            Some(target.clone()),
+        );
+        match held {
+            Ok(()) => self.claim(core, &chat_id, Path::new(&root), &text("title"), &target),
             Err(reason) => refused(reason),
         }
     }

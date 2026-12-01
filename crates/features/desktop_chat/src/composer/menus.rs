@@ -25,6 +25,8 @@ pub enum Menu {
     Compact,
     Access,
     Agent,
+    /// The Claude account the chat runs on.
+    Account,
     /// The project the chats a request starts on the Orchestrator page go in.
     Project,
     /// Queue or steer, beside the send button while a turn runs.
@@ -43,6 +45,10 @@ pub enum Pick {
     CompactNow,
     Access(AccessMode),
     Role(Option<String>),
+    /// The Claude account, by its id; None is Claude Code's own.
+    Account(Option<String>),
+    /// Shares the chat with that account.
+    Invite(Option<String>),
     /// Whether the next send while a turn runs queues.
     SendMode(bool),
     /// The project for the chats a request starts, or none.
@@ -211,7 +217,7 @@ impl Composer {
             self.pick_row(pick, label, cx).radio(checked)
         };
         match menu {
-            Menu::Model | Menu::Project | Menu::Agent | Menu::Access => Vec::new(),
+            Menu::Model | Menu::Project | Menu::Agent | Menu::Access | Menu::Account => Vec::new(),
             Menu::Attach => {
                 let attach = ATTACH
                     .iter()

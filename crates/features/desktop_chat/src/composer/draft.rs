@@ -49,6 +49,8 @@ pub struct Picks {
     pub fallback_window: u64,
     /// The custom agent the chat runs as.
     pub role: Option<String>,
+    /// The Claude account the chat runs on, by its id; none is Claude Code's own.
+    pub account: Option<String>,
 }
 
 /// The box a message is written in, with the agent, model and options it sends with.
@@ -221,6 +223,11 @@ impl Composer {
                 self.draft.role.clone(),
             ),
         };
+        let state = AppState::get(cx);
+        let account = match self.host.chat(cx) {
+            Some(t) => state.core().chat_account_id(&t.id),
+            None => state.settings.claude_account.clone(),
+        };
         Picks {
             agent,
             model,
@@ -229,6 +236,7 @@ impl Composer {
             compact,
             fallback_window: AppState::get(cx).settings.tokens.compact_window(agent),
             role,
+            account,
         }
     }
 

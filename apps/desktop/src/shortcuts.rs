@@ -111,6 +111,23 @@ impl Workspace {
                 window.focus(&this.focus, cx);
                 cx.notify();
             }
+            patchwork_desktop_settings::settings::SettingsEvent::RunInTerminal {
+                program,
+                args,
+                cwd,
+                env,
+                name,
+            } => {
+                this.dialogs_mut(cx, |d| d.settings = None);
+                let launch = patchwork_core::terminal::Launch {
+                    shell: program.clone(),
+                    args: args.clone(),
+                    cwd: cwd.clone(),
+                    env: env.iter().cloned().collect(),
+                    host: None,
+                };
+                this.show_in_terminal(launch, name.clone(), cx);
+            }
             patchwork_desktop_settings::settings::SettingsEvent::RestartToUpdate => {
                 crate::updates::restart_to_update(&this.core, window, cx);
             }

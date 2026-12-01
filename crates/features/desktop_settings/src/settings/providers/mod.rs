@@ -4,6 +4,8 @@
 
 // Rust guideline compliant 2026-10-09
 
+mod accounts;
+mod desktop;
 mod auth;
 mod cli;
 mod env;

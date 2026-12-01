@@ -163,7 +163,10 @@ impl Reading {
                 }
             }
             Parsed::Task(event) => self.task(event),
-            Parsed::Usage(windows) => self.turn.core.usage.record(self.turn.agent, windows),
+            Parsed::Usage(windows) => {
+                let turn = &self.turn;
+                turn.core.record_usage(&turn.chat_id, turn.agent, windows);
+            }
             Parsed::RequestUsage {
                 request_id,
                 usage,

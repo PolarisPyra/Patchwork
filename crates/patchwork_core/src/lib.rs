@@ -3,12 +3,15 @@
 
 // Rust guideline compliant 2026-11-29
 
+pub mod accounts;
 pub mod android;
 pub mod quilts;
 pub mod backgrounds;
 pub mod agents;
+pub mod board;
 pub mod checks;
 pub mod costs;
+pub mod desktop;
 pub mod events;
 pub mod extensions;
 pub mod gateway;
@@ -23,18 +26,22 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
     match arg {
         provider::mcp::LAUNCH_ARG => Some(provider::mcp::run_launch),
         provider::mcp::HEADERS_ARG => Some(provider::mcp::run_headers),
+        desktop::BRIDGE_ARG => Some(desktop::run_bridge),
         _ => harness::helper_role(arg),
     }
 }
 
 pub mod import;
+pub mod leases;
 pub mod logging;
+pub mod merge_queue;
 pub mod notifications;
 pub mod orchestration;
 pub mod permissions;
 pub mod persistence;
 pub mod projects;
 pub mod provider;
+pub mod rooms;
 pub mod scheduled;
 pub mod service;
 pub mod settings;
@@ -65,6 +72,14 @@ pub type WindowSink = Box<dyn Fn(ToWindow) + Send + Sync>;
 pub struct Core {
     pub(crate) store: Store,
     pub usage: usage::UsageCache,
+    /// The chats shared between accounts.
+    rooms: rooms::Rooms,
+    /// What each chat is writing now, so no other writes there.
+    leases: leases::Leases,
+    /// The tasks queued to be merged into their projects.
+    merge_queue: merge_queue::MergeQueue,
+    /// The limits of the Claude accounts added beside Claude Code's own.
+    account_usage: accounts::AccountUsage,
     runner: Runner,
     /// Parent of the scratch folders that project-less chats run in.
     chats_dir: PathBuf,
@@ -191,6 +206,10 @@ impl Core {
         let core = Arc::new_cyclic(|me| Self {
             store,
             usage: usage::UsageCache::default(),
+            rooms: rooms::Rooms::default(),
+            leases: leases::Leases::default(),
+            merge_queue: merge_queue::MergeQueue::default(),
+            account_usage: accounts::AccountUsage::default(),
             runner: Runner::default(),
             chats_dir: data_dir.join("chats"),
             pasted_dir: data_dir.join("pasted"),
@@ -231,6 +250,7 @@ impl Core {
         let hook = Arc::downgrade(self);
         let tool = Arc::downgrade(self);
         let list = Arc::downgrade(self);
+        let desktop = Arc::downgrade(self);
         let raise = Arc::clone(&self.sink);
         provider::mcp::install(provider::mcp::Handlers {
             hook: Box::new(move |request| match hook.upgrade() {
@@ -245,6 +265,10 @@ impl Core {
                 list.upgrade()
                     .map(|core| core.own_tools(chat_id))
                     .unwrap_or_default()
+            }),
+            desktop: Box::new(move |request| match desktop.upgrade() {
+                Some(core) => core.answer_desktop(request),
+                None => serde_json::json!({"error": "Patchwork is closing"}),
             }),
             raise: Box::new(move || raise(ToWindow::Command(WindowCommand::Raise))),
         });
@@ -278,6 +302,7 @@ impl Core {
             _ if chats::tools::is_tool(tool) => self
                 .runner
                 .run_chat_tool(self, chat_id, tool, args, stopped),
+            _ if board::is_tool(tool) => self.run_board_tool(chat_id, tool, args),
             quilts::TOOL => self.run_quilt_tool(chat_id, args),
             _ if tool.starts_with(crate::android::TOOL_PREFIX) => {
                 self.android().tool(chat_id, tool, args, stopped)
@@ -298,6 +323,7 @@ impl Core {
             "inputSchema": vault::requests::input_schema(),
         })];
         tools.extend(self.chat_tools(chat_id));
+        tools.extend(self.board_tools(chat_id));
         tools.extend(self.delegate_tools(chat_id));
         tools.extend(self.android().tools(chat_id));
         tools.extend(self.quilt_tools(chat_id));
@@ -343,6 +369,7 @@ impl Core {
     pub fn emit(&self, event: ChatEventEnvelope) {
         orchestration::log_event(&event);
         self.chat_apps_observe(&event);
+        self.room_heard(&event);
         self.signal(&events::Signal::Event(&event));
         self.notify_desktop(&event.chat_id, &event.event);
         (self.sink)(ToWindow::Event(event));
