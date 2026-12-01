@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::channel::oneshot;
 use gpui::{
@@ -12,8 +13,9 @@ use gpui::{
     DispatchEventResult, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
     KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration,
-    TextInputStateChange, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowInsets, WindowVisibility, size,
+    TextInputStateChange, TouchEvent, TouchId, TouchPhase, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowVisibility,
+    size,
 };
 use gpui_wgpu::{GpuContext, WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
@@ -22,11 +24,25 @@ use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowH
 use super::display::AndroidDisplay;
 use super::keyboard::{self, Keyboard, Message};
 use super::{CallbackSlot, app, input, insets};
+use crate::fling::FlingWatch;
 
 thread_local! {
     /// Where the finger on the screen is, in logical pixels, while one is down.
     static FINGER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    /// Whether the app took the pan being handled for a gesture of its own.
+    static ABSORBED: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Tells the platform the app took the touch pan under way for a gesture of its own.
+///
+/// Such a pan, a swipe that draws a menu out for one, flings nothing on the screen, so the
+/// platform stops its fling when the finger lets go, and the next touch taps at once.
+pub fn absorb_fling() {
+    ABSORBED.set(true);
+}
+
+/// A touch id no finger gets: Android's pointer ids are small.
+const STOP_TOUCH: u64 = 1 << 31;
 
 /// Where the finger on the screen is now, in the window's logical pixels; `None` with no finger
 /// down.
@@ -78,6 +94,8 @@ pub(crate) struct WindowState {
     modifiers: Cell<Modifiers>,
     last_touch: Cell<Point<Pixels>>,
     touch_base: Cell<u64>,
+    /// The touch under way and the fling it leaves, to stop a fling that holds up a tap.
+    fling: RefCell<FlingWatch>,
     dirty: Cell<bool>,
     input_handler: CallbackSlot<PlatformInputHandler>,
     keyboard: Keyboard,
@@ -196,6 +214,7 @@ impl AndroidWindow {
             modifiers: Cell::new(Modifiers::default()),
             last_touch: Cell::new(Point::default()),
             touch_base: Cell::new(0),
+            fling: RefCell::default(),
             dirty: Cell::new(true),
             input_handler: CallbackSlot::default(),
             keyboard: Keyboard::default(),
@@ -415,16 +434,54 @@ impl WindowState {
         }
         self.modifiers.set(input::modifiers(event.meta_state()));
         let touches = input::touches(event, self.scale.get(), self.touch_base.get());
+        let now = Instant::now();
+        if matches!(event.action(), MotionAction::Down) {
+            ABSORBED.set(false);
+        }
+        if let (MotionAction::Down, Some(touch)) = (event.action(), touches.first())
+            && self.fling.borrow_mut().down(touch.position, now)
+        {
+            self.stop_fling(touch.position);
+        }
+        if let (MotionAction::Move, Some(touch)) = (event.action(), touches.first()) {
+            self.fling.borrow_mut().moved(touch.position, now);
+        }
         let mut handled = false;
-        for touch in touches {
+        for touch in &touches {
             self.last_touch.set(touch.position);
             FINGER.set(
                 matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved)
                     .then_some(touch.position),
             );
-            handled |= self.dispatch(&PlatformInput::Touch(touch));
+            handled |= self.dispatch(&PlatformInput::Touch(touch.clone()));
+        }
+        match event.action() {
+            MotionAction::Up => self.fling.borrow_mut().up(now),
+            MotionAction::Cancel => self.fling.borrow_mut().cancel(),
+            _ => {}
+        }
+        if let (MotionAction::Up, Some(touch)) = (event.action(), touches.first())
+            && ABSORBED.take()
+        {
+            self.stop_fling(touch.position);
         }
         handled
+    }
+
+    /// Stops the fling gpui runs: a touch that lands on it and is called off at once catches it,
+    /// as a finger does, without tapping. The touch's id is no finger's.
+    fn stop_fling(&self, at: Point<Pixels>) {
+        let id = TouchId(self.touch_base.get().wrapping_add(STOP_TOUCH));
+        for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
+            self.dispatch(&PlatformInput::Touch(TouchEvent {
+                id,
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            }));
+        }
+        self.fling.borrow_mut().stopped();
     }
 
     /// Answers the system back key going down: whether the app takes this press. Android goes

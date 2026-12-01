@@ -24,7 +24,7 @@ pub use device::{
     DeviceEvent, Speech, on_device_event, pick_files, speech_cancel, speech_start, speech_stop,
 };
 pub use display::refresh_rate;
-pub use window::finger;
+pub use window::{absorb_fling, finger};
 pub use frames::{Patchwork_onCreate, presented};
 pub use platform::AndroidPlatform;
 

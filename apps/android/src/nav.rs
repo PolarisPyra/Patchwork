@@ -426,6 +426,9 @@ impl Nav {
                         }
                         Step::LetGo { open, speed } => {
                             slide.let_go(open, width, speed);
+                            // The fling after the swipe moves nothing, so a tap needn't wait it out.
+                            #[cfg(target_os = "android")]
+                            patchwork_android_platform::absorb_fling();
                             if !open {
                                 let _ = nav.update(cx, |nav, cx| {
                                     nav.drawer.update(cx, |drawer, cx| drawer.reset(window, cx));

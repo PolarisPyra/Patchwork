@@ -14,11 +14,21 @@ mod android;
 #[cfg(any(target_os = "android", test))]
 mod edit;
 
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(
+    not(target_os = "android"),
+    expect(
+        dead_code,
+        reason = "only the Android window calls some of it; host builds run its tests"
+    )
+)]
+mod fling;
+
 #[cfg(target_os = "android")]
 pub use android::{
-    AndroidPlatform, DeviceEvent, Patchwork_onCreate, Speech, current_platform, finger, haptic,
-    init, on_device_event, pick_files, presented, refresh_rate, speech_cancel, speech_start,
-    speech_stop,
+    AndroidPlatform, DeviceEvent, Patchwork_onCreate, Speech, absorb_fling, current_platform,
+    finger, haptic, init, on_device_event, pick_files, presented, refresh_rate, speech_cancel,
+    speech_start, speech_stop,
 };
 
 #[cfg(target_os = "android")]
