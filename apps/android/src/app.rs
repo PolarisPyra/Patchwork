@@ -10,8 +10,13 @@ use patchwork_android_platform::android_activity::AndroidApp;
 use patchwork_client::{Pairing, Session};
 use patchwork_themes::{Applied, Paint, Palette};
 
+use patchwork_mobile::hud::Hud;
+
 use crate::nav::Nav;
 use crate::saved;
+
+/// The file in the app's data folder that keeps the frame-rate HUD's setting.
+const HUD_FILE: &str = "hud";
 
 /// Runs the app. `android-activity` calls this on its own thread once the activity starts.
 #[unsafe(no_mangle)]
@@ -34,7 +39,10 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             Session::init(cx);
             patchwork_mobile::scan::set_camera(camera, cx);
             patchwork_mobile::set_finger(patchwork_android_platform::finger, cx);
+            patchwork_mobile::set_haptic(patchwork_android_platform::haptic, cx);
+            crate::voice::connect(cx);
             if let Some(dir) = data {
+                keep_hud(dir.clone(), cx);
                 keep_pairing(dir, cx);
             }
             let opened = cx.open_window(WindowOptions::default(), |window, cx| {
@@ -50,6 +58,28 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
                 log::error!("failed to open the window: {error:#}");
             }
         });
+}
+
+/// Loads the frame-rate HUD's setting kept in `dir`, and keeps it there each time it changes.
+fn keep_hud(dir: PathBuf, cx: &mut App) {
+    let path = dir.join(HUD_FILE);
+    let kept =
+        std::fs::read_to_string(&path).map_or_else(|_| Hud::default(), |t| Hud::from_text(&t));
+    Hud::set(kept, cx);
+    let mut last = kept;
+    cx.observe_global::<Hud>(move |cx| {
+        let hud = Hud::get(cx);
+        if hud == last {
+            return;
+        }
+        last = hud;
+        if let Err(error) =
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, hud.to_text()))
+        {
+            log::error!("failed to keep the frame-rate HUD's setting: {error:#}");
+        }
+    })
+    .detach();
 }
 
 /// Connects with the pairing kept in `dir`, when there is one, and keeps each new pairing there,

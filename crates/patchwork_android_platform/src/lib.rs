@@ -11,9 +11,14 @@
 #[cfg(target_os = "android")]
 mod android;
 
+#[cfg(any(target_os = "android", test))]
+mod edit;
+
 #[cfg(target_os = "android")]
 pub use android::{
-    AndroidPlatform, Patchwork_onCreate, current_platform, finger, init, presented, refresh_rate,
+    AndroidPlatform, DeviceEvent, Patchwork_onCreate, Speech, current_platform, finger, haptic,
+    init, on_device_event, pick_files, presented, refresh_rate, speech_cancel, speech_start,
+    speech_stop,
 };
 
 #[cfg(target_os = "android")]

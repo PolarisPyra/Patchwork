@@ -2,14 +2,19 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::time::Instant;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyView, App, AppContext as _, BackGestureEvent, BackGesturePhase, Context, DispatchPhase,
-    Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, canvas, div,
+    AnyView, App, AppContext as _, BackGestureEvent, BackGesturePhase, BoxShadow, Context,
+    DispatchPhase, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollEvent, ScrollSource, Styled as _, Window, canvas, div, point, px,
 };
 use patchwork_client::Session;
 use patchwork_design_theme::{font_ui, fs_md, theme};
+use crate::back_swipe::{BackSwipe, Frame, PARALLAX, Step};
 use crate::fps::FpsMeter;
+use patchwork_mobile::hud::Hud;
 use patchwork_mobile::{
     ApprovalsEvent, ApprovalsScreen, ChatEvent, ChatScreen, ChatsEvent, ChatsScreen, PairingEvent,
     PairingScreen, ProjectsEvent, ProjectsScreen, SettingsEvent, SettingsScreen,
@@ -43,6 +48,11 @@ impl History {
         self.0.pop()
     }
 
+    /// The screen back returns to, left on the history.
+    fn peek(&self) -> Option<Screen> {
+        self.0.last().copied()
+    }
+
     /// Whether there is a screen to go back to.
     fn any(&self) -> bool {
         !self.0.is_empty()
@@ -65,13 +75,15 @@ pub struct Nav {
     hide_keyboard: bool,
     /// Whether the keyboard was up at the last frame, to see it put away.
     keyboard_up: bool,
+    /// The pull of the shown page off to the right, which goes back.
+    pull: BackSwipe,
     pairing: Entity<PairingScreen>,
     projects: Entity<ProjectsScreen>,
     chats: Entity<ChatsScreen>,
     chat: Entity<ChatScreen>,
     approvals: Entity<ApprovalsScreen>,
     settings: Entity<SettingsScreen>,
-    /// The frame rate readout, in the screens' bottom left corner.
+    /// The frame-rate HUD, shown when Settings turns it on.
     fps: Entity<FpsMeter>,
 }
 
@@ -86,6 +98,7 @@ impl Nav {
         let approvals = cx.new(ApprovalsScreen::new);
         let settings = cx.new(SettingsScreen::new);
         let fps = cx.new(FpsMeter::new);
+        cx.observe_global::<Hud>(|_, cx| cx.notify()).detach();
         cx.subscribe(&pairing, |nav, _, event, cx| match event {
             PairingEvent::Paired(_) => nav.restart(Screen::Projects, cx),
             PairingEvent::Lost => nav.restart(Screen::Pairing, cx),
@@ -137,6 +150,7 @@ impl Nav {
             history: History::default(),
             hide_keyboard: false,
             keyboard_up: false,
+            pull: BackSwipe::default(),
             pairing,
             projects,
             chats,
@@ -209,13 +223,70 @@ impl Nav {
                     window.prevent_default();
                     cx.stop_propagation();
                     if event.phase == BackGesturePhase::Committed {
-                        let _ = nav.update(cx, |nav, cx| nav.go_back(window, cx));
+                        let _ = nav.update(cx, |nav, cx| nav.leave(window, cx));
                     }
                 });
             },
         )
         .absolute()
         .size_0()
+    }
+
+    /// Goes back for the system back button: a page slides off to the right first, as a pull
+    /// does, so the move reads as going back.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.can_pull() {
+            self.pull.leave(f32::from(window.viewport_size().width));
+            cx.notify();
+        } else {
+            self.go_back(window, cx);
+        }
+    }
+
+    /// Whether the shown page can be pulled off to go back: any but pairing, with a page behind.
+    fn can_pull(&self) -> bool {
+        self.shown != Screen::Pairing && self.history.any()
+    }
+
+    /// Watches the pans over the page for a pull rightward, which drags the page off to go back.
+    ///
+    /// It listens after the page's own layers, so a row swiped open or the turn rail takes its
+    /// pan first; a pan they pass on that goes rightward is the pull's.
+    fn pull_listener(&self, cx: &mut Context<'_, Self>) -> gpui::AnyElement {
+        let (nav, pull) = (cx.entity().downgrade(), self.pull.clone());
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let (nav, pull) = (nav.clone(), pull.clone());
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                        return;
+                    }
+                    let dx = f32::from(event.delta.pixel_delta(px(1.)).x);
+                    let width = f32::from(bounds.size.width);
+                    if pull.pan(event.touch_phase, dx, width) == Step::Take {
+                        cx.stop_propagation();
+                        let _ = nav.update(cx, |_, cx| cx.notify());
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
+    /// The view of `screen`.
+    fn view(&self, screen: Screen) -> AnyView {
+        match screen {
+            Screen::Pairing => self.pairing.clone().into(),
+            Screen::Projects => self.projects.clone().into(),
+            Screen::Chats => self.chats.clone().into(),
+            Screen::Chat => self.chat.clone().into(),
+            Screen::Approvals => self.approvals.clone().into(),
+            Screen::Settings => self.settings.clone().into(),
+        }
     }
 
     /// Shows `screen`, and puts the keyboard away when it changes.
@@ -240,15 +311,69 @@ impl Render for Nav {
         // The status bar above and the gesture bar or keyboard below draw over the window; the
         // screens sit between them.
         let safe = window.insets().effective();
-        let t = theme(cx);
-        let screen: AnyView = match self.shown {
-            Screen::Pairing => self.pairing.clone().into(),
-            Screen::Projects => self.projects.clone().into(),
-            Screen::Chats => self.chats.clone().into(),
-            Screen::Chat => self.chat.clone().into(),
-            Screen::Approvals => self.approvals.clone().into(),
-            Screen::Settings => self.settings.clone().into(),
+        let width = f32::from(window.viewport_size().width);
+        let offset = match self.pull.frame(Instant::now(), width) {
+            Frame::At { offset, moving } => {
+                if moving {
+                    window.request_animation_frame();
+                }
+                offset
+            }
+            Frame::Gone => {
+                self.go_back(window, cx);
+                0.
+            }
         };
+        let listener = self.can_pull().then(|| self.pull_listener(cx));
+        let t = theme(cx);
+        let under = self.history.peek().filter(|_| offset > 0.);
+        let screen = self.view(self.shown);
+        // The page being pulled, over the one it goes back to, which slides in from the left and
+        // brightens as the page above leaves.
+        let share = (offset / width.max(1.)).clamp(0., 1.);
+        let stage = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .children(under.map(|under| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w_full()
+                    .left(px(-(width - offset) * PARALLAX))
+                    .child(self.view(under))
+            }))
+            .when(offset > 0., |stage| {
+                stage.child(
+                    div()
+                        .id("back-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(gpui::black().opacity(0.5 * (1. - share))),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .left(px(offset))
+                    .bg(t.bg_app)
+                    .when(offset > 0., |page| {
+                        page.shadow(vec![BoxShadow {
+                            color: gpui::black().opacity(0.4),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(24.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    })
+                    .child(screen),
+            )
+            .children(listener);
         div()
             .size_full()
             .flex()
@@ -262,17 +387,11 @@ impl Render for Nav {
             .font_family(font_ui())
             .text_size(gpui::px(fs_md()))
             .relative()
-            .child(screen)
+            .child(stage)
             .when(self.can_go_back(cx), |root| {
                 root.child(Self::back_listener(cx))
             })
-            .child(
-                div()
-                    .absolute()
-                    .bottom(safe.bottom + gpui::px(4.))
-                    .left(safe.left + gpui::px(8.))
-                    .child(self.fps.clone()),
-            )
+            .when(Hud::get(cx).shown, |root| root.child(self.fps.clone()))
     }
 }
 
@@ -346,6 +465,11 @@ mod tests {
         })
         .expect("the window is open");
         assert!(press_back(window, cx), "Android would have closed the app");
+        // The page slides off first, then the one behind it shows.
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Chats);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
         assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Projects);
     }
 

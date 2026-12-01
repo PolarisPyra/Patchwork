@@ -41,6 +41,14 @@ pub struct ChatParams {
     pub chat_id: String,
 }
 
+/// The params of `chats.archive`: which chat, and whether it goes to the archive or comes back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveParams {
+    pub chat_id: String,
+    pub archived: bool,
+}
+
 /// The params of `chats.create`; what is left out comes from the settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

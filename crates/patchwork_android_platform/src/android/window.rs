@@ -10,15 +10,17 @@ use futures::channel::oneshot;
 use gpui::{
     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, DevicePixels,
     DispatchEventResult, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, Scene, Size, TouchPhase, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowInsets, WindowVisibility, size,
+    KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, PlatformInputHandler, PlatformWindow,
+    Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration,
+    TextInputStateChange, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowInsets, WindowVisibility, size,
 };
 use gpui_wgpu::{GpuContext, WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 
 use super::display::AndroidDisplay;
+use super::keyboard::{self, Keyboard, Message};
 use super::{CallbackSlot, app, input, insets};
 
 thread_local! {
@@ -78,6 +80,7 @@ pub(crate) struct WindowState {
     touch_base: Cell<u64>,
     dirty: Cell<bool>,
     input_handler: CallbackSlot<PlatformInputHandler>,
+    keyboard: Keyboard,
     request_frame: CallbackSlot<Box<dyn FnMut(RequestFrameOptions)>>,
     input: CallbackSlot<InputCallback>,
     active_status: CallbackSlot<Box<dyn FnMut(bool)>>,
@@ -195,6 +198,7 @@ impl AndroidWindow {
             touch_base: Cell::new(0),
             dirty: Cell::new(true),
             input_handler: CallbackSlot::default(),
+            keyboard: Keyboard::default(),
             request_frame: CallbackSlot::default(),
             input: CallbackSlot::default(),
             active_status: CallbackSlot::default(),
@@ -359,6 +363,48 @@ impl WindowState {
         false
     }
 
+    /// Applies what the software keyboard sent since the last call: its edits to the focused
+    /// field, and presses of its action key.
+    pub(crate) fn take_keyboard_input(&self) {
+        for message in keyboard::take() {
+            match message {
+                Message::Edit {
+                    text,
+                    start,
+                    end,
+                    generation,
+                } => {
+                    self.input_handler.with(|handler| {
+                        self.keyboard.edit(handler, text, (start, end), generation);
+                    });
+                }
+                Message::Action => self.press_enter(),
+            }
+        }
+    }
+
+    /// Tells the software keyboard of changes to the focused field it has not seen. Call it
+    /// after each frame, once GPUI has the field the frame drew.
+    pub(crate) fn sync_keyboard(&self) {
+        self.input_handler
+            .with(|handler| self.keyboard.sync(handler));
+    }
+
+    /// Presses and releases Enter, as the keyboard's action key does in a field.
+    fn press_enter(&self) {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: "enter".into(),
+            key_char: None,
+        };
+        self.dispatch(&PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.dispatch(&PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+    }
+
     /// Handles one motion event, returning whether GPUI used it.
     pub(crate) fn handle_motion(&self, event: &android_activity::input::MotionEvent<'_>) -> bool {
         use android_activity::input::MotionAction;
@@ -510,6 +556,19 @@ impl PlatformWindow for AndroidWindow {
         self.0.input_handler.take()
     }
 
+    fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
+        self.0.keyboard.configure(&configuration);
+    }
+
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        // The app's own edits and selections are found by comparing after each frame.
+        match change {
+            TextInputStateChange::FocusGained => self.0.keyboard.set_active(true),
+            TextInputStateChange::FocusLost => self.0.keyboard.set_active(false),
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
+        }
+    }
+
     fn prompt(
         &self,
         _level: PromptLevel,
@@ -635,11 +694,11 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn show_soft_keyboard(&self) {
-        app().show_soft_input(true);
+        keyboard::show();
     }
 
     fn hide_soft_keyboard(&self) {
-        app().hide_soft_input(false);
+        keyboard::hide();
     }
 }
 

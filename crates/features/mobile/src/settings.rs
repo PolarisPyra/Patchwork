@@ -1,5 +1,8 @@
-//! Settings: the Patchwork the phone is paired with, the devices paired with it, each of which
-//! can be unpaired here, and unpairing this phone.
+//! Settings: the paired Patchwork, its devices, this app's version and frame-rate HUD, and
+//! unpairing.
+//!
+//! Each paired device can be unpaired here, and this app's version shows an Update button when
+//! a newer one is out.
 //!
 //! Unpairing asks first, in place: the row opens a line that says what happens, with Cancel and
 //! Unpair, so a stray tap does not cut a device off.
@@ -8,19 +11,21 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::scroll::ScrollableElement as _;
+use gpui::component::switch::Switch;
 use gpui::component::{h_flex, v_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Subscription, Styled as _, Window, div, px,
 };
-use patchwork_client::{Pairing, Session};
+use patchwork_client::{AppRelease, Pairing, Session, is_newer, latest_android_release};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::devices::Device;
 
+use crate::hud::Hud;
 use crate::time::{now_ms, short_ms};
-use crate::{MARK, TOUCH, back_button, list_head, live_dot, mark};
+use crate::{MARK, TOUCH, back_button, dot, list_head, mark};
 
 /// The corner radius of a settings group.
 const GROUP_RADIUS: f32 = 16.;
@@ -44,18 +49,61 @@ enum Confirm {
     ThisPhone,
 }
 
+/// This app's version.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Where checking for a newer version of this app stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Update {
+    /// Not checked yet.
+    #[default]
+    Unchecked,
+    /// Asking GitHub.
+    Checking,
+    /// This is the latest version.
+    Current,
+    /// A newer version is out.
+    Available(AppRelease),
+    /// The check failed, for this reason.
+    Failed(String),
+}
+
+impl Update {
+    /// Where the check stands once the latest release is `latest`.
+    fn from_latest(latest: Result<AppRelease, String>) -> Self {
+        match latest {
+            Ok(release) if is_newer(&release.version, VERSION) => Self::Available(release),
+            Ok(_) => Self::Current,
+            Err(error) => Self::Failed(error),
+        }
+    }
+
+    /// The quiet line under this app's version.
+    fn detail(&self) -> String {
+        match self {
+            Self::Unchecked | Self::Checking => "Checking for updates".to_string(),
+            Self::Current => "Up to date".to_string(),
+            Self::Available(release) => format!("{} is available", release.version),
+            Self::Failed(error) => error.clone(),
+        }
+    }
+}
+
 /// The settings, drawn from [`Session`].
 pub struct SettingsScreen {
     /// The unpairing waiting for a second tap.
     confirm: Confirm,
-    /// Redraws the screen whenever the session changes.
-    _session: Subscription,
+    /// Where checking for a newer version of this app stands.
+    update: Update,
+    /// Redraws the screen whenever the session or the HUD's setting changes.
+    _subscriptions: [Subscription; 2],
 }
 
 impl std::fmt::Debug for SettingsScreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SettingsScreen")
             .field("confirm", &self.confirm)
+            .field("update", &self.update)
             .finish_non_exhaustive()
     }
 }
@@ -66,17 +114,104 @@ impl SettingsScreen {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         Self {
             confirm: Confirm::Nothing,
-            _session: cx.observe_global::<Session>(|_, cx| cx.notify()),
+            update: Update::Unchecked,
+            _subscriptions: [
+                cx.observe_global::<Session>(|_, cx| cx.notify()),
+                cx.observe_global::<Hud>(|_, cx| cx.notify()),
+            ],
         }
     }
 
-    /// Readies the screen to be shown: nothing waits for a second tap, and the devices and the
-    /// Patchwork's version load anew.
+    /// Readies the screen to be shown: nothing waits for a second tap, the devices and the
+    /// Patchwork's version load anew, and GitHub is asked whether a newer app is out.
     pub fn show(&mut self, cx: &mut Context<'_, Self>) {
         self.confirm = Confirm::Nothing;
         Session::load_devices(cx);
         Session::load_server_info(cx);
+        self.check_for_update(cx);
         cx.notify();
+    }
+
+    /// Asks GitHub for the latest release, unless a check is already under way.
+    fn check_for_update(&mut self, cx: &mut Context<'_, Self>) {
+        if self.update == Update::Checking {
+            return;
+        }
+        // A version already found stays on screen while the check runs again.
+        if !matches!(self.update, Update::Available(_)) {
+            self.update = Update::Checking;
+        }
+        let latest = cx
+            .background_executor()
+            .spawn(async { latest_android_release() });
+        cx.spawn(async move |this, cx| {
+            let update = Update::from_latest(latest.await);
+            let _ = this.update(cx, |this, cx| {
+                this.update = update;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The group about this app: its version, and an Update button when a newer one is out,
+    /// which downloads it in the browser for Android to install.
+    fn this_app(&self, t: &Theme, cx: &App) -> Div {
+        let button = match &self.update {
+            Update::Available(release) => {
+                let url = release.download_url.clone();
+                Some(
+                    Button::new("settings.update")
+                        .primary()
+                        .h(px(TOUCH))
+                        .px_4()
+                        .rounded_full()
+                        .label("Update")
+                        .debug_selector(|| "settings.update".into())
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+            }
+            Update::Unchecked | Update::Checking | Update::Current | Update::Failed(_) => None,
+        };
+        group(
+            "This app",
+            vec![
+                row(
+                    mark(IconName::DeviceMobile, MARK, t),
+                    format!("Patchwork for Android {VERSION}"),
+                    self.update.detail(),
+                    div().children(button),
+                    t,
+                )
+                .into_any_element(),
+                Self::frame_rate(t, cx).into_any_element(),
+            ],
+            t,
+        )
+    }
+
+    /// The row that turns the frame-rate HUD on or off.
+    fn frame_rate(t: &Theme, cx: &App) -> Div {
+        let hud = Hud::get(cx);
+        let switch = Switch::new("settings.frame-rate")
+            .checked(hud.shown)
+            .accessibility_label("Show framerate")
+            .on_change(move |shown, _, cx| {
+                Hud::set(
+                    Hud {
+                        shown: *shown,
+                        ..Hud::get(cx)
+                    },
+                    cx,
+                );
+            });
+        row(
+            mark(IconName::Gauge, MARK, t),
+            "Framerate",
+            "A FPS overlay",
+            switch,
+            t,
+        )
     }
 
     /// Asks for a second tap before `confirm`.
@@ -111,7 +246,7 @@ impl SettingsScreen {
             h_flex()
                 .flex_none()
                 .gap_1p5()
-                .children((!reconnecting).then(|| live_dot(t)))
+                .children((!reconnecting).then(|| dot(t)))
                 .child(div().text_size(px(fs_sm())).text_color(t.text_muted).child(
                     if reconnecting {
                         "Reconnecting"
@@ -259,13 +394,8 @@ impl Render for SettingsScreen {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back)));
         let computer = Self::computer(&t, cx);
         let devices = self.devices(&t, cx);
+        let this_app = self.this_app(&t, cx);
         let this_phone = self.this_phone(&t, cx);
-        let version = div()
-            .pt_2()
-            .text_center()
-            .text_size(px(fs_sm()))
-            .text_color(t.text_muted)
-            .child(concat!("Patchwork for Android ", env!("CARGO_PKG_VERSION")));
         v_flex()
             .size_full()
             .child(list_head(back, None, Vec::new(), "Settings", &t))
@@ -283,8 +413,8 @@ impl Render for SettingsScreen {
                             .pb_6()
                             .child(computer)
                             .child(devices)
-                            .child(this_phone)
-                            .child(version),
+                            .child(this_app)
+                            .child(this_phone),
                     ),
             )
     }
@@ -406,7 +536,7 @@ mod tests {
     use patchwork_design_theme::Theme;
     use patchwork_protocol::devices::Device;
 
-    use super::{Confirm, SettingsScreen, device_icon, explain, seen};
+    use super::{Confirm, Update, VERSION, SettingsScreen, device_icon, explain, seen};
 
     fn device(id: &str, last_seen_at: Option<i64>) -> Device {
         Device {
@@ -425,6 +555,25 @@ mod tests {
         let now = 1_000;
         assert!(seen(&device("a", Some(1_000)), now).starts_with("Last seen "));
         assert!(seen(&device("a", None), now).starts_with("Paired "));
+    }
+
+    #[test]
+    fn an_update_is_offered_only_for_a_newer_release() {
+        let release = |version: &str| {
+            Ok(patchwork_client::AppRelease {
+                version: version.to_string(),
+                download_url: "https://example.com/app.apk".to_string(),
+            })
+        };
+        assert!(matches!(
+            Update::from_latest(release("999.0.0")),
+            Update::Available(_)
+        ));
+        assert_eq!(Update::from_latest(release(VERSION)), Update::Current);
+        assert_eq!(Update::from_latest(release("1.0.0")), Update::Current);
+        let failed = Update::from_latest(Err("offline".to_string()));
+        assert_eq!(failed.detail(), "offline");
+        assert_eq!(Update::Checking.detail(), "Checking for updates");
     }
 
     #[test]

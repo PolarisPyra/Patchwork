@@ -9,13 +9,16 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use patchwork_protocol::app::{AgentInfo, ProjectInfo, ServerInfo, Settings};
-use patchwork_protocol::chats::{self as client, ChatParams, NewChatParams};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use patchwork_protocol::app::{AgentInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
+use patchwork_protocol::chats::{self as client, ArchiveParams, ChatParams, NewChatParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, CreateChat, GetServerInfo, GetSettings, ListAgents, ListChats, ListMessages,
-    ListProjects, ListProviders, SendTurn, StopTurn,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, ListAgents,
+    ListChats, ListMessages, ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn,
+    StopTurn, UnqueueTurn,
 };
-use patchwork_protocol::turns::{AnswerParams, SendParams, Sent};
+use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
 use patchwork_protocol::{Method, decode, encode};
 use serde_json::Value;
 
@@ -60,13 +63,48 @@ impl Handler for Core {
                     .collect())
             }),
             CreateChat::NAME => answer::<CreateChat>(params, |new| create_chat(core, new)),
-            SendTurn::NAME => answer::<SendTurn>(params, |SendParams { chat_id, text }| {
-                let message = core.chats().send(&chat_id, text, Vec::new(), false)?;
+            ArchiveChat::NAME => answer::<ArchiveChat>(params, |p: ArchiveParams| {
+                core.chats().archive(&p.chat_id, p.archived)
+            }),
+            DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
+                core.chats().delete(&chat_id)
+            }),
+            RemoveProject::NAME => {
+                answer::<RemoveProject>(params, |ProjectParams { project_id }| {
+                    core.remove_project(&project_id)?;
+                    // The window lists projects from the settings, so it reads them again.
+                    core.reload_window_settings();
+                    Ok(())
+                })
+            }
+            SendTurn::NAME => answer::<SendTurn>(params, |p: SendParams| {
+                let SendParams {
+                    chat_id,
+                    text,
+                    uploads,
+                    queue,
+                } = p;
+                let attachments = uploads
+                    .iter()
+                    .map(|upload| {
+                        let bytes = BASE64_STANDARD.decode(&upload.data).map_err(|e| {
+                            Error::from(format!("{} did not arrive whole: {e}", upload.name))
+                        })?;
+                        core.attach_upload(&upload.name, &bytes)
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                let message = core.chats().send(&chat_id, text, attachments, queue)?;
                 Ok(Sent {
                     message_id: message.id,
                     steered: message.steer,
                     queued: message.queued,
                 })
+            }),
+            SteerTurn::NAME => answer::<SteerTurn>(params, |p: QueuedParams| {
+                core.chats().steer(&p.chat_id, &p.message_id)
+            }),
+            UnqueueTurn::NAME => answer::<UnqueueTurn>(params, |p: QueuedParams| {
+                core.remove_queued(&p.chat_id, &p.message_id)
             }),
             StopTurn::NAME => answer::<StopTurn>(params, |ChatParams { chat_id }| {
                 core.chats().stop(&chat_id);

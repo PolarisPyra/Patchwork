@@ -25,6 +25,7 @@ const MUTATING: &[&str] = &[
     "chats.create",
     "chats.update",
     "chats.delete",
+    "chats.archive",
     "projects.add",
     "projects.remove",
     "projects.reorder",
