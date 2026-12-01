@@ -72,13 +72,34 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.changes.outputs.version }}
+      skip: ${{ steps.origin.outputs.skip }}
     steps:
+      # A release started by hand pushes its own tag (publish says why), and that push starts this
+      # workflow again for the tag. The tag's message names the run that made it, and the run the
+      # push started does nothing: no notes, no builds, no publish.
+      - name: Check whether a release run made the tag
+        id: origin
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq '"\(.object.type) \(.object.sha)"')
+          if [ "${ref%% *}" = tag ] \
+            && gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" --jq .message \
+              | grep -q '^Made by release run '; then
+            echo "::notice::$GITHUB_REF_NAME was pushed by the release run that publishes it, so this run does nothing."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.origin.outputs.skip != 'true'
         with:
           fetch-depth: 0
 
       # The version and the previous tag, and a check that the range has changes to release.
       - name: Collect the changes
+        if: steps.origin.outputs.skip != 'true'
         id: changes
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -120,6 +141,7 @@ jobs:
 
       # The notes are GitHub's generated notes for the range.
       - name: Write the release notes
+        if: steps.origin.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.changes.outputs.version }}
@@ -151,7 +173,7 @@ jobs:
   linux:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # The oldest Ubuntu runner, so the AppImage links against an older glibc and runs on newer
     # distributions too.
     runs-on: ubuntu-22.04
@@ -215,7 +237,7 @@ jobs:
   windows:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -252,7 +274,7 @@ jobs:
   macos:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
     # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
     # Runner of type hosted even after multiple attempts". Nothing is published then, and
@@ -359,7 +381,7 @@ jobs:
   android:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # The runner image has the Android SDK, an NDK and a JDK, which scripts/cargo-android finds.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -499,6 +521,17 @@ jobs:
             '{tag_name: $tag, body: $body, withdrawn: [], assets: $assets}' > latest.json
           sign latest.json
 
+      # The ruleset on main lets only this deploy key push without a PR.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: main
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      # The tag is pushed over SSH with the deploy key, as GITHUB_TOKEN may not make a ref on a
+      # commit that changes a file under .github/workflows (the API answers 403 "Resource not
+      # accessible by integration"). Its message tells the run the push starts to do nothing.
+      #
       # A draft left by an earlier attempt gets every file again; a published release is left as it
       # is. It becomes the latest only when no published release has a higher version, so an older
       # tag that finishes after a newer one never takes over the update check or the website.
@@ -507,11 +540,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! git -C main ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            git -C main fetch -q --depth 1 origin "$GITHUB_SHA"
+            git -C main -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$TAG" "$GITHUB_SHA" -m "Made by release run $GITHUB_RUN_ID"
+            git -C main push -q origin "refs/tags/$TAG"
+          fi
           state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null || echo none)
           case $state in
             false) echo "$TAG is already published, so it is left as it is."; exit 0 ;;
             true) gh release upload "$TAG" --clobber release/* ;;
-            none) gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Patchwork $TAG" \
+            none) gh release create "$TAG" --verify-tag --draft --title "Patchwork $TAG" \
                     --notes-file "$RUNNER_TEMP/notes/notes.md" release/* ;;
           esac
           newest=$( { echo "$TAG"; gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName'; } \
@@ -536,13 +576,6 @@ jobs:
           jq -n --arg text "New release: Patchwork $TAG is out. $url" '{content: $text}' \
             | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- \
               "${DISCORD_RELEASE_WEBHOOK_URL%/github}" > /dev/null
-
-      # The ruleset on main lets only this deploy key push without a PR.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: main
-          path: main
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       # The one commit a release makes: its version and its notes on main, as "Release YY.M.N".
       # Skipped when main has the release's changelog section already. main can move while this
