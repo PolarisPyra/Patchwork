@@ -1,5 +1,5 @@
-//! A swipe rightward on a first screen that draws the app's menu out with the finger, and lets it
-//! go open or shut.
+//! A swipe sideways on a first screen that moves the app's menu with the finger: rightward draws
+//! it out, leftward on an open menu pushes it back, and letting go sends it open or shut.
 
 // Rust guideline compliant 2026-10-09
 
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::TouchPhase;
 
-/// How far rightward a finger travels before the menu follows it, so a short nudge does not move
+/// How far sideways a finger travels before the menu follows it, so a short nudge does not move
 /// it.
 const SLOP: f32 = 12.;
 /// How far up or down a finger travels before its pan is taken for a scroll and left alone.
@@ -44,17 +44,19 @@ pub(crate) enum Step {
 enum State {
     /// No pan under way.
     Idle,
-    /// A pan from `start` that has not gone far enough any way to tell what it is.
-    Watching { start: (f32, f32) },
+    /// A pan from `start` that has not gone far enough any way to tell what it is, begun with
+    /// the menu `base` pixels out.
+    Watching { start: (f32, f32), base: f32 },
     /// A pan that went another way first.
     Elsewhere,
-    /// A finger draws the menu out: it stands as far out as the finger is past `from`.
-    Drawing { from: f32, offset: f32 },
+    /// A finger moves the menu: it stands `base` out, moved as far as the finger is from
+    /// `from`, rightward out.
+    Drawing { from: f32, base: f32, offset: f32 },
     /// The finger let go of a swipe; the rest of its pan, the fling, is the swipe's too.
     Coasting,
 }
 
-/// The swipe that draws the app's menu out, across the steps of one pan and the next.
+/// The swipe that moves the app's menu, across the steps of one pan and the next.
 #[derive(Debug)]
 pub(crate) struct DrawerSwipe {
     state: State,
@@ -72,22 +74,25 @@ impl Default for DrawerSwipe {
 }
 
 impl DrawerSwipe {
-    /// Whether a pan is drawing the menu out, or coasting after one did.
-    pub(crate) fn busy(&self) -> bool {
+    /// Whether a pan is moving the menu, or coasting after one did.
+    #[cfg(test)]
+    fn busy(&self) -> bool {
         matches!(self.state, State::Drawing { .. } | State::Coasting)
     }
 
     /// Takes one step of a touch pan at `now`: its `phase`, and where the `finger` is, `None`
-    /// once it has let go. The menu stands at most `reach` out.
+    /// once it has let go. The menu stands `menu` out, and at most `reach`.
     ///
-    /// gpui locks a pan to whichever way it moved first and reports only that way's movement, so
-    /// a swipe that starts a little steep would be told as a scroll. The swipe goes by where the
-    /// finger really is instead, and takes a pan once it has gone rightward at least as far as up
-    /// or down.
+    /// A shut menu follows a pan rightward, an open one a pan leftward, and one caught on its way
+    /// either. gpui locks a pan to whichever way it moved first and reports only that way's
+    /// movement, so a swipe that starts a little steep would be told as a scroll. The swipe goes
+    /// by where the finger really is instead, and takes a pan once it has gone sideways, a way
+    /// the menu can move, at least as far as up or down.
     pub(crate) fn pan(
         &mut self,
         phase: TouchPhase,
         finger: Option<(f32, f32)>,
+        menu: f32,
         reach: f32,
         now: Instant,
     ) -> Step {
@@ -98,15 +103,16 @@ impl DrawerSwipe {
         match self.state {
             State::Idle => {
                 if let (Some(start), false) = (finger, ended) {
-                    self.state = State::Watching { start };
+                    let base = menu.clamp(0., reach);
+                    self.state = State::Watching { start, base };
                     self.steps.clear();
-                    return self.watch(start, start, reach, now);
+                    return self.watch(start, base, start, reach, now);
                 }
                 Step::Pass
             }
-            State::Watching { start } => {
+            State::Watching { start, base } => {
                 if let Some(at) = finger.filter(|_| !ended) {
-                    self.watch(start, at, reach, now)
+                    self.watch(start, base, at, reach, now)
                 } else {
                     self.state = State::Idle;
                     Step::Pass
@@ -118,11 +124,11 @@ impl DrawerSwipe {
                 }
                 Step::Pass
             }
-            State::Drawing { from, offset } => {
+            State::Drawing { from, base, offset } => {
                 if let Some((x, _)) = finger.filter(|_| !ended) {
                     self.push(now, x);
-                    let offset = (x - from).clamp(0., reach);
-                    self.state = State::Drawing { from, offset };
+                    let offset = (base + x - from).clamp(0., reach);
+                    self.state = State::Drawing { from, base, offset };
                     return Step::Hold(offset);
                 }
                 let speed = self.speed(now);
@@ -143,18 +149,28 @@ impl DrawerSwipe {
         }
     }
 
-    /// Looks at a pan from `start` with the finger now `at`, and starts drawing the menu once the
-    /// finger has gone rightward far enough, and further than up or down.
-    fn watch(&mut self, start: (f32, f32), at: (f32, f32), reach: f32, now: Instant) -> Step {
+    /// Looks at a pan from `start`, begun with the menu `base` out, with the finger now `at`,
+    /// and starts moving the menu once the finger has gone far enough a way the menu can go, and
+    /// further than up or down.
+    fn watch(
+        &mut self,
+        start: (f32, f32),
+        base: f32,
+        at: (f32, f32),
+        reach: f32,
+        now: Instant,
+    ) -> Step {
         let along = at.0 - start.0;
         let upright = (at.1 - start.1).abs();
-        if along >= SLOP && along >= upright {
-            let from = start.0 + SLOP;
-            let offset = (at.0 - from).clamp(0., reach);
-            self.state = State::Drawing { from, offset };
+        let outward = along >= SLOP && base < reach;
+        let inward = along <= -SLOP && base > 0.;
+        if (outward || inward) && along.abs() >= upright {
+            let from = start.0 + SLOP.copysign(along);
+            let offset = (base + at.0 - from).clamp(0., reach);
+            self.state = State::Drawing { from, base, offset };
             self.push(now, at.0);
             Step::Hold(offset)
-        } else if along <= -SLOP || upright >= GIVE_UP {
+        } else if along.abs() >= SLOP || upright >= GIVE_UP {
             self.state = State::Elsewhere;
             Step::Pass
         } else {
@@ -202,6 +218,16 @@ mod tests {
     /// A pan whose finger steps through `path` along the window, 16ms apart, from `(100, 500)`.
     /// What the last step came to, and when it was.
     fn drag(swipe: &mut DrawerSwipe, path: &[(f32, f32)], start: Instant) -> (Step, Instant) {
+        drag_from(swipe, 0., path, start)
+    }
+
+    /// As [`drag`], with the menu `menu` out when the pan begins.
+    fn drag_from(
+        swipe: &mut DrawerSwipe,
+        menu: f32,
+        path: &[(f32, f32)],
+        start: Instant,
+    ) -> (Step, Instant) {
         let mut step = Step::Pass;
         let mut now = start;
         for (i, &(dx, dy)) in path.iter().enumerate() {
@@ -210,7 +236,7 @@ mod tests {
             } else {
                 TouchPhase::Moved
             };
-            step = swipe.pan(phase, Some((100. + dx, 500. + dy)), REACH, now);
+            step = swipe.pan(phase, Some((100. + dx, 500. + dy)), menu, REACH, now);
             now += Duration::from_millis(16);
         }
         (step, now)
@@ -263,6 +289,7 @@ mod tests {
             let step = swipe.pan(
                 TouchPhase::Moved,
                 None,
+                0.,
                 REACH,
                 now + Duration::from_millis(200),
             );
@@ -279,14 +306,14 @@ mod tests {
             Instant::now(),
         );
         assert!(matches!(
-            swipe.pan(TouchPhase::Moved, None, REACH, now),
+            swipe.pan(TouchPhase::Moved, None, 0., REACH, now),
             Step::LetGo { open: true, .. }
         ));
         let mut swipe = DrawerSwipe::default();
         let path = [(0., 0.), (300., 0.), (280., 0.), (240., 0.)];
         let (_, now) = drag(&mut swipe, &path, Instant::now());
         assert!(matches!(
-            swipe.pan(TouchPhase::Moved, None, REACH, now),
+            swipe.pan(TouchPhase::Moved, None, 0., REACH, now),
             Step::LetGo { open: false, .. }
         ));
     }
@@ -296,15 +323,15 @@ mod tests {
         let mut swipe = DrawerSwipe::default();
         let (_, now) = drag(&mut swipe, &[(0., 0.), (200., 0.)], Instant::now());
         assert!(matches!(
-            swipe.pan(TouchPhase::Moved, None, REACH, now),
+            swipe.pan(TouchPhase::Moved, None, 0., REACH, now),
             Step::LetGo { .. }
         ));
         assert_eq!(
-            swipe.pan(TouchPhase::Moved, None, REACH, now),
+            swipe.pan(TouchPhase::Moved, None, 0., REACH, now),
             Step::Swallow
         );
         assert_eq!(
-            swipe.pan(TouchPhase::Ended, None, REACH, now),
+            swipe.pan(TouchPhase::Ended, None, 0., REACH, now),
             Step::Swallow
         );
         assert!(!swipe.busy());
@@ -316,8 +343,81 @@ mod tests {
     fn an_end_without_a_finger_report_lets_go_too() {
         let mut swipe = DrawerSwipe::default();
         let (_, now) = drag(&mut swipe, &[(0., 0.), (250., 0.)], Instant::now());
-        let step = swipe.pan(TouchPhase::Ended, Some((350., 500.)), REACH, now);
+        let step = swipe.pan(TouchPhase::Ended, Some((350., 500.)), 0., REACH, now);
         assert!(matches!(step, Step::LetGo { open: true, .. }));
         assert!(!swipe.busy());
+    }
+    #[test]
+    fn a_swipe_leftward_pushes_an_open_menu_back_with_the_finger() {
+        let mut swipe = DrawerSwipe::default();
+        let (step, now) = drag_from(
+            &mut swipe,
+            REACH,
+            &[(0., 0.), (-60., 10.), (-112., 20.)],
+            Instant::now(),
+        );
+        assert_eq!(step, Step::Hold(REACH - 100.));
+        let (step, _) = drag_from(&mut swipe, REACH, &[(0., 0.), (-60., 0.), (-900., 0.)], now);
+        assert_eq!(step, Step::Hold(0.));
+    }
+
+    #[test]
+    fn an_open_menu_shuts_when_let_go_short_of_half_or_flicked_left() {
+        let mut swipe = DrawerSwipe::default();
+        let (_, now) = drag_from(&mut swipe, REACH, &[(0., 0.), (-250., 0.)], Instant::now());
+        let step = swipe.pan(
+            TouchPhase::Moved,
+            None,
+            0.,
+            REACH,
+            now + Duration::from_millis(200),
+        );
+        assert_eq!(
+            step,
+            Step::LetGo {
+                open: false,
+                speed: 0.
+            }
+        );
+        let mut swipe = DrawerSwipe::default();
+        let (_, now) = drag_from(
+            &mut swipe,
+            REACH,
+            &[(0., 0.), (-30., 0.), (-60., 0.)],
+            Instant::now(),
+        );
+        assert!(matches!(
+            swipe.pan(TouchPhase::Moved, None, 0., REACH, now),
+            Step::LetGo { open: false, .. }
+        ));
+    }
+
+    #[test]
+    fn a_shut_menu_ignores_a_leftward_pan_and_an_open_one_a_rightward_pan() {
+        let mut swipe = DrawerSwipe::default();
+        let (step, _) = drag_from(
+            &mut swipe,
+            0.,
+            &[(0., 0.), (-60., 0.), (-120., 0.)],
+            Instant::now(),
+        );
+        assert_eq!(step, Step::Pass);
+        let mut swipe = DrawerSwipe::default();
+        let (step, _) = drag_from(
+            &mut swipe,
+            REACH,
+            &[(0., 0.), (60., 0.), (120., 0.)],
+            Instant::now(),
+        );
+        assert_eq!(step, Step::Pass);
+    }
+
+    #[test]
+    fn a_menu_caught_on_its_way_follows_the_finger_either_way() {
+        for (dx, offset) in [(112., 300.), (-112., 100.)] {
+            let mut swipe = DrawerSwipe::default();
+            let (step, _) = drag_from(&mut swipe, 200., &[(0., 0.), (dx, 0.)], Instant::now());
+            assert_eq!(step, Step::Hold(offset), "{dx}");
+        }
     }
 }
