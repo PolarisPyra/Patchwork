@@ -328,7 +328,11 @@ jobs:
           EOF
           codesign --force --deep --sign - "$app"
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Patchwork -srcfolder dmg -format UDZO Patchwork_aarch64.dmg
+          # hdiutil sizes the volume from its own guess at the folder, which can fall short and
+          # fail with "No space left on device", so the volume is sized here, with room to spare.
+          megabytes=$(( $(du -sm dmg | cut -f1) * 5 / 4 + 32 ))
+          hdiutil create -volname Patchwork -srcfolder dmg -fs HFS+ -size "${megabytes}m" \
+            -format UDZO Patchwork_aarch64.dmg
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
