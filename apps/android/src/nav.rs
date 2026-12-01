@@ -380,8 +380,9 @@ impl Nav {
         self.shown != Screen::Pairing && self.history.any()
     }
 
-    /// Watches the pans over a first screen for a swipe rightward, which draws the app's menu out
-    /// with the finger and lets it go open or shut. Other pans go on to the page.
+    /// Watches the pans over a first screen for a swipe sideways, which moves the app's menu with
+    /// the finger, out from shut or back from open, and lets it go open or shut. Other pans go on
+    /// to the page or the menu.
     fn swipe_listener(&self, cx: &mut Context<'_, Self>) -> gpui::AnyElement {
         let (nav, swipe, slide) = (
             cx.entity().downgrade(),
@@ -410,10 +411,12 @@ impl Nav {
                     }
                     trail.set(trail.get() + event.delta.pixel_delta(px(1.)));
                     let at = finger(event, trail.get()).map(|p| (f32::from(p.x), f32::from(p.y)));
+                    let now = Instant::now();
+                    let menu = slide.frame(now).0;
                     let step =
                         swipe
                             .borrow_mut()
-                            .pan(event.touch_phase, at, reach(width), Instant::now());
+                            .pan(event.touch_phase, at, menu, reach(width), now);
                     match step {
                         Step::Pass => return,
                         Step::Swallow => {}
@@ -554,12 +557,10 @@ impl Render for Nav {
             window.request_animation_frame();
         }
         let drawer = (drawer_at > 0.).then(|| self.drawer_layer(drawer_at, width, cx));
-        // The swipe listens on a first screen while the menu is shut, and on through a swipe
-        // that has it out.
-        let swiping = self.swipe.borrow().busy();
+        // The swipe listens on a first screen, to draw the menu out or push it back, unless a
+        // dialog or popover is up and has the touch.
         let swipe =
-            (self.can_open_drawer() && !overlay::is_open(cx) && (!self.slide.is_open() || swiping))
-                .then(|| self.swipe_listener(cx));
+            (self.can_open_drawer() && !overlay::is_open(cx)).then(|| self.swipe_listener(cx));
         let t = theme(cx);
         let under = self.history.peek().filter(|_| offset > 0.);
         let screen = self.view(self.shown);
@@ -811,6 +812,48 @@ mod tests {
             nav.update(cx, |nav, cx| nav.close_drawer(window, cx));
         })
         .expect("the window is open");
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        assert!(!nav.read_with(cx, |nav, _| nav.slide.is_open()));
+    }
+
+    #[gpui::test]
+    fn a_swipe_leftward_on_the_open_menu_shuts_it(cx: &mut TestAppContext) {
+        let (window, nav) = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            Session::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(600.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, |window, cx| cx.new(|cx| Nav::new(window, cx)))
+                .expect("a test window")
+        });
+        nav.update(cx, |nav, cx| nav.restart(Screen::Projects, cx));
+        cx.update_window(window, |_, window, cx| {
+            nav.update(cx, |nav, cx| nav.open_drawer(window, cx));
+            window.draw(cx).clear(cx);
+        })
+        .expect("the window is open");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        let open = nav.read_with(cx, |nav, _| nav.slide.frame(std::time::Instant::now()).0);
+        assert!(open > 0.);
+        touch(window, cx, TouchPhase::Started, 300., 300.);
+        for x in [270., 220., 150., 60.] {
+            touch(window, cx, TouchPhase::Moved, x, 304.);
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .expect("the window is open");
+        }
+        let held = nav.read_with(cx, |nav, _| nav.slide.frame(std::time::Instant::now()).0);
+        assert!(held < open, "the menu follows the finger back");
+        touch(window, cx, TouchPhase::Ended, 60., 304.);
         std::thread::sleep(std::time::Duration::from_millis(350));
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .expect("the window is open");
