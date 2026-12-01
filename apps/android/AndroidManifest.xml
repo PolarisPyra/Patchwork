@@ -15,6 +15,8 @@
          phrase. A phone without a microphone still types. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Installs an update of the app from Settings; Android still asks the person each time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- From Android 11 an app sees only the services it names; this one is the phone's speech
          recognizer. -->
     <queries>

@@ -10,6 +10,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::progress::ProgressCircle;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::switch::Switch;
 use gpui::component::{h_flex, v_flex};
@@ -25,6 +26,7 @@ use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::devices::Device;
 
 use crate::hud::Hud;
+use crate::install::{self, Progress};
 use crate::time::{now_ms, short_ms};
 use crate::{TOUCH, dev_tag, lead_button};
 
@@ -98,6 +100,23 @@ impl Update {
     }
 }
 
+/// The quiet line under this app's version: where the check stands, or how the update it found
+/// is installing.
+fn about_detail(update: &Update, progress: Option<&Progress>) -> String {
+    let Update::Available(release) = update else {
+        return update.detail();
+    };
+    match progress {
+        Some(Progress::Downloading(done)) if *done >= 0. => {
+            format!("Downloading {} \u{b7} {:.0}%", release.version, done * 100.)
+        }
+        Some(Progress::Downloading(_)) => format!("Downloading {}", release.version),
+        Some(Progress::Installing) => format!("Installing {}", release.version),
+        Some(Progress::Failed(error)) => error.clone(),
+        Some(Progress::Cancelled) | None => update.detail(),
+    }
+}
+
 /// The settings, drawn from [`Session`].
 pub struct SettingsScreen {
     /// The unpairing waiting for a second tap.
@@ -107,7 +126,7 @@ pub struct SettingsScreen {
     /// Whether the settings are the first screen, so the top left opens the menu.
     menu: bool,
     /// Redraws the screen whenever the session or the HUD's setting changes.
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl std::fmt::Debug for SettingsScreen {
@@ -130,6 +149,7 @@ impl SettingsScreen {
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 cx.observe_global::<Hud>(|_, cx| cx.notify()),
+                install::observe(cx),
             ],
         }
     }
@@ -167,20 +187,42 @@ impl SettingsScreen {
     }
 
     /// The About group: this app's version, tagged Dev in the dev build, and an Update button
-    /// when a newer one is out, which downloads it in the browser for Android to install.
-    fn about(&self, t: &Theme) -> Div {
-        let button = match &self.update {
+    /// when a newer one is out, which downloads it and asks Android to install it.
+    ///
+    /// While it downloads, a ring fills in the button's place. The dev build offers no Update:
+    /// it is a separate app, and the release would install beside it.
+    fn about(&self, t: &Theme, cx: &App) -> Div {
+        let progress = install::state(cx);
+        let button: Option<AnyElement> = match &self.update {
+            Update::Available(_) if crate::DEV_BUILD => None,
+            Update::Available(_) if install::busy(progress.as_ref()) => {
+                let done = match progress {
+                    Some(Progress::Downloading(done)) if done >= 0. => Some(done),
+                    _ => None,
+                };
+                Some(
+                    ProgressCircle::new("settings.update.progress")
+                        .size(px(28.))
+                        .color(t.accent)
+                        .value(done.unwrap_or(0.) * 100.)
+                        .loading(done.is_none())
+                        .accessibility_label("Updating")
+                        .into_any_element(),
+                )
+            }
             Update::Available(release) => {
                 let url = release.download_url.clone();
+                let failed = matches!(progress, Some(Progress::Failed(_)));
                 Some(
                     Button::new("settings.update")
                         .primary()
                         .h(px(TOUCH))
                         .px_4()
                         .rounded_full()
-                        .label("Update")
+                        .label(if failed { "Try again" } else { "Update" })
                         .debug_selector(|| "settings.update".into())
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(move |_, _, cx| install::start(&url, cx))
+                        .into_any_element(),
                 )
             }
             Update::Unchecked | Update::Checking | Update::Current | Update::Failed(_) => None,
@@ -200,7 +242,7 @@ impl SettingsScreen {
                 row(
                     IconName::DeviceMobile,
                     title,
-                    self.update.detail(),
+                    about_detail(&self.update, progress.as_ref()),
                     div().children(button),
                     t,
                 )
@@ -466,7 +508,7 @@ impl Render for SettingsScreen {
         ));
         let computer = Self::computer(&t, cx);
         let devices = self.devices(&t, cx);
-        let about = self.about(&t);
+        let about = self.about(&t, cx);
         let debug = Self::debug(&t, cx);
         let this_phone = self.this_phone(&t, cx);
         v_flex().size_full().child(top_bar(back, &t)).child(

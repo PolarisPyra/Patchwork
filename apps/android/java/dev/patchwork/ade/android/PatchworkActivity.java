@@ -2,9 +2,11 @@ package dev.patchwork.ade.android;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -25,7 +27,11 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 
 /**
@@ -39,8 +45,9 @@ import java.util.ArrayList;
  * changes back. The Rust side is crates/patchwork_android_platform/src/android/keyboard.rs.
  *
  * <p>It also runs what only Java can: speech recognition, which fills the composer as the person
- * talks, and the system file picker, whose files are sent with a message. Those report through
- * nativeSpeech and nativeFile, to crates/patchwork_android_platform/src/android/device.rs.
+ * talks, the system file picker, whose files are sent with a message, and installing an update of
+ * the app. Those report through nativeSpeech, nativeFile and nativeInstall, to
+ * crates/patchwork_android_platform/src/android/device.rs.
  */
 public final class PatchworkActivity extends NativeActivity {
     private Field field;
@@ -178,6 +185,136 @@ public final class PatchworkActivity extends NativeActivity {
             return out.toByteArray();
         } catch (Exception unreadable) {
             return null;
+        }
+    }
+
+    // Updates.
+
+    /** The action of the intent the installer answers with, through onNewIntent. */
+    private static final String INSTALLED = "dev.patchwork.ade.android.INSTALLED";
+    /** PendingIntent.FLAG_MUTABLE, from API 31: the installer adds its status to the intent. */
+    private static final int MUTABLE = 0x02000000;
+
+    // What nativeInstall's `kind` says.
+    private static final int INSTALL_DOWNLOADING = 0;
+    private static final int INSTALL_INSTALLING = 1;
+    private static final int INSTALL_CANCELLED = 2;
+    private static final int INSTALL_FAILED = 3;
+
+    /**
+     * Downloads the APK at `url` and hands it to Android's installer, which asks the person to
+     * allow it and replaces this app with it. Android takes it only when the same key signed it.
+     */
+    public void installUpdate(String url) {
+        new Thread(() -> download(url), "Patchwork updater").start();
+    }
+
+    /** installUpdate's work, off the UI thread. */
+    private void download(String url) {
+        PackageInstaller installer = getPackageManager().getPackageInstaller();
+        PackageInstaller.Session session = null;
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(30_000);
+            int status = connection.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new IOException("The download failed (HTTP " + status + ").");
+            }
+            long length = connection.getContentLengthLong();
+
+            PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(
+                            PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            if (length > 0) {
+                params.setSize(length);
+            }
+            int id = installer.createSession(params);
+            session = installer.openSession(id);
+
+            try (InputStream in = connection.getInputStream();
+                    OutputStream out = session.openWrite("patchwork.apk", 0, length)) {
+                byte[] chunk = new byte[64 * 1024];
+                long done = 0;
+                int shown = -1;
+                for (int n; (n = in.read(chunk)) != -1; ) {
+                    out.write(chunk, 0, n);
+                    done += n;
+                    // One report a percent, not one a chunk.
+                    int percent = length > 0 ? (int) (done * 100 / length) : -1;
+                    if (percent != shown) {
+                        shown = percent;
+                        reportInstall(INSTALL_DOWNLOADING, null, length > 0 ? percent / 100f : -1f);
+                    }
+                }
+                session.fsync(out);
+            }
+
+            reportInstall(INSTALL_INSTALLING, null, 0);
+            Intent answer = new Intent(this, PatchworkActivity.class).setAction(INSTALLED);
+            PendingIntent pending =
+                    PendingIntent.getActivity(
+                            this, id, answer, PendingIntent.FLAG_UPDATE_CURRENT | MUTABLE);
+            session.commit(pending.getIntentSender());
+            session.close();
+            session = null;
+        } catch (Exception failure) {
+            if (session != null) {
+                session.abandon();
+            }
+            String why = failure.getMessage();
+            reportInstall(
+                    INSTALL_FAILED,
+                    why != null && !why.isEmpty() ? why : "The update could not be downloaded.",
+                    0);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** The installer's answer: it needs the person to allow the install, or it is done. */
+    @Override
+    @SuppressWarnings("deprecation") // getParcelableExtra(String, Class) is API 33; min is 30.
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!INSTALLED.equals(intent.getAction())) {
+            return;
+        }
+        int status =
+                intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        switch (status) {
+            case PackageInstaller.STATUS_PENDING_USER_ACTION:
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    startActivity(confirm);
+                }
+                break;
+            case PackageInstaller.STATUS_SUCCESS:
+                // Android replaces the app, which ends this process.
+                break;
+            case PackageInstaller.STATUS_FAILURE_ABORTED:
+                reportInstall(INSTALL_CANCELLED, null, 0);
+                break;
+            default:
+                String why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                reportInstall(
+                        INSTALL_FAILED,
+                        why != null && !why.isEmpty() ? why : "Android did not install the update.",
+                        0);
+                break;
+        }
+    }
+
+    /** Sends nativeInstall, unless Rust has not registered it yet. */
+    private static void reportInstall(int kind, String text, float value) {
+        try {
+            nativeInstall(kind, text, value);
+        } catch (UnsatisfiedLinkError notYet) {
+            // Nothing is listening for it yet.
         }
     }
 
@@ -323,6 +460,9 @@ public final class PatchworkActivity extends NativeActivity {
 
     /** A picked file, its bytes null when it could not be read whole. */
     static native void nativeFile(String name, byte[] data);
+
+    /** An update moved on: see the INSTALL_ kinds for what `text` and `value` hold. */
+    static native void nativeInstall(int kind, String text, float value);
 
     /** The keyboard edited the field: its whole text and selection, after Rust's `generation`. */
     static native void nativeEdit(String text, int selStart, int selEnd, int generation);
