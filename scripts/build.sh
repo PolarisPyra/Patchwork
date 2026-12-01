@@ -5,7 +5,8 @@
 # the helpers Patchwork copies to SSH hosts: static Linux ones for x86_64 and aarch64, and the
 # Windows one. They are built with cargo-zigbuild, which needs zig and cargo-zigbuild on PATH and
 # the two musl targets and x86_64-pc-windows-gnu in rustup.
-# appimagetool comes from PATH, or is downloaded to target/ the first time.
+# appimagetool comes from PATH, or is downloaded to target/ the first time, and so is the AppImage
+# runtime it puts at the front of the file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,7 +37,7 @@ cp assets/logo.png "$app/dev.patchwork.ade.png"
 tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 tool=$(command -v appimagetool || echo target/appimagetool)
 if [[ ! -x $tool ]]; then
-  curl -fsSL -o "$tool" \
+  curl -fsSL --retry 5 --retry-all-errors -o "$tool" \
     https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   chmod +x "$tool"
 fi
@@ -47,4 +48,18 @@ if [[ $tool == target/appimagetool ]] &&
   echo "$tool is not appimagetool 1.9.1 as pinned in scripts/build.sh; delete it and run again" >&2
   exit 1
 fi
-ARCH=x86_64 "$tool" --no-appstream "$app" target/release/Patchwork_amd64.AppImage
+# The AppImage runtime from type2-runtime's 20251108 release, by its SHA-256. Left to itself,
+# appimagetool downloads the newest runtime on every build, and that download fails now and then;
+# a pinned copy in target/ is fetched once, with retries, and checked like the tool.
+runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+runtime=target/runtime-x86_64
+if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status 2>/dev/null; then
+  curl -fsSL --retry 5 --retry-all-errors -o "$runtime" \
+    https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status; then
+    echo "$runtime is not the type2 runtime pinned in scripts/build.sh" >&2
+    exit 1
+  fi
+fi
+ARCH=x86_64 "$tool" --no-appstream --runtime-file "$runtime" "$app" \
+  target/release/Patchwork_amd64.AppImage
