@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.6] - 2026-12-01
+
+## What's Changed
+* fix(antigravity): align integration with Google Antigravity terms by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/464
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.5...26.12.6
+
 ## [26.12.5] - 2026-12-01
 
 ## What's Changed
