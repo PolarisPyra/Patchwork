@@ -150,8 +150,7 @@ fn save_images(dir: &Path, images: &[ImageIn]) -> Result<Vec<String>, Error> {
         .collect()
 }
 
-/// Claude Code and Antigravity read the images from the folder with their own tools; Codex gets
-/// them attached.
+/// Claude Code reads the images from the folder with its Read tool; Codex gets them attached.
 fn run_cli(
     agent: AgentKind,
     model: &str,
@@ -222,38 +221,7 @@ fn run_cli(
                 "Codex",
             )
         }
-        AgentKind::Antigravity => {
-            let prompt = format!(
-                "{DESCRIBE}\n\nThe images are the files {} in the current folder. Read each one.\n\n{message}",
-                files.join(", ")
-            );
-            let args = [
-                "-p",
-                &prompt,
-                "--output-format",
-                "json",
-                "--model",
-                model,
-                "--disable-slash-commands",
-                "--sandbox",
-            ];
-            let out = probe_in(agent, &args, dir, CLI_TIMEOUT)
-                .ok_or("Antigravity did not start, or took longer than 5 minutes")?;
-            // The last line is the result: `{"status", "response", "error", ...}`.
-            let value: Value = out
-                .stdout
-                .lines()
-                .rev()
-                .find_map(|line| serde_json::from_str(line).ok())
-                .unwrap_or(Value::Null);
-            let reply = value["response"].as_str().unwrap_or_default().trim();
-            if !out.success || value["status"] == "ERROR" {
-                let said = value["error"].as_str().unwrap_or(reply);
-                return Err(failure("Antigravity", said, &out.stderr).into());
-            }
-            described(reply, "Antigravity")
-        }
-        _ => Err("only an API provider, Claude Code, Codex or Antigravity can read images".into()),
+        _ => Err("only an API provider, Claude Code or Codex can read images".into()),
     }
 }
 
@@ -298,4 +266,22 @@ fn probe_in(
     }
     cmd.current_dir(dir);
     patchwork_provider_core::probe_command(cmd, args, timeout, |_| false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_cli_rejects_antigravity() {
+        let err = run_cli(
+            AgentKind::Antigravity,
+            "gemini-3-pro",
+            Path::new("."),
+            "describe",
+            &["image-1.png".into()],
+        )
+        .expect_err("Antigravity must not run as an API-loop vision backend");
+        assert!(err.to_string().contains("Claude Code or Codex"));
+    }
 }

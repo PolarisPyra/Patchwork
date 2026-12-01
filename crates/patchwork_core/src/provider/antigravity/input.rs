@@ -62,21 +62,13 @@ pub fn turn_args(spec: &TurnSpec) -> Vec<String> {
     args
 }
 
-/// Environment for an ACP turn: the listed agent's own, or agy's auto-compact window override
-/// when set.
+/// Environment for an ACP turn: the listed agent's own.
 #[must_use]
 pub fn turn_env(spec: &TurnSpec) -> Vec<(&'static str, String)> {
     if spec.agent.is_listed_acp() {
         return acp::env(spec.agent);
     }
-    let mut env = Vec::new();
-    if spec.compact_window > 0 {
-        env.push((
-            "AGY_CLI_AUTO_COMPACT_OVERRIDE",
-            spec.compact_window.to_string(),
-        ));
-    }
-    env
+    Vec::new()
 }
 
 /// Handshake and session creation/resumption sent on stdin when the ACP process starts. A listed
@@ -433,4 +425,37 @@ pub fn approval_reply(
         "result": {"outcome": outcome},
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_env_sets_no_override_for_antigravity() {
+        let spec = TurnSpec {
+            agent: AgentKind::Antigravity,
+            root: "/tmp/project",
+            host: None,
+            chat_id: "chat-1",
+            session_id: None,
+            model: None,
+            vision_model: None,
+            text: "hi",
+            mode: AccessMode::Supervised,
+            effort: None,
+            compact_window: 128_000,
+            unlimited_steps: false,
+            token_limit: 0,
+            attachments: &[],
+            images: &[],
+            instructions: None,
+            skills_dir: None,
+            guarded: &[],
+            agents: &[],
+            hooks: &[],
+            dispatcher: false,
+        };
+        assert!(turn_env(&spec).is_empty());
+    }
 }

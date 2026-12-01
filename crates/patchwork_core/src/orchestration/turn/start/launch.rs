@@ -398,7 +398,10 @@ impl Runner {
             cmd.envs(core.worktree_env(&root));
         }
         // Another provider's key is not this agent's to read, nor its commands'.
-        let vision = spec.vision_model.map(|vision| vision.agent);
+        let vision = spec
+            .vision_model
+            .filter(|vision| vision.agent != AgentKind::Antigravity)
+            .map(|vision| vision.agent);
         for var in provider::withheld_env(agent, vision) {
             cmd.env_remove(var);
         }

@@ -16,8 +16,6 @@ use serde_json::{Value, json};
 
 use crate::permissions::PermissionKind;
 use crate::permissions::hook::HOOK_ARG;
-pub use patchwork_harness::prompt_hook::{PROMPT_ARG, run_prompt_hook};
-use patchwork_harness::prompt_hook::PROMPT_ENV;
 pub use patchwork_harness::permission_hook::{answer, shell_command};
 use crate::extensions::hooks::{AgentHook, HookAction, HookEvent};
 use crate::provider::{AgentKind, TurnSpec};
@@ -308,32 +306,11 @@ fn list_codex_hooks(
     )
 }
 
-/// Environment for an Antigravity turn: the system prompt its session start hook hands over.
-#[must_use]
-pub fn antigravity_env(spec: &TurnSpec) -> Vec<(&'static str, String)> {
-    let mut env = Vec::new();
-    if let Some(text) = antigravity_prompt(spec) {
-        env.push((PROMPT_ENV, text.to_string()));
-    }
-    if spec.compact_window > 0 {
-        env.push((
-            "AGY_CLI_AUTO_COMPACT_OVERRIDE",
-            spec.compact_window.to_string(),
-        ));
-    }
-    env
-}
-
-fn antigravity_prompt<'a>(spec: &TurnSpec<'a>) -> Option<&'a str> {
-    spec.instructions.filter(|text| !text.trim().is_empty())
-}
-
 /// The folder passed to Antigravity with `--add-dir`, holding its hooks file.
 ///
 /// The folder Antigravity is given with `--add-dir`, or None when there is nothing to put in it:
-/// the hooks file it loads from there (the system prompt at session start, Patchwork's permission
-/// hook before each tool call, and the user's hooks). Rules such as a `GEMINI.md` in that folder
-/// are not read, so the prompt goes through a hook.
+/// the hooks file it loads from there (Patchwork's permission hook before each tool call, and the
+/// user's hooks).
 ///
 /// Antigravity saves the folders a session started with and loads their hooks again whenever the
 /// session resumes, even when a later run passes a different folder. So each chat keeps a single
@@ -417,8 +394,7 @@ fn hook_program(command: &str) -> Option<&str> {
 
 /// The hooks file Antigravity runs, or None when there are no hooks to run.
 ///
-/// The system prompt goes natively through ACP's `_meta.antigravity.systemPrompt.append`, so
-/// only Patchwork's permission hook and the user's hooks live here.
+/// Holds Patchwork's permission hook and the user's hooks.
 fn antigravity_hooks(spec: &TurnSpec) -> Option<String> {
     let mut hooks = hooks_json(spec.hooks);
     // Installed for every turn, so a rule saved while the turn runs decides its next call.

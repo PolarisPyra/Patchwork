@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Window, prelude::*, px};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{ACCESS_MODES, segmented, token_row};
+use crate::settings::controls::{ACCESS_MODES, described_token_row, segmented, token_row};
 use patchwork_design_theme::theme;
 
 /// What chats started from a chat app may do, the project they open in, and who they talk as.
@@ -66,7 +66,13 @@ pub(super) fn general(
                 .map(|p| (Some(p.name.clone()), p.name.clone().into())),
         )
         .collect();
-    let personality = token_row("Personality", &t).child(
+    let personality = described_token_row(
+        "gw-personality",
+        "Personality",
+        "Does not affect Google Gemini",
+        &t,
+    )
+    .child(
         d.select(
             "gw-personality",
             "Personality",
