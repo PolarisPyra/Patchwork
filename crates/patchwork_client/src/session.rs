@@ -53,7 +53,7 @@ pub struct Session {
     pub approvals: ApprovalsStore,
     /// The devices paired with the Patchwork, once Settings loads them.
     pub devices: DevicesStore,
-    /// The Patchwork's version and platform, once Settings loads them.
+    /// The Patchwork's version and platform, loaded on each connect.
     pub server: Option<ServerInfo>,
     /// What this device is: its model, system and app version, which it tells the Patchwork
     /// on pairing and on each connect so its list of devices shows more than a name.
@@ -199,6 +199,9 @@ impl Session {
             session.projects.loaded = true;
         });
         Self::reload_chats(cx);
+        // The app checks the version before it sends, and the Patchwork may have been updated
+        // while the socket was closed.
+        Self::load_server_info(cx);
         if let Some(open) = Self::get(cx).chats.open.clone() {
             Self::load_messages(open, cx);
         }

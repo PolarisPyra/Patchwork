@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::base::Sheet;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::list::ListItem;
 use gpui::component::{h_flex, v_flex};
@@ -19,7 +19,7 @@ use gpui::{
     Animation, AnimationExt as _, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, Render, SharedString, Size, Styled as _, Subscription, Task, WeakEntity, Window, div,
-    ease_out_quint, px,
+    ease_out_quint, prelude::FluentBuilder as _, px,
 };
 use patchwork_client::Session;
 use patchwork_design_icons::{IconName, icon};
@@ -88,7 +88,7 @@ enum Look {
         held: SharedString,
     },
     /// A card in the middle that asks before something is lost: what it asks, why, and Cancel
-    /// beside the menu's one choice.
+    /// beside the menu's one choice. With no choice it is a warning, shut with OK.
     Confirm {
         title: SharedString,
         note: SharedString,
@@ -129,6 +129,19 @@ impl Menu {
                 note: note.into(),
             },
             items: vec![item],
+        }
+    }
+}
+
+impl Menu {
+    /// A card warning `title`, with `note` saying what to do, shut with OK.
+    pub(crate) fn warning(title: impl Into<SharedString>, note: impl Into<SharedString>) -> Self {
+        Self {
+            look: Look::Confirm {
+                title: title.into(),
+                note: note.into(),
+            },
+            items: Vec::new(),
         }
     }
 }
@@ -533,7 +546,10 @@ fn confirm_card(
                                 .flex_1()
                                 .h(px(TOUCH))
                                 .rounded_full()
-                                .label("Cancel")
+                                // A warning has nothing to go ahead with: OK only shuts it.
+                                .when(items.is_empty(), ButtonVariants::primary)
+                                .label(if items.is_empty() { "OK" } else { "Cancel" })
+                                .debug_selector(|| "overlay.confirm.cancel".into())
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.close(window, cx)),
                                 ),
@@ -660,9 +676,36 @@ fn toast_bar(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Bounds, point, px, size};
+    use gpui::{Bounds, TestAppContext, point, px, size};
+    use patchwork_design_theme::Theme;
+
+    use super::{Menu, Overlay, menu};
 
     use super::{EDGE, POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, Room, place};
+
+    #[gpui::test]
+    fn a_warning_shuts_with_its_one_button(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+        });
+        let (overlay, cx) = cx.add_window_view(|_, cx| Overlay::new(cx));
+        cx.update(|window, cx| {
+            menu(
+                Menu::warning("Update this app", "It has to match the computer."),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert!(overlay.read_with(cx, |o, _| o.is_open()));
+        let ok = cx
+            .debug_bounds("overlay.confirm.cancel")
+            .expect("the warning's button is drawn");
+        cx.simulate_click(ok.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(!overlay.read_with(cx, |o, _| o.is_open()));
+    }
 
     fn room() -> Room {
         Room {
