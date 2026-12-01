@@ -8,9 +8,9 @@
 
 //!
 //! It also holds the rest of what Patchwork's binary runs as a helper process, which
-//! [`helper_role`] picks by its first argument: the permission hook, Antigravity's system prompt
-//! hook, and the relay to an MCP server Patchwork runs. `patchwork-remote` runs the same helpers
-//! on an SSH host, so this crate links no store, window or sidecar.
+//! [`helper_role`] picks by its first argument: the permission hook and the relay to an MCP
+//! server Patchwork runs. `patchwork-remote` runs the same helpers on an SSH host, so this crate
+//! links no store, window or sidecar.
 
 // Rust guideline compliant 2026-11-27
 
@@ -21,7 +21,6 @@ pub mod images;
 pub mod mcp_proxy;
 pub mod own_tools;
 pub mod permission_hook;
-pub mod prompt_hook;
 pub mod target;
 pub mod tools;
 
@@ -43,8 +42,6 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
         BRIDGE_ARG => run,
         // Checks a tool call against the permission rules.
         permission_hook::HOOK_ARG => permission_hook::run,
-        // Antigravity's session start, for the system prompt from Settings.
-        prompt_hook::PROMPT_ARG => prompt_hook::run_prompt_hook,
         // Claude Code's and Codex's relay to an MCP server Patchwork runs.
         mcp_proxy::PROXY_ARG => mcp_proxy::run_proxy,
         _ => return None,

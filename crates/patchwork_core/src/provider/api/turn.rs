@@ -44,6 +44,8 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
     let vision = spec.vision_model.and_then(|vision| match vision.agent {
         AgentKind::Api if model.as_deref() == Some(vision.model.as_str()) => None,
         AgentKind::Api => crate::provider::api::connection(Some(&vision.model)).ok(),
+        // Antigravity's terms prohibit repurposing it as an inference backend for an external loop.
+        AgentKind::Antigravity => None,
         // The agent runs the CLI itself, as the one the user located when they did.
         agent => Some(json!({
             "agent": agent,

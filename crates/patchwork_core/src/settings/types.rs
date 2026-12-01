@@ -295,6 +295,14 @@ impl Settings {
                 tokens.claude_compact_window = 200_000;
             }
         }
+        // Antigravity's terms prohibit repurposing it as an inference backend for an external loop.
+        if self
+            .vision
+            .as_ref()
+            .is_some_and(|v| v.agent == AgentKind::Antigravity)
+        {
+            self.vision = None;
+        }
     }
 
     /// Sets whether the project's new tasks edit its own folder rather than a worktree each.
@@ -515,5 +523,31 @@ impl TokenSettings {
             AgentKind::Api => &mut self.api_compact_window,
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_clears_antigravity_vision_model() {
+        let mut settings = Settings {
+            vision: Some(VisionModel {
+                agent: AgentKind::Antigravity,
+                model: "gemini-3-pro".into(),
+            }),
+            ..Settings::default()
+        };
+        settings.upgrade();
+        assert_eq!(settings.vision, None);
+
+        let claude = VisionModel {
+            agent: AgentKind::Claude,
+            model: "sonnet".into(),
+        };
+        settings.vision = Some(claude.clone());
+        settings.upgrade();
+        assert_eq!(settings.vision, Some(claude));
     }
 }

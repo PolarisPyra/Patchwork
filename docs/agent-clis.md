@@ -16,11 +16,11 @@ instructions:
 | Codex | The end of `developerInstructions` on `thread/start` and `thread/resume` | Keeps the prompt it started with: `thread/resume` and `collaborationMode.settings.developer_instructions` do not replace it (checked with codex-cli 0.165.0). |
 | OpenCode 2.x | The `patchwork-system-prompt` instruction entry on the session (`PUT /api/experimental/session/:id/instructions/entries/:key`), removed when the prompt is cleared. A server without the API runs the turn without it and says so on the bridge's stderr, in the agents' log. | Gets the new prompt. |
 | `opencode run` | A file in its `instructions` config | Gets the new prompt. |
-| Antigravity | A `SessionStart` hook in the `--add-dir` folder's `.agents/hooks.json` runs `patchwork --system-prompt-hook`, which answers with the prompt from `PATCHWORK_SYSTEM_PROMPT` as an `injectSteps` system message. Rules such as a `GEMINI.md` in an `--add-dir` folder are not read (checked with agy 1.4.11). | Keeps the prompt it started with: `SessionStart` runs only for a new conversation. |
+| Antigravity | Not sent: Antigravity runs without a Patchwork system prompt or chat personality (`takes_persona: false`). | — |
 | API providers | The end of Patchwork's system prompt, after the project's `AGENTS.md` or `CLAUDE.md` | Gets the new prompt. |
 
 Antigravity's `hooks.json` keys each hook by a name (`patchwork-pretooluse-0`, …): a tool event
-holds `{matcher, hooks}` groups, and `SessionStart` lists its commands directly. It refuses a
+holds `{matcher, hooks}` groups, and non-tool events list their commands directly. It refuses a
 file in Claude Code's shape.
 
 ## The shell each agent runs
@@ -80,15 +80,17 @@ bash when it is fish or Nushell. The terminal panel always runs the chosen shell
 
 | | |
 | --- | --- |
-| Install | **Settings** can install it: Patchwork downloads `https://antigravity.google/cli/install.sh` and runs it with `--dir ~/.config/patchwork/clis`. That copy is used before one on `PATH`. |
-| Detect | `agy --version`. There is no login check; a run that is not signed in fails. |
-| Run | `agy --output-format stream-json <mode> [--conversation=<id>] [--model=<m>] [--effort=<e>] --print=<prompt>`. The prompt is an argument and nothing is written to stdin. |
-| Access modes | Supervised no flag (it skips actions that need approval), Auto-accept edits `--mode=accept-edits`, Auto `--mode=auto`, Full access `--dangerously-skip-permissions`. |
-| Output used | `init` (conversation id), `step_update` text deltas and tool steps, `result` (errors). The turn ends when the process exits. No reasoning, plan, or token usage is reported. |
-| Not available | Approvals, questions, and steering: in `--print` mode it cannot ask anything, so messages sent during a turn wait for the next one. |
-| Permission rules | The same hook before every tool call, in the hooks file of a folder `--add-dir` adds. Installed on every turn, so the rules in force decide each call as it happens. |
-| Goals | `/goal <objective>` is sent as the prompt. The goal counts as met when the run ends cleanly, since it does not stop before verifying it. Clearing sends "Stop the current goal." because it has no clear command. |
-| Import | Chats saved by the earlier Gemini CLI, under `~/.gemini/tmp/<project>/chats`, with folders from `~/.gemini/projects.json`. |
+| Install | **Settings** can install it: Patchwork downloads `https://antigravity.google/cli/install.sh` (or `install.ps1` on Windows) and runs it with `--dir ~/.config/patchwork/clis`. That copy is used before one on `PATH`. |
+| Detect | `agy --version`, then an `agy acp --stdio` probe (`initialize`, `session/new`, `session/close`) to read sign-in status, tier, and models (falling back to `agy models`). Sign-in runs `agy acp --login`; sign-out sends ACP `logout`. |
+| Run | `agy acp --stdio [--add-dir=<hooks dir>]`, spoken to in ACP JSON-RPC over stdin and stdout: `initialize`, `session/new` or `session/resume` (with `mcpServers`), `session/set_config_option` / `session/set_mode`, then `session/prompt`. |
+| Access modes | Set via ACP `session/set_mode`: Supervised `default`, Auto-accept edits `accept-edits`, Auto `auto`, Full access `auto` (with Patchwork answering prompts that still arrive). |
+| Output used | `session/update` notifications for text/thought chunks, plans, tool calls and results, context usage, and `session/prompt` completion. Subagent and swarm transcripts are read read-only under `~/.gemini/antigravity-cli/`. |
+| Approvals and questions | ACP `session/request_permission` becomes an Allow / Deny request or question prompt, answered over stdin. |
+| Steering | Sends `session/cancel` to stop the current reply and follows with the new `session/prompt`. |
+| Permission rules | A `PreToolUse` hook before every tool call, in the `.agents/hooks.json` of a per-chat folder `--add-dir` adds. Rewritten before each turn, so the rules in force decide each call as it happens. |
+| Compaction | When a compact window is set, Patchwork stops the reply between tool calls via `session/cancel`, sends `/compact`, and resumes the reply. |
+| Goals | `/goal <objective>` is sent as the prompt. Clearing sends "Stop the current goal." |
+| Import | Conversations in `~/.gemini/antigravity-cli/conversation_summaries.db` (opened read-only) and transcripts under `brain/<id>/.system_generated/logs/transcript.jsonl`, plus earlier Gemini CLI chats under `~/.gemini/tmp/<project>/chats`. |
 | Usage limits | `agy -p /usage --output-format json`. |
 
 ## OpenCode (`opencode`)

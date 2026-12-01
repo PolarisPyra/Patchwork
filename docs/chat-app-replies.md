@@ -152,6 +152,7 @@ example file.
 
 A change of personality reaches chats started after it, and chats already running at their next
 compaction. A chosen file that is missing or empty falls back to Patchwork's own voice.
+Personalities do not affect Google Gemini (`takes_persona: false`).
 
 ## The dispatcher and the capability registry
 
