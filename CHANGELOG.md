@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.1] - 2026-12-01
+
+## What's Changed
+* feat(claude): several Claude accounts, shared chats, and Claude Desktop windows by @RithiumIsTaken in https://github.com/PolarisPyra/Patchwork/pull/447
+* ci(release): size the macOS disk image so hdiutil does not run out of room by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/448
+* feat(android): Claude-style composer, queue and steer, attachments, voice and turn rail linger by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/449
+
+## New Contributors
+* @RithiumIsTaken made their first contribution in https://github.com/PolarisPyra/Patchwork/pull/447
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.0...26.12.1
+
 ## [26.12.0] - 2026-12-01
 
 ## What's Changed
