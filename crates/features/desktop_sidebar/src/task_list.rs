@@ -18,7 +18,7 @@ use patchwork_design_theme::{fs_md, fs_sm, theme};
 
 use crate::agents_section::agents_section;
 use crate::chat_row::{TREE_GUTTER, chat_row, indent_guide, reveal_button, tree_row};
-use crate::frame::{empty_row, empty_state, section_label, twistie};
+use crate::frame::{empty_row, section_label, twistie};
 use crate::{Row, Sidebar};
 
 /// The Tasks view: the favorites, the agents, and the projects with their folders and tasks.
@@ -122,15 +122,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         Some(projects_action),
         &t,
     ));
+    // The heading's folder button adds a project, so the empty list is only a line.
     if here.is_empty() {
-        tree = tree.child(empty_state(
-            "No projects yet",
-            patchwork_design_theme::button("empty-open-folder")
-                .icon(IconName::FolderPlus)
-                .label("Open folder")
-                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
-            &t,
-        ));
+        tree = tree.child(empty_row("No projects yet", &t));
     }
 
     let mut projects = div().mx(px(-8.)).flex_none();
