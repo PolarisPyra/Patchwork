@@ -281,19 +281,25 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # Patchwork.app holds the binary, its icon made from the logo, and the Info.plist naming
-      # them. It is signed ad hoc, not with a developer certificate.
-      #
       # Both helpers build in one cargo run, which compiles their build scripts and proc macros
       # once, beside the app's build. They use their own target dir, as two cargo runs on one
       # would wait on each other's lock, and fill the cores the app's last crates leave idle.
-      - name: Build the disk image
+      #
+      # Building and packaging are separate steps so retry.yml can tell them apart: a failed build
+      # is the code's fault and is left for a person, a failed package is the runner's and is
+      # re-run. Keep this step's name in step with retry.yml.
+      - name: Build the app
         run: |
           cargo build --release -p patchwork-remote --target-dir target/remote \
             --target aarch64-apple-darwin --target x86_64-apple-darwin &
           helpers=$!
           cargo build --release -p patchwork
           wait $helpers
+
+      # Patchwork.app holds the binary, its icon made from the logo, and the Info.plist naming
+      # them. It is signed ad hoc, not with a developer certificate.
+      - name: Package the disk image
+        run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           app=dmg/Patchwork.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" icon.iconset
@@ -331,8 +337,16 @@ jobs:
           # hdiutil sizes the volume from its own guess at the folder, which can fall short and
           # fail with "No space left on device", so the volume is sized here, with room to spare.
           megabytes=$(( $(du -sm dmg | cut -f1) * 5 / 4 + 32 ))
-          hdiutil create -volname Patchwork -srcfolder dmg -fs HFS+ -size "${megabytes}m" \
-            -format UDZO Patchwork_aarch64.dmg
+          # On GitHub's Mac runners hdiutil now and then fails with "Resource busy" while something
+          # else on the runner (Spotlight, XProtect) holds the folder, so it gets five tries.
+          for attempt in 1 2 3 4 5; do
+            rm -f Patchwork_aarch64.dmg
+            hdiutil create -volname Patchwork -srcfolder dmg -fs HFS+ -size "${megabytes}m" \
+              -format UDZO Patchwork_aarch64.dmg && break
+            [ "$attempt" != 5 ] || { echo "::error::hdiutil failed five times"; exit 1; }
+            echo "::warning::hdiutil create failed (try $attempt of 5); trying again in 20 s"
+            sleep 20
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -69,8 +69,11 @@ Until step 3, nothing is published: the app's update check and the website's dow
 
 ### When it fails
 
-- **The Mac job is cancelled after about 15 minutes with no steps run.** GitHub had no Mac runner
-  free. The Retry workflow re-runs it, twice at most; after that, re-run it yourself.
+- **The Mac job is cancelled with no steps run, or fails outside its "Build the app" step.** GitHub
+  had no Mac runner free, or the runner failed under it, such as hdiutil's "Resource busy" while
+  packaging (that step already tries hdiutil five times). The Retry workflow re-runs only the Mac
+  job and then `publish`, twice at most, keeping the other builds; after that, re-run it yourself.
+  A failure in "Build the app" is the code's and is not retried: read its log.
 - **A build or check failed.** Nothing was published. Read the log, fix the code, merge the fix
   and tag it as the next version. If the cause was outside the code, such as a download that timed
   out, re-run the failed jobs.
