@@ -16,6 +16,7 @@ pub mod messages;
 pub mod methods;
 pub mod pushes;
 pub mod turns;
+pub mod usage;
 
 pub use capability::{Capabilities, CapabilityVersion, Compatibility, Features};
 

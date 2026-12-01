@@ -27,7 +27,7 @@ pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Fea
 pub use session::Session;
 pub use stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore, Pairing,
-    PendingApproval, RemoteProjectsStore,
+    PendingApproval, RemoteProjectsStore, UsageStore,
 };
 pub use transport::{ClientError, RemoteTransport, Transport};
 

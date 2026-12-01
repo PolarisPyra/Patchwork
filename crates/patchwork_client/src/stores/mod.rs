@@ -11,6 +11,7 @@ mod connection;
 mod devices;
 mod messages;
 mod projects;
+mod usage;
 
 pub use approvals::{ApprovalsStore, PendingApproval};
 pub use chats::{ChatsStore, Draft};
@@ -18,3 +19,4 @@ pub use connection::{ConnectionState, Pairing};
 pub use devices::DevicesStore;
 pub use messages::MessagesStore;
 pub use projects::RemoteProjectsStore;
+pub use usage::UsageStore;

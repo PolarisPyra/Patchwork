@@ -15,8 +15,10 @@ publish = false
 patchwork-design-icons.workspace = true
 patchwork-design-text.workspace = true
 patchwork-design-theme.workspace = true
+patchwork-model.workspace = true
 patchwork-themes.workspace = true
 patchwork-views-chat.workspace = true
+patchwork-views-logos.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 gpui.workspace = true
 patchwork-client.workspace = true
