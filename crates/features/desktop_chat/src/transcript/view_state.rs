@@ -28,6 +28,8 @@ pub struct TranscriptView {
     /// Replies whose folded steps are open, and steps whose details are.
     pub open_folds: HashSet<String>,
     pub open_steps: HashSet<String>,
+    pub open_work: HashSet<String>,
+    pub work_toggles: u64,
     /// Runs of subagents listed open, by their first call.
     pub open_agents: HashSet<String>,
     /// Review cards turned from how they first show, by reply.
@@ -47,6 +49,8 @@ impl TranscriptView {
             streamed: HashSet::new(),
             open_folds: HashSet::new(),
             open_steps: HashSet::new(),
+            open_work: HashSet::new(),
+            work_toggles: 0,
             open_agents: HashSet::new(),
             open_reviews: HashSet::new(),
             rail: RailState::new(cx),
