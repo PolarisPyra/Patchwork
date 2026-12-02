@@ -24,16 +24,18 @@ pub use patchwork_harness as harness;
 #[must_use]
 pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
     match arg {
-        provider::mcp::LAUNCH_ARG => Some(provider::mcp::run_launch),
-        provider::mcp::HEADERS_ARG => Some(provider::mcp::run_headers),
+        mcp::LAUNCH_ARG => Some(mcp::run_launch),
+        mcp::HEADERS_ARG => Some(mcp::run_headers),
         desktop::BRIDGE_ARG => Some(desktop::run_bridge),
         _ => harness::helper_role(arg),
     }
 }
 
 pub mod import;
+pub mod ipc;
 pub mod leases;
 pub mod logging;
+pub mod mcp;
 pub mod merge_queue;
 pub mod notifications;
 pub mod orchestration;
@@ -80,7 +82,7 @@ pub struct Core {
     merge_queue: merge_queue::MergeQueue,
     /// The limits of the Claude accounts added beside Claude Code's own.
     account_usage: accounts::AccountUsage,
-    runner: Runner,
+    pub(crate) runner: Runner,
     /// Parent of the scratch folders that project-less chats run in.
     chats_dir: PathBuf,
     /// Pictures pasted into a message, which exist nowhere else.
@@ -177,7 +179,7 @@ impl Core {
         let store = Store::open(&dirs.data)?;
         settings::follow(&store.settings());
         logging::start(&logs, &store.settings().logging);
-        let (mcp_servers, mcp_on, mcp_shared) = provider::mcp::counts(&dirs.config);
+        let (mcp_servers, mcp_on, mcp_shared) = mcp::counts(&dirs.config);
         logging::system::record(
             &logs,
             logging::system::Extensions {
@@ -195,7 +197,8 @@ impl Core {
         );
         settings::unseal(&store)?;
         // Starts the MCP servers, which read their saved values: after the vault is open.
-        provider::mcp::init(&dirs.config);
+        mcp::init(&dirs.config);
+        ipc::start();
         for what in not_copied {
             log::warn!(what:% = what; "could not copy the released app's data: {{what}}");
         }
@@ -247,35 +250,38 @@ impl Core {
     /// the relay's hooks and tools, a second launch, git's sign-in questions, and update changes.
     /// Those that only tell the window something become window commands.
     fn install_handlers(self: &Arc<Self>) {
-        let hook = Arc::downgrade(self);
+        let registry = Arc::new(mcp::builtin::BuiltinRegistry::default());
         let tool = Arc::downgrade(self);
+        let tool_registry = Arc::clone(&registry);
         let list = Arc::downgrade(self);
-        let desktop = Arc::downgrade(self);
-        let raise = Arc::clone(&self.sink);
-        provider::mcp::install(provider::mcp::Handlers {
-            hook: Box::new(move |request| match hook.upgrade() {
-                Some(core) => core.runner.hook_request(&core, request),
-                None => serde_json::json!({"deny": "Patchwork is closing"}),
-            }),
+        mcp::builtin::install(mcp::builtin::BuiltinHandlers {
             tool: Box::new(move |chat_id, name, args, stopped| match tool.upgrade() {
-                Some(core) => core.run_own_tool(chat_id, name, args, stopped),
+                Some(core) => tool_registry.call(&core, chat_id, name, args, stopped),
                 None => Err("Patchwork is closing".into()),
             }),
             list_tools: Box::new(move |chat_id| {
                 list.upgrade()
-                    .map(|core| core.own_tools(chat_id))
+                    .map(|core| registry.list(&core, chat_id))
                     .unwrap_or_default()
+            }),
+        });
+        let hook = Arc::downgrade(self);
+        let desktop = Arc::downgrade(self);
+        let raise = Arc::clone(&self.sink);
+        ipc::install(ipc::Handlers {
+            hook: Box::new(move |request| match hook.upgrade() {
+                Some(core) => core.runner.hook_request(&core, request),
+                None => serde_json::json!({"deny": "Patchwork is closing"}),
             }),
             desktop: Box::new(move |request| match desktop.upgrade() {
                 Some(core) => core.answer_desktop(request),
                 None => serde_json::json!({"error": "Patchwork is closing"}),
             }),
             raise: Box::new(move || raise(ToWindow::Command(WindowCommand::Raise))),
+            mcp: Box::new(mcp::bridge::proxy::serve_session),
         });
-        // Git asks for a sign-in on the thread that runs it; the question is shown by the window.
-        // With no window left to ask in, the request drops and the command fails.
         let ask = Arc::clone(&self.sink);
-        source_control::set_relay_endpoint_provider(provider::mcp::relay_endpoint);
+        source_control::set_relay_endpoint_provider(ipc::relay_endpoint);
         source_control::set_credential_prompter(Box::new(move |request| {
             ask(ToWindow::Command(WindowCommand::AskCredentials(request)));
         }));
@@ -283,51 +289,6 @@ impl Core {
         self.updates.set_listener(Box::new(move || {
             redraw(ToWindow::Command(WindowCommand::RedrawUpdate));
         }));
-    }
-
-    /// Runs Patchwork's own tool `tool` for the agent of `chat_id`, until `stopped`.
-    fn run_own_tool(
-        self: &Arc<Self>,
-        chat_id: &str,
-        tool: &str,
-        args: &serde_json::Value,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<String, Error> {
-        match tool {
-            // A chat app's dispatcher has Patchwork's capabilities and nothing else.
-            _ if self.is_dispatcher(chat_id) => self.run_capability(chat_id, tool, args, stopped),
-            vault::requests::TOOL => self.runner.request_secret(self, chat_id, args, stopped),
-            chats::delegate::TOOL => self.runner.run_sub_agent(self, chat_id, args, stopped),
-            chats::delegate::RESULT => self.runner.sub_agent_result(self, chat_id, args, stopped),
-            _ if chats::tools::is_tool(tool) => self
-                .runner
-                .run_chat_tool(self, chat_id, tool, args, stopped),
-            _ if board::is_tool(tool) => self.run_board_tool(chat_id, tool, args),
-            quilts::TOOL => self.run_quilt_tool(chat_id, args),
-            _ if tool.starts_with(crate::android::TOOL_PREFIX) => {
-                self.android().tool(chat_id, tool, args, stopped)
-            }
-            _ => Err(format!("Patchwork has no tool {tool}").into()),
-        }
-    }
-
-    /// The tools of Patchwork's own that the agent of `chat_id` has, as `tools/list` entries.
-    fn own_tools(&self, chat_id: &str) -> Vec<serde_json::Value> {
-        // A chat app's dispatcher has Patchwork's capabilities and nothing else.
-        if self.is_dispatcher(chat_id) {
-            return orchestration::capabilities::tools();
-        }
-        let mut tools = vec![serde_json::json!({
-            "name": vault::requests::TOOL,
-            "description": vault::requests::DESCRIPTION,
-            "inputSchema": vault::requests::input_schema(),
-        })];
-        tools.extend(self.chat_tools(chat_id));
-        tools.extend(self.board_tools(chat_id));
-        tools.extend(self.delegate_tools(chat_id));
-        tools.extend(self.android().tools(chat_id));
-        tools.extend(self.quilt_tools(chat_id));
-        tools
     }
 
     /// Adds `observer`, which hears of every chat event and every message the window sends from

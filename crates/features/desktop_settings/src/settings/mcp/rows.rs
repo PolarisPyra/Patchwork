@@ -7,7 +7,7 @@ use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_model::provider::AgentKind;
-use patchwork_client::local::core::provider::mcp::{self, ToolInfo, clis};
+use patchwork_client::local::core::mcp::{self, ToolInfo, clis};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::letter_badge;
 use patchwork_design_icons::IconName;

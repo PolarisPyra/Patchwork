@@ -50,10 +50,10 @@ pub fn claude_target(tool: &str, input: &Value, root: &str) -> Option<Target> {
         )),
         "WebFetch" => Some(Target::new(PermissionKind::Web, [text("url")])),
         _ => {
-            let (server, tool) = tool.strip_prefix("mcp__")?.split_once("__")?;
+            let (server, tool) = crate::mcp_naming::parse_prefixed(tool)?;
             Some(Target::new(
                 PermissionKind::Mcp,
-                [format!("{server}/{tool}")],
+                [crate::mcp_naming::resource_id(server, tool)],
             ))
         }
     }

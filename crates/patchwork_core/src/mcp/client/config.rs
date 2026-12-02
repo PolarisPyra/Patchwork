@@ -12,18 +12,18 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{live_servers, pool, serve_relay};
+use super::{live_servers, pool};
 
 // The limits MCP servers run within, the config folder, and the lock on the config files.
 // the running servers, and the lock on the config files.
 const CONFIG_DIR: &str = "mcp";
-pub(super) const PROTOCOL: &str = "2025-06-18";
+pub(crate) const PROTOCOL: &str = "2025-06-18";
 /// Starting a server and listing its tools; `npx` may download the server first.
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(90);
 /// A tool call, which may run a long job.
-pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// Any other request a CLI sends through the relay, such as listing tools or resources.
-pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a server that failed to start is left before the next start is tried.
 pub(super) const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// Stderr kept to explain a server that failed to start.
@@ -73,8 +73,8 @@ struct Secrets {
 }
 
 #[derive(Default)]
-pub(super) struct Config {
-    pub(super) mcp_servers: BTreeMap<String, McpServer>,
+pub(crate) struct Config {
+    pub(crate) mcp_servers: BTreeMap<String, McpServer>,
 }
 
 /// A server as the settings show it, without its environment and header values.
@@ -124,16 +124,11 @@ pub fn init(config_dir: &Path) {
     std::thread::spawn(|| {
         let _ = live_servers();
     });
-    std::thread::spawn(|| {
-        if let Err(e) = serve_relay() {
-            log::warn!(error:% = e; "MCP relay for the CLIs did not start: {{error}}");
-        }
-    });
 }
 
 /// Sets the config folder alone, for a process that reads a server and starts none: the
 /// launcher a CLI outside Patchwork starts a server through.
-pub(super) fn set_dir(config_dir: &Path) {
+pub(crate) fn set_dir(config_dir: &Path) {
     let _ = DIR.set(config_dir.to_path_buf());
 }
 
@@ -148,7 +143,7 @@ fn file(name: &str) -> PathBuf {
 
 /// Each `.json` file in `mcp/`, by its name without `.json`; a file that is not valid JSON is
 /// left out.
-pub(super) fn read_config() -> Config {
+pub(crate) fn read_config() -> Config {
     read_config_in(&dir())
 }
 
@@ -290,7 +285,7 @@ pub fn save(name: &str, previous: Option<String>, server: McpServer) -> Result<(
         }
     }
     restart_changed();
-    super::export::resync();
+    crate::mcp::bridge::export::resync();
     Ok(())
 }
 
@@ -318,7 +313,7 @@ fn secret_name(name: &str) -> String {
 
 /// The server as it runs: its stored values filled in, and without the tools turned off or
 /// the sharing, which change only who uses it, so changing them restarts nothing.
-pub(super) fn resolved(name: &str, server: &McpServer) -> McpServer {
+pub(crate) fn resolved(name: &str, server: &McpServer) -> McpServer {
     let mut server = McpServer {
         disabled_tools: Vec::new(),
         share: false,
@@ -360,7 +355,7 @@ pub fn remove(name: &str) -> Result<(), Error> {
     pool().remove(name);
     crate::provider::api::delete_secret(&secret_name(name));
     super::oauth::forget(name);
-    super::export::resync();
+    crate::mcp::bridge::export::resync();
     Ok(())
 }
 

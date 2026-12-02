@@ -5,8 +5,8 @@
 use patchwork_views_logos::agent_label;
 use gpui::Hsla;
 use patchwork_model::provider::AgentKind;
-use patchwork_client::local::core::provider::mcp::clis::CliGroup;
-use patchwork_client::local::core::provider::mcp::{McpServer, ServerView, ToolInfo};
+use patchwork_client::local::core::mcp::clis::CliGroup;
+use patchwork_client::local::core::mcp::{McpServer, ServerView, ToolInfo};
 use patchwork_design_theme::Theme;
 use super::form::Draft;
 

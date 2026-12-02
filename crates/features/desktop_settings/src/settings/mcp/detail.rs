@@ -6,7 +6,7 @@
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
-use patchwork_client::local::core::provider::mcp::{self, McpServer, clis};
+use patchwork_client::local::core::mcp::{self, McpServer, clis};
 
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert, letter_badge, switch};

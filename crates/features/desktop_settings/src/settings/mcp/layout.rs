@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use gpui::{AnyElement, Window, div, prelude::*, px};
-use patchwork_client::local::core::provider::mcp::ToolInfo;
+use patchwork_client::local::core::mcp::ToolInfo;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{
     FieldKind, Section, alert, empty, empty_action, list_box, loading_row, search_box,

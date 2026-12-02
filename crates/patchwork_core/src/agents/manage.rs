@@ -279,16 +279,16 @@ impl Core {
     #[must_use]
     pub fn mcp_server_names(&self) -> Vec<String> {
         let projects = self.store.settings().projects;
-        let mut names: Vec<String> = crate::provider::mcp::list()
+        let mut names: Vec<String> = crate::mcp::list()
             .into_iter()
             .map(|s| s.name)
             .chain(
-                crate::provider::mcp::clis::list(&projects)
+                crate::mcp::clis::list(&projects)
                     .into_iter()
                     .flat_map(|g| g.servers)
                     .map(|s| s.name),
             )
-            .filter(|name| name != crate::provider::mcp::OWN_SERVER)
+            .filter(|name| !crate::mcp::naming::is_own_server(name))
             .collect();
         names.sort_by_key(|n| n.to_lowercase());
         names.dedup();

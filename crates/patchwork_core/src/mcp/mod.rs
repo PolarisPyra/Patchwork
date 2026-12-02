@@ -1,0 +1,21 @@
+pub mod bridge;
+pub mod builtin;
+pub mod client;
+pub mod naming;
+
+#[doc(inline)]
+pub use bridge::{
+    HEADERS_ARG, LAUNCH_ARG, OWN_SERVER, PROXY_ARG, cancel_sign_in, clis, overrides, register,
+    run_headers, run_launch, run_proxy, sign_in, sign_out,
+};
+#[doc(inline)]
+pub use client::{
+    McpServer, ServerView, ToolInfo, TurnTool, call, counts, dir, identity, init, list, oauth,
+    probe, remove, restart, same_server, save, shared_servers, tool_budget, turn_tools,
+};
+#[doc(inline)]
+pub use crate::ipc::{own_relay_file, relay_endpoint, relay_file};
+
+pub(crate) use bridge::launched;
+pub(crate) use builtin::{call_own, own_turn_tools};
+pub(crate) use client::restart_changed;

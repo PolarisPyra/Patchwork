@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::permissions::Target;
 use crate::provider::agent::{AgentProvider, Capabilities, Identity, Logo};
-use crate::provider::mcp::overrides::opencode_config;
+use crate::mcp::overrides::opencode_config;
 use crate::provider::turn::prompt_text;
 use crate::provider::{AgentKind, Parsed, Prompt, TurnSpec};
 

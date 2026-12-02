@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 use gpui::Context;
-use patchwork_client::local::core::provider::mcp::clis;
-use patchwork_client::local::core::provider::mcp;
+use patchwork_client::local::core::mcp::clis;
+use patchwork_client::local::core::mcp;
 use crate::settings::SettingsDialog;
 use crate::settings::mcp::Client;
 

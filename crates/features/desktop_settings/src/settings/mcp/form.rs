@@ -8,7 +8,7 @@ use gpui::component::Disableable as _;
 use std::collections::BTreeMap;
 
 use gpui::{AnyElement, Window, div, prelude::*, px};
-use patchwork_client::local::core::provider::mcp::{self, McpServer};
+use patchwork_client::local::core::mcp::{self, McpServer};
 
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert, form_footer, labeled, remove_button};

@@ -210,7 +210,10 @@ fn unasked(provider: &dyn AgentProvider, spec: &TurnSpec, parsed: Parsed) -> Par
     let full_access = spec.mode == AccessMode::FullAccess;
     match target {
         Some(target)
-            if questions.is_empty() && (full_access || !provider.mode_asks(spec, &target)) =>
+            if questions.is_empty()
+                && (full_access
+                    || crate::permissions::is_own_mcp(&target)
+                    || !provider.mode_asks(spec, &target)) =>
         {
             Parsed::Check {
                 title,

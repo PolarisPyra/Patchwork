@@ -21,7 +21,7 @@ use crate::provider::agent::{
 };
 use crate::settings::Settings;
 use crate::provider::line_reader::{LineReader, Route};
-use crate::provider::mcp::overrides::{dispatcher_overrides, overrides};
+use crate::mcp::overrides::{dispatcher_overrides, overrides};
 use crate::provider::turn::{prompt, prompt_text};
 use crate::provider::{AgentKind, Parsed, Prompt, TurnSpec};
 

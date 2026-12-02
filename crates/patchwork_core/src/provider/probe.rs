@@ -11,7 +11,7 @@ use super::{AgentKind, AgentStatus, ModelOption, ProviderKind, agent_command, lo
 
 #[doc(inline)]
 pub use patchwork_provider_core::Probe;
-pub(super) use patchwork_provider_core::{PROBE_TIMEOUT, stop};
+pub(super) use patchwork_provider_core::PROBE_TIMEOUT;
 use patchwork_provider_core::{probe_command, version_in};
 
 /// Runs the agent CLI with `args`. Returns None if it cannot start or exceeds

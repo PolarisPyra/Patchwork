@@ -19,7 +19,7 @@ pub fn env(agent: AgentKind, chat_id: &str, root: &str) -> Vec<(&'static str, St
     if !agent.capabilities().runs_permission_hook {
         return Vec::new();
     }
-    let Some(endpoint) = crate::provider::mcp::relay_endpoint() else {
+    let Some(endpoint) = crate::ipc::relay_endpoint() else {
         return Vec::new();
     };
     let context = json!({

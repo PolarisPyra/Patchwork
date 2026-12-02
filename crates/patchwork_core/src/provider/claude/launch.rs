@@ -226,7 +226,7 @@ pub const PERMISSION_TOOLS: &str =
 /// `--settings`; see [`patchwork_provider_claude::env::code_mode`]. Empty when there is neither.
 #[must_use]
 pub fn settings_args(code_mode: bool) -> Vec<String> {
-    let hook = crate::provider::mcp::relay_endpoint().and_then(|_| {
+    let hook = crate::ipc::relay_endpoint().and_then(|_| {
         crate::provider::hooks::patchwork_command(
             AgentKind::Claude,
             &[crate::permissions::hook::HOOK_ARG, "claude"],

@@ -27,7 +27,8 @@ use serde_json::json;
 
 use super::clis::{claude_servers, codex_servers};
 use super::launch::{HEADERS_ARG, LAUNCH_ARG, launched};
-use super::{McpServer, OWN_SERVER, read_config};
+use crate::mcp::client::{McpServer, read_config};
+use crate::mcp::naming::OWN_SERVER;
 use crate::provider::AgentKind;
 use crate::system::Locked;
 
@@ -134,7 +135,7 @@ pub fn register(share: bool) {
 
 /// Passes a change to Patchwork's servers on to the CLIs, in the background, while they are
 /// shared.
-pub(super) fn resync() {
+pub(crate) fn resync() {
     if SHARING.load(Ordering::Relaxed) {
         std::thread::spawn(|| register(true));
     }
@@ -553,7 +554,7 @@ mod tests {
             state: root.join("state"),
             ..crate::system::Dirs::default()
         });
-        super::super::config::set_dir(&config);
+        crate::mcp::client::set_dir(&config);
         let write = |name: &str, server: serde_json::Value| {
             std::fs::write(servers.join(format!("{name}.json")), server.to_string()).unwrap();
         };

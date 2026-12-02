@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use serde_json::Value;
 use super::clis::{claude_servers, codex_servers};
-use crate::provider::mcp::{self};
+use crate::mcp::{self, naming};
 use crate::projects::Project;
 use crate::provider::AgentKind;
 
@@ -60,7 +60,6 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
     };
     let mut relays = shared_relays(agent, root);
     relays.insert(mcp::OWN_SERVER.to_string(), own);
-    let tool = crate::vault::requests::TOOL;
     match agent {
         AgentKind::Claude => {
             let servers: serde_json::Map<String, Value> = relays
@@ -76,21 +75,8 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
             vec![
                 "--mcp-config".into(),
                 serde_json::json!({"mcpServers": servers}).to_string(),
-                // Asking for a secret is the user's to answer, a sub agent on another agent is what
-                // the user set the chat to start, and Android devices are used only once the user
-                // has allowed it in Settings, and a quilt only saves a page the user can go
-                // back from, so none is asked about first.
                 "--allowedTools".into(),
-                [
-                    tool.to_string(),
-                    crate::chats::delegate::TOOL.to_string(),
-                    crate::quilts::TOOL.to_string(),
-                ]
-                .into_iter()
-                .chain(crate::android::tool_names())
-                .map(|tool| format!("mcp__{}__{tool}", mcp::OWN_SERVER))
-                .collect::<Vec<_>>()
-                .join(","),
+                claude_own_allowed_tools(chat_id),
             ]
         }
         AgentKind::Codex => relays
@@ -117,7 +103,10 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
                         // Codex otherwise leaves MCP tools to be found from inside its `exec`
                         // code, where the model never learns of `request_secret`.
                         "-c".to_string(),
-                        format!("features.code_mode.direct_only_tool_namespaces=[\"mcp__{name}\"]"),
+                        format!(
+                            "features.code_mode.direct_only_tool_namespaces=[\"{}\"]",
+                            naming::claude_server(&name)
+                        ),
                     ]);
                 }
                 config
@@ -139,19 +128,36 @@ pub fn dispatcher_overrides(chat_id: &str) -> Vec<String> {
     let server = serde_json::json!({
         "command": exe, "args": args, "timeout": OWN_TIMEOUT_SECS * 1000,
     });
-    let tools: Vec<String> = mcp::own_turn_tools(chat_id)
-        .into_iter()
-        .map(|tool| tool.tool)
-        .chain([crate::vault::requests::TOOL.to_string()])
-        .map(|tool| format!("mcp__{}__{tool}", mcp::OWN_SERVER))
-        .collect();
     vec![
         "--mcp-config".into(),
         serde_json::json!({"mcpServers": {mcp::OWN_SERVER: server}}).to_string(),
         "--strict-mcp-config".into(),
         "--allowedTools".into(),
-        tools.join(","),
+        claude_own_allowed_tools(chat_id),
     ]
+}
+
+fn claude_own_allowed_tools(chat_id: &str) -> String {
+    let mut allowed = vec![
+        naming::claude_server_wildcard(mcp::OWN_SERVER),
+        naming::claude_server(mcp::OWN_SERVER),
+    ];
+    for tool in mcp::own_turn_tools(chat_id)
+        .into_iter()
+        .map(|tool| tool.tool)
+        .chain([
+            crate::vault::requests::TOOL.to_string(),
+            crate::chats::delegate::TOOL.to_string(),
+            crate::quilts::TOOL.to_string(),
+        ])
+        .chain(crate::android::tool_names())
+    {
+        let name = naming::claude_tool(mcp::OWN_SERVER, &tool);
+        if !allowed.contains(&name) {
+            allowed.push(name);
+        }
+    }
+    allowed.join(",")
 }
 
 /// The relay arguments for each server the CLI shares with Patchwork, by the CLI's name for it.
@@ -197,4 +203,19 @@ fn shared_relays(agent: AgentKind, root: &str) -> BTreeMap<String, Vec<String>> 
             Some((f.name, args))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claude_own_allowed_tools;
+
+    #[test]
+    fn claude_allowed_tools_covers_all_patchwork_mcp_tools() {
+        let allowed = claude_own_allowed_tools("chat-1");
+        let entries: Vec<&str> = allowed.split(',').collect();
+        assert!(entries.contains(&"mcp__patchwork__*"));
+        assert!(entries.contains(&"mcp__patchwork"));
+        assert!(entries.contains(&"mcp__patchwork__request_secret"));
+        assert!(entries.contains(&"mcp__patchwork__quilt"));
+    }
 }

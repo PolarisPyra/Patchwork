@@ -17,7 +17,7 @@ impl Core {
     ///
     /// Links the enabled skills into the CLIs' skills folders, again on every change to them, and
     /// writes each enabled MCP server into their user config under its own name, again on every
-    /// change to the servers (see [`skills::export`] and [`crate::provider::mcp::register`]).
+    /// change to the servers (see [`skills::export`] and [`crate::mcp::register`]).
     pub(crate) fn share_with_clis(self: &Arc<Self>) {
         let settings = self.store.settings();
         let share = settings.share_with_clis;
@@ -40,7 +40,7 @@ impl Core {
         }
         std::thread::spawn(move || {
             link();
-            crate::provider::mcp::register(share);
+            crate::mcp::register(share);
         });
     }
 
