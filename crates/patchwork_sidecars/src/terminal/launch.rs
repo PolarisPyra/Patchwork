@@ -126,6 +126,15 @@ pub fn launch(
             terminal.inherit_env || cfg!(windows) || MINIMAL_ENV.contains(&key.as_str())
         })
         .collect();
+    #[cfg(windows)]
+    if let Some(path) = crate::system::search_path().and_then(|p| p.into_string().ok()) {
+        let key = env
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case("PATH"))
+            .cloned()
+            .unwrap_or_else(|| "PATH".into());
+        env.insert(key, path);
+    }
 
     // The settings' variables, resolved against that environment; null removes one.
     let folder = workspace

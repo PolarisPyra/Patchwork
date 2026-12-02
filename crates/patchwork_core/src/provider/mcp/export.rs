@@ -100,7 +100,7 @@ pub fn register(share: bool) {
         BTreeMap::new()
     };
     for agent in [AgentKind::Claude, AgentKind::Codex] {
-        let Some(cli) = crate::system::find_program(cli_name(agent)) else {
+        let Ok(cli) = crate::provider::agent_binary(agent) else {
             continue;
         };
         let found = match agent {

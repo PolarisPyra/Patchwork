@@ -26,16 +26,12 @@ impl Workspace {
             cx.subscribe_in(
                 &onboarding,
                 window,
-                |this, onboarding, event, window, cx| match event {
+                |this, _, event, window, cx| match event {
                     OnboardingEvent::Changed => {
                         AppState::update(cx, AppState::reload_settings);
                         // Setup may have added projects and imported chats.
                         this.reload(cx);
-                        // A CLI installed during setup is missing from what was read at launch,
-                        // such as each agent's models.
-                        if AppState::get(cx).settings.onboarded && onboarding.read(cx).restarts() {
-                            crate::updates::restart(cx);
-                        } else if AppState::get(cx).settings.onboarded {
+                        if AppState::get(cx).settings.onboarded {
                             this.onboarding = None;
                             let composer = this.composer.read(cx).editor.focus_handle(cx);
                             window.focus(&composer, cx);

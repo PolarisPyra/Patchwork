@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use gpui::{Context, PathPromptOptions};
+use patchwork_client::AppState;
 use patchwork_client::local::core::provider::api::{self, ApiProvider, KeyChange, ProviderView};
 use patchwork_client::local::core::provider::{
     AgentKind, AgentStatus, CliUpdate, DISPLAY_ORDER, ModelOption,
@@ -153,12 +154,13 @@ impl SettingsDialog {
             return;
         }
         update.step = UpdateStep::Running;
+        let core = Arc::clone(&self.core);
         self.run(
-            move || patchwork_client::local::core::provider::update_cli(kind),
+            move || core.update_cli(kind),
             move |d, done, cx| match done {
                 Ok(()) => {
                     d.providers.updates.remove(&kind);
-                    d.detect(kind, cx);
+                    d.cli_changed(kind, cx);
                 }
                 Err(e) => {
                     if let Some(update) = d.providers.updates.get_mut(&kind) {
@@ -233,6 +235,15 @@ impl SettingsDialog {
         }
     }
 
+    fn cli_changed(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        self.tokens.asked.remove(&kind);
+        self.tokens.models.remove(&kind);
+        self.providers.models.remove(&kind);
+        AppState::update(cx, |s| s.clis += 1);
+        self.detect(kind, cx);
+        self.load_vision_models(cx);
+    }
+
     pub(super) fn install(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
         self.providers.installing.insert(kind);
         self.providers.install_errors.remove(&kind);
@@ -242,7 +253,7 @@ impl SettingsDialog {
             move |d, done, cx| {
                 d.providers.installing.remove(&kind);
                 match done {
-                    Ok(()) => d.detect(kind, cx),
+                    Ok(()) => d.cli_changed(kind, cx),
                     Err(e) => {
                         d.providers.install_errors.insert(kind, e.to_string());
                     }

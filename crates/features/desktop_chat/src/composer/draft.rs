@@ -61,8 +61,9 @@ pub struct Composer {
     /// The editor the message is written in.
     pub editor: Entity<TextArea>,
     pub(super) attachments: Vec<Attachment>,
-    /// Each agent's models, read once off the main thread.
+    /// Each agent's models, read off the main thread, and again when a CLI is installed or updated.
     pub(super) models: HashMap<AgentKind, Vec<ModelOption>>,
+    clis: u64,
     pub(super) draft: Draft,
     pub(super) menu: Option<Menu>,
     /// Where the press that last closed a menu by landing outside it was, so the same press on
@@ -137,6 +138,15 @@ impl Composer {
             }),
             // The caret moving changes the word a menu is for.
             cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.observe_global::<AppState>(|this: &mut Self, cx| {
+                let clis = AppState::get(cx).clis;
+                if clis != this.clis {
+                    this.clis = clis;
+                    for kind in patchwork_views_logos::AGENT_KINDS {
+                        load_models(kind, cx);
+                    }
+                }
+            }),
         ];
         // The saved favourites, read off the UI thread.
         cx.spawn(async move |this, cx| {
@@ -161,6 +171,7 @@ impl Composer {
             editor,
             attachments: Vec::new(),
             models: HashMap::new(),
+            clis: AppState::get(cx).clis,
             draft: Draft {
                 agent: None,
                 model: None,

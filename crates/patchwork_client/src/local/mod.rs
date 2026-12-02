@@ -70,6 +70,8 @@ pub struct AppState {
     pub quilts: QuiltsStore,
     /// The last error an action hit, shown above the status bar until dismissed.
     pub error: Option<String>,
+    /// Counts the agent CLIs installed or updated since launch, so views reading a CLI read it again.
+    pub clis: u64,
 }
 
 impl Global for AppState {}
@@ -98,6 +100,7 @@ impl AppState {
             chat_apps: ChatAppsStore::read(&core),
             quilts: QuiltsStore::default(),
             error: None,
+            clis: 0,
             core,
         }
     }

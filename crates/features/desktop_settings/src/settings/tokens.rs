@@ -24,7 +24,7 @@ const COMPACT_WINDOWS: [u64; 5] = [128_000, 200_000, 256_000, 512_000, 0];
 /// The models each agent offers, loaded once per opening of the pane.
 #[derive(Default)]
 pub struct TokensState {
-    asked: HashSet<AgentKind>,
+    pub(in crate::settings) asked: HashSet<AgentKind>,
     pub(in crate::settings) models: HashMap<AgentKind, Vec<ModelOption>>,
 }
 
