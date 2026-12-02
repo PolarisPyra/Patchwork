@@ -82,6 +82,23 @@ pub struct Message {
     /// Cut short by the app closing; only written when true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupted: bool,
+    /// Tasks the reply started that still run past it, such as background commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundTask>,
+}
+
+/// A task an agent left running past its reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundTask {
+    /// What the task does, as the agent described it.
+    pub description: String,
+    /// The latest one-line progress the agent reported.
+    pub summary: Option<String>,
+    /// When it started, in Unix epoch milliseconds.
+    pub started_at: u64,
+    /// Whether it waits on the person rather than runs.
+    pub waiting: bool,
 }
 
 /// Tokens a reply used.
