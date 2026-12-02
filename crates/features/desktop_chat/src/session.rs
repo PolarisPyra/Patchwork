@@ -434,7 +434,11 @@ pub trait SessionExt: ChatWindow {
         cx: &mut Context<Self>,
     ) {
         let id = match (&self.chat, new) {
-            (Some(chat), _) => chat.id.clone(),
+            (Some(chat), _) => {
+                let id = chat.id.clone();
+                self.transcript.primed = true;
+                id
+            }
             (None, None) => return,
             (None, Some(new)) => match self.core.chats().create(new) {
                 Ok(chat) => {
@@ -444,6 +448,7 @@ pub trait SessionExt: ChatWindow {
                     {
                         log::warn!(error:% = e; "could not set the chat's agent: {{error}}");
                     }
+                    self.transcript.expect_new_chat = Some(id.clone());
                     self.chat = Some(chat);
                     let left = self.left_tab.take();
                     self.keep_tab(

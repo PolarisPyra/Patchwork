@@ -2,6 +2,7 @@
 
 // Rust guideline compliant 2026-11-27
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use gpui::{App, Pixels, px};
@@ -25,6 +26,11 @@ pub struct TranscriptView {
     pub pieces: Vec<Pieces>,
     /// Replies seen streaming, whose steps start open once they settle.
     pub streamed: HashSet<String>,
+    pub(crate) seen_messages: HashSet<String>,
+    pub(crate) entered_messages: HashSet<String>,
+    pub(crate) primed: bool,
+    pub(crate) expect_new_chat: Option<String>,
+    pub(crate) jump_anim: Cell<(bool, u64)>,
     /// Replies whose folded steps are open, and steps whose details are.
     pub open_folds: HashSet<String>,
     pub open_steps: HashSet<String>,
@@ -47,6 +53,11 @@ impl TranscriptView {
             rows: (None, Vec::new()),
             pieces: Vec::new(),
             streamed: HashSet::new(),
+            seen_messages: HashSet::new(),
+            entered_messages: HashSet::new(),
+            primed: false,
+            expect_new_chat: None,
+            jump_anim: Cell::new((false, 0)),
             open_folds: HashSet::new(),
             open_steps: HashSet::new(),
             open_work: HashSet::new(),

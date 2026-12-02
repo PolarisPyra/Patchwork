@@ -3,9 +3,11 @@
 // Rust guideline compliant 2026-11-28
 
 use patchwork_client::AppState;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, Window, prelude::*};
 use patchwork_client::local::core::agents::Agent;
 use patchwork_model::provider::{AgentKind, ModelOption};
@@ -53,6 +55,80 @@ pub struct Picks {
     pub account: Option<String>,
 }
 
+pub(super) const HEIGHT_EASE: Duration = Duration::from_millis(280);
+const HEIGHT_SPRING: f32 = 22.;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct HeightEase {
+    pub(super) from: f32,
+    pub(super) to: f32,
+    pub(super) since: Option<Instant>,
+}
+
+impl HeightEase {
+    pub(super) fn at(self, now: Instant) -> (f32, bool) {
+        let Some(since) = self.since else {
+            return (self.to, false);
+        };
+        let elapsed = now.duration_since(since);
+        if elapsed >= HEIGHT_EASE {
+            return (self.to, false);
+        }
+        let wt = HEIGHT_SPRING * elapsed.as_secs_f32();
+        let left = (1. + wt) * (-wt).exp();
+        (self.to + (self.from - self.to) * left, true)
+    }
+
+    pub(super) fn ease_to(&mut self, to: f32, now: Instant) {
+        let (shown, _) = self.at(now);
+        *self = Self {
+            from: shown,
+            to,
+            since: Some(now),
+        };
+    }
+
+    pub(super) fn open_alpha(self, shown: f32) -> f32 {
+        if self.from < 1. && self.to > 1. {
+            (shown / self.to).clamp(0., 1.)
+        } else {
+            1.
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ComposerMotion {
+    pub(super) attachments_grow: Rc<Cell<HeightEase>>,
+    pub(super) attachment_ids: HashMap<String, u64>,
+    pub(super) next_attachment_id: u64,
+    pub(super) send_seq: u64,
+    pub(super) stop_seq: u64,
+    pub(super) was_busy: bool,
+    pub(super) send_mode_seq: u64,
+    pub(super) was_split_mode: bool,
+    pub(super) send_show_seq: u64,
+    pub(super) was_send_shown: bool,
+}
+
+impl ComposerMotion {
+    pub(super) fn sync_attachment_ids(&mut self, attachments: &[Attachment]) {
+        self.attachment_ids
+            .retain(|path, _| attachments.iter().any(|a| a.path == *path));
+        for a in attachments {
+            if !self.attachment_ids.contains_key(&a.path) {
+                self.next_attachment_id = self.next_attachment_id.wrapping_add(1);
+                self.attachment_ids
+                    .insert(a.path.clone(), self.next_attachment_id);
+            }
+        }
+    }
+
+    pub(super) fn attachment_id(&self, path: &str) -> u64 {
+        self.attachment_ids.get(path).copied().unwrap_or(0)
+    }
+}
+
 /// The box a message is written in, with the agent, model and options it sends with.
 pub struct Composer {
     /// The editor's events, held for as long as the composer lives.
@@ -91,6 +167,7 @@ pub struct Composer {
     pub(super) recalled: Option<super::recall::Recall>,
     /// The background tasks chip's state.
     pub(super) tasks: super::background::ChipState,
+    pub(super) motion: ComposerMotion,
 }
 
 impl std::fmt::Debug for Composer {
@@ -193,6 +270,7 @@ impl Composer {
             sigil: sigil_menu::SigilMenu::default(),
             recalled: None,
             tasks: super::background::ChipState::default(),
+            motion: ComposerMotion::default(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
         }
@@ -333,4 +411,67 @@ fn load_models(kind: AgentKind, cx: &mut Context<Composer>) {
         })
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use patchwork_client::local::core::chats::{Attachment, AttachmentKind};
+
+    use super::{ComposerMotion, HEIGHT_EASE, HeightEase};
+
+    fn attachment(path: &str) -> Attachment {
+        Attachment {
+            kind: AttachmentKind::File,
+            name: path.into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn height_ease_glides_monotonically_and_fades_only_from_zero() {
+        let start = Instant::now();
+        let mut ease = HeightEase::default();
+        ease.ease_to(48., start);
+        assert_eq!(ease.at(start), (0., true));
+        assert!((ease.open_alpha(0.) - 0.).abs() < 0.001);
+
+        let mut prev = 0.;
+        for step in 1..=28 {
+            let (h, _) = ease.at(start + Duration::from_millis(step * 10));
+            assert!(h >= prev && h <= 48., "{h} after {prev}");
+            prev = h;
+        }
+        assert_eq!(ease.at(start + HEIGHT_EASE), (48., false));
+        assert!((ease.open_alpha(48.) - 1.).abs() < 0.001);
+
+        ease.ease_to(84., start + HEIGHT_EASE);
+        let (mid, easing) = ease.at(start + HEIGHT_EASE + HEIGHT_EASE / 4);
+        assert!(easing && mid > 48. && mid < 84.);
+        assert!((ease.open_alpha(mid) - 1.).abs() < 0.001);
+
+        ease.ease_to(0., start + HEIGHT_EASE * 2);
+        let (closing, easing) = ease.at(start + HEIGHT_EASE * 2 + HEIGHT_EASE / 4);
+        assert!(easing && closing > 0. && closing < 84.);
+        assert_eq!(ease.at(start + HEIGHT_EASE * 3), (0., false));
+    }
+
+    #[test]
+    fn attachment_ids_stay_stable_across_removals_and_refresh_on_readd() {
+        let mut motion = ComposerMotion::default();
+        let a = attachment("a.png");
+        let b = attachment("b.png");
+        motion.sync_attachment_ids(&[a.clone(), b.clone()]);
+        let id_a = motion.attachment_id(&a.path);
+        let id_b = motion.attachment_id(&b.path);
+        assert!(id_a > 0 && id_b > id_a);
+
+        motion.sync_attachment_ids(std::slice::from_ref(&b));
+        assert_eq!(motion.attachment_id(&b.path), id_b);
+        assert_eq!(motion.attachment_id(&a.path), 0);
+
+        motion.sync_attachment_ids(&[b, a.clone()]);
+        assert!(motion.attachment_id(&a.path) > id_b);
+    }
 }
