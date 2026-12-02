@@ -32,16 +32,17 @@ use gpui::{
     Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight, Hsla, ImageSource,
     InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Subscription,
-    Styled as _, TextInputAction, Window, canvas, div, ease_out_quint, img, list,
+    Styled as _, Task, TextInputAction, Window, canvas, div, ease_out_quint, img, list,
     prelude::FluentBuilder as _, px, relative,
 };
 use patchwork_client::{Features, Session};
 use patchwork_design_icons::IconName;
-use patchwork_design_text::markdown::markdown;
 use patchwork_design_icons::icon;
-use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, fs_xs, font_mono, theme};
+use patchwork_design_text::full_elapsed;
+use patchwork_design_text::markdown::markdown;
+use patchwork_design_theme::{Theme, font_mono, fs, fs_md, fs_sm, fs_xs, tabular_figures, theme};
 use patchwork_protocol::chats::ChatStatus;
-use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
+use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
 use patchwork_views_chat::image_markdown::without_image_markdown;
 
 use crate::compat;
@@ -56,27 +57,25 @@ const PLACEHOLDER: &str = "Type or hold to talk";
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// How much faster the sphere turns at the loudest voice than in silence.
 const SPHERE_SPEED: f32 = 2.;
-/// The height of a line of the draft.
-const LINE: f32 = 22.;
+/// The height of a line of the draft: Claude's 24dp line height.
+const LINE: f32 = 24.;
 /// The most lines the draft grows to before it scrolls.
 const DRAFT_LINES: usize = 8;
-/// The size of the composer's round buttons: Claude's 28 circle.
-const DISC: f32 = 28.;
-/// The height of the composer's button row: Claude's 36 touch target, with the 28 circle at
-/// its center.
-const TARGET: f32 = 36.;
+/// The size of the composer's round buttons on mobile (matching Claude's 36–38dp discs).
+const DISC: f32 = 38.;
+/// The height of the composer's button row: a 44dp touch target, with the circle at its center.
+const TARGET: f32 = TOUCH;
 /// The side of the + and mic glyphs.
-const QUIET_GLYPH: f32 = 16.;
+const QUIET_GLYPH: f32 = 20.;
 /// The side of the send arrow and the talk waveform.
-const SEND_GLYPH: f32 = 18.;
+const SEND_GLYPH: f32 = 22.;
 /// The size of a sent message's text and its line: Claude's 15 with lines of 1.4.
 const BUBBLE_TEXT: f32 = 15.;
 const BUBBLE_LINE: f32 = 21.;
 /// How strongly a pressed send disc dims, so the press shows under the thumb.
 const SEND_PRESSED: f32 = 0.55;
-/// The room at either side of the draft when it sits above the buttons: Claude's 8 of the
-/// composer and 4 of the field.
-const FIELD_PAD: f32 = 12.;
+/// The room at either side of the draft when it sits above the buttons.
+const FIELD_PAD: f32 = 16.;
 /// The composer's corner radius: half a button row, so the bottom corners follow the discs.
 const COMPOSER_RADIUS: f32 = TARGET / 2. + INSET;
 /// How long the composer takes to settle at a new height: a critically damped spring of
@@ -84,18 +83,12 @@ const COMPOSER_RADIUS: f32 = TARGET / 2. + INSET;
 const GROW: Duration = Duration::from_millis(330);
 /// The spring's natural frequency, the square root of its stiffness of 400.
 const SPRING: f32 = 20.;
-/// The corner radius of a sent or queued message's bubble.
 const BUBBLE_RADIUS: f32 = 12.;
-/// The widest a sent or queued message's bubble grows, as a share of the row.
 const BUBBLE_WIDTH: f32 = 0.8;
-/// The side of the square in the stop disc.
+const DOCK_RADIUS: f32 = 16.;
 const STOP_SQUARE: f32 = 10.;
-/// The room above and below the button row inside the composer.
-const INSET: f32 = 4.;
-/// How far above and below the screen the list lays out messages ahead of a scroll, in pixels.
+const INSET: f32 = 5.;
 const OVERDRAW: f32 = 800.;
-/// The fingerprint of the "Working…" row after the messages.
-const WORKING: u64 = u64::MAX;
 /// How long, in seconds, a streaming reply takes to catch up with the text that has arrived.
 const CATCH_UP: f32 = 0.3;
 /// The slowest a streaming reply is revealed, in bytes a second, so its last words don't trail.
@@ -142,6 +135,8 @@ pub struct ChatScreen {
     sphere: (Instant, f32),
     /// Whether the chat is the first screen, so its top left opens the menu, not goes back.
     menu: bool,
+    queue_collapsed: bool,
+    working_tick: Option<Task<()>>,
     /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
     /// the turn the rail is moved to, and puts what the microphone hears in the draft.
     _subscriptions: [Subscription; 4],
@@ -232,6 +227,8 @@ impl ChatScreen {
             voice: Voice::Off,
             sphere: (Instant::now(), 0.),
             menu: false,
+            queue_collapsed: false,
+            working_tick: None,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 typed,
@@ -460,8 +457,62 @@ impl ChatScreen {
             self.list.reset(rows.len());
             self.list.set_follow_mode(FollowMode::Tail);
             self.rail.clear();
+            self.queue_collapsed = false;
         }
         self.shown = (chat, rows);
+    }
+
+    fn sync_working_tick(&mut self, running: bool, cx: &mut Context<'_, Self>) {
+        if !running {
+            self.working_tick = None;
+            return;
+        }
+        if self.working_tick.is_some() {
+            return;
+        }
+        self.working_tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.working_tick = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn scroll_to_bottom(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(last) = self.shown.1.len().checked_sub(1) {
+            self.list.scroll_to_reveal_item(last);
+        }
+        self.list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
+    fn pull_queued_to_draft(
+        &mut self,
+        id: String,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !compat::gate("unqueue messages", Features::TURN_QUEUE, window, cx) {
+            return;
+        }
+        tick(cx);
+        Session::unqueue(id, cx);
+        let text = text.trim();
+        if !text.is_empty() {
+            let current = self.draft.read(cx).value();
+            let next = if current.trim().is_empty() {
+                text.to_owned()
+            } else {
+                format!("{}\n\n{text}", current.trim_end())
+            };
+            self.draft.update(cx, |draft, cx| {
+                draft.set_value(next, window, cx);
+                draft.focus(window, cx);
+            });
+        }
+        cx.notify();
     }
 }
 
@@ -609,46 +660,35 @@ fn fingerprint(m: &Message, parts: &[Part], stamped: bool, open: &BTreeSet<Strin
     hash.finish()
 }
 
-/// Row `ix` of the open chat: message `ix` with its day stamp when it starts a new day, or the
-/// "Working…" line after the last message while the agent runs.
 fn row(ix: usize, view: &RowsView, toggle: &Toggle, cx: &App) -> AnyElement {
     let t = *theme(cx);
     let session = Session::get(cx);
     let messages = &session.messages.list;
-    let body = if let Some(m) = messages.get(ix) {
-        // A queued message waits above the composer until it goes in, not in the transcript.
-        if m.status == MessageStatus::Queued {
-            return div().into_any_element();
-        }
-        let before = ix
-            .checked_sub(1)
-            .and_then(|i| messages.get(i))
-            .map(|b| b.created_at);
-        v_flex()
-            .gap_3()
-            .when(needs_stamp(before, m.created_at), |row| {
-                row.child(day_stamp(stamp_ms(m.created_at, now_ms()), &t))
-            })
-            .child(message(
-                m,
-                &shown_parts(m, view.reveal.as_ref()),
-                &Look {
-                    open: &view.open,
-                    toggle,
-                    live: view.reveal.as_ref().is_some_and(|(id, _)| *id == m.id),
-                },
-                &t,
-            ))
-            .into_any_element()
-    } else {
-        h_flex()
-            .gap_2()
-            .text_size(px(fs_sm()))
-            .text_color(t.text_muted)
-            .child(live_dot("chat.working", &t))
-            .child("Working…")
-            .into_any_element()
+    let Some(m) = messages.get(ix) else {
+        return div().into_any_element();
     };
+    if m.status == MessageStatus::Queued {
+        return div().into_any_element();
+    }
+    let before = ix
+        .checked_sub(1)
+        .and_then(|i| messages.get(i))
+        .map(|b| b.created_at);
+    let body = v_flex()
+        .gap_3()
+        .when(needs_stamp(before, m.created_at), |row| {
+            row.child(day_stamp(stamp_ms(m.created_at, now_ms()), &t))
+        })
+        .child(message(
+            m,
+            &shown_parts(m, view.reveal.as_ref()),
+            &Look {
+                open: &view.open,
+                toggle,
+                live: view.reveal.as_ref().is_some_and(|(id, _)| *id == m.id),
+            },
+            &t,
+        ));
     div().px_4().pt_3().child(body).into_any_element()
 }
 
@@ -693,7 +733,7 @@ impl Render for ChatScreen {
         let open = session.chats.open.clone();
         let reveal = self.advance_reveal(open != self.shown.0, running, messages, window);
         let mut before = None;
-        let mut rows = Vec::with_capacity(messages.len() + 1);
+        let mut rows = Vec::with_capacity(messages.len());
         {
             let view = self.view.borrow();
             for m in messages {
@@ -704,8 +744,13 @@ impl Render for ChatScreen {
             }
         }
         self.view.borrow_mut().reveal = reveal;
-        if running {
-            rows.push(WORKING);
+        if messages
+            .iter()
+            .filter(|m| m.status == MessageStatus::Queued)
+            .count()
+            < 2
+        {
+            self.queue_collapsed = false;
         }
         self.sync(open, rows);
         let view = f32::from(self.list.viewport_bounds().size.height);
@@ -729,6 +774,7 @@ impl Render for ChatScreen {
             )
         });
         self.rail.sync(cx);
+        self.sync_working_tick(running, cx);
         // The menu leaves the chat open behind it; going back closes it.
         let back =
             lead_button("chat.back", self.menu, &t, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -905,7 +951,7 @@ impl ChatScreen {
             Textarea::new(&self.draft)
                 .appearance(false)
                 .p_0()
-                .text_size(px(fs_lg()))
+                .text_size(px(fs(16.)))
                 .line_height(px(LINE))
                 .text_color(t.text)
         };
@@ -960,39 +1006,8 @@ impl ChatScreen {
                 )
         });
         let talking = self.voice == Voice::Talking;
-        // Red, as stopping cuts the reply off.
-        let stop = (running && !talking).then(|| {
-            Button::new("composer.stop")
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .foreground(t.text_on_accent)
-                        .hover(t.danger)
-                        .active(t.danger.opacity(SEND_PRESSED)),
-                )
-                .size(px(DISC))
-                .p_0()
-                .flex_none()
-                .rounded_full()
-                .bg(t.danger)
-                // A square drawn at the disc's center, so it sits there exactly.
-                .child(
-                    div()
-                        .size(px(STOP_SQUARE))
-                        .rounded(px(3.))
-                        .bg(t.text_on_accent),
-                )
-                .accessibility_label("Stop the reply")
-                .on_click(cx.listener(|_, _, window, cx| {
-                    if !compat::gate("stop replies", Features::STREAMING, window, cx) {
-                        return;
-                    }
-                    tick(cx);
-                    Session::stop(cx);
-                }))
-        });
-        let main = (!talking && (!running || something)).then(|| {
+        let main = (!talking).then(|| {
             let (fill, glyph) = (t.text, t.bg_editor);
-            // With something to send it sends; with nothing, it starts voice mode.
             let (arrow, label) = if something || !phone {
                 (IconName::ArrowUpBold, "Send message")
             } else {
@@ -1030,8 +1045,6 @@ impl ChatScreen {
                 }))
         });
         let sphere = talking.then(|| self.sphere_button(window, cx));
-        // The buttons sit in one row: + at the left, the mic and send at the right. In the pill the
-        // field fills the gap between them; otherwise it has the line above them.
         let inline = div().flex_1().min_w_0().map(|d| {
             if phone {
                 d.pl_1()
@@ -1043,8 +1056,6 @@ impl ChatScreen {
             .items_center()
             .gap_2()
             .min_h(px(TARGET + 2. * INSET))
-            // As far in from the sides as the circles sit from the top, so they look concentric
-            // with the pill's ends.
             .px(px(INSET + (TARGET - DISC) / 2.))
             .children(add)
             .child(if pill {
@@ -1053,7 +1064,6 @@ impl ChatScreen {
                 div().flex_1()
             })
             .children(mic)
-            .children(stop)
             .children(main)
             .children(sphere);
         let body = v_flex()
@@ -1064,40 +1074,96 @@ impl ChatScreen {
                 if pill {
                     c
                 } else {
-                    c.child(div().px(px(FIELD_PAD)).pt_2().child(field()))
+                    c.child(div().px(px(FIELD_PAD)).pt_3().child(field()))
                 }
             })
             .child(row);
-        let waiting = queued(&Session::get(cx).messages.list, t);
-        div()
-            .flex_none()
-            .px_3()
-            .pt_2()
-            .pb_3()
-            .children(waiting)
-            .child(
-                div()
-                    .id("composer")
-                    .relative()
-                    .overflow_hidden()
-                    .rounded(px(COMPOSER_RADIUS))
-                    .border_1()
-                    .border_color(if focused {
-                        t.border_strong
+        let dock = self.dock(running, talking, t, cx);
+        div().flex_none().px_3().pt_2().pb_3().children(dock).child(
+            div()
+                .id("composer")
+                .relative()
+                .overflow_hidden()
+                .rounded(px(COMPOSER_RADIUS))
+                .border_1()
+                .border_color(if focused {
+                    t.border_strong
+                } else {
+                    t.border_tint()
+                })
+                .bg(t.bg_tint())
+                .map(|c| {
+                    if measured {
+                        c.h(px(height + 2.))
+                            .child(body.absolute().left_0().right_0().bottom_0())
                     } else {
-                        t.border_tint()
-                    })
-                    .bg(t.bg_tint())
-                    // Until it is measured it takes its own height, so the first frame isn't empty.
-                    .map(|c| {
-                        if measured {
-                            c.h(px(height + 2.))
-                                .child(body.absolute().left_0().right_0().bottom_0())
-                        } else {
-                            c.child(body)
-                        }
-                    }),
-            )
+                        c.child(body)
+                    }
+                }),
+        )
+    }
+
+    fn dock(
+        &self,
+        running: bool,
+        talking: bool,
+        t: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let messages = &Session::get(cx).messages.list;
+        let activity = running.then(|| working_activity(messages, now_ms()));
+        let waiting: Vec<&Message> = messages
+            .iter()
+            .filter(|m| m.status == MessageStatus::Queued)
+            .collect();
+        if activity.is_none() && waiting.is_empty() {
+            return None;
+        }
+        let scroll: DockTap = {
+            let me = cx.entity().downgrade();
+            Rc::new(move |_, cx| {
+                let _ = me.update(cx, ChatScreen::scroll_to_bottom);
+            })
+        };
+        let stop: DockTap = Rc::new(|window, cx| {
+            if !compat::gate("stop replies", Features::STREAMING, window, cx) {
+                return;
+            }
+            tick(cx);
+            Session::stop(cx);
+        });
+        let toggle: DockTap = {
+            let me = cx.entity().downgrade();
+            Rc::new(move |_, cx| {
+                tick(cx);
+                let _ = me.update(cx, |this, cx| {
+                    this.queue_collapsed = !this.queue_collapsed;
+                    cx.notify();
+                });
+            })
+        };
+        let edit: QueuedEdit = {
+            let me = cx.entity().downgrade();
+            Rc::new(move |id, text, window, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.pull_queued_to_draft(id, &text, window, cx);
+                });
+            })
+        };
+        dock_sheet(
+            activity.as_ref(),
+            !talking,
+            &waiting,
+            self.queue_collapsed,
+            running,
+            DockHandlers {
+                scroll: Some(scroll),
+                stop: Some(stop),
+                toggle: Some(toggle),
+                edit: Some(edit),
+            },
+            t,
+        )
     }
 
     /// The files picked for the next message, each with a remove control, in a row that scrolls.
@@ -1184,77 +1250,465 @@ fn running(cx: &App) -> bool {
         .is_some_and(|c| c.status == ChatStatus::Running)
 }
 
-/// The open chat's messages waiting for its turn to end, each with buttons to steer the turn
-/// with it now or take it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActivityTone {
+    Working,
+    Waiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkingActivity {
+    label: String,
+    tone: ActivityTone,
+    elapsed: Option<String>,
+}
+
+type DockTap = Rc<dyn Fn(&mut Window, &mut App)>;
+type QueuedEdit = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
+
+#[derive(Default)]
+struct DockHandlers {
+    scroll: Option<DockTap>,
+    stop: Option<DockTap>,
+    toggle: Option<DockTap>,
+    edit: Option<QueuedEdit>,
+}
+
+fn single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn working_activity(messages: &[Message], now: u64) -> WorkingActivity {
+    let latest = messages
+        .iter()
+        .rev()
+        .find(|m| m.status != MessageStatus::Queued);
+    let started_at = latest
+        .map(|m| m.created_at)
+        .filter(|&ts| ts > 0)
+        .or_else(|| {
+            messages
+                .iter()
+                .rev()
+                .find(|m| m.status != MessageStatus::Queued && m.created_at > 0)
+                .map(|m| m.created_at)
+        });
+    let elapsed = started_at
+        .filter(|&ts| now >= ts)
+        .map(|ts| full_elapsed(now - ts));
+    let (label, tone) = match latest {
+        Some(m) if m.role == Role::Assistant => {
+            if let Some(questions) = m.parts.iter().rev().find_map(|p| match p {
+                Part::Approval {
+                    state: ApprovalState::Pending,
+                    questions,
+                    ..
+                } => Some(!questions.is_empty()),
+                _ => None,
+            }) {
+                let label = if questions {
+                    "Waiting for answer…"
+                } else {
+                    "Waiting for approval…"
+                };
+                (label.to_string(), ActivityTone::Waiting)
+            } else if let Some(label) = m.parts.iter().rev().find_map(|p| match p {
+                Part::Tool {
+                    status: ToolStatus::Running,
+                    name,
+                    summary,
+                    ..
+                } => {
+                    let s = single_line(summary);
+                    if s.is_empty() {
+                        let n = single_line(name);
+                        Some(if n.is_empty() {
+                            "Running tool…".to_string()
+                        } else {
+                            n
+                        })
+                    } else {
+                        Some(s)
+                    }
+                }
+                _ => None,
+            }) {
+                (label, ActivityTone::Working)
+            } else {
+                let label = match m.parts.last() {
+                    Some(Part::Reasoning { .. }) => "Thinking…",
+                    Some(Part::Text { text }) if !text.trim().is_empty() => "Responding…",
+                    _ => "Working…",
+                };
+                (label.to_string(), ActivityTone::Working)
+            }
+        }
+        Some(_) => ("Thinking…".to_string(), ActivityTone::Working),
+        None => ("Working…".to_string(), ActivityTone::Working),
+    };
+    WorkingActivity {
+        label,
+        tone,
+        elapsed,
+    }
+}
+
+fn queued_display(m: &Message) -> (String, usize) {
+    let text = m
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Text { text } => {
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, m.attachments.len())
+}
+
+fn working_bar(
+    activity: &WorkingActivity,
+    show_stop: bool,
+    on_scroll: Option<DockTap>,
+    on_stop: Option<DockTap>,
+    t: &Theme,
+) -> Div {
+    let dot = match activity.tone {
+        ActivityTone::Working => live_dot("working.dot", t).into_any_element(),
+        ActivityTone::Waiting => div()
+            .flex_none()
+            .size(px(6.))
+            .rounded_full()
+            .bg(t.warning)
+            .into_any_element(),
+    };
+    let label_color = match activity.tone {
+        ActivityTone::Working => t.text,
+        ActivityTone::Waiting => t.warning,
+    };
+    let status = h_flex()
+        .id("working.status")
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .py_0p5()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .active(|s| s.opacity(0.75))
+        .when_some(on_scroll, |d, f| {
+            d.on_click(move |_, window, cx| f(window, cx))
+        })
+        .child(dot)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_sm()))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(label_color)
+                .child(activity.label.clone()),
+        );
+    let stop = show_stop.then(|| {
+        h_flex()
+            .id("working.stop")
+            .flex_none()
+            .h(px(28.))
+            .px_2p5()
+            .gap_1p5()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(t.danger_soft)
+            .text_color(t.danger)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.danger.opacity(0.22)))
+            .active(|s| s.bg(t.danger.opacity(0.3)))
+            .when_some(on_stop, |d, f| {
+                d.on_click(move |_, window, cx| f(window, cx))
+            })
+            .child(div().size(px(STOP_SQUARE)).rounded(px(2.)).bg(t.danger))
+            .child(
+                div()
+                    .text_size(px(fs_xs()))
+                    .line_height(px(fs_xs()))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Stop"),
+            )
+    });
+    h_flex()
+        .w_full()
+        .min_h(px(40.))
+        .px_3()
+        .py_1p5()
+        .gap_2()
+        .items_center()
+        .child(status)
+        .child(
+            h_flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .children(activity.elapsed.as_ref().map(|elapsed| {
+                    div()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .font_features(tabular_figures())
+                        .child(elapsed.clone())
+                }))
+                .children(stop),
+        )
+}
+
+fn queued_tray(
+    waiting: &[&Message],
+    collapsed: bool,
+    show_steer: bool,
+    on_toggle: Option<DockTap>,
+    on_edit: Option<&QueuedEdit>,
+    t: &Theme,
+) -> Div {
+    let multi = waiting.len() > 1;
+    let header = multi.then(|| {
+        h_flex()
+            .id("queued.toggle")
+            .w_full()
+            .px_3()
+            .py_1p5()
+            .items_center()
+            .justify_between()
+            .bg(t.bg_editor.opacity(0.35))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.bg_hover.opacity(0.35)))
+            .active(|s| s.bg(t.bg_hover.opacity(0.5)))
+            .when_some(on_toggle, |d, f| {
+                d.on_click(move |_, window, cx| f(window, cx))
+            })
+            .child(
+                div()
+                    .text_size(px(fs_xs()))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_muted)
+                    .child(format!("Up next · {} queued", waiting.len())),
+            )
+            .child(
+                icon(
+                    if collapsed {
+                        IconName::CaretDown
+                    } else {
+                        IconName::CaretUp
+                    },
+                    13.,
+                )
+                .text_color(t.text_muted),
+            )
+    });
+    let visible = if multi && collapsed {
+        &waiting[..1]
+    } else {
+        waiting
+    };
+    let mut rows = v_flex().w_full();
+    for (i, m) in visible.iter().enumerate() {
+        if i > 0 {
+            rows = rows.child(div().h(px(1.)).w_full().bg(t.border.opacity(0.45)));
+        }
+        let (text, attachments) = queued_display(m);
+        let (steer_id, drop_id) = (m.id.clone(), m.id.clone());
+        let body = v_flex()
+            .id(SharedString::from(format!("queued.edit:{}", m.id)))
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .active(|s| s.opacity(0.7))
+            .when_some(on_edit.cloned(), |d, f| {
+                let id = m.id.clone();
+                let raw = text.clone();
+                d.on_click(move |_, window, cx| f(id.clone(), raw.clone(), window, cx))
+            })
+            .when(!multi, |d| {
+                d.child(
+                    div()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child("Up next"),
+                )
+            })
+            .map(|d| {
+                if !text.is_empty() {
+                    d.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text)
+                            .child(text),
+                    )
+                    .when(attachments > 0, |d| {
+                        d.child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(px(fs_xs()))
+                                .text_color(t.text_subtle)
+                                .child(icon(IconName::Paperclip, 12.))
+                                .child(count(attachments, "attachment", "attachments")),
+                        )
+                    })
+                } else if attachments > 0 {
+                    d.child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_muted)
+                            .child(icon(IconName::Paperclip, 13.))
+                            .child(count(attachments, "attachment", "attachments")),
+                    )
+                } else {
+                    d.child(
+                        div()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_muted)
+                            .child("Queued message"),
+                    )
+                }
+            });
+        let steer = show_steer.then(|| {
+            h_flex()
+                .id(SharedString::from(format!("queued.steer:{}", m.id)))
+                .flex_none()
+                .h(px(30.))
+                .px_2p5()
+                .gap_1()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(t.bg_accent_soft)
+                .text_color(t.accent_text)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.accent.opacity(0.24)))
+                .active(|s| s.bg(t.accent.opacity(0.32)))
+                .on_click(move |_, window, cx| {
+                    if !compat::gate("steer queued messages", Features::TURN_QUEUE, window, cx) {
+                        return;
+                    }
+                    tick(cx);
+                    Session::steer(steer_id.clone(), cx);
+                })
+                .child(icon(IconName::ArrowRight, 12.))
+                .child(
+                    div()
+                        .text_size(px(fs_xs()))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Steer"),
+                )
+        });
+        let drop = div()
+            .id(SharedString::from(format!("queued.drop:{}", m.id)))
+            .flex()
+            .flex_none()
+            .size(px(30.))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_color(t.text_muted)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.bg_hover).text_color(t.text))
+            .active(|s| s.bg(t.text.opacity(PRESSED)))
+            .on_click(move |_, window, cx| {
+                if !compat::gate("unqueue messages", Features::TURN_QUEUE, window, cx) {
+                    return;
+                }
+                tick(cx);
+                Session::unqueue(drop_id.clone(), cx);
+            })
+            .child(icon(IconName::X, 14.));
+        rows = rows.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .child(body)
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1p5()
+                        .children(steer)
+                        .child(drop),
+                ),
+        );
+    }
+    v_flex().w_full().children(header).child(rows)
+}
+
+fn dock_sheet(
+    activity: Option<&WorkingActivity>,
+    show_stop: bool,
+    waiting: &[&Message],
+    queue_collapsed: bool,
+    show_steer: bool,
+    handlers: DockHandlers,
+    t: &Theme,
+) -> Option<Div> {
+    if activity.is_none() && waiting.is_empty() {
+        return None;
+    }
+    let has_both = activity.is_some() && !waiting.is_empty();
+    Some(
+        v_flex()
+            .w_full()
+            .mb_2()
+            .rounded(px(DOCK_RADIUS))
+            .border_1()
+            .border_color(t.border_tint())
+            .bg(t.bg_panel)
+            .overflow_hidden()
+            .children(
+                activity.map(|a| working_bar(a, show_stop, handlers.scroll, handlers.stop, t)),
+            )
+            .when(has_both, |d| {
+                d.child(div().h(px(1.)).w_full().bg(t.border.opacity(0.6)))
+            })
+            .when(!waiting.is_empty(), |d| {
+                d.child(queued_tray(
+                    waiting,
+                    queue_collapsed,
+                    show_steer,
+                    handlers.toggle,
+                    handlers.edit.as_ref(),
+                    t,
+                ))
+            }),
+    )
+}
+
+#[cfg(test)]
 fn queued(messages: &[Message], t: &Theme) -> Option<impl IntoElement> {
-    let waiting: Vec<_> = messages
+    let waiting: Vec<&Message> = messages
         .iter()
         .filter(|m| m.status == MessageStatus::Queued)
         .collect();
-    if waiting.is_empty() {
-        return None;
-    }
-    let rows = waiting.into_iter().map(|m| {
-        let text: String = m
-            .parts
-            .iter()
-            .filter_map(|p| match p {
-                Part::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let (steer, drop) = (m.id.clone(), m.id.clone());
-        // Drawn as the message it will become, at the right in the muted text of the Claude app's
-        // queued message, with steer and take back where its pencil is.
-        let bubble = h_flex()
-            .max_w(relative(BUBBLE_WIDTH))
-            .gap_1()
-            .pl_3()
-            .pr_1()
-            .py_1()
-            .rounded(px(BUBBLE_RADIUS))
-            .bg(t.bubble)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.text_muted)
-                    .child(text),
-            )
-            .child(
-                Button::new(SharedString::from(format!("queued.steer:{}", m.id)))
-                    .ghost()
-                    .rounded_full()
-                    .label("Steer")
-                    .accessibility_label("Send it into the running reply now")
-                    .on_click(move |_, window, cx| {
-                        if !compat::gate("steer queued messages", Features::TURN_QUEUE, window, cx)
-                        {
-                            return;
-                        }
-                        tick(cx);
-                        Session::steer(steer.clone(), cx);
-                    }),
-            )
-            .child(
-                Button::new(SharedString::from(format!("queued.drop:{}", m.id)))
-                    .ghost()
-                    .rounded_full()
-                    .icon(IconName::XBold)
-                    .accessibility_label("Take it back")
-                    .on_click(move |_, window, cx| {
-                        if !compat::gate("unqueue messages", Features::TURN_QUEUE, window, cx) {
-                            return;
-                        }
-                        tick(cx);
-                        Session::unqueue(drop.clone(), cx);
-                    }),
-            );
-        h_flex().w_full().justify_end().child(bubble)
-    });
-    Some(v_flex().gap_1p5().pb_2().children(rows))
+    dock_sheet(
+        None,
+        false,
+        &waiting,
+        false,
+        true,
+        DockHandlers::default(),
+        t,
+    )
 }
 
 /// How many pixels across the sphere's frames are on this window's screen, and how wide that is
@@ -1540,13 +1994,13 @@ fn message(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::rc::Rc;
     use std::time::Duration;
 
     use super::{
-        Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent, fingerprint, message,
-        queued, revealed, tools_key,
+        ActivityTone, Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent,
+        fingerprint, message, queued, queued_display, revealed, tools_key, working_activity,
     };
     use gpui::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui::{
@@ -1555,7 +2009,9 @@ mod tests {
         div, px, size,
     };
     use patchwork_design_theme::Theme;
-    use patchwork_protocol::messages::{Message, MessageStatus, Part, Role, ToolStatus};
+    use patchwork_protocol::messages::{
+        ApprovalState, Message, MessageStatus, Part, Question, Role, ToolStatus,
+    };
 
     fn tool(summary: &str) -> Part {
         Part::Tool {
@@ -1808,5 +2264,102 @@ mod tests {
         assert_eq!(changed(&[1, 2], &[1, 2, 3, 4]), Some((2..2, 2)));
         assert_eq!(changed(&[1, 2, 3], &[1, 2]), Some((2..3, 0)));
         assert_eq!(changed(&[], &[1]), Some((0..0, 1)));
+    }
+
+    #[test]
+    fn working_activity_reflects_live_tool_approval_and_elapsed() {
+        let mut assistant = sent(Role::Assistant, "");
+        assistant.created_at = 10_000;
+        assistant.parts = vec![Part::Tool {
+            id: "t1".into(),
+            name: "Bash".into(),
+            summary: "cargo test\n-p patchwork-mobile".into(),
+            status: ToolStatus::Running,
+            output: String::new(),
+        }];
+        let mut queued_msg = sent(Role::User, "next");
+        queued_msg.status = MessageStatus::Queued;
+        queued_msg.created_at = 20_000;
+
+        let act = working_activity(&[assistant.clone(), queued_msg.clone()], 24_500);
+        assert_eq!(act.label, "cargo test -p patchwork-mobile");
+        assert_eq!(act.tone, ActivityTone::Working);
+        assert_eq!(act.elapsed.as_deref(), Some("14s"));
+
+        assistant.parts = vec![Part::Tool {
+            id: "t2".into(),
+            name: "Read".into(),
+            summary: "   ".into(),
+            status: ToolStatus::Running,
+            output: String::new(),
+        }];
+        let act = working_activity(std::slice::from_ref(&assistant), 15_000);
+        assert_eq!(act.label, "Read");
+        assert_eq!(act.tone, ActivityTone::Working);
+
+        assistant.parts.push(Part::Approval {
+            id: "a1".into(),
+            title: "Run command".into(),
+            detail: String::new(),
+            questions: Vec::new(),
+            state: ApprovalState::Pending,
+            answers: BTreeMap::new(),
+        });
+        let act = working_activity(std::slice::from_ref(&assistant), 15_000);
+        assert_eq!(act.label, "Waiting for approval…");
+        assert_eq!(act.tone, ActivityTone::Waiting);
+
+        assistant.parts = vec![Part::Approval {
+            id: "a2".into(),
+            title: "Pick one".into(),
+            detail: String::new(),
+            questions: vec![Question {
+                id: "q1".into(),
+                header: "Choice".into(),
+                question: "Which option?".into(),
+                options: Vec::new(),
+                multi_select: false,
+            }],
+            state: ApprovalState::Pending,
+            answers: BTreeMap::new(),
+        }];
+        let act = working_activity(std::slice::from_ref(&assistant), 75_000);
+        assert_eq!(act.label, "Waiting for answer…");
+        assert_eq!(act.tone, ActivityTone::Waiting);
+        assert_eq!(act.elapsed.as_deref(), Some("1m 05s"));
+
+        assistant.parts = vec![Part::Reasoning { text: "hmm".into() }];
+        assert_eq!(
+            working_activity(std::slice::from_ref(&assistant), 15_000).label,
+            "Thinking…"
+        );
+
+        assistant.parts = vec![text("Here is the fix")];
+        assert_eq!(
+            working_activity(std::slice::from_ref(&assistant), 15_000).label,
+            "Responding…"
+        );
+
+        let mut user = sent(Role::User, "hello");
+        user.created_at = 5_000;
+        let act = working_activity(&[user, queued_msg], 8_000);
+        assert_eq!(act.label, "Thinking…");
+        assert_eq!(act.elapsed.as_deref(), Some("3s"));
+
+        let act = working_activity(&[], 8_000);
+        assert_eq!(act.label, "Working…");
+        assert_eq!(act.elapsed, None);
+    }
+
+    #[test]
+    fn queued_display_formats_text_and_attachments() {
+        let mut m = sent(Role::User, "  first line  ");
+        m.parts.push(text("second line"));
+        m.attachments = vec!["a.png".into(), "b.png".into()];
+        assert_eq!(queued_display(&m), ("first line\nsecond line".into(), 2));
+
+        let mut files_only = sent(Role::User, "   ");
+        files_only.attachments = vec!["shot.png".into()];
+        assert_eq!(queued_display(&files_only), (String::new(), 1));
     }
 }
