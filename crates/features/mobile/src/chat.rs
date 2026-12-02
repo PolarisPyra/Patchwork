@@ -1518,6 +1518,7 @@ fn queued_tray(
             rows = rows.child(div().h(px(1.)).w_full().bg(t.border.opacity(0.45)));
         }
         let (text, attachments) = queued_display(m);
+        let edit_text = text.clone();
         let (steer_id, drop_id) = (m.id.clone(), m.id.clone());
         let body = v_flex()
             .id(SharedString::from(format!("queued.edit:{}", m.id)))
@@ -1612,6 +1613,24 @@ fn queued_tray(
                         .child("Steer"),
                 )
         });
+        let edit = on_edit.cloned().map(|f| {
+            let id = m.id.clone();
+            let raw = edit_text;
+            div()
+                .id(SharedString::from(format!("queued.edit_button:{}", m.id)))
+                .flex()
+                .flex_none()
+                .size(px(30.))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .text_color(t.text_muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.bg_hover).text_color(t.text))
+                .active(|s| s.bg(t.text.opacity(PRESSED)))
+                .on_click(move |_, window, cx| f(id.clone(), raw.clone(), window, cx))
+                .child(icon(IconName::PencilSimple, 14.))
+        });
         let drop = div()
             .id(SharedString::from(format!("queued.drop:{}", m.id)))
             .flex()
@@ -1645,6 +1664,7 @@ fn queued_tray(
                         .flex_none()
                         .items_center()
                         .gap_1p5()
+                        .children(edit)
                         .children(steer)
                         .child(drop),
                 ),
