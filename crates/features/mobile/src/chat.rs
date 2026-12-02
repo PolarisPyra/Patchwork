@@ -113,6 +113,10 @@ pub enum ChatEvent {
 }
 
 /// The open chat, drawn from [`Session`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each tray and mode opens on its own"
+)]
 pub struct ChatScreen {
     /// The composer's text, a gpui-kit text area that sends on Enter.
     draft: Entity<TextareaState>,
@@ -141,6 +145,7 @@ pub struct ChatScreen {
     menu: bool,
     queue_collapsed: bool,
     plan_open: bool,
+    working_open: bool,
     working_tick: Option<Task<()>>,
     /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
     /// the turn the rail is moved to, and puts what the microphone hears in the draft.
@@ -234,6 +239,7 @@ impl ChatScreen {
             menu: false,
             queue_collapsed: false,
             plan_open: false,
+            working_open: false,
             working_tick: None,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
@@ -1117,7 +1123,13 @@ impl ChatScreen {
         cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
         let messages = &Session::get(cx).messages.list;
-        let activity = running.then(|| working_activity(messages, now_ms()));
+        let now = now_ms();
+        let activity = running.then(|| working_activity(messages, now));
+        let items = if running {
+            working_items(messages, now)
+        } else {
+            Vec::new()
+        };
         let plan = running.then(|| plan_of(messages)).flatten();
         let waiting: Vec<&Message> = messages
             .iter()
@@ -1149,6 +1161,16 @@ impl ChatScreen {
                 });
             })
         };
+        let work_toggle: DockTap = {
+            let me = cx.entity().downgrade();
+            Rc::new(move |_, cx| {
+                tick(cx);
+                let _ = me.update(cx, |this, cx| {
+                    this.working_open = !this.working_open;
+                    cx.notify();
+                });
+            })
+        };
         let plan_toggle: DockTap = {
             let me = cx.entity().downgrade();
             Rc::new(move |_, cx| {
@@ -1167,16 +1189,21 @@ impl ChatScreen {
                 });
             })
         };
+        let work = activity.as_ref().map(|activity| ShownWork {
+            activity,
+            items: &items,
+            open: self.working_open,
+            plan: plan.map(|steps| (steps, self.plan_open)),
+        });
         dock_sheet(
-            activity
-                .as_ref()
-                .map(|a| (a, plan.map(|steps| (steps, self.plan_open)))),
+            work.as_ref(),
             !talking,
             &waiting,
             self.queue_collapsed,
             running,
             DockHandlers {
                 scroll: Some(scroll),
+                work: Some(work_toggle),
                 stop: Some(stop),
                 toggle: Some(toggle),
                 plan: Some(plan_toggle),
@@ -1285,11 +1312,28 @@ struct WorkingActivity {
 
 type DockTap = Rc<dyn Fn(&mut Window, &mut App)>;
 type ShownPlan<'a> = (&'a [PlanStep], bool);
+
+struct ShownWork<'a> {
+    activity: &'a WorkingActivity,
+    items: &'a [WorkingItem],
+    open: bool,
+    plan: Option<ShownPlan<'a>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkingItem {
+    label: String,
+    detail: Option<String>,
+    tone: ActivityTone,
+    elapsed: Option<String>,
+    background: bool,
+}
 type QueuedEdit = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 
 #[derive(Default)]
 struct DockHandlers {
     scroll: Option<DockTap>,
+    work: Option<DockTap>,
     stop: Option<DockTap>,
     toggle: Option<DockTap>,
     plan: Option<DockTap>,
@@ -1334,28 +1378,16 @@ fn working_activity(messages: &[Message], now: u64) -> WorkingActivity {
                     "Waiting for approval…"
                 };
                 (label.to_string(), ActivityTone::Waiting)
-            } else if let Some(label) = m.parts.iter().rev().find_map(|p| match p {
-                Part::Tool {
-                    status: ToolStatus::Running,
-                    name,
-                    summary,
-                    ..
-                } => {
-                    let s = single_line(summary);
-                    if s.is_empty() {
-                        let n = single_line(name);
-                        Some(if n.is_empty() {
-                            "Running tool…".to_string()
-                        } else {
-                            n
-                        })
-                    } else {
-                        Some(s)
+            } else if m.parts.iter().any(|p| {
+                matches!(
+                    p,
+                    Part::Tool {
+                        status: ToolStatus::Running,
+                        ..
                     }
-                }
-                _ => None,
+                )
             }) {
-                (label, ActivityTone::Working)
+                ("Working…".to_string(), ActivityTone::Working)
             } else {
                 let label = match m.parts.last() {
                     Some(Part::Reasoning { .. }) => "Thinking…",
@@ -1375,6 +1407,79 @@ fn working_activity(messages: &[Message], now: u64) -> WorkingActivity {
     }
 }
 
+fn tool_label(name: &str, summary: &str) -> String {
+    let s = single_line(summary);
+    if !s.is_empty() {
+        return s;
+    }
+    let n = single_line(name);
+    if n.is_empty() {
+        "Running tool…".to_string()
+    } else {
+        n
+    }
+}
+
+fn working_items(messages: &[Message], now: u64) -> Vec<WorkingItem> {
+    let latest = messages
+        .iter()
+        .rev()
+        .find(|m| m.status != MessageStatus::Queued)
+        .filter(|m| m.role == Role::Assistant);
+    let mut items: Vec<WorkingItem> = latest
+        .map(|m| {
+            m.parts
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Tool {
+                        status: ToolStatus::Running,
+                        name,
+                        summary,
+                        ..
+                    } => Some(WorkingItem {
+                        label: tool_label(name, summary),
+                        detail: None,
+                        tone: ActivityTone::Working,
+                        elapsed: None,
+                        background: false,
+                    }),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    items.extend(
+        messages
+            .iter()
+            .filter(|m| m.status != MessageStatus::Queued)
+            .flat_map(|m| &m.background)
+            .map(|task| {
+                let label = single_line(&task.description);
+                WorkingItem {
+                    label: if label.is_empty() {
+                        "Background task".to_string()
+                    } else {
+                        label
+                    },
+                    detail: task
+                        .summary
+                        .as_deref()
+                        .map(single_line)
+                        .filter(|s| !s.is_empty()),
+                    tone: if task.waiting {
+                        ActivityTone::Waiting
+                    } else {
+                        ActivityTone::Working
+                    },
+                    elapsed: (task.started_at > 0 && now >= task.started_at)
+                        .then(|| full_elapsed(now - task.started_at)),
+                    background: true,
+                }
+            }),
+    );
+    items
+}
+
 fn queued_display(m: &Message) -> (String, usize) {
     let text = m
         .parts
@@ -1392,12 +1497,16 @@ fn queued_display(m: &Message) -> (String, usize) {
 }
 
 fn working_bar(
-    activity: &WorkingActivity,
+    work: &ShownWork<'_>,
     show_stop: bool,
-    on_scroll: Option<DockTap>,
-    on_stop: Option<DockTap>,
+    handlers: (Option<DockTap>, Option<DockTap>, Option<DockTap>),
     t: &Theme,
 ) -> Div {
+    let (on_work, on_scroll, on_stop) = handlers;
+    let activity = work.activity;
+    let more = work.items.len();
+    let open = work.open && more > 0;
+    let on_status = if more > 0 { on_work } else { on_scroll.clone() };
     let dot = match activity.tone {
         ActivityTone::Working => live_dot("working.dot", t).into_any_element(),
         ActivityTone::Waiting => div()
@@ -1421,10 +1530,17 @@ fn working_bar(
         .rounded(px(8.))
         .cursor_pointer()
         .active(|s| s.opacity(0.75))
-        .when_some(on_scroll, |d, f| {
+        .when_some(on_status, |d, f| {
             d.on_click(move |_, window, cx| f(window, cx))
         })
-        .child(dot)
+        .child(
+            div()
+                .flex_none()
+                .w(px(14.))
+                .flex()
+                .justify_center()
+                .child(dot),
+        )
         .child(
             div()
                 .flex_1()
@@ -1434,7 +1550,31 @@ fn working_bar(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(label_color)
                 .child(activity.label.clone()),
-        );
+        )
+        .when(more > 0, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_size(px(fs_xs()))
+                    .text_color(t.text_muted)
+                    .font_features(tabular_figures())
+                    .child(format!("+{more}")),
+            )
+        })
+        .when(more > 0, |d| {
+            d.child(
+                icon(
+                    if open {
+                        IconName::CaretUp
+                    } else {
+                        IconName::CaretDown
+                    },
+                    13.,
+                )
+                .flex_none()
+                .text_color(t.text_muted),
+            )
+        });
     let stop = show_stop.then(|| {
         h_flex()
             .id("working.stop")
@@ -1462,7 +1602,7 @@ fn working_bar(
                     .child("Stop"),
             )
     });
-    h_flex()
+    let bar = h_flex()
         .w_full()
         .min_h(px(40.))
         .px_3()
@@ -1483,7 +1623,74 @@ fn working_bar(
                         .child(elapsed.clone())
                 }))
                 .children(stop),
-        )
+        );
+    let list = open.then(|| {
+        v_flex()
+            .id("working.items")
+            .w_full()
+            .max_h(px(PLAN_MAX_H))
+            .overflow_y_scroll()
+            .gap_1p5()
+            .px_3()
+            .pb_2p5()
+            .text_size(px(fs_sm()))
+            .children(work.items.iter().enumerate().map(|(i, item)| {
+                let mark = div().flex_none().mt_0p5().child(match item.tone {
+                    ActivityTone::Working => Spinner::new()
+                        .with_size(px(14.))
+                        .color(t.accent_text)
+                        .into_any_element(),
+                    ActivityTone::Waiting => div()
+                        .size(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().size(px(6.)).rounded_full().bg(t.warning))
+                        .into_any_element(),
+                });
+                let tap = (!item.background).then(|| on_scroll.clone()).flatten();
+                h_flex()
+                    .id(("working.item", i))
+                    .items_start()
+                    .gap_2()
+                    .when_some(tap, |d, f| {
+                        d.cursor_pointer()
+                            .active(|s| s.opacity(0.75))
+                            .on_click(move |_, window, cx| f(window, cx))
+                    })
+                    .child(mark)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(match item.tone {
+                                        ActivityTone::Working => t.text,
+                                        ActivityTone::Waiting => t.warning,
+                                    })
+                                    .child(item.label.clone()),
+                            )
+                            .children(item.detail.as_ref().map(|detail| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(fs_xs()))
+                                    .text_color(t.text_muted)
+                                    .child(detail.clone())
+                            })),
+                    )
+                    .children(item.elapsed.as_ref().map(|elapsed| {
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_xs()))
+                            .text_color(t.text_subtle)
+                            .font_features(tabular_figures())
+                            .child(elapsed.clone())
+                    }))
+            }))
+    });
+    v_flex().w_full().child(bar).children(list)
 }
 
 fn plan_of(messages: &[Message]) -> Option<&[PlanStep]> {
@@ -1833,7 +2040,7 @@ fn queued_tray(
 }
 
 fn dock_sheet(
-    working: Option<(&WorkingActivity, Option<ShownPlan<'_>>)>,
+    working: Option<&ShownWork<'_>>,
     show_stop: bool,
     waiting: &[&Message],
     queue_collapsed: bool,
@@ -1841,8 +2048,8 @@ fn dock_sheet(
     handlers: DockHandlers,
     t: &Theme,
 ) -> Option<Div> {
-    let activity = working.map(|(a, _)| a);
-    let plan = working.and_then(|(_, plan)| plan);
+    let plan = working.and_then(|w| w.plan);
+    let activity = working.map(|w| w.activity);
     if activity.is_none() && waiting.is_empty() {
         return None;
     }
@@ -1858,9 +2065,14 @@ fn dock_sheet(
             .border_color(t.border_tint())
             .bg(t.bg_panel)
             .overflow_hidden()
-            .children(
-                activity.map(|a| working_bar(a, show_stop, handlers.scroll, handlers.stop, t)),
-            )
+            .children(working.map(|w| {
+                working_bar(
+                    w,
+                    show_stop,
+                    (handlers.work, handlers.scroll, handlers.stop),
+                    t,
+                )
+            }))
             .when(plan_after_activity, |d| d.child(divider()))
             .children(plan.map(|(steps, open)| plan_tray(steps, open, handlers.plan, t)))
             .when(queue_after, |d| d.child(divider()))
@@ -2184,7 +2396,7 @@ mod tests {
     use super::{
         ActivityTone, Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent,
         fingerprint, message, plan_current, plan_done, plan_of, queued, queued_display, revealed,
-        tools_key, working_activity,
+        tools_key, working_activity, working_items,
     };
     use gpui::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui::{
@@ -2194,8 +2406,8 @@ mod tests {
     };
     use patchwork_design_theme::Theme;
     use patchwork_protocol::messages::{
-        ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Question, Role,
-        ToolStatus,
+        BackgroundTask, ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus,
+        Question, Role, ToolStatus,
     };
 
     fn tool(summary: &str) -> Part {
@@ -2280,6 +2492,7 @@ mod tests {
             ended_at: None,
             usage: None,
             interrupted: false,
+            background: Vec::new(),
         }
     }
 
@@ -2452,6 +2665,40 @@ mod tests {
     }
 
     #[test]
+    fn working_items_list_each_live_tool_then_background_tasks() {
+        let mut assistant = sent(Role::Assistant, "");
+        assistant.created_at = 10_000;
+        let running = |id: &str, summary: &str| Part::Tool {
+            id: id.into(),
+            name: "Bash".into(),
+            summary: summary.into(),
+            status: ToolStatus::Running,
+            output: String::new(),
+        };
+        assistant.parts = vec![running("t1", "cargo build"), running("t2", "cargo test")];
+        let mut earlier = sent(Role::Assistant, "done");
+        earlier.background = vec![BackgroundTask {
+            description: "npm run dev".into(),
+            summary: Some("listening on\n:3000".into()),
+            started_at: 4_000,
+            waiting: false,
+        }];
+        let messages = [earlier, assistant.clone()];
+        let now = 16_000;
+        let items = working_items(&messages, now);
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["cargo build", "cargo test", "npm run dev"]);
+        assert!(!items[1].background && items[2].background);
+        assert_eq!(items[2].detail.as_deref(), Some("listening on :3000"));
+        assert_eq!(items[2].elapsed.as_deref(), Some("12s"));
+
+        assistant.parts = vec![Part::Reasoning { text: "hmm".into() }];
+        let messages = [assistant];
+        let items = working_items(&messages, now);
+        assert!(items.is_empty());
+    }
+
+    #[test]
     fn working_activity_reflects_live_tool_approval_and_elapsed() {
         let mut assistant = sent(Role::Assistant, "");
         assistant.created_at = 10_000;
@@ -2467,7 +2714,7 @@ mod tests {
         queued_msg.created_at = 20_000;
 
         let act = working_activity(&[assistant.clone(), queued_msg.clone()], 24_500);
-        assert_eq!(act.label, "cargo test -p patchwork-mobile");
+        assert_eq!(act.label, "Working…");
         assert_eq!(act.tone, ActivityTone::Working);
         assert_eq!(act.elapsed.as_deref(), Some("14s"));
 
@@ -2479,7 +2726,7 @@ mod tests {
             output: String::new(),
         }];
         let act = working_activity(std::slice::from_ref(&assistant), 15_000);
-        assert_eq!(act.label, "Read");
+        assert_eq!(act.label, "Working…");
         assert_eq!(act.tone, ActivityTone::Working);
 
         assistant.parts.push(Part::Approval {

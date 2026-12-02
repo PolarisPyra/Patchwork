@@ -533,6 +533,7 @@ mod tests {
             ended_at: None,
             usage: None,
             interrupted: false,
+            background: Vec::new(),
         }
     }
 

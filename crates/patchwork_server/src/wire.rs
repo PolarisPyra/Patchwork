@@ -9,7 +9,9 @@ use patchwork_protocol::messages::{self as wire, ApprovalState, PlanStepStatus, 
 use serde_json::Value;
 
 use patchwork_core::Core;
-use patchwork_core::chats::{ApprovalStatus, Chat, Message, MessageStatus, Part, StepStatus};
+use patchwork_core::chats::{
+    ApprovalStatus, Chat, Message, MessageStatus, Part, StepStatus, TaskStatus,
+};
 use patchwork_core::provider::AgentKind;
 
 /// An agent's id as the web client has it: its serde name.
@@ -75,6 +77,17 @@ pub(super) fn client_message(chat_id: &str, m: &Message) -> wire::Message {
             window: u.context_window,
         }),
         interrupted: m.status == MessageStatus::Interrupted,
+        background: m
+            .background
+            .iter()
+            .filter(|task| task.status.is_live())
+            .map(|task| wire::BackgroundTask {
+                description: task.description.clone(),
+                summary: task.summary.clone(),
+                started_at: task.started_at,
+                waiting: task.status == TaskStatus::Waiting,
+            })
+            .collect(),
     }
 }
 
