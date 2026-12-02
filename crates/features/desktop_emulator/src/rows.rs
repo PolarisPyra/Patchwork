@@ -218,7 +218,9 @@ impl AndroidPanel {
                     patchwork_design_theme::button(("avd-stop", i))
                         .ghost()
                         .small()
-                        .icon(IconName::Stop)
+                        .size_6()
+                        .p_0()
+                        .child(icon(IconName::Stop, 16.))
                         .accessibility_label(format!("Stop {}", avd.display_name))
                         .tooltip(format!("Stop {}", avd.display_name))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -375,7 +377,9 @@ impl AndroidPanel {
             patchwork_design_theme::button(("device-stop", i))
                 .ghost()
                 .small()
-                .icon(IconName::Stop)
+                .size_6()
+                .p_0()
+                .child(icon(IconName::Stop, 16.))
                 .accessibility_label(format!("Stop {name}"))
                 .tooltip(format!("Stop {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| {
