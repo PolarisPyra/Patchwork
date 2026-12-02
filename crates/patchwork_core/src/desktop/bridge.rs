@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{SERVER, tools};
-use crate::provider::mcp::relay_path;
+use crate::ipc::relay_path;
 
 /// The argument that starts Patchwork's binary as a window's server.
 pub const BRIDGE_ARG: &str = "--desktop-bridge";

@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 /// The argument that starts Patchwork's binary as a relay to one of Patchwork's servers.
 pub const PROXY_ARG: &str = "--mcp-proxy";
 
-/// The server Patchwork's own tools are served under, to every agent.
-pub const OWN_SERVER: &str = "patchwork";
+pub use crate::mcp_naming::OWN_SERVER;
 
 /// Runs the MCP relay process that a CLI starts, and returns its exit code.
 ///

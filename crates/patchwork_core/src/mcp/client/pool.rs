@@ -19,7 +19,7 @@ use super::{
 
 static POOL: OnceLock<Mutex<HashMap<String, Arc<Entry>>>> = OnceLock::new();
 
-pub(super) fn pool() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Entry>>> {
+pub(crate) fn pool() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Entry>>> {
     POOL.get_or_init(Default::default).locked()
 }
 
@@ -226,7 +226,7 @@ pub fn call(
     }
 }
 
-pub(super) struct Entry {
+pub(crate) struct Entry {
     /// The server's name, which its sign-in is kept under.
     pub(super) name: String,
     pub(super) config: McpServer,
@@ -235,11 +235,11 @@ pub(super) struct Entry {
     /// When the last start failed; the failure stands until `RETRY_AFTER` has passed.
     pub(super) failed_at: Mutex<Option<Instant>>,
     /// Where the server's notifications go: the CLIs sharing it. Kept across restarts.
-    pub(super) notices: Notices,
+    pub(crate) notices: Notices,
 }
 
 /// Listeners for a server's notifications, each by an id its CLI's relay removes it by.
-pub(super) type Notices = Arc<Mutex<Vec<(u64, Sender<Value>)>>>;
+pub(crate) type Notices = Arc<Mutex<Vec<(u64, Sender<Value>)>>>;
 
 /// Passes a notification to every listener, forgetting those that have gone.
 pub(super) fn announce(notices: &Notices, notice: &Value) {
@@ -249,7 +249,7 @@ pub(super) fn announce(notices: &Notices, notice: &Value) {
 }
 
 impl Entry {
-    pub(super) fn connect(&self) -> Result<Arc<Conn>, Error> {
+    pub(crate) fn connect(&self) -> Result<Arc<Conn>, Error> {
         let mut conn = self.conn.locked();
         if let Some(Ok(c)) = conn.as_ref()
             && !c.alive()
@@ -286,12 +286,12 @@ struct Tool {
     read_only: bool,
 }
 
-pub(super) struct Conn {
+pub(crate) struct Conn {
     transport: Transport,
     tools: Vec<Tool>,
     next_id: AtomicU64,
     /// The server's answer to `initialize`, given again to the CLIs that share it.
-    pub(super) info: Value,
+    pub(crate) info: Value,
 }
 
 enum Transport {
@@ -397,7 +397,7 @@ impl Conn {
 
     /// Sends a request and waits for its answer. A request that runs out of time, or whose turn
     /// is stopped, is cancelled at the server.
-    pub(super) fn request(
+    pub(crate) fn request(
         &self,
         method: &str,
         params: Value,

@@ -18,6 +18,7 @@ pub(crate) mod agent;
 pub mod computer;
 pub mod hooks;
 pub mod images;
+pub mod mcp_naming;
 pub mod mcp_proxy;
 pub mod own_tools;
 pub mod permission_hook;

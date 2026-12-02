@@ -77,7 +77,7 @@ pub(super) fn call_tool(turn: &Turn, id: Value, server: String, tool: String, ar
     let chat_id = turn.chat_id.clone();
     // Patchwork's own agent has its commands run here, so they can outlive it.
     let job = (turn.agent.capabilities().patchwork_runs_commands
-        && server == provider::mcp::OWN_SERVER
+        && crate::mcp::naming::is_own_server(&server)
         && jobs::TOOLS.contains(&tool.as_str()))
     .then(|| {
         (
@@ -94,10 +94,10 @@ pub(super) fn call_tool(turn: &Turn, id: Value, server: String, tool: String, ar
         let stopped = || cancelled.load(Ordering::SeqCst) || exited.load(Ordering::SeqCst);
         let result = if let Some((app, from)) = job {
             jobs::call(&app, &from, &tool, &arguments, &stopped)
-        } else if server == provider::mcp::OWN_SERVER {
-            provider::mcp::call_own(&chat_id, &tool, &arguments, &stopped)
+        } else if crate::mcp::naming::is_own_server(&server) {
+            crate::mcp::call_own(&chat_id, &tool, &arguments, &stopped)
         } else {
-            provider::mcp::call(&server, &tool, &arguments, &stopped)
+            crate::mcp::call(&server, &tool, &arguments, &stopped)
         };
         write_line(&stdin, &provider::api::mcp_reply(&id, result));
     });

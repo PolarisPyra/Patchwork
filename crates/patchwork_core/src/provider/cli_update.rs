@@ -171,7 +171,7 @@ impl Core {
         let share = self.settings().share_with_clis;
         std::thread::spawn(move || {
             crate::system::reload_login_env();
-            crate::provider::mcp::register(share);
+            crate::mcp::register(share);
         });
     }
 

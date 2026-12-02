@@ -59,6 +59,19 @@ pub fn permission_config(spec: &TurnSpec) -> Option<Value> {
             rules.insert(action.into(), Value::Object(patterns));
         }
     }
+    let own_guarded = spec.guarded.iter().any(|g| {
+        g.kind == crate::permissions::PermissionKind::Mcp
+            && g.deny
+                .iter()
+                .chain(&g.ask)
+                .any(|p| crate::mcp::naming::is_own_pattern(p))
+    });
+    if !own_guarded {
+        rules.insert(
+            crate::mcp::naming::opencode_wildcard(crate::mcp::OWN_SERVER),
+            json!("allow"),
+        );
+    }
     (!rules.is_empty()).then(|| json!({ "permission": rules }))
 }
 

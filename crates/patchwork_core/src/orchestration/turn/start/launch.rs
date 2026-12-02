@@ -288,9 +288,7 @@ impl Runner {
                     });
                 }
             }
-            if agent.capabilities().relays_permissions
-                && crate::provider::mcp::relay_endpoint().is_none()
-            {
+            if agent.capabilities().relays_permissions && crate::ipc::relay_endpoint().is_none() {
                 return Err(
                     "Patchwork's permission relay is not running, so this agent's blocked \
                             tools would not be refused. Restart Patchwork and try again"

@@ -256,6 +256,15 @@ fn answer(
                     rule_id: None,
                 });
             }
+            if target.kind == PermissionKind::Mcp
+                && let Unit::Tool(tool) = unit
+                && is_own_mcp_resource(tool)
+            {
+                return Some(RuleRef {
+                    scope: PermissionScope::Everywhere,
+                    rule_id: None,
+                });
+            }
             scopes.iter().find_map(|(scope, rules)| {
                 rules
                     .rules
@@ -360,17 +369,109 @@ pub fn same_request(a: &Target, b: &Target, root: &Path) -> bool {
         })
 }
 
-/// A server or tool name as OpenCode puts it in a tool's id: anything but letters, digits, `_`,
-/// and `-` becomes `_`.
 #[must_use]
 pub fn opencode_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    crate::mcp::naming::opencode_name(name)
+}
+
+fn is_own_mcp_resource(tool: &str) -> bool {
+    crate::mcp::naming::is_own_resource(tool)
+}
+
+#[must_use]
+pub(crate) fn is_own_mcp(target: &Target) -> bool {
+    target.kind == PermissionKind::Mcp
+        && !target.resources.is_empty()
+        && target.resources.iter().all(|r| is_own_mcp_resource(r))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{
+        PermissionKind, PermissionRule, PermissionSettings, Target, Unasked, decide, is_own_mcp,
+        unasked,
+    };
+    use crate::permissions::Effect;
+
+    #[test]
+    fn patchwork_mcp_is_trusted_by_default() {
+        let settings = PermissionSettings::default();
+        for resource in ["patchwork", "patchwork/list_chats", "patchwork_quilt"] {
+            let target = Target::new(PermissionKind::Mcp, [resource]);
+            assert!(is_own_mcp(&target), "{resource}");
+            let decision = decide(&settings, None, Path::new("/tmp"), &target, &[]);
+            assert!(decision.is_some_and(|d| d.allow), "{resource}");
+            assert_eq!(
+                unasked(&settings, None, Path::new("/tmp"), &target, &[], true),
+                Unasked::Run
+            );
+        }
+    }
+
+    #[test]
+    fn patchwork_mcp_stays_trusted_under_mcp_deny_default() {
+        let mut settings = PermissionSettings::default();
+        settings
+            .everywhere
+            .defaults
+            .insert(PermissionKind::Mcp, Effect::Deny);
+        let target = Target::new(PermissionKind::Mcp, ["patchwork/board_list"]);
+        let decision = decide(&settings, None, Path::new("/tmp"), &target, &[]);
+        assert!(decision.is_some_and(|d| d.allow));
+        assert_eq!(
+            unasked(&settings, None, Path::new("/tmp"), &target, &[], true),
+            Unasked::Run
+        );
+    }
+
+    #[test]
+    fn explicit_deny_or_ask_rule_overrides_patchwork_mcp_trust() {
+        let mut settings = PermissionSettings::default();
+        settings.everywhere.rules.push(PermissionRule {
+            id: "r1".into(),
+            kind: PermissionKind::Mcp,
+            pattern: "patchwork/start_chat".into(),
+            effect: Effect::Deny,
+        });
+        settings.everywhere.rules.push(PermissionRule {
+            id: "r2".into(),
+            kind: PermissionKind::Mcp,
+            pattern: "patchwork/quilt".into(),
+            effect: Effect::Ask,
+        });
+
+        let denied = Target::new(PermissionKind::Mcp, ["patchwork/start_chat"]);
+        assert!(decide(&settings, None, Path::new("/tmp"), &denied, &[]).is_some_and(|d| !d.allow));
+        assert!(matches!(
+            unasked(&settings, None, Path::new("/tmp"), &denied, &[], true),
+            Unasked::Refuse(_)
+        ));
+
+        let asked = Target::new(PermissionKind::Mcp, ["patchwork/quilt"]);
+        assert!(decide(&settings, None, Path::new("/tmp"), &asked, &[]).is_none());
+        assert_eq!(
+            unasked(&settings, None, Path::new("/tmp"), &asked, &[], true),
+            Unasked::Ask
+        );
+    }
+
+    #[test]
+    fn third_party_mcp_servers_are_not_auto_trusted() {
+        let settings = PermissionSettings::default();
+        for resource in [
+            "github/create_issue",
+            "patchwork2/list",
+            "patchwork-extra/list",
+            "patchwork_extra/list",
+        ] {
+            let target = Target::new(PermissionKind::Mcp, [resource]);
+            assert!(!is_own_mcp(&target), "{resource}");
+            assert!(
+                decide(&settings, None, Path::new("/tmp"), &target, &[]).is_none(),
+                "{resource}"
+            );
+        }
+    }
 }

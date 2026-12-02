@@ -151,6 +151,6 @@ impl StdioServer {
 
 impl Drop for StdioServer {
     fn drop(&mut self) {
-        crate::provider::stop(self.child.get_mut().unwrap_or_else(PoisonError::into_inner));
+        patchwork_provider_core::stop(self.child.get_mut().unwrap_or_else(PoisonError::into_inner));
     }
 }

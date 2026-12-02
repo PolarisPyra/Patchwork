@@ -32,7 +32,6 @@ use parsed::{
 pub use probe::{
     Probe, cli_version, detect_agent, list_models, probe, probe_claude, probe_in, probe_until,
 };
-use probe::stop;
 #[doc(inline)]
 pub use turn::{
     GoalCommand, Image, Prompt, TurnSpec, approval_reply, closes_input, goal_argument,
@@ -58,5 +57,4 @@ pub mod api;
 pub mod claude;
 pub mod codex;
 pub mod hooks;
-pub mod mcp;
 pub mod opencode;

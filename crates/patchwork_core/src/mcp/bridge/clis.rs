@@ -19,7 +19,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::provider::mcp::{self, McpServer, ToolInfo};
+use crate::mcp::{self, McpServer, ToolInfo};
 use crate::projects::Project;
 use crate::provider::AgentKind;
 
@@ -89,7 +89,7 @@ pub fn list(projects: &[Project]) -> Vec<CliGroup> {
     let claude = crate::provider::claude::settings_file();
     let codex = crate::provider::codex::config_file();
     let shared = mcp::shared_servers();
-    let ours = super::read_config().mcp_servers;
+    let ours = crate::mcp::client::read_config().mcp_servers;
     [
         (
             AgentKind::Claude,
@@ -216,7 +216,7 @@ fn view(
         });
     let key = own.map_or_else(
         || mcp::identity(&found.server),
-        |(name, server)| mcp::identity(&super::resolved(name, server)),
+        |(name, server)| mcp::identity(&crate::mcp::client::resolved(name, server)),
     );
     let state = if found.server.disabled || !found.approved {
         None

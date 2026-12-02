@@ -15,7 +15,8 @@ use super::types::Ctx;
 use crate::Error;
 use crate::extensions::hooks;
 use crate::gateway::{Need, Platform};
-use crate::provider::{AgentKind, detect_agent, mcp};
+use crate::mcp;
+use crate::provider::{AgentKind, detect_agent};
 use crate::system::now_ms;
 
 /// The chat app `args` names.

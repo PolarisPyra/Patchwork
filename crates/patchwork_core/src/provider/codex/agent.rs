@@ -15,7 +15,7 @@ use crate::provider::cli_info::{
 use crate::provider::agent::{AgentProvider, Capabilities, Identity, Logo, ShellChoice, SkillCall};
 use crate::settings::Settings;
 use crate::provider::line_reader::{LineReader, Route};
-use crate::provider::mcp::overrides::overrides;
+use crate::mcp::overrides::overrides;
 use crate::provider::turn::prompt_text;
 use crate::provider::{AgentKind, Parsed, Prompt, TurnSpec};
 

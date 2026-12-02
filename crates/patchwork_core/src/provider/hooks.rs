@@ -205,7 +205,7 @@ const CODEX_TOOLS: &str = "^(Bash|apply_patch|mcp__.*)$";
 /// None only when there is no relay for the hook to ask.
 fn permission_group() -> Option<String> {
     // The turn is handed this relay's port and token; without one the hook could not ask.
-    crate::provider::mcp::relay_endpoint()?;
+    crate::ipc::relay_endpoint()?;
     let command = patchwork_command(AgentKind::Codex, &[HOOK_ARG, "codex"])?;
     // The user may take a while to answer a request the hook holds.
     Some(format!(
@@ -416,7 +416,7 @@ fn antigravity_hooks(spec: &TurnSpec) -> Option<String> {
 
 /// Whether Patchwork's permission relay is running, which the permission hooks report to.
 fn relay_running() -> bool {
-    crate::provider::mcp::relay_file().is_some() && crate::provider::mcp::relay_endpoint().is_some()
+    crate::ipc::relay_file().is_some() && crate::ipc::relay_endpoint().is_some()
 }
 
 /// Puts `group` first among the hook groups for `event`.

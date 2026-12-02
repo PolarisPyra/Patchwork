@@ -12,7 +12,8 @@ use crate::provider::{AgentKind, AgentStatus, ProviderSlashCommand};
 use crate::chats::{PlanStep, Question, QuestionOption, TokenUsage};
 use crate::permissions::Target;
 use crate::provider::{Image, Parsed, ToolStart, TurnSpec};
-use crate::provider::{mcp, file_touched, prompt, text_delta, thinking, tool_finished, tool_started};
+use crate::mcp;
+use crate::provider::{file_touched, prompt, text_delta, thinking, tool_finished, tool_started};
 
 pub fn auth(status: &mut AgentStatus) {
     let providers = crate::provider::api::providers();

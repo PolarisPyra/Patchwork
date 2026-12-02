@@ -49,7 +49,7 @@ pub(crate) fn take_old() {
         let _ = provider::api::read_secret(name);
     }
     // Listing the MCP servers reads each one's saved values.
-    let _ = provider::mcp::list();
+    let _ = crate::mcp::list();
     let taken = names().len().saturating_sub(before);
     if taken > 0 {
         log::info!(taken; "copied {{taken}} secrets from the old stores into the vault");
@@ -92,7 +92,7 @@ impl Core {
     fn vault_opened(self: &Arc<Self>) -> Result<(), Error> {
         settings::unseal(&self.store)?;
         take_old();
-        provider::mcp::restart_changed();
+        crate::mcp::restart_changed();
         self.restart_gateway();
         Ok(())
     }
@@ -136,7 +136,7 @@ impl Core {
         patchwork_vault::lock()?;
         provider::api::forget_secrets();
         settings::forget(&self.store)?;
-        provider::mcp::restart_changed();
+        crate::mcp::restart_changed();
         self.restart_gateway();
         Ok(())
     }

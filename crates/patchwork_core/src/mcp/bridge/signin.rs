@@ -167,7 +167,7 @@ fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, 
     };
     let found = found
         .into_iter()
-        .find(|f| super::identity(&f.server) == key)
+        .find(|f| crate::mcp::identity(&f.server) == key)
         .ok_or("That server is no longer in the CLI's config")?;
     if found.server.url.is_none() {
         return Err(format!("{} runs as a command, which has no sign-in", found.name).into());
@@ -288,7 +288,7 @@ mod tests {
             .find(|f| f.name == name)
             .unwrap()
             .server;
-        let key = super::super::identity(&server);
+        let key = crate::mcp::identity(&server);
         let waiting = std::thread::spawn({
             let key = key.clone();
             move || sign_in(AgentKind::Claude, &key, &[])

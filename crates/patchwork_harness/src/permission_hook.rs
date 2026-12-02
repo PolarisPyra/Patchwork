@@ -183,8 +183,11 @@ fn claude_call(call: &Value, root: &str) -> Option<(String, String, Target)> {
 
 /// An MCP tool named `mcp__<server>__<tool>`.
 fn mcp_call(tool: &str, input: &Value) -> Option<(String, String, Target)> {
-    let (server, name) = tool.strip_prefix("mcp__")?.split_once("__")?;
-    let target = Target::new(PermissionKind::Mcp, [format!("{server}/{name}")]);
+    let (server, name) = crate::mcp_naming::parse_cli_tool(tool, input)?;
+    let target = Target::new(
+        PermissionKind::Mcp,
+        [crate::mcp_naming::resource_id(server, name)],
+    );
     Some((
         format!("Use {name} from {server}"),
         patchwork_provider_core::one_line(&input.to_string()),
@@ -306,5 +309,35 @@ pub fn answer(agent: AgentKind, refusal: Option<String>) -> String {
         .to_string(),
         // Claude Code and Codex go on when the hook says nothing.
         (_, None) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use patchwork_model::permissions::PermissionKind;
+
+    use super::{antigravity_call, mcp_call};
+    use crate::target::Target;
+
+    #[test]
+    fn mcp_call_parses_single_underscore_and_lazy_calls() {
+        let call = mcp_call("mcp_patchwork_list_chats", &json!({}));
+        assert_eq!(
+            call.map(|(_, _, t)| t),
+            Some(Target::new(PermissionKind::Mcp, ["patchwork/list_chats"]))
+        );
+
+        let call = antigravity_call(&json!({
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {"ServerName": "patchwork", "ToolName": "quilt"}
+            }
+        }));
+        assert_eq!(
+            call.map(|(_, _, t)| t),
+            Some(Target::new(PermissionKind::Mcp, ["patchwork/quilt"]))
+        );
     }
 }
