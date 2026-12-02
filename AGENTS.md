@@ -1,8 +1,10 @@
-# Patchwork: Git rules
+# Patchwork
+
+## Git
 
 Run all Git commands from the repository root.
 
-## Ground rules
+### Ground rules
 
 - **Leave changes uncommitted until reviewed.** No commits, branches, worktrees, or pushes unless the user explicitly asks ("push", "push to git", "release").
 - **Every change reaches `main` through a squash-merged PR.** The ruleset on `main` requires a PR and passing CI. Only the Release workflow pushes to `main` directly.
@@ -12,56 +14,54 @@ Run all Git commands from the repository root.
 - **Ask before deleting, moving, or renaming files.**
 - **No AI attribution.** Never add `Co-Authored-By: Claude` or "Generated with" lines to commits or PRs.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
-- **Sync local `main` after your PRs merge.** Work ships from branches built off `origin/main`, so
-  the working tree still holds the merged edits and `git status` lists them as uncommitted. As soon
-  as the PRs have merged, run `git fetch origin`, then check that the shipped files match:
-  `git diff origin/main -- <shipped files>` must print nothing. Don't wait for a release to start
-  or finish. If they match, run `git reset origin/main` (a mixed reset; it keeps the files). When
-  a release later pushes its commit, run `git pull --ff-only` to pick it up. If the tree then shows
-  the release's `CHANGELOG.md`, `Cargo.toml` or `Cargo.lock` as changed and has no edits of its own
-  to them, run `git checkout origin/main -- CHANGELOG.md Cargo.toml Cargo.lock`. This rule stands
-  as the confirmation for the reset and the checkout, here only. If any shipped file differs, or
-  the tree has edits that weren't shipped, leave those edits in place and ask before doing anything
-  that would drop them.
 
-# Patchwork: Running things
+### Syncing local `main` after PRs merge
+
+Work ships from branches built off `origin/main`, so the working tree still holds the merged edits and `git status` lists them as uncommitted. As soon as the PRs have merged (don't wait for a release):
+
+1. Run `git fetch origin` and verify `git diff origin/main -- <shipped files>` prints nothing.
+2. If they match, run `git reset origin/main` (mixed reset; keeps the files).
+3. When a release later pushes its commit, run `git pull --ff-only`.
+4. If the tree then shows the release's `CHANGELOG.md`, `Cargo.toml`, or `Cargo.lock` as changed with no local edits of its own, run `git checkout origin/main -- CHANGELOG.md Cargo.toml Cargo.lock`.
+
+This rule stands as the confirmation for the reset and checkout here only. If any shipped file differs, or the tree has unshipped edits, leave them in place and ask before doing anything that would drop them.
+
+## Code
+
+- **Stay strictly within scope.** Never modify, refactor, rename, or reformat code outside the task you were asked to do.
+- **No new dependencies without asking.** Do not add crates to `Cargo.toml` unless the user explicitly approves them first.
+- **No code comments.** Do not add inline comments, doc-comment filler, or explanatory notes unless explicitly asked.
+- **Don't loop on failed file edits.** If `edit_file` fails 3 times on the same file, stop retrying—re-read the relevant lines to see why the match is failing, fix your context or switch approaches, and then apply the edit.
+
+## Running things
 
 Run nothing the user already has running.
 
-- **Don't launch Patchwork.** The user runs the dev build (`target/debug/patchwork`) themselves.
-  Unless they ask, check a change in the window that is already up. A copy of your own is a second
-  app and shows you the wrong one.
-- **Know which app you are looking at.** The installed release (`~/AppImages/patchwork.appimage`)
-  may be running beside the dev build. Each keeps its own settings: the release in
-  `~/.local/share/patchwork/patchwork.db`, the dev build in `~/.local/share/patchwork-dev/patchwork.db`.
-  A setting made in one is not in the other.
-- **Clean up what you do start.** A process you started must be stopped before you finish.
+- **Don't launch Patchwork.** The user runs the dev build (`target/debug/patchwork`) themselves. Unless asked, verify changes in the window that is already up—launching a second copy shows the wrong instance.
+- **Know which app you are looking at.** The installed release (`~/AppImages/patchwork.appimage`) may run beside the dev build. Each keeps its own database:
+  - Release: `~/.local/share/patchwork/patchwork.db`
+  - Dev build: `~/.local/share/patchwork-dev/patchwork.db`
+- **Clean up what you start.** Stop any process you launched before finishing.
 
+## UI
 
-# Patchwork: UI
+Strip out generic AI-generated clutter and decorative chrome. Every element must earn its place.
 
-Follow GPUI Kit's guides for all UI work. They are the rules, not suggestions:
+- **Design tokens only.** Never hardcode colors or spacing values—always use theme and design tokens.
+- **One primary indicator per state.** Never stack multiple active/selected cues on the same element (e.g., do not combine a tinted background, a vertical left accent bar, *and* a filled checkmark/radio on one row). If a row already has a radio, checkbox, or checkmark, use at most a subtle surface tint—never add a decorative left accent bar.
+- **No gratuitous borders or nested chrome.** Use spacing and surface contrast before adding `1px` borders, dividers, or card-in-card wrappers. Remove any border whose absence does not hurt scannability.
+- **Don't wrap primitives in custom decoration.** Use native component states and theme tokens instead of adding floating accent strips, glowing pills, or extra container boxes.
+- **Consistent badges and icons.** Every badge, pill, status dot, and icon must have a repeatable semantic role. Do not add decorative icons to headings or labels to fill space, and use muted text instead of colored pills for plain metadata.
+- **Cut redundant copy.** If a label is self-explanatory, do not add a muted subtitle or helper line underneath it. Use typography and spacing for hierarchy.
 
-- [docs/gpui-kit/design-guides.md](docs/gpui-kit/design-guides.md): look, layout, interaction,
-  cursors, copy and accessibility.
-- [docs/gpui-kit/coding-guides.md](docs/gpui-kit/coding-guides.md): architecture, state, theme
-  tokens, focus, scrolling, naming and tests.
+## Tests
 
-Build UI from gpui-kit's components (`gpui::component::*`, `gpui::base::*`) before writing a
-custom element. Look up what exists before you build:
+- **Never edit tests to make them pass.** If an existing test fails, fix the implementation—or stop and ask if the test's expectation is genuinely outdated.
 
-- [docs/gpui-kit/components.md](docs/gpui-kit/components.md): every component and base primitive,
-  what it is for, and the module that holds it in gpui-kit 0.11, the version Patchwork uses.
-- [docs/gpui-kit/docs/](docs/gpui-kit/docs/README.md): GPUI Kit's general docs, such as actions,
-  focus, entities, rendering, text, windows and testing.
+Write tests at the lowest layer that proves the behavior: plain Rust tests for pure logic, GPUI context tests for entities, and `VisualTestContext` for focus, input, and layout.
 
-These are copies from gpui-kit.com, which documents the latest release. Check a component's API
-against its 0.11 source in `~/.cargo/registry/src/*/gpui-component-0.11.0/src/` before using it.
-
-# Patchwork: Tests
-
-Write tests as the coding guide's "Testing strategy" describes, at the lowest layer that proves the
-behaviour: plain Rust tests for pure logic, GPUI context tests for entities, `VisualTestContext`
-for focus, input and layout. Test the components you migrate to gpui-kit. Before you finish, run
-`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo test` on the crates you changed, and check the change in the running app.
+Before finishing:
+1. Run `cargo fmt --all -- --check`
+2. Run `cargo clippy --workspace --all-targets -- -D warnings`
+3. Run `cargo test` on the crates you changed
+4. Verify the change in the running app
