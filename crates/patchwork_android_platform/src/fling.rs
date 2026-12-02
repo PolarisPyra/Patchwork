@@ -15,6 +15,7 @@
 // Rust guideline compliant 2026-10-09
 
 use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{GestureTuning, Pixels, Point, ScrollPhysics, TouchId, px};
@@ -33,32 +34,129 @@ const MIN_FLING: f32 = 50.;
 const WATCH_MIN_FLING: f32 = 30.;
 /// gpui's ceiling on a fling's speed, in pixels a second.
 const MAX_FLING: f32 = 8000.;
-/// How much of a fling's speed is left after each millisecond, `UIScrollView`'s rate.
-const DECAY_PER_MS: f32 = 0.998;
-/// The speed, in pixels a second, below which a fling counts as a crawl: about two pixels a
-/// frame, too slow to aim a tap against.
 const CRAWL: f32 = 150.;
-/// How far back the steps that measure a finger's speed reach, as in gpui.
 const SPEED_WINDOW: Duration = Duration::from_millis(100);
-/// A gap between steps longer than this means the finger had stopped, as in gpui.
 const STOPPED: Duration = Duration::from_millis(40);
-/// Wider pause gap used when checking whether a release had stopped, so clock skew between the
-/// platform and GPUI never misses a fling GPUI launched.
 const WATCH_STOPPED: Duration = Duration::from_millis(60);
-/// The most steps kept for a finger's speed.
-const MAX_STEPS: usize = 20;
+const MAX_STEPS: usize = 48;
+const DEFAULT_FRICTION: f32 = 0.015;
+const DEFAULT_PPI: f32 = 160.;
+const NB_SAMPLES: usize = 100;
+const INFLEXION: f32 = 0.35;
+const START_TENSION: f32 = 0.5;
+const END_TENSION: f32 = 1.0;
+const P1: f32 = START_TENSION * INFLEXION;
+const P2: f32 = 1.0 - END_TENSION * (1.0 - INFLEXION);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ViewConfig {
+    pub(crate) touch_slop: f32,
+    pub(crate) multi_tap_slop: f32,
+    pub(crate) multi_tap_interval: Duration,
+    pub(crate) long_press_duration: Duration,
+    pub(crate) min_fling_velocity: f32,
+    pub(crate) max_fling_velocity: f32,
+    pub(crate) scroll_friction: f32,
+    pub(crate) pixels_per_inch: f32,
+}
+
+impl Default for ViewConfig {
+    fn default() -> Self {
+        Self {
+            touch_slop: TOUCH_SLOP,
+            multi_tap_slop: 16.,
+            multi_tap_interval: Duration::from_millis(300),
+            long_press_duration: Duration::from_millis(400),
+            min_fling_velocity: MIN_FLING,
+            max_fling_velocity: MAX_FLING,
+            scroll_friction: DEFAULT_FRICTION,
+            pixels_per_inch: DEFAULT_PPI,
+        }
+    }
+}
+
+impl ViewConfig {
+    pub(crate) fn from_android(raw: &[f32; 8], scale: f32) -> Self {
+        let scale = if scale.is_finite() && scale > 0. {
+            scale
+        } else {
+            1.
+        };
+        let finite = |v: f32, fallback: f32| if v.is_finite() && v > 0. { v } else { fallback };
+        let ms = |v: f32, fallback: u64, min: u64, max: u64| {
+            if v.is_finite() && v > 0. {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clamped positive millisecond timeout"
+                )]
+                let clamped = (v.round() as u64).clamp(min, max);
+                Duration::from_millis(clamped)
+            } else {
+                Duration::from_millis(fallback)
+            }
+        };
+        let touch_slop = (finite(raw[0], TOUCH_SLOP * scale) / scale).clamp(8., 24.);
+        let multi_tap_slop = (finite(raw[1], 16. * scale) / scale).clamp(16., 120.);
+        let multi_tap_interval = ms(raw[2], 300, 150, 600);
+        let long_press_duration = ms(raw[3], 400, 200, 1000);
+        let min_fling_velocity = (finite(raw[4], MIN_FLING * scale) / scale).clamp(25., 200.);
+        let max_fling_velocity = (finite(raw[5], MAX_FLING * scale) / scale).clamp(2000., 16000.);
+        let scroll_friction = finite(raw[6], DEFAULT_FRICTION).clamp(0.005, 0.05);
+        let pixels_per_inch = (finite(raw[7], DEFAULT_PPI * scale) / scale).clamp(100., 240.);
+        Self {
+            touch_slop,
+            multi_tap_slop,
+            multi_tap_interval,
+            long_press_duration,
+            min_fling_velocity,
+            max_fling_velocity,
+            scroll_friction,
+            pixels_per_inch,
+        }
+    }
+}
+
+static VIEW_CONFIG: Mutex<ViewConfig> = Mutex::new(ViewConfig {
+    touch_slop: TOUCH_SLOP,
+    multi_tap_slop: 16.,
+    multi_tap_interval: Duration::from_millis(300),
+    long_press_duration: Duration::from_millis(400),
+    min_fling_velocity: MIN_FLING,
+    max_fling_velocity: MAX_FLING,
+    scroll_friction: DEFAULT_FRICTION,
+    pixels_per_inch: DEFAULT_PPI,
+});
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_view_config(config: ViewConfig) {
+    *VIEW_CONFIG.lock().unwrap_or_else(PoisonError::into_inner) = config;
+}
+
+pub(crate) fn view_config() -> ViewConfig {
+    *VIEW_CONFIG.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(target_os = "android")]
+#[must_use]
+pub fn touch_slop() -> f32 {
+    view_config().touch_slop
+}
 
 /// The feel of touches on Android: gpui's defaults, with Android's 400ms hold.
 #[must_use]
 pub(crate) fn tuning() -> GestureTuning {
+    let config = view_config();
     GestureTuning {
-        touch_slop: px(TOUCH_SLOP),
-        long_press_duration: Duration::from_millis(400),
-        scroll_physics: ScrollPhysics::Exponential {
-            decay_per_ms: DECAY_PER_MS,
+        touch_slop: px(config.touch_slop),
+        multi_tap_interval: config.multi_tap_interval,
+        multi_tap_slop: px(config.multi_tap_slop),
+        long_press_duration: config.long_press_duration,
+        scroll_physics: ScrollPhysics::FrictionSpline {
+            friction: config.scroll_friction,
+            pixels_per_inch: config.pixels_per_inch,
         },
-        min_fling_velocity: MIN_FLING,
-        ..GestureTuning::default()
+        min_fling_velocity: config.min_fling_velocity,
     }
 }
 
@@ -110,7 +208,8 @@ impl FlingWatch {
             return;
         };
         let travel = at - start;
-        self.panned |= f32::from(travel.x).hypot(f32::from(travel.y)) > TOUCH_SLOP;
+        let slop = view_config().touch_slop;
+        self.panned |= f32::from(travel.x).hypot(f32::from(travel.y)) > slop;
         self.steps.push_back((now, at));
         while self.steps.len() > MAX_STEPS {
             self.steps.pop_front();
@@ -135,7 +234,9 @@ impl FlingWatch {
             .back()
             .is_none_or(|&(last, _)| now.saturating_duration_since(last) > WATCH_STOPPED);
         let speed = if stopped { 0. } else { speed(&self.steps) };
-        self.fling = (speed >= WATCH_MIN_FLING).then(|| (now, speed.min(MAX_FLING)));
+        let config = view_config();
+        let watch_min = WATCH_MIN_FLING.min(config.min_fling_velocity * 0.6);
+        self.fling = (speed >= watch_min).then(|| (now, speed.min(config.max_fling_velocity)));
         false
     }
 
@@ -153,9 +254,65 @@ impl FlingWatch {
     }
 }
 
+static SPLINE_POSITION: LazyLock<[f32; NB_SAMPLES + 1]> = LazyLock::new(|| {
+    let mut spline_position = [0f32; NB_SAMPLES + 1];
+    let mut x_min = 0f32;
+    for (i, sample) in spline_position.iter_mut().take(NB_SAMPLES).enumerate() {
+        #[expect(clippy::cast_precision_loss, reason = "sample index is at most 100")]
+        let alpha = i as f32 / NB_SAMPLES as f32;
+        let mut x_max = 1f32;
+        let (x, coefficient) = loop {
+            let x = f32::midpoint(x_min, x_max);
+            let coefficient = 3. * x * (1. - x);
+            let time = coefficient * ((1. - x) * P1 + x * P2) + x * x * x;
+            if (time - alpha).abs() < 1e-5 {
+                break (x, coefficient);
+            }
+            if time > alpha {
+                x_max = x;
+            } else {
+                x_min = x;
+            }
+        };
+        *sample = coefficient * ((1. - x) * START_TENSION + x) + x * x * x;
+    }
+    spline_position[NB_SAMPLES] = 1.;
+    spline_position
+});
+
 /// How fast a fling that set off at `speed` is going `elapsed` later.
 fn speed_at(speed: f32, elapsed: Duration) -> f32 {
-    speed * DECAY_PER_MS.powf(elapsed.as_secs_f32() * 1000.)
+    if speed <= 0. {
+        return 0.;
+    }
+    let config = view_config();
+    let rate = 0.78f64.ln() / 0.9f64.ln();
+    let physical = 9.80665 * 39.37 * f64::from(config.pixels_per_inch) * 0.84;
+    let deceleration = (f64::from(INFLEXION) * f64::from(speed)
+        / (f64::from(config.scroll_friction) * physical))
+        .ln();
+    let duration_secs = (deceleration / (rate - 1.)).exp();
+    if !duration_secs.is_finite() || duration_secs <= 0. {
+        return 0.;
+    }
+    let elapsed_secs = elapsed.as_secs_f64();
+    if elapsed_secs >= duration_secs {
+        return 0.;
+    }
+    let total_distance =
+        f64::from(config.scroll_friction) * physical * (rate / (rate - 1.) * deceleration).exp();
+    let progress = (elapsed_secs / duration_secs).clamp(0., 1.);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "progress is clamped to 0..=1"
+    )]
+    let index = ((NB_SAMPLES as f64 * progress) as usize).min(NB_SAMPLES - 1);
+    let velocity_coeff =
+        f64::from(SPLINE_POSITION[index + 1] - SPLINE_POSITION[index]) * NB_SAMPLES as f64;
+    #[expect(clippy::cast_possible_truncation, reason = "fling velocity in f32")]
+    let current = ((total_distance / duration_secs) * velocity_coeff).max(0.) as f32;
+    current
 }
 
 /// How fast the finger was moving at its last step, in pixels a second.
@@ -386,6 +543,28 @@ mod tests {
             TouchId(3),
             point(px(10.), px(10.)),
             now + Duration::from_millis(60)
+        ));
+    }
+
+    #[test]
+    fn view_config_normalizes_and_clamps_android_metrics() {
+        let cfg = super::ViewConfig::from_android(
+            &[30., 300., 300., 400., 150., 24000., 0.015, 450.],
+            3.0,
+        );
+        assert!((cfg.touch_slop - 10.).abs() < 1e-3);
+        assert!((cfg.multi_tap_slop - 100.).abs() < 1e-3);
+        assert_eq!(cfg.multi_tap_interval, Duration::from_millis(300));
+        assert_eq!(cfg.long_press_duration, Duration::from_millis(400));
+        assert!((cfg.min_fling_velocity - 50.).abs() < 1e-3);
+        assert!((cfg.max_fling_velocity - 8000.).abs() < 1e-3);
+        assert!((cfg.scroll_friction - 0.015).abs() < 1e-5);
+        assert!((cfg.pixels_per_inch - 150.).abs() < 1e-3);
+
+        let tuned = super::tuning();
+        assert!(matches!(
+            tuned.scroll_physics,
+            gpui::ScrollPhysics::FrictionSpline { .. }
         ));
     }
 }

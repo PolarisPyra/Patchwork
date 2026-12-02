@@ -9,46 +9,51 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui::base::TextSelection;
 use gpui::base::input::EditorScrollbarContext;
 use gpui::component::attachment::{
     Attachment, AttachmentContent, AttachmentDescription, AttachmentGroup, AttachmentMedia,
     AttachmentStatus, AttachmentTitle,
 };
 use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
 use gpui::component::message::MessageAlignment;
-use gpui::component::speech::{SpeechEvent, SpeechState};
 use gpui::component::progress::Progress;
+use gpui::component::speech::{SpeechEvent, SpeechState};
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Autocapitalize, Context, Div,
-    Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight, Hsla, ImageSource,
-    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Subscription,
-    Styled as _, Task, TextInputAction, Window, canvas, div, ease_out_quint, img, list,
-    prelude::FluentBuilder as _, px, relative,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Autocapitalize, ClickEvent,
+    Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight, Hsla,
+    Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement, ListAlignment,
+    ListOffset, ListState, MouseButton, ParentElement as _, Render, Role as A11yRole, SharedString,
+    StatefulInteractiveElement as _, Subscription, Styled as _, Task, TextInputAction, Window,
+    canvas, div, ease_out_quint, img, list, prelude::FluentBuilder as _, px, relative,
 };
 use patchwork_client::{Features, Session};
 use patchwork_design_icons::IconName;
 use patchwork_design_icons::{Spinner, icon};
-use patchwork_design_text::full_elapsed;
+use patchwork_design_text::{format_tokens, full_elapsed};
 use patchwork_design_text::markdown::markdown;
 use patchwork_design_theme::{Theme, font_mono, fs, fs_md, fs_sm, fs_xs, tabular_figures, theme};
-use patchwork_protocol::chats::ChatStatus;
+use patchwork_model::goal::{Upkeep, upkeep};
+use patchwork_protocol::chats::{Chat, ChatStatus};
 use patchwork_protocol::messages::{
     ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Role, ToolStatus,
 };
 use patchwork_views_chat::image_markdown::without_image_markdown;
 
 use crate::compat;
+use crate::overlay;
+use crate::overscroll::Overscroll;
 use crate::rail::{Rail, turns_of};
 use crate::{sphere, voice};
 use crate::time::{needs_stamp, now_ms, stamp_ms};
@@ -60,6 +65,7 @@ const PLACEHOLDER: &str = "Type or hold to talk";
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// How much faster the sphere turns at the loudest voice than in silence.
 const SPHERE_SPEED: f32 = 2.;
+const RAIL_IDLE: Duration = Duration::from_secs(1);
 /// The height of a line of the draft: Claude's 24dp line height.
 const LINE: f32 = 24.;
 /// The most lines the draft grows to before it scrolls.
@@ -102,6 +108,16 @@ const LEAST_RATE: f32 = 240.;
 const MOST_STEP: f32 = 0.05;
 /// How long a part new to a streaming reply takes to fade in.
 const FADE: Duration = Duration::from_millis(260);
+const BUBBLE_ENTER: Duration = Duration::from_millis(240);
+const BUBBLE_RISE: f32 = 12.;
+const BLOCK_RISE: f32 = 6.;
+const CHIP_ENTER: Duration = Duration::from_millis(180);
+const CHIP_RISE: f32 = 6.;
+const CONTROL_SWAP: Duration = Duration::from_millis(160);
+const SEND_PULSE: Duration = Duration::from_millis(180);
+const DOCK_ROW_ENTER: Duration = Duration::from_millis(180);
+const JUMP_ENTER: Duration = Duration::from_millis(180);
+const TOOL_OUTPUT_MAX: usize = 4000;
 
 /// What the chat asks the app for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,14 +143,20 @@ pub struct ChatScreen {
     shown: (Option<String>, Vec<u64>),
     /// The turn rail at the transcript's right edge.
     rail: Rail,
+    overscroll: Overscroll,
     /// What the rows draw beyond the messages, shared with the list, which draws them.
     view: Rc<RefCell<RowsView>>,
     /// The reply streaming in, revealed a little each frame.
     reveal: Option<Reveal>,
     /// The draft's height, easing to that of its lines.
     grow: Rc<Cell<Grow>>,
+    dock_grow: Rc<Cell<Grow>>,
+    jump_anim: Cell<(bool, u64)>,
     /// The files picked to send with the next message.
     files: Vec<Picked>,
+    next_file_id: u64,
+    send_seq: u64,
+    expect_new_chat: bool,
     /// The microphone, through gpui-kit's speech state.
     speech: Entity<SpeechState>,
     /// What the microphone is for just now.
@@ -147,18 +169,21 @@ pub struct ChatScreen {
     plan_open: bool,
     working_open: bool,
     working_tick: Option<Task<()>>,
+    rail_idle: Option<Task<()>>,
     /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
     /// the turn the rail is moved to, and puts what the microphone hears in the draft.
     _subscriptions: [Subscription; 4],
 }
 
 /// A file picked to send with the next message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct Picked {
+    id: u64,
     /// Its name, such as `photo.jpg`.
     name: String,
     /// What it holds, or why it can't be sent.
     data: Result<Vec<u8>, &'static str>,
+    preview: Option<Arc<Image>>,
 }
 
 /// What the microphone is listening for.
@@ -222,17 +247,29 @@ impl ChatScreen {
                     offset_in_item: px(0.),
                 });
             }
+            this.arm_rail_idle(cx);
             cx.notify();
+        });
+        let list = following(ListState::new(0, ListAlignment::Bottom, px(OVERDRAW)));
+        let me = cx.weak_entity();
+        list.set_scroll_handler(move |_, _, cx| {
+            let _ = me.update(cx, |_, cx| cx.notify());
         });
         Self {
             draft,
-            list: following(ListState::new(0, ListAlignment::Bottom, px(OVERDRAW))),
+            list,
             shown: (None, Vec::new()),
             rail,
+            overscroll: Overscroll::default(),
             view: Rc::default(),
             reveal: None,
             grow: Rc::default(),
+            dock_grow: Rc::default(),
+            jump_anim: Cell::new((false, 0)),
             files: Vec::new(),
+            next_file_id: 0,
+            send_seq: 0,
+            expect_new_chat: false,
             speech,
             voice: Voice::Off,
             sphere: (Instant::now(), 0.),
@@ -241,6 +278,7 @@ impl ChatScreen {
             plan_open: false,
             working_open: false,
             working_tick: None,
+            rail_idle: None,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 typed,
@@ -284,6 +322,11 @@ impl ChatScreen {
                 .into_iter()
                 .filter_map(|file| Some((file.name, file.data.ok()?)))
                 .collect();
+            self.send_seq = self.send_seq.wrapping_add(1);
+            self.view.borrow_mut().primed = true;
+            if self.shown.0.is_none() {
+                self.expect_new_chat = true;
+            }
             Session::send(text.trim().to_string(), files, queuing, cx);
             self.list.set_follow_mode(FollowMode::Tail);
         }
@@ -309,7 +352,17 @@ impl ChatScreen {
             Some(data) if held + data.len() > MOST_UPLOAD => Err("Over 10 MB"),
             Some(data) => Ok(data),
         };
-        self.files.push(Picked { name, data });
+        let preview = data.as_ref().ok().and_then(|bytes| {
+            let format = image_format_of(&name, bytes)?;
+            Some(Arc::new(Image::from_bytes(format, bytes.clone())))
+        });
+        self.next_file_id = self.next_file_id.wrapping_add(1);
+        self.files.push(Picked {
+            id: self.next_file_id,
+            name,
+            data,
+            preview,
+        });
         cx.notify();
     }
 
@@ -469,7 +522,10 @@ impl ChatScreen {
             self.list.reset(rows.len());
             self.list.set_follow_mode(FollowMode::Tail);
             self.rail.clear();
+            self.overscroll.clear();
             self.queue_collapsed = false;
+            self.dock_grow.set(Grow::default());
+            self.jump_anim.set((false, 0));
         }
         self.shown = (chat, rows);
     }
@@ -491,11 +547,25 @@ impl ChatScreen {
         }));
     }
 
-    fn scroll_to_bottom(&mut self, cx: &mut Context<'_, Self>) {
-        if let Some(last) = self.shown.1.len().checked_sub(1) {
-            self.list.scroll_to_reveal_item(last);
+    fn arm_rail_idle(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.rail.is_out() || self.rail.busy() {
+            self.rail_idle = None;
+            return;
         }
+        self.rail_idle = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RAIL_IDLE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.rail_idle = None;
+                if !this.rail.busy() && this.rail.hide() {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn scroll_to_bottom(&mut self, cx: &mut Context<'_, Self>) {
         self.list.set_follow_mode(FollowMode::Tail);
+        self.list.scroll_to_end();
         cx.notify();
     }
 
@@ -567,6 +637,36 @@ struct RowsView {
     open: BTreeSet<String>,
     /// The streaming reply's id, and how much of it shows by [`extent`].
     reveal: Option<(String, usize)>,
+    seen: HashSet<String>,
+    entered: HashSet<String>,
+    primed: bool,
+}
+
+fn track_arrivals(view: &mut RowsView, messages: &[Message], switched: bool, expect_new: bool) {
+    if switched {
+        view.seen.clear();
+        view.entered.clear();
+        view.primed = expect_new;
+    }
+    let visible = messages
+        .iter()
+        .filter(|m| m.status != MessageStatus::Queued);
+    if !view.primed {
+        let mut any = false;
+        for m in visible {
+            view.seen.insert(m.id.clone());
+            any = true;
+        }
+        if any {
+            view.primed = true;
+        }
+        return;
+    }
+    for m in visible {
+        if view.seen.insert(m.id.clone()) {
+            view.entered.insert(m.id.clone());
+        }
+    }
 }
 
 /// A streaming reply, and how far it is revealed by [`extent`] as of `at`.
@@ -583,6 +683,10 @@ type Toggle = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// The key of the tool run that is block `block` of message `message`.
 fn tools_key(message: &str, block: usize) -> String {
     format!("{message}:{block}")
+}
+
+fn tool_output_key(message: &str, block: usize, call: usize) -> String {
+    format!("{message}:{block}:out:{call}")
 }
 
 /// How much of `parts` a reveal walks through: each byte of text, and one for each other part.
@@ -662,7 +766,18 @@ fn fingerprint(m: &Message, parts: &[Part], stamped: bool, open: &BTreeSet<Strin
         std::mem::discriminant(part).hash(&mut hash);
         match part {
             Part::Text { text } => text.len().hash(&mut hash),
-            Part::Tool { summary, .. } => summary.hash(&mut hash),
+            Part::Tool {
+                name,
+                summary,
+                status,
+                output,
+                ..
+            } => {
+                name.hash(&mut hash);
+                summary.hash(&mut hash);
+                std::mem::discriminant(status).hash(&mut hash);
+                output.len().hash(&mut hash);
+            }
             Part::Approval { title, .. } => title.hash(&mut hash),
             Part::Error { text } => text.hash(&mut hash),
             Part::Unknown { kind } => kind.hash(&mut hash),
@@ -672,6 +787,169 @@ fn fingerprint(m: &Message, parts: &[Part], stamped: bool, open: &BTreeSet<Strin
     hash.finish()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Compaction {
+    Compacting,
+    Compacted,
+    Stopped,
+}
+
+fn message_text(m: &Message) -> String {
+    m.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_compact_message(m: &Message) -> bool {
+    m.role == Role::User && upkeep(&message_text(m)) == Some(Upkeep::Compact)
+}
+
+fn has_substantive_content(m: &Message) -> bool {
+    !m.attachments.is_empty()
+        || m.parts.iter().any(|p| match p {
+            Part::Text { text } => !text.trim().is_empty(),
+            Part::Tool { .. }
+            | Part::Approval { .. }
+            | Part::Error { .. }
+            | Part::Unknown { .. } => true,
+            Part::Reasoning { .. } | Part::Plan { .. } => false,
+        })
+}
+
+fn next_non_queued(messages: &[Message], ix: usize) -> Option<&Message> {
+    messages
+        .get(ix + 1..)?
+        .iter()
+        .find(|m| m.status != MessageStatus::Queued)
+}
+
+fn prev_non_queued(messages: &[Message], ix: usize) -> Option<&Message> {
+    messages
+        .get(..ix)?
+        .iter()
+        .rev()
+        .find(|m| m.status != MessageStatus::Queued)
+}
+
+fn compaction_state(next: Option<&Message>, running: bool) -> Compaction {
+    let reply = next.filter(|m| m.role == Role::Assistant);
+    match reply {
+        Some(r) if has_substantive_content(r) => Compaction::Compacted,
+        Some(r) if r.status == MessageStatus::Streaming => Compaction::Compacting,
+        Some(r)
+            if r.interrupted
+                || matches!(r.status, MessageStatus::Failed | MessageStatus::Stopped) =>
+        {
+            Compaction::Stopped
+        }
+        Some(_) => Compaction::Compacted,
+        None if running => Compaction::Compacting,
+        None => Compaction::Stopped,
+    }
+}
+
+fn is_hidden_compaction_reply(messages: &[Message], ix: usize) -> bool {
+    let Some(m) = messages.get(ix) else {
+        return false;
+    };
+    if m.role != Role::Assistant || has_substantive_content(m) {
+        return false;
+    }
+    prev_non_queued(messages, ix).is_some_and(is_compact_message)
+}
+
+fn context_before(messages: &[Message], ix: usize) -> Option<u64> {
+    for m in messages.get(..ix)?.iter().rev() {
+        if m.status == MessageStatus::Queued {
+            continue;
+        }
+        if is_compact_message(m) {
+            return None;
+        }
+        if let Some(tokens) = m.usage.as_ref().map(|u| u.context).filter(|&c| c > 0) {
+            return Some(tokens);
+        }
+    }
+    None
+}
+
+fn visible_tail(messages: &[Message]) -> Option<usize> {
+    (0..messages.len()).rev().find(|&ix| {
+        messages[ix].status != MessageStatus::Queued && !is_hidden_compaction_reply(messages, ix)
+    })
+}
+
+fn is_scrolled_away(
+    has_messages: bool,
+    following_tail: bool,
+    at_end: Option<bool>,
+    seen_last: Option<usize>,
+    last_visible: Option<usize>,
+) -> bool {
+    if !has_messages || following_tail {
+        return false;
+    }
+    if let Some(end) = at_end {
+        return !end;
+    }
+    match (seen_last, last_visible) {
+        (Some(seen), Some(last)) => seen < last,
+        _ => false,
+    }
+}
+
+fn row_fingerprint(
+    messages: &[Message],
+    ix: usize,
+    parts: &[Part],
+    stamped: bool,
+    open: &BTreeSet<String>,
+    running: bool,
+) -> u64 {
+    let m = &messages[ix];
+    let mut hash = DefaultHasher::new();
+    fingerprint(m, parts, stamped, open).hash(&mut hash);
+    if is_compact_message(m) {
+        true.hash(&mut hash);
+        compaction_state(next_non_queued(messages, ix), running).hash(&mut hash);
+        context_before(messages, ix).hash(&mut hash);
+    } else if is_hidden_compaction_reply(messages, ix) {
+        2u8.hash(&mut hash);
+    }
+    hash.finish()
+}
+
+fn compacted_divider(
+    id: SharedString,
+    state: Compaction,
+    before: Option<u64>,
+    t: &Theme,
+) -> Marker {
+    let text = match state {
+        Compaction::Compacting => "Compacting context".to_string(),
+        Compaction::Stopped => {
+            "Compaction stopped · context unchanged, send /compact to try again".to_string()
+        }
+        Compaction::Compacted => match before {
+            Some(was) => format!("Context compacted · was {} tokens", format_tokens(was)),
+            None => "Context compacted".to_string(),
+        },
+    };
+    Marker::new()
+        .id(id)
+        .role(A11yRole::Status)
+        .with_variant(MarkerVariant::Separator)
+        .loading(state == Compaction::Compacting)
+        .text_size(px(fs_xs()))
+        .text_color(t.text_muted)
+        .content(MarkerContent::new().text(text))
+}
+
 fn row(ix: usize, view: &RowsView, toggle: &Toggle, cx: &App) -> AnyElement {
     let t = *theme(cx);
     let session = Session::get(cx);
@@ -679,28 +957,46 @@ fn row(ix: usize, view: &RowsView, toggle: &Toggle, cx: &App) -> AnyElement {
     let Some(m) = messages.get(ix) else {
         return div().into_any_element();
     };
-    if m.status == MessageStatus::Queued {
+    if m.status == MessageStatus::Queued || is_hidden_compaction_reply(messages, ix) {
         return div().into_any_element();
     }
-    let before = ix
-        .checked_sub(1)
-        .and_then(|i| messages.get(i))
-        .map(|b| b.created_at);
-    let body = v_flex()
-        .gap_3()
-        .when(needs_stamp(before, m.created_at), |row| {
-            row.child(day_stamp(stamp_ms(m.created_at, now_ms()), &t))
-        })
-        .child(message(
+    let before = prev_non_queued(messages, ix).map(|b| b.created_at);
+    let content = if is_compact_message(m) {
+        let running = session
+            .chats
+            .open_chat()
+            .is_some_and(|c| c.status == ChatStatus::Running);
+        let state = compaction_state(next_non_queued(messages, ix), running);
+        let was = context_before(messages, ix);
+        div()
+            .py_1()
+            .child(compacted_divider(
+                SharedString::from(format!("message.compact:{}", m.id)),
+                state,
+                was,
+                &t,
+            ))
+            .into_any_element()
+    } else {
+        message(
             m,
             &shown_parts(m, view.reveal.as_ref()),
             &Look {
                 open: &view.open,
                 toggle,
                 live: view.reveal.as_ref().is_some_and(|(id, _)| *id == m.id),
+                entered: view.entered.contains(&m.id),
             },
             &t,
-        ));
+        )
+        .into_any_element()
+    };
+    let body = v_flex()
+        .gap_3()
+        .when(needs_stamp(before, m.created_at), |row| {
+            row.child(day_stamp(stamp_ms(m.created_at, now_ms()), &t))
+        })
+        .child(content);
     div().px_4().pt_3().child(body).into_any_element()
 }
 
@@ -726,6 +1022,9 @@ impl Render for ChatScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.advance_sphere(window, cx);
         let t = *theme(cx);
+        if Session::get(cx).chats.open != self.shown.0 {
+            TextSelection::clear(window, cx);
+        }
         let session = Session::get(cx);
         let chat = session.chats.open_chat();
         // A chat begun here and not sent yet is titled as the lists title it.
@@ -741,21 +1040,41 @@ impl Render for ChatScreen {
             crate::actions::title_of,
         );
         let running = chat.is_some_and(|c| c.status == ChatStatus::Running);
+        let pending_approvals = chat.map_or(0, |c| {
+            session
+                .approvals
+                .list
+                .iter()
+                .filter(|a| a.chat_id == c.id)
+                .count()
+        });
+        let subtitle = header_subtitle(chat, pending_approvals);
         let messages = &session.messages.list;
         let open = session.chats.open.clone();
-        let reveal = self.advance_reveal(open != self.shown.0, running, messages, window);
+        let switched = open != self.shown.0;
+        let expect_new = if switched {
+            std::mem::take(&mut self.expect_new_chat)
+        } else {
+            false
+        };
+        let reveal = self.advance_reveal(switched, running, messages, window);
         let mut before = None;
         let mut rows = Vec::with_capacity(messages.len());
         {
-            let view = self.view.borrow();
-            for m in messages {
-                let parts = shown_parts(m, reveal.as_ref());
+            let mut view = self.view.borrow_mut();
+            track_arrivals(&mut view, messages, switched, expect_new);
+            view.reveal = reveal;
+            for (ix, m) in messages.iter().enumerate() {
+                let parts = shown_parts(m, view.reveal.as_ref());
                 let stamped = needs_stamp(before, m.created_at);
-                rows.push(fingerprint(m, &parts, stamped, &view.open));
-                before = Some(m.created_at);
+                rows.push(row_fingerprint(
+                    messages, ix, &parts, stamped, &view.open, running,
+                ));
+                if m.status != MessageStatus::Queued && !is_hidden_compaction_reply(messages, ix) {
+                    before = Some(m.created_at);
+                }
             }
         }
-        self.view.borrow_mut().reveal = reveal;
         if messages
             .iter()
             .filter(|m| m.status == MessageStatus::Queued)
@@ -767,10 +1086,98 @@ impl Render for ChatScreen {
         self.sync(open, rows);
         let view = f32::from(self.list.viewport_bounds().size.height);
         let seen = rows_in_view(&self.list, messages.len());
+        let last_visible = visible_tail(messages);
+        let scrolled_away = is_scrolled_away(
+            last_visible.is_some(),
+            self.list.is_following_tail(),
+            self.list.is_scrolled_to_end(),
+            seen.map(|(_, last)| last),
+            last_visible,
+        );
+        let (was_away, seq) = self.jump_anim.get();
+        let jump_seq = if scrolled_away && !was_away {
+            let next = seq.wrapping_add(1);
+            self.jump_anim.set((true, next));
+            next
+        } else {
+            if !scrolled_away && was_away {
+                self.jump_anim.set((false, seq));
+            }
+            seq
+        };
+        let jump = scrolled_away.then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_3()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .child(
+                            Button::new("chat.jump_latest")
+                                .custom(
+                                    ButtonCustomVariant::new(cx)
+                                        .color(t.bg_panel)
+                                        .foreground(t.text)
+                                        .hover(t.bg_hover)
+                                        .active(t.bg_selected_muted),
+                                )
+                                .border_1()
+                                .border_color(t.border_strong)
+                                .size(px(36.))
+                                .p_0()
+                                .rounded_full()
+                                .shadow_md()
+                                .accessibility_label("Jump to latest")
+                                .child(icon(IconName::ArrowDown, 16.))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    tick(cx);
+                                    this.scroll_to_bottom(cx);
+                                })),
+                        )
+                        .with_animation(
+                            ("chat.jump.in", jump_seq),
+                            Animation::new(JUMP_ENTER).with_easing(ease_out_quint()),
+                            |el, d| el.opacity(d).top(px(8. * (1. - d))),
+                        ),
+                )
+        });
         let (rail, card) = self
             .rail
             .render(&turns_of(messages), seen, view, &t)
             .map_or((None, None), |(rail, card)| (Some(rail), card));
+        if rail.is_none() {
+            crate::exclude_system_gesture(None, cx);
+        }
+        let rail_sweep = rail.is_some().then(|| {
+            let on_update = cx.entity().downgrade();
+            let on_open = cx.entity().downgrade();
+            let on_close = cx.entity().downgrade();
+            self.rail.sweep(
+                move |_, cx| {
+                    let _ = on_update.update(cx, |this, cx| {
+                        this.arm_rail_idle(cx);
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    let _ = on_open.update(cx, |this, cx| {
+                        this.rail.show();
+                        this.arm_rail_idle(cx);
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    let _ = on_close.update(cx, |this, cx| {
+                        this.rail.dismiss();
+                        cx.notify();
+                    });
+                },
+            )
+        });
         // The turns button in the top bar brings the rail out, and the rail stays until the button
         // puts it away. It shows once there are turns enough for a rail.
         let turns = rail.is_some().then(|| {
@@ -780,6 +1187,7 @@ impl Render for ChatScreen {
                         this.rail.hide();
                     } else {
                         this.rail.show();
+                        this.arm_rail_idle(cx);
                     }
                     cx.notify();
                 }),
@@ -797,28 +1205,51 @@ impl Render for ChatScreen {
                     cx.emit(ChatEvent::Back);
                 }
             }));
+        let (overscroll_offset, overscroll_moving) = self.overscroll.offset(Instant::now());
+        if overscroll_moving || overscroll_offset != 0. {
+            window.request_animation_frame();
+        }
+        let overscroll_edge = Overscroll::edge_band(overscroll_offset, &t);
+        let overscroll_listener = {
+            let me = cx.entity().downgrade();
+            self.overscroll.listener(self.list.clone(), move |_, cx| {
+                let _ = me.update(cx, |_, cx| cx.notify());
+            })
+        };
         v_flex()
             .size_full()
-            .child(header(back, &title, turns, &t))
+            .child(header(back, &title, subtitle, turns, &t))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(
-                        list(self.list.clone(), {
-                            let view = Rc::clone(&self.view);
-                            let me = cx.entity().downgrade();
-                            let toggle: Toggle = Rc::new(move |key, _, cx| {
-                                // The screen may have closed since the row was drawn.
-                                let _ = me.update(cx, |this, cx| this.toggle_tools(key, cx));
-                            });
-                            move |ix, _, cx| row(ix, &view.borrow(), &toggle, cx)
-                        })
-                        .size_full()
-                        .pb_4(),
+                        div()
+                            .relative()
+                            .size_full()
+                            .top(px(overscroll_offset))
+                            .child(
+                                list(self.list.clone(), {
+                                    let view = Rc::clone(&self.view);
+                                    let me = cx.entity().downgrade();
+                                    let toggle: Toggle = Rc::new(move |key, _, cx| {
+                                        // The screen may have closed since the row was drawn.
+                                        let _ =
+                                            me.update(cx, |this, cx| this.toggle_tools(key, cx));
+                                    });
+                                    move |ix, _, cx| row(ix, &view.borrow(), &toggle, cx)
+                                })
+                                .size_full()
+                                .pb_4(),
+                            ),
                     )
+                    .children(overscroll_edge)
                     .children(drafting.then(|| greeting(&t)))
+                    .children(jump)
+                    .children(rail_sweep)
+                    .child(overscroll_listener)
                     .children(rail)
                     .children(card),
             )
@@ -841,26 +1272,105 @@ fn greeting(t: &Theme) -> impl IntoElement {
         .child("How can I help?")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubtitleTone {
+    Muted,
+    Warning,
+    Danger,
+}
+
+fn short_model(model: &str) -> &str {
+    let model = model.trim();
+    model.rsplit_once('/').map_or(model, |(_, tail)| tail)
+}
+
+fn header_subtitle(
+    chat: Option<&Chat>,
+    pending_approvals: usize,
+) -> Option<(String, SubtitleTone)> {
+    let chat = chat?;
+    let base = match chat
+        .model
+        .as_deref()
+        .map(short_model)
+        .filter(|m| !m.is_empty())
+    {
+        Some(model) => model.to_owned(),
+        None => crate::chats::agent_name(&chat.agent),
+    };
+    let (status, tone) = if pending_approvals > 0 {
+        (
+            Some(if pending_approvals == 1 {
+                "Waiting for approval".to_owned()
+            } else {
+                format!("{pending_approvals} approvals waiting")
+            }),
+            SubtitleTone::Warning,
+        )
+    } else {
+        match chat.status {
+            ChatStatus::Running => (Some("Working…".to_owned()), SubtitleTone::Muted),
+            ChatStatus::Error => (Some("Failed".to_owned()), SubtitleTone::Danger),
+            ChatStatus::Idle => (None, SubtitleTone::Muted),
+        }
+    };
+    let text = match (base.is_empty(), status) {
+        (false, Some(s)) => format!("{base} · {s}"),
+        (false, None) => base,
+        (true, Some(s)) => s,
+        (true, None) => return None,
+    };
+    Some((text, tone))
+}
+
 /// The chat's top bar: a round back button, and the chat's title in the middle.
-fn header(back: RoundButton, title: &str, end: Option<RoundButton>, t: &Theme) -> impl IntoElement {
+fn header(
+    back: RoundButton,
+    title: &str,
+    subtitle: Option<(String, SubtitleTone)>,
+    end: Option<RoundButton>,
+    t: &Theme,
+) -> impl IntoElement {
     let slot = || div().flex_none().w(px(TOUCH));
+    let sub = subtitle.map(|(text, tone)| {
+        let color = match tone {
+            SubtitleTone::Muted => t.text_muted,
+            SubtitleTone::Warning => t.warning,
+            SubtitleTone::Danger => t.danger,
+        };
+        div()
+            .min_w_0()
+            .max_w_full()
+            .truncate()
+            .text_size(px(fs_xs()))
+            .text_color(color)
+            .child(text)
+    });
     h_flex()
         .flex_none()
         .h(px(TOUCH + 16.))
         .px_4()
         .pt_2()
         .gap_2()
+        .items_center()
         .child(slot().child(back))
         .child(
-            h_flex().flex_1().min_w_0().justify_center().child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(fs_md()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .child(title.to_string()),
-            ),
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .truncate()
+                        .text_size(px(fs_md()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .child(title.to_string()),
+                )
+                .children(sub),
         )
         .child(slot().children(end))
 }
@@ -915,6 +1425,23 @@ impl Grow {
             to,
             since: Some(now),
         };
+    }
+
+    fn ease_to(&mut self, to: f32, now: Instant) {
+        let (shown, _) = self.at(now);
+        *self = Self {
+            from: shown,
+            to,
+            since: Some(now),
+        };
+    }
+
+    fn open_alpha(self, shown: f32) -> f32 {
+        if self.from < 1. && self.to > 1. {
+            (shown / self.to).clamp(0., 1.)
+        } else {
+            1.
+        }
     }
 }
 
@@ -986,7 +1513,10 @@ impl ChatScreen {
         let add = phone.then(|| {
             quiet("composer.add", IconName::PlusBold, cx)
                 .accessibility_label("Add files")
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_click(cx.listener(|_, _, window, cx| {
+                    if !compat::gate("send attachments", Features::ATTACHMENTS, window, cx) {
+                        return;
+                    }
                     tick(cx);
                     voice::pick_files(cx.weak_entity(), cx);
                 }))
@@ -1020,12 +1550,41 @@ impl ChatScreen {
         let talking = self.voice == Voice::Talking;
         let main = (!talking).then(|| {
             let (fill, glyph) = (t.text, t.bg_editor);
-            let (arrow, label) = if something || !phone {
-                (IconName::ArrowUpBold, "Send message")
+            let is_send = something || !phone;
+            let (arrow, label, mode_id) = if is_send {
+                (IconName::ArrowUpBold, "Send message", "send")
             } else {
-                (IconName::WaveformBold, "Talk")
+                (IconName::WaveformBold, "Talk", "talk")
             };
             let blocked = !something && !phone;
+            let glyph_el = div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(arrow, SEND_GLYPH));
+            let glyph_el = if is_send && self.send_seq > 0 {
+                glyph_el
+                    .with_animation(
+                        ("composer.send.pulse", self.send_seq),
+                        Animation::new(SEND_PULSE).with_easing(ease_out_quint()),
+                        |el, d| el.top(px(-(d * std::f32::consts::PI).sin() * 4.)),
+                    )
+                    .into_any_element()
+            } else {
+                glyph_el.into_any_element()
+            };
+            let glyph_el = div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph_el)
+                .with_animation(
+                    SharedString::from(format!("composer.mode:{mode_id}")),
+                    Animation::new(CONTROL_SWAP).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(3. * (1. - d))),
+                );
             Button::new("composer.send")
                 .custom(
                     ButtonCustomVariant::new(cx)
@@ -1037,7 +1596,7 @@ impl ChatScreen {
                 .p_0()
                 .flex_none()
                 .rounded_full()
-                .child(icon(arrow, SEND_GLYPH))
+                .child(glyph_el)
                 .disabled(blocked)
                 .map(|b| {
                     if blocked {
@@ -1091,28 +1650,89 @@ impl ChatScreen {
             })
             .child(row);
         let dock = self.dock(running, talking, t, cx);
-        div().flex_none().px_3().pt_2().pb_3().children(dock).child(
-            div()
-                .id("composer")
-                .relative()
-                .overflow_hidden()
-                .rounded(px(COMPOSER_RADIUS))
-                .border_1()
-                .border_color(if focused {
-                    t.border_strong
-                } else {
-                    t.border_tint()
-                })
-                .bg(t.bg_tint())
-                .map(|c| {
-                    if measured {
-                        c.h(px(height + 2.))
-                            .child(body.absolute().left_0().right_0().bottom_0())
+        let now = Instant::now();
+        if dock.is_none() {
+            let mut eased = self.dock_grow.get();
+            if eased.to > 0.5 {
+                eased.ease_to(0., now);
+                self.dock_grow.set(eased);
+            }
+        }
+        let dock_state = self.dock_grow.get();
+        let (dock_height, dock_easing) = dock_state.at(now);
+        if dock_easing {
+            window.request_animation_frame();
+        }
+        let dock_el = match dock {
+            Some(sheet) => {
+                let dock_grow = Rc::clone(&self.dock_grow);
+                let measure_dock = canvas(
+                    move |bounds, window, _| {
+                        let natural = f32::from(bounds.size.height);
+                        let mut eased = dock_grow.get();
+                        if (natural - eased.to).abs() > 0.5 {
+                            eased.ease_to(natural, Instant::now());
+                            dock_grow.set(eased);
+                            window.refresh();
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full();
+                let inner = div()
+                    .w_full()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .child(measure_dock)
+                    .child(sheet);
+                Some(
+                    div()
+                        .w_full()
+                        .relative()
+                        .overflow_hidden()
+                        .h(px(dock_height.max(0.)))
+                        .opacity(dock_state.open_alpha(dock_height))
+                        .child(inner),
+                )
+            }
+            None if dock_height > 0.5 || dock_easing => {
+                Some(div().w_full().overflow_hidden().h(px(dock_height.max(0.))))
+            }
+            None => None,
+        };
+        div()
+            .flex_none()
+            .px_3()
+            .pt_2()
+            .pb_3()
+            .children(dock_el)
+            .child(
+                div()
+                    .id("composer")
+                    .relative()
+                    .overflow_hidden()
+                    .rounded(px(COMPOSER_RADIUS))
+                    .border_1()
+                    .border_color(if focused {
+                        t.border_strong
                     } else {
-                        c.child(body)
-                    }
-                }),
-        )
+                        t.border_tint()
+                    })
+                    .bg(t.bg_tint())
+                    .map(|c| {
+                        if measured {
+                            c.h(px(height + 2.))
+                                .child(body.absolute().left_0().right_0().bottom_0())
+                        } else {
+                            c.child(body)
+                        }
+                    }),
+            )
     }
 
     fn dock(
@@ -1215,26 +1835,44 @@ impl ChatScreen {
 
     /// The files picked for the next message, each with a remove control, in a row that scrolls.
     fn chips(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let chips = self.files.iter().enumerate().map(|(i, file)| {
+        let chips = self.files.iter().map(|file| {
+            let file_id = file.id;
             let (status, about) = match &file.data {
                 Ok(data) => (AttachmentStatus::Complete, size_of(data.len())),
                 Err(why) => (AttachmentStatus::Failed, (*why).to_string()),
             };
-            Attachment::new()
-                .id(SharedString::from(format!("composer.file:{i}")))
+            let media = match &file.preview {
+                Some(preview) => {
+                    AttachmentMedia::new().src(ImageSource::Image(Arc::clone(preview)))
+                }
+                None => AttachmentMedia::new().child(icon(IconName::File, 16.)),
+            };
+            let preview_click = file.preview.clone().map(|preview| {
+                let title = file.name.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    tick(cx);
+                    overlay::image(title.clone(), Arc::clone(&preview), window, cx);
+                }
+            });
+            let chip = Attachment::new()
+                .id(SharedString::from(format!("composer.file:{file_id}")))
                 .status(status)
-                .media(AttachmentMedia::new().child(icon(IconName::File, 16.)))
+                .media(media)
                 .content(
                     AttachmentContent::new()
                         .title(AttachmentTitle::new(file.name.clone()))
                         .description(AttachmentDescription::new(about).status(status)),
                 )
+                .when_some(preview_click, Attachment::on_click)
                 .on_remove(cx.listener(move |this, _, _, cx| {
-                    if i < this.files.len() {
-                        this.files.remove(i);
-                    }
+                    this.files.retain(|f| f.id != file_id);
                     cx.notify();
-                }))
+                }));
+            div().relative().flex_none().child(chip).with_animation(
+                ("composer.chip.in", file_id),
+                Animation::new(CHIP_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(CHIP_RISE * (1. - d))),
+            )
         });
         AttachmentGroup::new("composer.files")
             .px(px(INSET + 4.))
@@ -1269,6 +1907,11 @@ impl ChatScreen {
             .rounded_full()
             .children(drawn)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_talking(window, cx)))
+            .with_animation(
+                "composer.sphere.in",
+                Animation::new(CONTROL_SWAP).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(4. * (1. - d))),
+            )
     }
 
     /// Moves the sphere on by the time since its last frame, faster as the voice gets louder,
@@ -1627,6 +2270,7 @@ fn working_bar(
     let list = open.then(|| {
         v_flex()
             .id("working.items")
+            .relative()
             .w_full()
             .max_h(px(PLAN_MAX_H))
             .overflow_y_scroll()
@@ -1689,6 +2333,11 @@ fn working_bar(
                             .child(elapsed.clone())
                     }))
             }))
+            .with_animation(
+                "working.items.in",
+                Animation::new(DOCK_ROW_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(4. * (1. - d))),
+            )
     });
     v_flex().w_full().child(bar).children(list)
 }
@@ -1802,6 +2451,7 @@ fn plan_tray(steps: &[PlanStep], open: bool, on_toggle: Option<DockTap>, t: &The
     let list = open.then(|| {
         v_flex()
             .id("plan.steps")
+            .relative()
             .w_full()
             .max_h(px(PLAN_MAX_H))
             .overflow_y_scroll()
@@ -1826,6 +2476,11 @@ fn plan_tray(steps: &[PlanStep], open: bool, on_toggle: Option<DockTap>, t: &The
                             .child(step.text.clone()),
                     )
             }))
+            .with_animation(
+                "plan.steps.in",
+                Animation::new(DOCK_ROW_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(4. * (1. - d))),
+            )
     });
     v_flex().w_full().child(header).children(list)
 }
@@ -2019,6 +2674,7 @@ fn queued_tray(
             .child(icon(IconName::X, 14.));
         rows = rows.child(
             h_flex()
+                .relative()
                 .w_full()
                 .items_center()
                 .gap_2()
@@ -2033,6 +2689,11 @@ fn queued_tray(
                         .children(edit)
                         .children(steer)
                         .child(drop),
+                )
+                .with_animation(
+                    SharedString::from(format!("dock.queued.in:{}", m.id)),
+                    Animation::new(DOCK_ROW_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(6. * (1. - d))),
                 ),
         );
     }
@@ -2120,6 +2781,67 @@ fn sphere_size(window: &Window) -> (usize, f32) {
     (pixels as usize, pixels / scale)
 }
 
+fn image_format_of(name: &str, bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some(ImageFormat::Png);
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some(ImageFormat::Jpeg);
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some(ImageFormat::Gif);
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some(ImageFormat::Webp);
+    }
+    if bytes.starts_with(b"BM") {
+        return Some(ImageFormat::Bmp);
+    }
+    if bytes.starts_with(&[b'I', b'I', 42, 0]) || bytes.starts_with(&[b'M', b'M', 0, 42]) {
+        return Some(ImageFormat::Tiff);
+    }
+    if bytes.starts_with(&[0, 0, 1, 0]) {
+        return Some(ImageFormat::Ico);
+    }
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "webp" => Some(ImageFormat::Webp),
+        "gif" => Some(ImageFormat::Gif),
+        "svg" => Some(ImageFormat::Svg),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "ico" => Some(ImageFormat::Ico),
+        _ => None,
+    }
+}
+
+fn is_image_name(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "svg"
+            | "bmp"
+            | "tif"
+            | "tiff"
+            | "ico"
+            | "heic"
+            | "heif"
+            | "avif"
+    )
+}
+
 /// The names of the files a message was sent with, each after a paperclip.
 fn sent_files(names: &[String], t: &Theme) -> Div {
     v_flex()
@@ -2127,10 +2849,15 @@ fn sent_files(names: &[String], t: &Theme) -> Div {
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
         .children(names.iter().map(|name| {
+            let glyph = if is_image_name(name) {
+                IconName::Image
+            } else {
+                IconName::Paperclip
+            };
             h_flex()
                 .gap_1p5()
                 .min_w_0()
-                .child(icon(IconName::Paperclip, 14.))
+                .child(icon(glyph, 14.))
                 .child(div().min_w_0().truncate().child(name.clone()))
         }))
 }
@@ -2161,43 +2888,91 @@ fn size_of(bytes: usize) -> String {
     }
 }
 
-/// What a message shows, in order, with each run of tool calls folded into one.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Block<'a> {
-    /// Text, as markdown.
     Text(&'a str),
-    /// Tool calls one after another, by their summaries.
     Tools(Vec<&'a str>),
-    /// An approval the agent asked for.
     Approval(&'a str),
-    /// An error the turn ended with.
     Error(&'a str),
-    /// A part kind added by a newer Patchwork that this build cannot render yet.
     Unsupported,
 }
 
-/// The blocks `parts` show. Tool calls in a row fold into one block; reasoning and plans are not
-/// shown, so a tool call on each side of one still folds into the same block.
+#[cfg(test)]
 fn blocks(parts: &[Part]) -> Vec<Block<'_>> {
-    let mut out: Vec<Block<'_>> = Vec::new();
+    rich_blocks(parts)
+        .into_iter()
+        .map(|block| match block {
+            RichBlock::Text(text) => Block::Text(text),
+            RichBlock::Tools(calls) => Block::Tools(calls.into_iter().map(|c| c.summary).collect()),
+            RichBlock::Approval(title) => Block::Approval(title),
+            RichBlock::Error(text) => Block::Error(text),
+            RichBlock::Unsupported => Block::Unsupported,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToolCall<'a> {
+    name: &'a str,
+    summary: &'a str,
+    status: ToolStatus,
+    output: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RichBlock<'a> {
+    Text(&'a str),
+    Tools(Vec<ToolCall<'a>>),
+    Approval(&'a str),
+    Error(&'a str),
+    Unsupported,
+}
+
+fn rich_blocks(parts: &[Part]) -> Vec<RichBlock<'_>> {
+    let mut out: Vec<RichBlock<'_>> = Vec::new();
     for part in parts {
         let block = match part {
-            Part::Text { text } => Block::Text(text),
-            Part::Tool { summary, .. } => {
-                if let Some(Block::Tools(calls)) = out.last_mut() {
-                    calls.push(summary);
+            Part::Text { text } => RichBlock::Text(text),
+            Part::Tool {
+                name,
+                summary,
+                status,
+                output,
+                ..
+            } => {
+                let call = ToolCall {
+                    name,
+                    summary,
+                    status: *status,
+                    output,
+                };
+                if let Some(RichBlock::Tools(calls)) = out.last_mut() {
+                    calls.push(call);
                     continue;
                 }
-                Block::Tools(vec![summary])
+                RichBlock::Tools(vec![call])
             }
-            Part::Approval { title, .. } => Block::Approval(title),
-            Part::Error { text } => Block::Error(text),
-            Part::Unknown { .. } => Block::Unsupported,
+            Part::Approval { title, .. } => RichBlock::Approval(title),
+            Part::Error { text } => RichBlock::Error(text),
+            Part::Unknown { .. } => RichBlock::Unsupported,
             Part::Reasoning { .. } | Part::Plan { .. } => continue,
         };
         out.push(block);
     }
     out
+}
+
+fn clip_tool_output(output: &str) -> Cow<'_, str> {
+    let trimmed = output.trim();
+    if trimmed.len() <= TOOL_OUTPUT_MAX {
+        return Cow::Borrowed(trimmed);
+    }
+    let end = (0..=TOOL_OUTPUT_MAX)
+        .rev()
+        .find(|&i| trimmed.is_char_boundary(i))
+        .unwrap_or(0);
+    Cow::Owned(format!("{}…", &trimmed[..end]))
 }
 
 /// A quote: a thin bar in `bar` down the left, a quiet heading, and a line under it.
@@ -2223,25 +2998,73 @@ fn quote(heading: impl IntoElement, body: impl IntoElement, bar: Hsla, t: &Theme
         )
 }
 
-/// A run of tool calls, the run `key`: a quote with the count and the last call in mono. A tap
-/// opens it to list every call, and another folds it again.
-fn tools(calls: &[&str], key: String, open: bool, toggle: &Toggle, t: &Theme) -> impl IntoElement {
-    let call = |summary: &str| {
-        div()
-            .truncate()
-            .font_family(font_mono())
-            .text_size(px(fs_xs()))
-            .text_color(t.text_muted)
-            .child(summary.to_owned())
-    };
-    let shown = if open {
-        calls
+fn tools(
+    calls: &[ToolCall<'_>],
+    message_id: &str,
+    block_ix: usize,
+    open_keys: &BTreeSet<String>,
+    toggle: &Toggle,
+    t: &Theme,
+) -> impl IntoElement {
+    let key = tools_key(message_id, block_ix);
+    let open = open_keys.contains(&key);
+    let running_count = calls
+        .iter()
+        .filter(|c| c.status == ToolStatus::Running)
+        .count();
+    let error_count = calls
+        .iter()
+        .filter(|c| c.status == ToolStatus::Failed)
+        .count();
+    let bar = if error_count > 0 {
+        t.danger
+    } else if running_count > 0 {
+        t.accent_text
     } else {
-        &calls[calls.len().saturating_sub(1)..]
+        t.border_strong
+    };
+    let start = if open {
+        0
+    } else {
+        calls.len().saturating_sub(1)
+    };
+    let title = if running_count > 0 {
+        format!("Running {}", count(calls.len(), "tool", "tools"))
+    } else {
+        format!("Ran {}", count(calls.len(), "tool", "tools"))
     };
     let heading = h_flex()
-        .gap_1()
-        .child(format!("Ran {}", count(calls.len(), "tool", "tools")))
+        .items_center()
+        .gap_1p5()
+        .child(title)
+        .when(running_count > 0, |h| {
+            h.child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(t.bg_accent_soft)
+                    .text_color(t.accent_text)
+                    .child(Spinner::new().with_size(px(10.)).color(t.accent_text))
+                    .child(format!("{running_count} running")),
+            )
+        })
+        .when(error_count > 0, |h| {
+            h.child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(t.danger_soft)
+                    .text_color(t.danger)
+                    .child(icon(IconName::XCircle, 10.))
+                    .child(format!("{error_count} failed")),
+            )
+        })
         .child(icon(
             if open {
                 IconName::CaretDown
@@ -2250,6 +3073,94 @@ fn tools(calls: &[&str], key: String, open: bool, toggle: &Toggle, t: &Theme) ->
             },
             12.,
         ));
+    let rows = calls[start..].iter().enumerate().map(|(offset, call)| {
+        let call_ix = start + offset;
+        let out_key = tool_output_key(message_id, block_ix, call_ix);
+        let has_output = !call.output.trim().is_empty();
+        let out_open = has_output && open_keys.contains(&out_key);
+        let status_icon = match call.status {
+            ToolStatus::Running => Spinner::new()
+                .with_size(px(12.))
+                .color(t.accent_text)
+                .into_any_element(),
+            ToolStatus::Failed => icon(IconName::XCircle, 12.)
+                .text_color(t.danger)
+                .into_any_element(),
+            ToolStatus::Done | ToolStatus::Unknown => icon(IconName::Check, 12.)
+                .text_color(t.text_subtle)
+                .into_any_element(),
+        };
+        let label_color = match call.status {
+            ToolStatus::Failed => t.danger,
+            ToolStatus::Running => t.text,
+            ToolStatus::Done | ToolStatus::Unknown => t.text_muted,
+        };
+        let header_row = h_flex()
+            .id(SharedString::from(format!("message.tool:{out_key}")))
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .when(has_output, |r| {
+                let toggle = Rc::clone(toggle);
+                let out_key = out_key.clone();
+                r.cursor_pointer().on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    toggle(&out_key, window, cx);
+                })
+            })
+            .child(div().flex_none().child(status_icon))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(font_mono())
+                    .text_size(px(fs_xs()))
+                    .text_color(label_color)
+                    .child(tool_label(call.name, call.summary)),
+            )
+            .when(has_output, |r| {
+                r.child(
+                    icon(
+                        if out_open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        },
+                        11.,
+                    )
+                    .flex_none()
+                    .text_color(t.text_subtle),
+                )
+            });
+        v_flex()
+            .min_w_0()
+            .gap_1()
+            .child(header_row)
+            .when(out_open, |d| {
+                let out_color = if call.status == ToolStatus::Failed {
+                    t.danger
+                } else {
+                    t.text_muted
+                };
+                d.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .max_h(px(220.))
+                        .overflow_hidden()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.bg_editor)
+                        .p_2()
+                        .font_family(font_mono())
+                        .text_size(px(fs_xs()))
+                        .text_color(out_color)
+                        .child(clip_tool_output(call.output).into_owned()),
+                )
+            })
+    });
     let toggle = Rc::clone(toggle);
     div()
         .id(SharedString::from(format!("message.tools:{key}")))
@@ -2257,12 +3168,7 @@ fn tools(calls: &[&str], key: String, open: bool, toggle: &Toggle, t: &Theme) ->
         .py_1()
         .cursor_pointer()
         .on_click(move |_, window, cx| toggle(&key, window, cx))
-        .child(quote(
-            heading,
-            v_flex().gap_1().children(shown.iter().map(|s| call(s))),
-            t.border_strong,
-            t,
-        ))
+        .child(quote(heading, v_flex().gap_1p5().children(rows), bar, t))
 }
 
 /// How a message's blocks draw beyond its parts.
@@ -2273,6 +3179,7 @@ struct Look<'a> {
     toggle: &'a Toggle,
     /// Whether this is the reply streaming in, whose new blocks fade in.
     live: bool,
+    entered: bool,
 }
 
 /// One message, drawn from `parts` of it: its text as markdown, a quote for each run of tool
@@ -2283,23 +3190,22 @@ fn message(
     look: &Look<'_>,
     t: &Theme,
 ) -> impl IntoElement + use<> {
-    let lines = blocks(parts)
+    let animate_blocks = message.role != Role::User && (look.live || look.entered);
+    let lines = rich_blocks(parts)
         .into_iter()
         .enumerate()
         .map(|(i, block)| match block {
-            Block::Text(text) => div()
+            RichBlock::Text(text) => div()
                 .text_color(t.text)
                 .child(markdown(
                     without_image_markdown(text),
                     format!("message.text:{}:{i}", message.id),
                 ))
                 .into_any_element(),
-            Block::Tools(calls) => {
-                let key = tools_key(&message.id, i);
-                let open = look.open.contains(&key);
-                tools(&calls, key, open, look.toggle, t).into_any_element()
+            RichBlock::Tools(calls) => {
+                tools(&calls, &message.id, i, look.open, look.toggle, t).into_any_element()
             }
-            Block::Approval(title) => quote(
+            RichBlock::Approval(title) => quote(
                 "Waiting for approval".to_string(),
                 div()
                     .text_size(px(fs_sm()))
@@ -2309,7 +3215,7 @@ fn message(
                 t,
             )
             .into_any_element(),
-            Block::Error(text) => quote(
+            RichBlock::Error(text) => quote(
                 "Error".to_string(),
                 div()
                     .text_size(px(fs_sm()))
@@ -2319,7 +3225,7 @@ fn message(
                 t,
             )
             .into_any_element(),
-            Block::Unsupported => div()
+            RichBlock::Unsupported => div()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_muted)
                 .child("Unsupported content · update Patchwork to view")
@@ -2327,14 +3233,14 @@ fn message(
         })
         .enumerate()
         .map(|(i, line)| {
-            // A block new to the reply streaming in fades in, as the text after it flows.
-            if look.live {
+            if animate_blocks {
                 div()
+                    .relative()
                     .child(line)
                     .with_animation(
                         SharedString::from(format!("message.fade:{}:{i}", message.id)),
                         Animation::new(FADE).with_easing(ease_out_quint()),
-                        gpui::Styled::opacity,
+                        |el, d| el.opacity(d).top(px(BLOCK_RISE * (1. - d))),
                     )
                     .into_any_element()
             } else {
@@ -2369,11 +3275,12 @@ fn message(
         .when(variant == BubbleVariant::Ghost, |c| {
             c.px_0().py_0().text_base()
         });
-    div()
+    let bubble = div()
         .id(SharedString::from(format!(
             "message.content:{}",
             message.id
         )))
+        .relative()
         .flex()
         .child(
             Bubble::new()
@@ -2384,7 +3291,18 @@ fn message(
                 })
                 .content(content)
                 .children(lines),
-        )
+        );
+    if message.role == Role::User && look.entered {
+        bubble
+            .with_animation(
+                SharedString::from(format!("message.enter:{}", message.id)),
+                Animation::new(BUBBLE_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(BUBBLE_RISE * (1. - d))),
+            )
+            .into_any_element()
+    } else {
+        bubble.into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -2394,20 +3312,24 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        ActivityTone, Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent,
-        fingerprint, message, plan_current, plan_done, plan_of, queued, queued_display, revealed,
-        tools_key, working_activity, working_items,
+        ActivityTone, Block, Compaction, GROW, Grow, Look, RichBlock, RowsView, SubtitleTone,
+        Toggle, ToolCall, advance, blocks, changed, compaction_state, context_before, extent,
+        fingerprint, header_subtitle, image_format_of, is_compact_message,
+        is_hidden_compaction_reply, is_image_name, is_scrolled_away, message, plan_current,
+        plan_done, plan_of, queued, queued_display, revealed, rich_blocks, tool_output_key,
+        tools_key, track_arrivals, working_activity, working_items,
     };
     use gpui::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui::{
-        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-        Pixels, Point, Render, Styled as _, TestAppContext, Window, WindowBounds, WindowOptions,
-        div, px, size,
+        AppContext as _, Bounds, Context, ImageFormat, InteractiveElement as _, IntoElement,
+        LongPressEvent, ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext,
+        TouchPhase, Window, WindowBounds, WindowOptions, div, px, size,
     };
     use patchwork_design_theme::Theme;
+    use patchwork_protocol::chats::{AccessMode, Chat, ChatStatus};
     use patchwork_protocol::messages::{
-        BackgroundTask, ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus,
-        Question, Role, ToolStatus,
+        ApprovalState, BackgroundTask, Message, MessageStatus, Part, PlanStep, PlanStepStatus,
+        Question, Role, ToolStatus, Usage,
     };
 
     fn tool(summary: &str) -> Part {
@@ -2555,6 +3477,7 @@ mod tests {
                         toggle: &(Rc::new(|_: &str, _: &mut Window, _: &mut gpui::App| {})
                             as Toggle),
                         live: false,
+                        entered: false,
                     },
                     &Theme::dark(),
                 )))
@@ -2822,5 +3745,319 @@ mod tests {
         let mut files_only = sent(Role::User, "   ");
         files_only.attachments = vec!["shot.png".into()];
         assert_eq!(queued_display(&files_only), (String::new(), 1));
+    }
+
+    #[test]
+    fn ease_to_opens_from_zero_and_fades_only_when_opening() {
+        let start = std::time::Instant::now();
+        let mut grow = Grow::default();
+        grow.ease_to(80., start);
+        assert_eq!(grow.at(start), (0., true));
+        assert!((grow.open_alpha(0.) - 0.).abs() < 0.001);
+        let (mid, easing) = grow.at(start + GROW / 4);
+        assert!(easing && mid > 0. && mid < 80.);
+        let alpha = grow.open_alpha(mid);
+        assert!(alpha > 0. && alpha < 1.);
+        assert_eq!(grow.at(start + GROW), (80., false));
+        assert!((grow.open_alpha(80.) - 1.).abs() < 0.001);
+
+        grow.ease_to(120., start + GROW);
+        let (resized, _) = grow.at(start + GROW + GROW / 4);
+        assert!(resized > 80. && resized < 120.);
+        assert!((grow.open_alpha(resized) - 1.).abs() < 0.001);
+
+        grow.ease_to(0., start + GROW * 2);
+        let (closing, easing) = grow.at(start + GROW * 2 + GROW / 4);
+        assert!(easing && closing > 0. && closing < 120.);
+        assert!((grow.open_alpha(closing) - 1.).abs() < 0.001);
+        assert_eq!(grow.at(start + GROW * 3), (0., false));
+    }
+
+    #[test]
+    fn track_arrivals_skips_history_and_animates_new_and_unqueued_messages() {
+        let mut m1 = sent(Role::User, "hi");
+        m1.id = "m1".into();
+        let mut m2 = sent(Role::Assistant, "hello");
+        m2.id = "m2".into();
+        let mut m3 = sent(Role::User, "follow up");
+        m3.id = "m3".into();
+        m3.status = MessageStatus::Queued;
+
+        let mut view = RowsView::default();
+        track_arrivals(&mut view, &[], true, false);
+        assert!(!view.primed);
+        assert!(view.entered.is_empty());
+
+        track_arrivals(
+            &mut view,
+            &[m1.clone(), m2.clone(), m3.clone()],
+            false,
+            false,
+        );
+        assert!(view.primed);
+        assert!(view.entered.is_empty());
+        assert!(view.seen.contains("m1"));
+        assert!(view.seen.contains("m2"));
+        assert!(!view.seen.contains("m3"));
+
+        let mut m4 = sent(Role::Assistant, "working");
+        m4.id = "m4".into();
+        m3.status = MessageStatus::Complete;
+        track_arrivals(&mut view, &[m1.clone(), m2, m3, m4], false, false);
+        assert!(!view.entered.contains("m1"));
+        assert!(view.entered.contains("m3"));
+        assert!(view.entered.contains("m4"));
+
+        track_arrivals(&mut view, &[m1], true, true);
+        assert!(view.primed);
+        assert!(view.entered.contains("m1"));
+    }
+
+    #[test]
+    fn is_scrolled_away_tracks_tail_and_end_state() {
+        assert!(!is_scrolled_away(
+            false,
+            false,
+            Some(false),
+            Some(0),
+            Some(5)
+        ));
+        assert!(!is_scrolled_away(true, true, Some(false), Some(0), Some(5)));
+        assert!(!is_scrolled_away(true, false, Some(true), Some(0), Some(5)));
+        assert!(is_scrolled_away(true, false, Some(false), Some(5), Some(5)));
+        assert!(is_scrolled_away(true, false, None, Some(2), Some(5)));
+        assert!(!is_scrolled_away(true, false, None, Some(5), Some(5)));
+    }
+
+    #[test]
+    fn image_format_detects_magic_bytes_and_extensions() {
+        assert_eq!(
+            image_format_of("file.bin", b"\x89PNG\r\n\x1a\nxxxx"),
+            Some(ImageFormat::Png)
+        );
+        assert_eq!(
+            image_format_of("photo.unknown", &[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageFormat::Jpeg)
+        );
+        assert_eq!(
+            image_format_of("anim.bin", b"RIFF1234WEBPxxxx"),
+            Some(ImageFormat::Webp)
+        );
+        assert_eq!(
+            image_format_of("vector.SVG", b"<svg/>"),
+            Some(ImageFormat::Svg)
+        );
+        assert_eq!(image_format_of("notes.txt", b"hello"), None);
+        assert_eq!(image_format_of("empty.png", b""), None);
+        assert!(is_image_name("Photo.JPEG"));
+        assert!(!is_image_name("report.pdf"));
+    }
+
+    #[test]
+    fn rich_blocks_preserve_tool_status_and_output_toggle_invalidates_fingerprint() {
+        let parts = [
+            Part::Tool {
+                id: "t1".into(),
+                name: "Bash".into(),
+                summary: "cargo check".into(),
+                status: ToolStatus::Running,
+                output: "compiling...".into(),
+            },
+            Part::Tool {
+                id: "t2".into(),
+                name: "Read".into(),
+                summary: "src/lib.rs".into(),
+                status: ToolStatus::Failed,
+                output: "not found".into(),
+            },
+        ];
+        assert_eq!(
+            rich_blocks(&parts),
+            vec![RichBlock::Tools(vec![
+                ToolCall {
+                    name: "Bash",
+                    summary: "cargo check",
+                    status: ToolStatus::Running,
+                    output: "compiling...",
+                },
+                ToolCall {
+                    name: "Read",
+                    summary: "src/lib.rs",
+                    status: ToolStatus::Failed,
+                    output: "not found",
+                },
+            ])]
+        );
+        let m = Message {
+            id: "m1".into(),
+            parts: parts.to_vec(),
+            ..sent(Role::Assistant, "")
+        };
+        let closed = BTreeSet::new();
+        let opened = BTreeSet::from([tool_output_key("m1", 0, 1)]);
+        assert_ne!(
+            fingerprint(&m, &m.parts, false, &closed),
+            fingerprint(&m, &m.parts, false, &opened)
+        );
+    }
+
+    #[test]
+    fn compact_messages_resolve_divider_state_context_and_hidden_reply() {
+        let mut prior = sent(Role::Assistant, "done");
+        prior.usage = Some(Usage {
+            input: 1000,
+            output: 200,
+            cache_read: 0,
+            cache_write: 0,
+            context: 42_000,
+            window: None,
+        });
+        let compact = sent(Role::User, "/compact");
+        assert!(is_compact_message(&compact));
+        assert!(!is_compact_message(&sent(Role::User, "hello")));
+
+        let mut empty_reply = sent(Role::Assistant, "");
+        empty_reply.parts.clear();
+        let messages = [prior, compact, empty_reply.clone()];
+        assert_eq!(context_before(&messages, 1), Some(42_000));
+        assert!(is_hidden_compaction_reply(&messages, 2));
+        assert_eq!(
+            compaction_state(Some(&empty_reply), false),
+            Compaction::Compacted
+        );
+
+        let mut streaming = empty_reply.clone();
+        streaming.status = MessageStatus::Streaming;
+        assert_eq!(
+            compaction_state(Some(&streaming), true),
+            Compaction::Compacting
+        );
+        assert_eq!(compaction_state(None, true), Compaction::Compacting);
+        assert_eq!(compaction_state(None, false), Compaction::Stopped);
+
+        let mut interrupted = empty_reply;
+        interrupted.interrupted = true;
+        assert_eq!(
+            compaction_state(Some(&interrupted), false),
+            Compaction::Stopped
+        );
+
+        let real_reply = sent(Role::Assistant, "Summary text");
+        let with_reply = [messages[0].clone(), messages[1].clone(), real_reply.clone()];
+        assert!(!is_hidden_compaction_reply(&with_reply, 2));
+        assert_eq!(
+            compaction_state(Some(&real_reply), false),
+            Compaction::Compacted
+        );
+    }
+
+    #[test]
+    fn header_subtitle_shows_model_and_status() {
+        let mut chat = Chat {
+            id: "c1".into(),
+            project_id: None,
+            title: "Fix".into(),
+            agent: "claude".into(),
+            model: Some("anthropic/claude-sonnet-4".into()),
+            access_mode: AccessMode::default(),
+            session_id: None,
+            effort: None,
+            status: ChatStatus::Idle,
+            position: 0,
+            created_at: 0,
+            updated_at: 0,
+            archived_at: None,
+            pinned: false,
+            worktree_path: None,
+            branch: None,
+            checkpoint_ref: None,
+        };
+        assert_eq!(
+            header_subtitle(Some(&chat), 0),
+            Some(("claude-sonnet-4".into(), SubtitleTone::Muted))
+        );
+        chat.status = ChatStatus::Running;
+        assert_eq!(
+            header_subtitle(Some(&chat), 0),
+            Some(("claude-sonnet-4 · Working…".into(), SubtitleTone::Muted))
+        );
+        assert_eq!(
+            header_subtitle(Some(&chat), 1),
+            Some((
+                "claude-sonnet-4 · Waiting for approval".into(),
+                SubtitleTone::Warning
+            ))
+        );
+        chat.model = None;
+        chat.status = ChatStatus::Error;
+        assert_eq!(
+            header_subtitle(Some(&chat), 0),
+            Some(("Claude · Failed".into(), SubtitleTone::Danger))
+        );
+        assert_eq!(header_subtitle(None, 0), None);
+    }
+
+    #[gpui::test]
+    fn long_press_and_drag_selects_message_text(cx: &mut TestAppContext) {
+        let window = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(300.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, |window, cx| {
+                let row = cx.new(|_| Row(sent(Role::Assistant, "Hello drag selection world")));
+                cx.new(|cx| gpui::component::Root::new(row, window, cx))
+            })
+            .expect("a test window")
+            .0
+        });
+        cx.run_until_parked();
+        let selected = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let bounds = gpui::base::test_support::texts(window)
+                    .iter()
+                    .map(gpui::base::test_support::TextSnapshot::bounds)
+                    .reduce(|a, b| a.union(&b))
+                    .expect("message text is drawn");
+                let start = Point::new(bounds.left() + px(8.), bounds.center().y);
+                let end = Point::new(bounds.right() - px(4.), bounds.center().y);
+                window.dispatch_event(
+                    gpui::PlatformInput::LongPress(LongPressEvent {
+                        phase: TouchPhase::Started,
+                        start_position: start,
+                        position: start,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::LongPress(LongPressEvent {
+                        phase: TouchPhase::Moved,
+                        start_position: start,
+                        position: end,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::LongPress(LongPressEvent {
+                        phase: TouchPhase::Ended,
+                        start_position: start,
+                        position: end,
+                    }),
+                    cx,
+                );
+                window.render_frame(cx);
+                gpui::base::TextSelection::selected_text(window, cx)
+            })
+            .expect("window updates");
+        assert!(
+            selected.contains("Hello"),
+            "expected drag selection to contain message text, got {selected:?}"
+        );
     }
 }

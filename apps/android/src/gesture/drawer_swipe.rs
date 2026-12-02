@@ -22,6 +22,7 @@ const FLING: f32 = 300.;
 const SPEED_WINDOW: Duration = Duration::from_millis(100);
 /// How long a finger holds still before it counts as stopped, so letting go flings nothing.
 const STOPPED: Duration = Duration::from_millis(60);
+const RECENT_STEP: Duration = Duration::from_millis(40);
 /// The shortest span a finger's speed is measured over, about one frame.
 const MIN_SPAN: Duration = Duration::from_millis(8);
 
@@ -60,6 +61,7 @@ enum State {
 #[derive(Debug)]
 pub(crate) struct DrawerSwipe {
     state: State,
+    slop: f32,
     /// The finger's last steps across the window, for its speed when it lets go.
     steps: VecDeque<(Instant, f32)>,
 }
@@ -68,12 +70,18 @@ impl Default for DrawerSwipe {
     fn default() -> Self {
         Self {
             state: State::Idle,
+            slop: SLOP,
             steps: VecDeque::new(),
         }
     }
 }
 
 impl DrawerSwipe {
+    pub(crate) fn set_slop(&mut self, slop: f32) {
+        if slop.is_finite() {
+            self.slop = slop.clamp(4., 32.);
+        }
+    }
     /// Whether a pan is moving the menu, or coasting after one did.
     #[cfg(test)]
     fn busy(&self) -> bool {
@@ -88,10 +96,23 @@ impl DrawerSwipe {
     /// movement, so a swipe that starts a little steep would be told as a scroll. The swipe goes
     /// by where the finger really is instead, and takes a pan once it has gone sideways, a way
     /// the menu can move, at least as far as up or down.
+    #[cfg(test)]
     pub(crate) fn pan(
         &mut self,
         phase: TouchPhase,
         finger: Option<(f32, f32)>,
+        menu: f32,
+        reach: f32,
+        now: Instant,
+    ) -> Step {
+        self.pan_with_samples(phase, finger, &[], menu, reach, now)
+    }
+
+    pub(crate) fn pan_with_samples(
+        &mut self,
+        phase: TouchPhase,
+        finger: Option<(f32, f32)>,
+        samples: &[(Instant, (f32, f32))],
         menu: f32,
         reach: f32,
         now: Instant,
@@ -106,13 +127,13 @@ impl DrawerSwipe {
                     let base = menu.clamp(0., reach);
                     self.state = State::Watching { start, base };
                     self.steps.clear();
-                    return self.watch(start, base, start, reach, now);
+                    return self.watch(start, base, start, samples, reach, now);
                 }
                 Step::Pass
             }
             State::Watching { start, base } => {
                 if let Some(at) = finger.filter(|_| !ended) {
-                    self.watch(start, base, at, reach, now)
+                    self.watch(start, base, at, samples, reach, now)
                 } else {
                     self.state = State::Idle;
                     Step::Pass
@@ -126,10 +147,19 @@ impl DrawerSwipe {
             }
             State::Drawing { from, base, offset } => {
                 if let Some((x, _)) = finger.filter(|_| !ended) {
-                    self.push(now, x);
+                    if samples.is_empty() {
+                        self.push(now, x);
+                    } else {
+                        for &(at, (sx, _)) in samples {
+                            self.push(at, sx);
+                        }
+                    }
                     let offset = (base + x - from).clamp(0., reach);
                     self.state = State::Drawing { from, base, offset };
                     return Step::Hold(offset);
+                }
+                for &(at, (sx, _)) in samples {
+                    self.push(at, sx);
                 }
                 let speed = self.speed(now);
                 let open = if speed.abs() >= FLING {
@@ -157,20 +187,28 @@ impl DrawerSwipe {
         start: (f32, f32),
         base: f32,
         at: (f32, f32),
+        samples: &[(Instant, (f32, f32))],
         reach: f32,
         now: Instant,
     ) -> Step {
         let along = at.0 - start.0;
         let upright = (at.1 - start.1).abs();
-        let outward = along >= SLOP && base < reach;
-        let inward = along <= -SLOP && base > 0.;
+        let slop = self.slop;
+        let outward = along >= slop && base < reach;
+        let inward = along <= -slop && base > 0.;
         if (outward || inward) && along.abs() >= upright {
-            let from = start.0 + SLOP.copysign(along);
+            let from = start.0 + slop.copysign(along);
             let offset = (base + at.0 - from).clamp(0., reach);
             self.state = State::Drawing { from, base, offset };
-            self.push(now, at.0);
+            if samples.is_empty() {
+                self.push(now, at.0);
+            } else {
+                for &(sample_at, (sx, _)) in samples {
+                    self.push(sample_at, sx);
+                }
+            }
             Step::Hold(offset)
-        } else if along.abs() >= SLOP || upright >= GIVE_UP {
+        } else if along.abs() >= slop || upright >= GIVE_UP {
             self.state = State::Elsewhere;
             Step::Pass
         } else {
@@ -200,8 +238,41 @@ impl DrawerSwipe {
         if now.saturating_duration_since(last) > STOPPED {
             return 0.;
         }
-        let span = last.saturating_duration_since(first).max(MIN_SPAN);
-        (to - from) / span.as_secs_f32()
+        let count = self.steps.len();
+        if count < 2 {
+            return 0.;
+        }
+        if let Some(&(prev_at, prev_x)) = self.steps.get(count - 2) {
+            let last_dt = last.saturating_duration_since(prev_at);
+            if last_dt > RECENT_STEP {
+                return (to - prev_x) / last_dt.as_secs_f32();
+            }
+        }
+        let span = last.saturating_duration_since(first);
+        if span < MIN_SPAN {
+            return (to - from) / MIN_SPAN.as_secs_f32();
+        }
+        let n = count as f64;
+        let mut sum_t = 0.0_f64;
+        let mut sum_x = 0.0_f64;
+        for &(at, x) in &self.steps {
+            sum_t += -last.saturating_duration_since(at).as_secs_f64();
+            sum_x += f64::from(x);
+        }
+        let mean_t = sum_t / n;
+        let mean_x = sum_x / n;
+        let mut cov = 0.0_f64;
+        let mut var = 0.0_f64;
+        for &(at, x) in &self.steps {
+            let dt = -last.saturating_duration_since(at).as_secs_f64() - mean_t;
+            let dx = f64::from(x) - mean_x;
+            cov += dt * dx;
+            var += dt * dt;
+        }
+        if var <= 1e-12 {
+            return (to - from) / span.as_secs_f32();
+        }
+        (cov / var) as f32
     }
 }
 
@@ -419,5 +490,126 @@ mod tests {
             let (step, _) = drag_from(&mut swipe, 200., &[(0., 0.), (dx, 0.)], Instant::now());
             assert_eq!(step, Step::Hold(offset), "{dx}");
         }
+    }
+
+    #[test]
+    fn ols_velocity_tracks_steady_motion_and_recent_flick_after_pause() {
+        let mut swipe = DrawerSwipe::default();
+        let start = Instant::now();
+        let mut now = start;
+        let _ = swipe.pan(TouchPhase::Started, Some((100., 500.)), 0., REACH, now);
+        now += Duration::from_millis(8);
+        let _ = swipe.pan(TouchPhase::Moved, Some((120., 500.)), 0., REACH, now);
+        for step in 1..=5 {
+            now += Duration::from_millis(8);
+            let x = 120. + 8. * step as f32;
+            let _ = swipe.pan(TouchPhase::Moved, Some((x, 500.)), 0., REACH, now);
+        }
+        let result = swipe.pan(TouchPhase::Ended, None, 0., REACH, now);
+        match result {
+            Step::LetGo { open, speed } => {
+                assert!(open);
+                assert!(
+                    (speed - 1000.).abs() < 1.,
+                    "expected ~1000 px/s, got {speed}"
+                );
+            }
+            other => panic!("expected LetGo, got {other:?}"),
+        }
+
+        let mut paused = DrawerSwipe::default();
+        let start = Instant::now();
+        let _ = paused.pan(TouchPhase::Started, Some((100., 500.)), 0., REACH, start);
+        let t1 = start + Duration::from_millis(16);
+        let _ = paused.pan(TouchPhase::Moved, Some((140., 500.)), 0., REACH, t1);
+        let t2 = t1 + Duration::from_millis(50);
+        let _ = paused.pan(TouchPhase::Moved, Some((165., 500.)), 0., REACH, t2);
+        let result = paused.pan(TouchPhase::Ended, None, 0., REACH, t2);
+        match result {
+            Step::LetGo { open, speed } => {
+                assert!(open);
+                assert!((speed - 500.).abs() < 1., "expected ~500 px/s, got {speed}");
+            }
+            other => panic!("expected LetGo, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn subframe_samples_drive_ols_velocity_without_vsync_distortion() {
+        let mut swipe = DrawerSwipe::default();
+        let t0 = Instant::now();
+        let _ = swipe.pan_with_samples(
+            TouchPhase::Started,
+            Some((100., 500.)),
+            &[(t0, (100., 500.))],
+            0.,
+            REACH,
+            t0,
+        );
+        let batch = [
+            (t0 + Duration::from_millis(4), (108., 500.)),
+            (t0 + Duration::from_millis(8), (116., 500.)),
+            (t0 + Duration::from_millis(12), (124., 500.)),
+            (t0 + Duration::from_millis(16), (132., 500.)),
+        ];
+        let step = swipe.pan_with_samples(
+            TouchPhase::Moved,
+            Some((132., 500.)),
+            &batch,
+            0.,
+            REACH,
+            t0 + Duration::from_millis(20),
+        );
+        assert_eq!(step, Step::Hold(20.));
+        let result = swipe.pan_with_samples(
+            TouchPhase::Ended,
+            None,
+            &[],
+            0.,
+            REACH,
+            t0 + Duration::from_millis(20),
+        );
+        match result {
+            Step::LetGo { open, speed } => {
+                assert!(open);
+                assert!(
+                    (speed - 2000.).abs() < 1.,
+                    "expected ~2000 px/s from 4ms sub-frame steps, got {speed}"
+                );
+            }
+            other => panic!("expected LetGo, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn custom_slop_calibrates_recognition_threshold() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_millis(16);
+
+        let mut tight = DrawerSwipe::default();
+        tight.set_slop(8.);
+        let _ = tight.pan(TouchPhase::Started, Some((100., 500.)), 0., REACH, t0);
+        assert_eq!(
+            tight.pan(TouchPhase::Moved, Some((109., 500.)), 0., REACH, t1),
+            Step::Hold(1.)
+        );
+
+        let mut wide = DrawerSwipe::default();
+        wide.set_slop(20.);
+        let _ = wide.pan(TouchPhase::Started, Some((100., 500.)), 0., REACH, t0);
+        assert_eq!(
+            wide.pan(TouchPhase::Moved, Some((115., 500.)), 0., REACH, t1),
+            Step::Pass
+        );
+        assert_eq!(
+            wide.pan(
+                TouchPhase::Moved,
+                Some((124., 500.)),
+                0.,
+                REACH,
+                t1 + Duration::from_millis(16)
+            ),
+            Step::Hold(4.)
+        );
     }
 }

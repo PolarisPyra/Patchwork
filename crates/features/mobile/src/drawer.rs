@@ -25,7 +25,7 @@ use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::actions::{self, chat_key, project_key, title_of};
-use crate::chats::hold;
+use crate::chats::{approval_badge, approval_counts, hold};
 use crate::hold::{Hold, Run, on_hold};
 use crate::overlay;
 use crate::pull::{Pull, on_pull, pull_gap};
@@ -165,13 +165,12 @@ fn heading(text: &'static str, t: &Theme) -> impl IntoElement {
         .child(text)
 }
 
-/// One of the places the menu goes to: `glyph`, `label`, and a count at its end when there is
-/// one.
 fn place(
     id: &'static str,
     glyph: IconName,
     label: &'static str,
     count: usize,
+    highlight: bool,
     t: &Theme,
 ) -> ListItem {
     let badge = (count > 0).then(|| {
@@ -184,9 +183,14 @@ fn place(
             .flex()
             .items_center()
             .justify_center()
-            .bg(t.bg_hover)
+            .bg(if highlight {
+                t.warning_soft
+            } else {
+                t.bg_hover
+            })
             .text_size(px(fs_sm()))
-            .text_color(t.text_muted)
+            .when(highlight, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .text_color(if highlight { t.warning } else { t.text_muted })
             .child(count.to_string())
     });
     ListItem::new(id)
@@ -212,12 +216,11 @@ fn place(
 }
 
 impl DrawerScreen {
-    /// A row for chat `chat`: its title, a live dot while it runs, and the open or held chat
-    /// lit. A tap opens it and a long press opens its menu beside it.
     fn chat_row(
         section: &'static str,
         chat: &Chat,
         open: Option<&str>,
+        pending_approvals: usize,
         t: &Theme,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
@@ -246,7 +249,8 @@ impl DrawerScreen {
                             .text_color(t.text)
                             .child(title_of(chat)),
                     )
-                    .children(live.then(|| live_dot(key, t))),
+                    .children((pending_approvals > 0).then(|| approval_badge(pending_approvals, t)))
+                    .children((pending_approvals == 0 && live).then(|| live_dot(key, t))),
             )
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(DrawerEvent::OpenChat(id.clone()));
@@ -382,20 +386,36 @@ impl Render for DrawerScreen {
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
         let waiting = session.approvals.list.len();
+        let pending = approval_counts(&session.approvals.list);
         let archived = chats.iter().filter(|c| c.archived_at.is_some()).count();
         let loaded = session.projects.loaded;
         let mut body: Vec<AnyElement> = Vec::new();
         if query.trim().is_empty() {
             let places = [
-                place("drawer.projects", IconName::FolderSimple, "Projects", 0, &t)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowProjects))),
-                place("drawer.approvals", IconName::Bell, "Approvals", waiting, &t)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowApprovals))),
+                place(
+                    "drawer.projects",
+                    IconName::FolderSimple,
+                    "Projects",
+                    0,
+                    false,
+                    &t,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowProjects))),
+                place(
+                    "drawer.approvals",
+                    IconName::Bell,
+                    "Approvals",
+                    waiting,
+                    waiting > 0,
+                    &t,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowApprovals))),
                 place(
                     "drawer.archived",
                     IconName::Archive,
                     "Archived",
                     archived,
+                    false,
                     &t,
                 )
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowArchived))),
@@ -412,7 +432,8 @@ impl Render for DrawerScreen {
                 }
                 body.push(heading(label, &t).into_any_element());
                 for chat in list {
-                    body.push(Self::chat_row(name, chat, open.as_deref(), &t, cx));
+                    let count = pending.get(&chat.id).copied().unwrap_or(0);
+                    body.push(Self::chat_row(name, chat, open.as_deref(), count, &t, cx));
                 }
             }
             if chats.iter().all(|c| c.archived_at.is_some()) && loaded {
@@ -435,7 +456,15 @@ impl Render for DrawerScreen {
             if !found.is_empty() {
                 body.push(heading("Chats", &t).into_any_element());
                 for chat in found {
-                    body.push(Self::chat_row("found", chat, open.as_deref(), &t, cx));
+                    let count = pending.get(&chat.id).copied().unwrap_or(0);
+                    body.push(Self::chat_row(
+                        "found",
+                        chat,
+                        open.as_deref(),
+                        count,
+                        &t,
+                        cx,
+                    ));
                 }
             }
             if !places.is_empty() {

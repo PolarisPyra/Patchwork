@@ -3,10 +3,15 @@
 
 // Rust guideline compliant 2026-10-09
 
-use jni::objects::{JObject, JValue};
-use jni::{JNIEnv, JavaVM};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use super::app;
+use jni::objects::{JClass, JObject, JValue};
+use jni::sys::{jboolean, jint};
+use jni::{JNIEnv, JavaVM, NativeMethod};
+
+use super::{app, java, keyboard};
 
 /// One set of insets in device pixels, as Android's `Insets` holds them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,6 +29,95 @@ pub(crate) struct Reported {
     pub(crate) bars: Sides,
     /// The on-screen keyboard; zero while it is down.
     pub(crate) keyboard: Sides,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Update {
+    pub(crate) reported: Reported,
+    pub(crate) animating: bool,
+}
+
+static PENDING: Mutex<Option<Update>> = Mutex::new(None);
+static BRIDGED: AtomicBool = AtomicBool::new(false);
+static ANIMATING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn register() {
+    let result = java::with_activity(4, |env, activity| {
+        let class = env.get_object_class(activity)?;
+        env.register_native_methods(
+            &class,
+            &[NativeMethod {
+                name: "nativeInsets".into(),
+                sig: "(IIIIIIIIZ)V".into(),
+                fn_ptr: native_insets as *mut c_void,
+            }],
+        )
+    });
+    match result {
+        Ok(()) => BRIDGED.store(true, Ordering::Relaxed),
+        Err(error) => log::warn!("insets animation callbacks unavailable: {error}"),
+    }
+}
+
+pub(crate) fn is_bridged() -> bool {
+    BRIDGED.load(Ordering::Relaxed)
+}
+
+pub(crate) fn is_ime_animating() -> bool {
+    ANIMATING.load(Ordering::Relaxed)
+}
+
+pub(crate) fn has_pending() -> bool {
+    PENDING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
+
+pub(crate) fn take() -> Option<Update> {
+    PENDING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "JNI signature mirrors PatchworkActivity.nativeInsets"
+)]
+extern "system" fn native_insets(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    bar_left: jint,
+    bar_top: jint,
+    bar_right: jint,
+    bar_bottom: jint,
+    ime_left: jint,
+    ime_top: jint,
+    ime_right: jint,
+    ime_bottom: jint,
+    ime_animating: jboolean,
+) {
+    let animating = ime_animating != 0;
+    ANIMATING.store(animating, Ordering::Relaxed);
+    *PENDING.lock().unwrap_or_else(PoisonError::into_inner) = Some(Update {
+        reported: Reported {
+            bars: Sides {
+                left: bar_left,
+                top: bar_top,
+                right: bar_right,
+                bottom: bar_bottom,
+            },
+            keyboard: Sides {
+                left: ime_left,
+                top: ime_top,
+                right: ime_right,
+                bottom: ime_bottom,
+            },
+        },
+        animating,
+    });
+    keyboard::wake();
 }
 
 /// Reads the window's insets from Android, or `None` before the window is attached or when the

@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui::{
@@ -23,14 +23,48 @@ use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowH
 
 use super::display::AndroidDisplay;
 use super::keyboard::{self, Keyboard, Message};
-use super::{CallbackSlot, app, input, insets};
+use super::{CallbackSlot, app, back, input, insets};
+use crate::centroid::CentroidTracker;
 use crate::fling::FlingWatch;
+
+const MAX_FINGER_SAMPLES: usize = 64;
 
 thread_local! {
     /// Where the finger on the screen is, in logical pixels, while one is down.
     static FINGER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    static FINGER_SAMPLES: RefCell<Vec<(Instant, Point<Pixels>)>> = const { RefCell::new(Vec::new()) };
     /// Whether the app took the pan being handled for a gesture of its own.
     static ABSORBED: Cell<bool> = const { Cell::new(false) };
+    static WINDOW_SCALE: Cell<f32> = const { Cell::new(1.) };
+    static LAST_EXCLUSION: Cell<Option<(i32, i32, i32, i32)>> = const { Cell::new(None) };
+}
+
+pub fn set_gesture_exclusion(rect: Option<Bounds<Pixels>>) {
+    let scale = WINDOW_SCALE.get().max(f32::EPSILON);
+    let next = rect.map(|bounds| {
+        #[expect(clippy::cast_possible_truncation, reason = "screen pixel coordinate")]
+        let px_i32 = |v: f32| (v * scale).round() as i32;
+        (
+            px_i32(f32::from(bounds.origin.x)),
+            px_i32(f32::from(bounds.origin.y)),
+            px_i32(f32::from(bounds.right())),
+            px_i32(f32::from(bounds.bottom())),
+        )
+    });
+    if LAST_EXCLUSION.replace(next) == next {
+        return;
+    }
+    let (l, t, r, b) = next.unwrap_or((0, 0, 0, 0));
+    keyboard::call(
+        "setGestureExclusion",
+        "(IIII)V",
+        &[
+            keyboard::Argument::Int(l),
+            keyboard::Argument::Int(t),
+            keyboard::Argument::Int(r),
+            keyboard::Argument::Int(b),
+        ],
+    );
 }
 
 /// Tells the platform the app took the touch pan under way for a gesture of its own.
@@ -52,6 +86,21 @@ const STOP_TOUCH: u64 = 1 << 31;
 #[must_use]
 pub fn finger() -> Option<Point<Pixels>> {
     FINGER.get()
+}
+
+#[must_use]
+pub fn take_finger_samples() -> Vec<(Instant, Point<Pixels>)> {
+    FINGER_SAMPLES.with_borrow_mut(std::mem::take)
+}
+
+fn push_finger_sample(at: Instant, position: Point<Pixels>) {
+    FINGER_SAMPLES.with_borrow_mut(|samples| {
+        if samples.len() >= MAX_FINGER_SAMPLES {
+            let overflow = samples.len() + 1 - MAX_FINGER_SAMPLES;
+            samples.drain(..overflow);
+        }
+        samples.push((at, position));
+    });
 }
 
 /// A borrowed `ANativeWindow` that wgpu can make a surface from.
@@ -89,13 +138,17 @@ pub(crate) struct WindowState {
     size: Cell<Size<Pixels>>,
     scale: Cell<f32>,
     insets: RefCell<WindowInsets>,
+    reported_insets: Cell<Option<insets::Reported>>,
     active: Cell<bool>,
     visibility: Cell<WindowVisibility>,
     modifiers: Cell<Modifiers>,
     last_touch: Cell<Point<Pixels>>,
     touch_base: Cell<u64>,
+    touch_clock: Cell<Option<(i64, Instant)>>,
+    refresh_boosted: Cell<bool>,
     /// The primary touch currently open in GPUI, so a dropped release or focus loss can cancel it.
     active_touch: Cell<Option<(TouchId, Point<Pixels>)>>,
+    centroid: RefCell<CentroidTracker>,
     /// The touch under way and the fling it leaves, to stop a fling that holds up a tap.
     fling: RefCell<FlingWatch>,
     dirty: Cell<bool>,
@@ -112,6 +165,7 @@ pub(crate) struct WindowState {
     back_enabled: Cell<bool>,
     /// Whether the app took the system back key's press, so its release goes back.
     back_claimed: Cell<bool>,
+    back_start: Cell<Option<Point<Pixels>>>,
     close: CallbackSlot<Box<dyn FnOnce()>>,
 }
 
@@ -203,6 +257,8 @@ impl AndroidWindow {
         )?;
         let atlas: Arc<dyn PlatformAtlas> = Arc::clone(renderer.sprite_atlas()) as _;
         let scale = scale_factor();
+        WINDOW_SCALE.set(scale);
+        super::refresh_view_config(scale);
         let state = Rc::new(WindowState {
             renderer: RefCell::new(renderer),
             gpu_context,
@@ -211,12 +267,16 @@ impl AndroidWindow {
             size: Cell::new(logical_size(physical, scale)),
             scale: Cell::new(scale),
             insets: RefCell::new(WindowInsets::default()),
+            reported_insets: Cell::new(None),
             active: Cell::new(true),
             visibility: Cell::new(WindowVisibility::Visible),
             modifiers: Cell::new(Modifiers::default()),
             last_touch: Cell::new(Point::default()),
             touch_base: Cell::new(0),
+            touch_clock: Cell::new(None),
+            refresh_boosted: Cell::new(false),
             active_touch: Cell::new(None),
+            centroid: RefCell::default(),
             fling: RefCell::default(),
             dirty: Cell::new(true),
             input_handler: CallbackSlot::default(),
@@ -231,6 +291,7 @@ impl AndroidWindow {
             back: CallbackSlot::default(),
             back_enabled: Cell::new(false),
             back_claimed: Cell::new(false),
+            back_start: Cell::new(None),
             close: CallbackSlot::default(),
         });
         state.update_insets();
@@ -310,10 +371,15 @@ impl WindowState {
         };
         let scale = scale_factor();
         let logical = logical_size(physical, scale);
-        let changed = logical != self.size.get() || (scale - self.scale.get()).abs() > f32::EPSILON;
+        let scale_changed = (scale - self.scale.get()).abs() > f32::EPSILON;
+        let changed = logical != self.size.get() || scale_changed;
         self.renderer.borrow_mut().update_drawable_size(physical);
         self.size.set(logical);
         self.scale.set(scale);
+        WINDOW_SCALE.set(scale);
+        if scale_changed {
+            super::refresh_view_config(scale);
+        }
         self.dirty.set(true);
         if changed {
             self.resize.with(|callback| callback(logical, scale));
@@ -321,28 +387,63 @@ impl WindowState {
         self.update_insets();
     }
 
-    /// Recomputes the safe area and the keyboard's inset from what Android reports, falling back
-    /// to the activity's content rectangle, which takes in the keyboard too, when it reports
-    /// nothing.
-    pub(crate) fn update_insets(&self) {
-        let Some(physical) = self.native.borrow().as_ref().map(physical_size) else {
-            return;
+    pub(crate) fn has_surface(&self) -> bool {
+        self.native.borrow().is_some()
+    }
+
+    pub(crate) fn take_insets(&self) -> bool {
+        let Some(update) = insets::take() else {
+            return false;
         };
+        let changed = self.apply_reported_insets(update.reported);
+        changed && update.animating
+    }
+
+    fn apply_reported_insets(&self, reported: insets::Reported) -> bool {
+        self.reported_insets.set(Some(reported));
         let scale = self.scale.get();
-        let mut insets = self.insets.borrow().clone();
         let edges = |sides: insets::Sides| Edges {
             top: input::logical(sides.top.max(0), scale),
             left: input::logical(sides.left.max(0), scale),
             right: input::logical(sides.right.max(0), scale),
             bottom: input::logical(sides.bottom.max(0), scale),
         };
-        if let Some(reported) = insets::reported() {
-            insets.safe_area = edges(reported.bars);
-            insets.ime = edges(reported.keyboard);
+        let mut insets = self.insets.borrow().clone();
+        insets.safe_area = edges(reported.bars);
+        insets.ime = edges(reported.keyboard);
+        if *self.insets.borrow() == insets {
+            false
         } else {
-            insets.safe_area = content_insets(physical, scale);
-            insets.ime = Edges::default();
+            self.insets.replace(insets.clone());
+            self.dirty.set(true);
+            self.insets_changed.with(|callback| callback(insets));
+            true
         }
+    }
+
+    /// Recomputes the safe area and the keyboard's inset from what Android reports, falling back
+    /// to the activity's content rectangle, which takes in the keyboard too, when it reports
+    /// nothing.
+    pub(crate) fn update_insets(&self) {
+        if insets::is_ime_animating() {
+            return;
+        }
+        let Some(physical) = self.native.borrow().as_ref().map(physical_size) else {
+            return;
+        };
+        if let Some(reported) = self
+            .reported_insets
+            .get()
+            .filter(|_| insets::is_bridged())
+            .or_else(insets::reported)
+        {
+            self.apply_reported_insets(reported);
+            return;
+        }
+        let scale = self.scale.get();
+        let mut insets = self.insets.borrow().clone();
+        insets.safe_area = content_insets(physical, scale);
+        insets.ime = Edges::default();
         if *self.insets.borrow() != insets {
             self.insets.replace(insets.clone());
             self.dirty.set(true);
@@ -391,8 +492,10 @@ impl WindowState {
 
     /// Applies what the software keyboard sent since the last call: its edits to the focused
     /// field, and presses of its action key.
-    pub(crate) fn take_keyboard_input(&self) {
-        for message in keyboard::take() {
+    pub(crate) fn take_keyboard_input(&self) -> bool {
+        let messages = keyboard::take();
+        let any = !messages.is_empty();
+        for message in messages {
             match message {
                 Message::Edit {
                     text,
@@ -407,13 +510,71 @@ impl WindowState {
                 Message::Action => self.press_enter(),
             }
         }
+        any
+    }
+
+    pub(crate) fn take_back_events(&self) -> bool {
+        let events = back::take();
+        if events.is_empty() {
+            return false;
+        }
+        let scale = self.scale.get().max(f32::EPSILON);
+        let window = self.size.get();
+        let center = Point::new(window.width / 2., window.height / 2.);
+        for event in events {
+            let start_position = match event.phase {
+                BackGesturePhase::Started => {
+                    self.cancel_active_touch();
+                    let pos = if event.touch_x > 0. || event.touch_y > 0. {
+                        Point::new(
+                            gpui::px(event.touch_x / scale),
+                            gpui::px(event.touch_y / scale),
+                        )
+                    } else {
+                        center
+                    };
+                    self.back_start.set(Some(pos));
+                    self.back_claimed.set(true);
+                    pos
+                }
+                BackGesturePhase::Progressed => self.back_start.get().unwrap_or(center),
+                BackGesturePhase::Committed | BackGesturePhase::Cancelled => {
+                    self.back_claimed.set(false);
+                    self.back_start.take().unwrap_or(center)
+                }
+            };
+            if event.phase == BackGesturePhase::Committed
+                && self.back_enabled.get()
+                && self.back.with(|callback| callback()).is_some()
+            {
+                continue;
+            }
+            self.dispatch(&PlatformInput::BackGesture(BackGestureEvent {
+                phase: event.phase,
+                start_position,
+                progress: event.progress.clamp(0., 1.),
+            }));
+        }
+        true
     }
 
     /// Tells the software keyboard of changes to the focused field it has not seen. Call it
     /// after each frame, once GPUI has the field the frame drew.
     pub(crate) fn sync_keyboard(&self) {
+        let scale = self.scale.get();
         self.input_handler
-            .with(|handler| self.keyboard.sync(handler));
+            .with(|handler| self.keyboard.sync(handler, scale));
+    }
+
+    fn show_keyboard(&self) {
+        let scale = self.scale.get();
+        let shown = self
+            .input_handler
+            .with(|handler| self.keyboard.sync_and_show(handler, scale))
+            .unwrap_or(false);
+        if !shown {
+            keyboard::show();
+        }
     }
 
     /// Presses and releases Enter, as the keyboard's action key does in a field.
@@ -431,9 +592,39 @@ impl WindowState {
         self.dispatch(&PlatformInput::KeyUp(KeyUpEvent { keystroke }));
     }
 
+    fn set_refresh_boost(&self, active: bool) {
+        if self.refresh_boosted.replace(active) != active {
+            keyboard::call(
+                "setHighRefreshRate",
+                "(Z)V",
+                &[keyboard::Argument::Bool(active)],
+            );
+        }
+    }
+
+    fn event_instant(&self, time_nanos: i64, fallback: Instant) -> Instant {
+        let Some((base_nanos, base_instant)) = self.touch_clock.get() else {
+            return fallback;
+        };
+        let delta = time_nanos.saturating_sub(base_nanos);
+        if delta >= 0 {
+            base_instant
+                .checked_add(Duration::from_nanos(delta.unsigned_abs()))
+                .unwrap_or(fallback)
+        } else {
+            base_instant
+                .checked_sub(Duration::from_nanos(delta.unsigned_abs()))
+                .unwrap_or(base_instant)
+        }
+    }
+
     /// Cancels any touch still open in GPUI so an interrupted gesture or focus loss cannot leave
     /// GPUI's recognizer non-idle and ignoring subsequent touches.
     fn cancel_active_touch(&self) {
+        self.touch_clock.set(None);
+        self.set_refresh_boost(false);
+        self.centroid.borrow_mut().clear();
+        FINGER_SAMPLES.with_borrow_mut(Vec::clear);
         if let Some((id, position)) = self.active_touch.take() {
             FINGER.set(None);
             ABSORBED.set(false);
@@ -451,70 +642,94 @@ impl WindowState {
     /// Handles one motion event, returning whether GPUI used it.
     pub(crate) fn handle_motion(&self, event: &android_activity::input::MotionEvent<'_>) -> bool {
         use android_activity::input::MotionAction;
+        let now = Instant::now();
         if matches!(event.action(), MotionAction::Down) {
             self.cancel_active_touch();
             // Android reuses pointer ids from 0 in every gesture; GPUI needs fresh ids.
             self.touch_base
                 .set(self.touch_base.get().wrapping_add(1 << 32));
+            self.touch_clock.set(Some((event.event_time(), now)));
+            self.set_refresh_boost(true);
         }
         self.modifiers.set(input::modifiers(event.meta_state()));
-        let touches = input::touches(event, self.scale.get(), self.touch_base.get());
-        let now = Instant::now();
-        if matches!(event.action(), MotionAction::Down) {
-            ABSORBED.set(false);
-        }
-        if let (MotionAction::Down, Some(touch)) = (event.action(), touches.first()) {
-            self.active_touch.set(Some((touch.id, touch.position)));
-            if self.fling.borrow_mut().down(touch.id, touch.position, now) {
-                self.stop_fling();
+        let scale = self.scale.get();
+        let touch_base = self.touch_base.get();
+        let touches = input::touches(event, scale, touch_base);
+        let event_at = self.event_instant(event.event_time(), now);
+        match event.action() {
+            MotionAction::Down => {
+                ABSORBED.set(false);
+                FINGER_SAMPLES.with_borrow_mut(Vec::clear);
+                if let Some(touch) = touches.first() {
+                    let raw = input::centroid(event, scale).map_or(touch.position, |(_, pos)| pos);
+                    let pos = self.centroid.borrow_mut().down(raw);
+                    self.active_touch.set(Some((touch.id, touch.position)));
+                    FINGER.set(Some(pos));
+                    push_finger_sample(event_at, pos);
+                    if self.fling.borrow_mut().down(touch.id, pos, event_at) {
+                        self.stop_fling();
+                    }
+                }
             }
-        }
-        if matches!(event.action(), MotionAction::Move)
-            && let Some((active_id, _)) = self.active_touch.get()
-            && let Some(touch) = touches.iter().find(|t| t.id == active_id)
-        {
-            self.active_touch.set(Some((active_id, touch.position)));
-            self.fling
-                .borrow_mut()
-                .moved(active_id, touch.position, now);
+            MotionAction::PointerDown | MotionAction::PointerUp => {
+                if let Some((count, raw)) = input::centroid(event, scale) {
+                    let pos = self.centroid.borrow_mut().rebase(count, raw);
+                    FINGER.set(Some(pos));
+                }
+            }
+            MotionAction::Move => {
+                if let Some((active_id, _)) = self.active_touch.get() {
+                    if let Some(touch) = touches.iter().find(|t| t.id == active_id) {
+                        self.active_touch.set(Some((active_id, touch.position)));
+                    }
+                    let mut centroid = self.centroid.borrow_mut();
+                    let mut fling = self.fling.borrow_mut();
+                    for (hist_nanos, count, hist_raw) in input::centroid_history(event, scale) {
+                        let hist_at = self.event_instant(hist_nanos, event_at);
+                        let pos = centroid.moved(count, hist_raw);
+                        fling.moved(active_id, pos, hist_at);
+                        push_finger_sample(hist_at, pos);
+                    }
+                    if let Some((count, raw)) = input::centroid(event, scale) {
+                        let pos = centroid.moved(count, raw);
+                        FINGER.set(Some(pos));
+                        fling.moved(active_id, pos, event_at);
+                        push_finger_sample(event_at, pos);
+                    }
+                }
+            }
+            MotionAction::Up | MotionAction::Cancel => {
+                FINGER.set(None);
+            }
+            _ => {}
         }
         let mut handled = false;
         let active_id = self.active_touch.get().map(|(id, _)| id);
         for touch in &touches {
             self.last_touch.set(touch.position);
-            if active_id.is_none() || active_id == Some(touch.id) {
-                FINGER.set(
-                    matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved)
-                        .then_some(touch.position),
-                );
-            }
             handled |= self.dispatch(&PlatformInput::Touch(touch.clone()));
         }
         match event.action() {
-            MotionAction::Up | MotionAction::PointerUp => {
-                let primary_ended = active_id.filter(|id| touches.iter().any(|t| t.id == *id));
-                let stop = if let Some(id) = primary_ended {
-                    self.active_touch.set(None);
-                    FINGER.set(None);
-                    self.fling.borrow_mut().up(id, now)
-                } else {
-                    if matches!(event.action(), MotionAction::Up) {
-                        self.active_touch.set(None);
-                        FINGER.set(None);
-                    }
-                    false
-                };
-                let absorbed = (primary_ended.is_some()
-                    || matches!(event.action(), MotionAction::Up))
-                    && ABSORBED.take();
+            MotionAction::Up => {
+                let stop = active_id.is_some_and(|id| self.fling.borrow_mut().up(id, event_at));
+                self.active_touch.set(None);
+                self.centroid.borrow_mut().clear();
+                FINGER.set(None);
+                self.touch_clock.set(None);
+                self.set_refresh_boost(false);
+                let absorbed = ABSORBED.take();
                 if stop || absorbed {
                     self.stop_fling();
                 }
             }
             MotionAction::Cancel => {
                 self.active_touch.set(None);
+                self.centroid.borrow_mut().clear();
                 FINGER.set(None);
+                FINGER_SAMPLES.with_borrow_mut(Vec::clear);
                 ABSORBED.set(false);
+                self.touch_clock.set(None);
+                self.set_refresh_boost(false);
                 self.fling.borrow_mut().cancel();
             }
             _ => {}
@@ -804,10 +1019,11 @@ impl PlatformWindow for AndroidWindow {
 
     fn set_back_enabled(&self, enabled: bool) {
         self.0.back_enabled.set(enabled);
+        back::set_back_enabled(enabled);
     }
 
     fn show_soft_keyboard(&self) {
-        keyboard::show();
+        self.0.show_keyboard();
     }
 
     fn hide_soft_keyboard(&self) {

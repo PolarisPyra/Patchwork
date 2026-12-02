@@ -27,9 +27,17 @@ pub(crate) enum Frame {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Motion {
     /// Sliding in from the right (`pos`: `from` -> `0.0`).
-    Enter { from: f32, start: Instant },
+    Enter {
+        from: f32,
+        start: Instant,
+        length: Duration,
+    },
     /// Sliding off to the right (`pos`: `from` -> `1.0`).
-    Leave { from: f32, start: Instant },
+    Leave {
+        from: f32,
+        start: Instant,
+        length: Duration,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -42,16 +50,24 @@ struct State {
 impl State {
     fn sample_pos(&self, now: Instant) -> f32 {
         match self.motion {
-            Some(Motion::Enter { from, start }) => {
-                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+            Some(Motion::Enter {
+                from,
+                start,
+                length,
+            }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
                 if x < 1. {
                     from * (1. - fast_out_slow_in(x))
                 } else {
                     0.
                 }
             }
-            Some(Motion::Leave { from, start }) => {
-                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+            Some(Motion::Leave {
+                from,
+                start,
+                length,
+            }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
                 if x < 1. {
                     from + (1. - from) * fast_out_slow_in(x)
                 } else {
@@ -61,6 +77,10 @@ impl State {
             None => self.pos,
         }
     }
+}
+
+fn scaled_length(distance: f32) -> Duration {
+    LENGTH.mul_f32(distance.clamp(0.35, 1.))
 }
 
 /// The shown page's horizontal push/pop slide.
@@ -75,6 +95,29 @@ impl PageSlide {
         state.motion = Some(Motion::Enter {
             from: 1.,
             start: Instant::now(),
+            length: LENGTH,
+        });
+    }
+
+    pub(crate) fn hold(&self, progress: f32) {
+        let mut state = self.0.borrow_mut();
+        state.pos = progress.clamp(0., 1.);
+        state.motion = None;
+    }
+
+    pub(crate) fn cancel(&self) {
+        let mut state = self.0.borrow_mut();
+        let now = Instant::now();
+        let from = state.sample_pos(now);
+        if from <= 0. {
+            *state = State::default();
+            return;
+        }
+        state.pos = from;
+        state.motion = Some(Motion::Enter {
+            from,
+            start: now,
+            length: scaled_length(from),
         });
     }
 
@@ -87,7 +130,11 @@ impl PageSlide {
         let now = Instant::now();
         let from = state.sample_pos(now);
         state.pos = from;
-        state.motion = Some(Motion::Leave { from, start: now });
+        state.motion = Some(Motion::Leave {
+            from,
+            start: now,
+            length: scaled_length(1. - from),
+        });
     }
 
     /// Resets the slide immediately to home, as when switching root screens with no history.
@@ -100,8 +147,12 @@ impl PageSlide {
     pub(crate) fn frame(&self, now: Instant, width: f32) -> Frame {
         let mut state = self.0.borrow_mut();
         match state.motion {
-            Some(Motion::Enter { from, start }) => {
-                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+            Some(Motion::Enter {
+                from,
+                start,
+                length,
+            }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
                 if x < 1. {
                     state.pos = from * (1. - fast_out_slow_in(x));
                     Frame::At {
@@ -116,8 +167,12 @@ impl PageSlide {
                     }
                 }
             }
-            Some(Motion::Leave { from, start }) => {
-                let x = now.saturating_duration_since(start).as_secs_f32() / LENGTH.as_secs_f32();
+            Some(Motion::Leave {
+                from,
+                start,
+                length,
+            }) => {
+                let x = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
                 if x < 1. {
                     state.pos = from + (1. - from) * fast_out_slow_in(x);
                     Frame::At {
@@ -219,6 +274,43 @@ mod tests {
         assert!((rev_start - mid_before).abs() < 30.);
         assert_eq!(
             slide.frame(Instant::now() + Duration::from_secs(1), WIDTH),
+            Frame::Gone
+        );
+    }
+
+    #[test]
+    fn holding_scrubs_and_cancel_returns_home_while_leave_finishes_from_progress() {
+        let slide = PageSlide::default();
+        slide.hold(0.4);
+        assert_eq!(
+            slide.frame(Instant::now(), WIDTH),
+            Frame::At {
+                offset: WIDTH * 0.4,
+                moving: false,
+            }
+        );
+        slide.cancel();
+        let now = Instant::now();
+        assert!(matches!(
+            slide.frame(now, WIDTH),
+            Frame::At { offset, moving: true } if offset > 0. && offset <= WIDTH * 0.4
+        ));
+        assert_eq!(
+            slide.frame(now + Duration::from_secs(1), WIDTH),
+            Frame::At {
+                offset: 0.,
+                moving: false,
+            }
+        );
+        slide.hold(0.5);
+        slide.leave();
+        let now = Instant::now();
+        assert!(matches!(
+            slide.frame(now, WIDTH),
+            Frame::At { offset, moving: true } if offset >= WIDTH * 0.5
+        ));
+        assert_eq!(
+            slide.frame(now + Duration::from_secs(1), WIDTH),
             Frame::Gone
         );
     }

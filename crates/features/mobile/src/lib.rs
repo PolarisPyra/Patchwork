@@ -15,6 +15,7 @@ mod hold;
 pub mod hud;
 pub mod install;
 pub mod overlay;
+mod overscroll;
 pub mod pairing;
 pub mod prefs;
 pub mod projects;
@@ -48,10 +49,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ClickEvent, DispatchPhase, Div, ElementId,
-    FontWeight, Global, HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, RenderOnce, ScrollEvent, ScrollSource, SharedString, Styled as _,
-    TouchClickEvent, TouchPhase, Window, canvas, div, pulsating_between, px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div,
+    ElementId, FontWeight, Global, HitboxBehavior, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, RenderOnce, ScrollEvent, ScrollSource, SharedString,
+    Styled as _, TouchClickEvent, TouchPhase, Window, canvas, div, pulsating_between, px,
 };
 use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm};
@@ -458,6 +459,20 @@ pub(crate) fn absorb_fling(cx: &App) -> bool {
     };
     (absorber.0)();
     true
+}
+
+struct GestureExclusion(Rc<dyn Fn(Option<Bounds<Pixels>>)>);
+
+impl Global for GestureExclusion {}
+
+pub fn set_gesture_exclusion(handler: impl Fn(Option<Bounds<Pixels>>) + 'static, cx: &mut App) {
+    cx.set_global(GestureExclusion(Rc::new(handler)));
+}
+
+pub(crate) fn exclude_system_gesture(rect: Option<Bounds<Pixels>>, cx: &App) {
+    if let Some(exclusion) = cx.try_global::<GestureExclusion>() {
+        (exclusion.0)(rect);
+    }
 }
 
 /// A list row's mark `size` across: `glyph` in a round tile, in the theme's greys, so the

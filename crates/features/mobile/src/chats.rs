@@ -5,20 +5,21 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::list::ListItem;
-use gpui::prelude::FluentBuilder as _;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::v_flex;
+use gpui::component::{h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Subscription, Styled as _, Window, div,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Subscription, Styled as _, Window, div, px,
 };
-use patchwork_client::Session;
-use patchwork_design_icons::IconName;
-use patchwork_design_theme::theme;
+use patchwork_client::{PendingApproval, Session};
+use patchwork_design_icons::{IconName, icon};
+use patchwork_design_theme::{Theme, fs_xs, tabular_figures, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::actions::{self, chat_key, title_of};
@@ -131,8 +132,54 @@ impl Focusable for ChatsScreen {
     }
 }
 
-/// The quiet line under a chat's title: what it is doing, or which agent it runs.
-fn preview(chat: &Chat, t: &patchwork_design_theme::Theme) -> AnyElement {
+pub(crate) fn approval_counts(approvals: &[PendingApproval]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for approval in approvals {
+        *counts.entry(approval.chat_id.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+pub(crate) fn approval_badge(count: usize, t: &Theme) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .h(px(20.))
+        .px_1p5()
+        .gap_1()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(t.warning_soft)
+        .text_color(t.warning)
+        .text_size(px(fs_xs()))
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_features(tabular_figures())
+        .child(icon(IconName::Bell, 11.))
+        .child(count.to_string())
+}
+
+fn preview(chat: &Chat, pending_approvals: usize, t: &Theme) -> AnyElement {
+    if pending_approvals > 0 {
+        let label = if pending_approvals == 1 {
+            "Needs approval".to_string()
+        } else {
+            format!("{pending_approvals} approvals waiting")
+        };
+        return h_flex()
+            .items_center()
+            .gap_1p5()
+            .min_w_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(t.warning)
+                    .child(label),
+            )
+            .child(approval_badge(pending_approvals, t))
+            .into_any_element();
+    }
     match chat.status {
         ChatStatus::Running => "Working…".into_any_element(),
         ChatStatus::Error => div()
@@ -169,16 +216,18 @@ impl Render for ChatsScreen {
             .collect::<Vec<_>>();
         // Pinned chats come first, each part in the Patchwork's order.
         chats.sort_by_key(|c| !c.pinned);
+        let pending = approval_counts(&session.approvals.list);
         let held = overlay::held(cx);
         let mut rows = Vec::with_capacity(chats.len());
         for chat in &chats {
             let id = chat.id.clone();
+            let waiting = pending.get(&id).copied().unwrap_or(0);
             let lit = held.as_deref() == Some(chat_key(&id).as_str());
             let item = ListItem::new(SharedString::from(format!("chats.chat:{id}")))
                 .px_4()
                 .py_2p5()
                 .when(lit, |item| item.bg(crate::lit(&t)))
-                .child(chat_row(chat, now, &t))
+                .child(chat_row(chat, waiting, now, &t))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatsEvent::Open(id.clone()))));
             // A long press opens the chat's menu beside the row, which stays lit meanwhile.
             rows.push(div().relative().child(item).child(on_hold(hold(chat))));
@@ -254,9 +303,7 @@ pub(crate) fn hold(chat: &Chat) -> Hold {
     Rc::new(move |at, window, cx| actions::chat_menu(&chat, at, window, cx))
 }
 
-/// The inside of chat `chat`'s row in a list, at `now`: its mark, a pin when pinned, its title
-/// and when it last changed, and what it is doing.
-pub(crate) fn chat_row(chat: &Chat, now: u64, t: &patchwork_design_theme::Theme) -> gpui::Div {
+pub(crate) fn chat_row(chat: &Chat, pending_approvals: usize, now: u64, t: &Theme) -> gpui::Div {
     let live = chat.status == ChatStatus::Running;
     let time = if live {
         "Now".to_string()
@@ -274,8 +321,8 @@ pub(crate) fn chat_row(chat: &Chat, now: u64, t: &patchwork_design_theme::Theme)
         mark(glyph, MARK, t),
         title_of(chat),
         time,
-        preview(chat, t),
-        live,
+        preview(chat, pending_approvals, t),
+        live && pending_approvals == 0,
         t,
     )
 }
@@ -290,11 +337,32 @@ pub(crate) fn agent_name(agent: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::agent_name;
+    use patchwork_client::PendingApproval;
+
+    use super::{agent_name, approval_counts};
 
     #[test]
     fn an_agents_id_reads_as_its_name() {
         assert_eq!(agent_name("claude"), "Claude");
         assert_eq!(agent_name(""), "");
+    }
+
+    #[test]
+    fn approval_counts_groups_pending_approvals_by_chat() {
+        let approval = |id: &str, chat_id: &str| PendingApproval {
+            chat_id: chat_id.into(),
+            message_id: "m1".into(),
+            id: id.into(),
+            title: "Run tool".into(),
+            detail: String::new(),
+        };
+        let counts = approval_counts(&[
+            approval("a1", "c1"),
+            approval("a2", "c2"),
+            approval("a3", "c1"),
+        ]);
+        assert_eq!(counts.get("c1"), Some(&2));
+        assert_eq!(counts.get("c2"), Some(&1));
+        assert_eq!(counts.get("c3"), None);
     }
 }

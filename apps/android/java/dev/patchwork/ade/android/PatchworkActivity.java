@@ -8,9 +8,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -18,14 +27,33 @@ import android.speech.SpeechRecognizer;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
+import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewStructure;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
+import android.view.WindowManager;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.CursorAnchorInfo;
+import android.view.inputmethod.EditorBoundsInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.MimeTypeMap;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -33,6 +61,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * The app's activity: Android's NativeActivity, which runs the Rust app, plus a connection to the
@@ -50,13 +80,389 @@ import java.util.ArrayList;
  * crates/patchwork_android_platform/src/android/device.rs.
  */
 public final class PatchworkActivity extends NativeActivity {
+    private static final long REFRESH_HOLD_MS = 300L;
+    private static final int BARS_MASK =
+            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+    private static final int BACK_STARTED = 0;
+    private static final int BACK_PROGRESSED = 1;
+    private static final int BACK_COMMITTED = 2;
+    private static final int BACK_CANCELLED = 3;
+
     private Field field;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable releaseRefreshRate = () -> setPreferredRefreshRate(0f);
+    private float peakRefreshRate;
+    private boolean refreshBoosted;
+    private Object backCallback;
+    private boolean backCallbackRegistered;
+
+    private int imeAnimations;
+    private int startImeBottom;
+    private int endImeBottom;
+    private boolean hasEndImeBottom;
+    private int sentBarL = -1;
+    private int sentBarT = -1;
+    private int sentBarR = -1;
+    private int sentBarB = -1;
+    private int sentImeL = -1;
+    private int sentImeT = -1;
+    private int sentImeR = -1;
+    private int sentImeB = -1;
+    private boolean sentImeAnimating;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        configureWindow();
+        peakRefreshRate = resolvePeakRefreshRate();
         field = new Field(this);
         addContentView(field, new ViewGroup.LayoutParams(1, 1));
+        installInsetsCallbacks();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        peakRefreshRate = resolvePeakRefreshRate();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_POINTER_UP:
+                boostRefreshRate(true);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                boostRefreshRate(false);
+                break;
+            default:
+                break;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    public void setHighRefreshRate(boolean active) {
+        runOnUiThread(() -> boostRefreshRate(active));
+    }
+
+    public void setBackEnabled(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        runOnUiThread(() -> updateBackCallback(enabled));
+    }
+
+    private void updateBackCallback(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 33 || enabled == backCallbackRegistered) {
+            return;
+        }
+        if (enabled) {
+            if (backCallback == null) {
+                backCallback =
+                        Build.VERSION.SDK_INT >= 34
+                                ? BackApi34.create(this)
+                                : BackApi33.create();
+            }
+            BackApi33.register(this, backCallback);
+            backCallbackRegistered = true;
+        } else if (backCallback != null) {
+            BackApi33.unregister(this, backCallback);
+            backCallbackRegistered = false;
+        }
+    }
+
+    private static void reportBack(int phase, float progress, float touchX, float touchY) {
+        try {
+            nativeBack(phase, progress, touchX, touchY);
+        } catch (UnsatisfiedLinkError notYet) {
+            return;
+        }
+    }
+
+    private static final class BackApi33 {
+        private static Object create() {
+            return (OnBackInvokedCallback)
+                    () -> {
+                        reportBack(BACK_STARTED, 0f, 0f, 0f);
+                        reportBack(BACK_COMMITTED, 1f, 0f, 0f);
+                    };
+        }
+
+        private static void register(PatchworkActivity activity, Object callback) {
+            activity.getOnBackInvokedDispatcher()
+                    .registerOnBackInvokedCallback(
+                            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                            (OnBackInvokedCallback) callback);
+        }
+
+        private static void unregister(PatchworkActivity activity, Object callback) {
+            activity.getOnBackInvokedDispatcher()
+                    .unregisterOnBackInvokedCallback((OnBackInvokedCallback) callback);
+        }
+    }
+
+    private static final class BackApi34 {
+        private static Object create(PatchworkActivity activity) {
+            return new OnBackAnimationCallback() {
+                @Override
+                public void onBackStarted(BackEvent backEvent) {
+                    activity.boostRefreshRate(true);
+                    reportBack(
+                            BACK_STARTED,
+                            backEvent.getProgress(),
+                            backEvent.getTouchX(),
+                            backEvent.getTouchY());
+                }
+
+                @Override
+                public void onBackProgressed(BackEvent backEvent) {
+                    activity.boostRefreshRate(true);
+                    reportBack(
+                            BACK_PROGRESSED,
+                            backEvent.getProgress(),
+                            backEvent.getTouchX(),
+                            backEvent.getTouchY());
+                }
+
+                @Override
+                public void onBackInvoked() {
+                    activity.boostRefreshRate(false);
+                    reportBack(BACK_COMMITTED, 1f, 0f, 0f);
+                }
+
+                @Override
+                public void onBackCancelled() {
+                    activity.boostRefreshRate(false);
+                    reportBack(BACK_CANCELLED, 0f, 0f, 0f);
+                }
+            };
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureWindow() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        window.setDecorFitsSystemWindows(false);
+        WindowManager.LayoutParams params = window.getAttributes();
+        if (params.layoutInDisplayCutoutMode
+                != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+            params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            window.setAttributes(params);
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        }
+        window.setNavigationBarContrastEnforced(false);
+    }
+
+    private float resolvePeakRefreshRate() {
+        Display display = getDisplay();
+        if (display == null) {
+            return 0f;
+        }
+        Display.Mode current = display.getMode();
+        if (current == null) {
+            return 0f;
+        }
+        int width = current.getPhysicalWidth();
+        int height = current.getPhysicalHeight();
+        float minRate = Float.MAX_VALUE;
+        float maxRate = 0f;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == width && mode.getPhysicalHeight() == height) {
+                float rate = mode.getRefreshRate();
+                if (rate < minRate) {
+                    minRate = rate;
+                }
+                if (rate > maxRate) {
+                    maxRate = rate;
+                }
+            }
+        }
+        return maxRate - minRate >= 1.0f ? maxRate : 0f;
+    }
+
+    private void boostRefreshRate(boolean active) {
+        if (peakRefreshRate <= 0f) {
+            return;
+        }
+        mainHandler.removeCallbacks(releaseRefreshRate);
+        if (active) {
+            if (!refreshBoosted) {
+                setPreferredRefreshRate(peakRefreshRate);
+            }
+        } else {
+            mainHandler.postDelayed(releaseRefreshRate, REFRESH_HOLD_MS);
+        }
+    }
+
+    private void setPreferredRefreshRate(float rate) {
+        refreshBoosted = rate > 0f;
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        WindowManager.LayoutParams params = window.getAttributes();
+        if (params.preferredRefreshRate != rate) {
+            params.preferredRefreshRate = rate;
+            window.setAttributes(params);
+        }
+    }
+
+    private void installInsetsCallbacks() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        View target = findViewById(android.R.id.content);
+        if (target == null) {
+            target = window.getDecorView();
+        }
+        final View root = target;
+        root.setOnApplyWindowInsetsListener(
+                (view, insets) -> {
+                    Insets bars = insets.getInsets(BARS_MASK);
+                    if (imeAnimations == 0) {
+                        Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                        reportInsets(bars, ime, false);
+                    } else if (sentImeL >= 0) {
+                        reportInsets(
+                                bars,
+                                Insets.of(sentImeL, sentImeT, sentImeR, sentImeB),
+                                true);
+                    }
+                    return view.onApplyWindowInsets(insets);
+                });
+        root.setWindowInsetsAnimationCallback(
+                new WindowInsetsAnimation.Callback(
+                        WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    @Override
+                    public void onPrepare(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
+                            return;
+                        }
+                        imeAnimations++;
+                        startImeBottom = Math.max(0, sentImeB);
+                        hasEndImeBottom = false;
+                        boostRefreshRate(true);
+                    }
+
+                    @Override
+                    public WindowInsetsAnimation.Bounds onStart(
+                            WindowInsetsAnimation animation,
+                            WindowInsetsAnimation.Bounds bounds) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0
+                                && animation.getDurationMillis() >= 0) {
+                            WindowInsets current = root.getRootWindowInsets();
+                            if (current != null) {
+                                endImeBottom = current.getInsets(WindowInsets.Type.ime()).bottom;
+                                hasEndImeBottom = true;
+                            }
+                        }
+                        return bounds;
+                    }
+
+                    @Override
+                    public WindowInsets onProgress(
+                            WindowInsets insets, List<WindowInsetsAnimation> runningAnimations) {
+                        WindowInsetsAnimation imeAnim = null;
+                        for (int i = runningAnimations.size() - 1; i >= 0; i--) {
+                            WindowInsetsAnimation anim = runningAnimations.get(i);
+                            if ((anim.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                                imeAnim = anim;
+                                break;
+                            }
+                        }
+                        if (imeAnim == null) {
+                            return insets;
+                        }
+                        Insets bars = insets.getInsets(BARS_MASK);
+                        Insets rawIme = insets.getInsets(WindowInsets.Type.ime());
+                        int bottom = rawIme.bottom;
+                        if (hasEndImeBottom) {
+                            float fraction =
+                                    Math.max(0f, Math.min(1f, imeAnim.getInterpolatedFraction()));
+                            bottom =
+                                    Math.round(
+                                            startImeBottom
+                                                    + (endImeBottom - startImeBottom) * fraction);
+                        }
+                        reportInsets(
+                                bars,
+                                Insets.of(rawIme.left, rawIme.top, rawIme.right, bottom),
+                                true);
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
+                            return;
+                        }
+                        if (imeAnimations > 0) {
+                            imeAnimations--;
+                        }
+                        if (imeAnimations == 0) {
+                            hasEndImeBottom = false;
+                            WindowInsets current = root.getRootWindowInsets();
+                            if (current != null) {
+                                reportInsets(
+                                        current.getInsets(BARS_MASK),
+                                        current.getInsets(WindowInsets.Type.ime()),
+                                        false);
+                            }
+                            boostRefreshRate(false);
+                            root.requestApplyInsets();
+                        }
+                    }
+                });
+        root.requestApplyInsets();
+    }
+
+    private void reportInsets(Insets bars, Insets ime, boolean animating) {
+        if (bars.left == sentBarL
+                && bars.top == sentBarT
+                && bars.right == sentBarR
+                && bars.bottom == sentBarB
+                && ime.left == sentImeL
+                && ime.top == sentImeT
+                && ime.right == sentImeR
+                && ime.bottom == sentImeB
+                && animating == sentImeAnimating) {
+            return;
+        }
+        try {
+            nativeInsets(
+                    bars.left,
+                    bars.top,
+                    bars.right,
+                    bars.bottom,
+                    ime.left,
+                    ime.top,
+                    ime.right,
+                    ime.bottom,
+                    animating);
+            sentBarL = bars.left;
+            sentBarT = bars.top;
+            sentBarR = bars.right;
+            sentBarB = bars.bottom;
+            sentImeL = ime.left;
+            sentImeT = ime.top;
+            sentImeR = ime.right;
+            sentImeB = ime.bottom;
+            sentImeAnimating = animating;
+        } catch (UnsatisfiedLinkError notYet) {
+            return;
+        }
     }
 
     // Called by Rust on its own thread; each hands the work to the UI thread.
@@ -77,9 +483,61 @@ public final class PatchworkActivity extends NativeActivity {
         runOnUiThread(() -> field.start(text, selStart, selEnd, inputType, imeOptions, generation));
     }
 
+    public void keyboardStartAndShow(
+            String text, int selStart, int selEnd, int inputType, int imeOptions, int generation) {
+        runOnUiThread(
+                () -> field.startAndShow(text, selStart, selEnd, inputType, imeOptions, generation));
+    }
+
     /** Tells the keyboard the app changed the field's text or selection. */
     public void keyboardUpdate(String text, int selStart, int selEnd, int generation) {
         runOnUiThread(() -> field.update(text, selStart, selEnd, generation));
+    }
+
+    public void keyboardBounds(int left, int top, int right, int bottom) {
+        runOnUiThread(() -> field.setBounds(left, top, right, bottom));
+    }
+
+    public float[] gestureConfig() {
+        ViewConfiguration vc = ViewConfiguration.get(this);
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        return new float[] {
+            vc.getScaledTouchSlop(),
+            vc.getScaledDoubleTapSlop(),
+            ViewConfiguration.getDoubleTapTimeout(),
+            ViewConfiguration.getLongPressTimeout(),
+            vc.getScaledMinimumFlingVelocity(),
+            vc.getScaledMaximumFlingVelocity(),
+            ViewConfiguration.getScrollFriction(),
+            metrics.ydpi
+        };
+    }
+
+    public void setGestureExclusion(int left, int top, int right, int bottom) {
+        runOnUiThread(
+                () -> {
+                    Window window = getWindow();
+                    if (window == null) {
+                        return;
+                    }
+                    View decor = window.getDecorView();
+                    if (right <= left || bottom <= top) {
+                        decor.setSystemGestureExclusionRects(Collections.emptyList());
+                        return;
+                    }
+                    float density = getResources().getDisplayMetrics().density;
+                    int maxHeight = Math.max(1, Math.round(200f * density));
+                    int clampedTop = top;
+                    int clampedBottom = bottom;
+                    if (clampedBottom - clampedTop > maxHeight) {
+                        int centerY = (clampedTop + clampedBottom) / 2;
+                        clampedTop = centerY - maxHeight / 2;
+                        clampedBottom = clampedTop + maxHeight;
+                    }
+                    decor.setSystemGestureExclusionRects(
+                            Collections.singletonList(
+                                    new Rect(left, clampedTop, right, clampedBottom)));
+                });
     }
 
     /** Taps the vibration motor once, the click a pressed button gives. */
@@ -391,6 +849,8 @@ public final class PatchworkActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(releaseRefreshRate);
+        updateBackCallback(false);
         if (recognizer != null) {
             recognizer.destroy();
             recognizer = null;
@@ -470,25 +930,100 @@ public final class PatchworkActivity extends NativeActivity {
     /** The keyboard's action key (Send, Done, Search...) was pressed. */
     static native void nativeAction();
 
+    static native void nativeInsets(
+            int barLeft,
+            int barTop,
+            int barRight,
+            int barBottom,
+            int imeLeft,
+            int imeTop,
+            int imeRight,
+            int imeBottom,
+            boolean imeAnimating);
+
+    static native void nativeBack(int phase, float progress, float touchX, float touchY);
+
+    private static final class BoundsApi33 {
+        private static void apply(CursorAnchorInfo.Builder builder, Rect bounds) {
+            RectF rect = new RectF(bounds);
+            builder.setEditorBoundsInfo(
+                    new EditorBoundsInfo.Builder()
+                            .setEditorBounds(rect)
+                            .setHandwritingBounds(rect)
+                            .build());
+        }
+    }
+
     /** The invisible view the keyboard binds to, holding the focused field's text. */
     private static final class Field extends View {
+        private static final String[] CONTENT_MIME_TYPES = {
+            "image/*", "image/png", "image/jpeg", "image/webp", "image/gif"
+        };
+
         private final InputMethodManager keyboard;
+        private final AutofillManager autofill;
         private final Editable text = Editable.Factory.getInstance().newEditable("");
+        private final Rect cursorBounds = new Rect();
+        private final int[] windowOffset = new int[2];
         private int inputType = InputType.TYPE_CLASS_TEXT;
         private int imeOptions = EditorInfo.IME_ACTION_DONE;
         /** The last state Rust sent; edits name it so Rust can drop those made before it. */
         private int generation;
+        private boolean hasCursorBounds;
+        private boolean monitorCursor;
 
         Field(Context context) {
             super(context);
             keyboard = context.getSystemService(InputMethodManager.class);
+            autofill = context.getSystemService(AutofillManager.class);
             setFocusable(true);
             setFocusableInTouchMode(true);
+            setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         }
 
         @Override
         public boolean onCheckIsTextEditor() {
             return true;
+        }
+
+        @Override
+        public int getAutofillType() {
+            return View.AUTOFILL_TYPE_TEXT;
+        }
+
+        @Override
+        public AutofillValue getAutofillValue() {
+            return AutofillValue.forText(text.toString());
+        }
+
+        @Override
+        public void autofill(AutofillValue value) {
+            if (value == null || !value.isText()) {
+                return;
+            }
+            CharSequence inserted = value.getTextValue();
+            String next = inserted != null ? inserted.toString() : "";
+            text.replace(0, text.length(), next);
+            BaseInputConnection.removeComposingSpans(text);
+            Selection.setSelection(text, text.length());
+            edited();
+        }
+
+        @Override
+        public void onProvideAutofillStructure(ViewStructure structure, int flags) {
+            super.onProvideAutofillStructure(structure, flags);
+            structure.setAutofillType(View.AUTOFILL_TYPE_TEXT);
+            structure.setAutofillValue(getAutofillValue());
+            structure.setInputType(inputType);
+            if (hasCursorBounds) {
+                structure.setDimens(
+                        cursorBounds.left,
+                        cursorBounds.top,
+                        0,
+                        0,
+                        Math.max(1, cursorBounds.width()),
+                        Math.max(1, cursorBounds.height()));
+            }
         }
 
         @Override
@@ -499,6 +1034,7 @@ public final class PatchworkActivity extends NativeActivity {
             info.initialSelStart = Selection.getSelectionStart(text);
             info.initialSelEnd = Selection.getSelectionEnd(text);
             info.setInitialSurroundingText(text);
+            info.contentMimeTypes = CONTENT_MIME_TYPES;
             Connection connection = new Connection(this);
             info.initialCapsMode = connection.getCursorCapsMode(inputType);
             return connection;
@@ -510,6 +1046,7 @@ public final class PatchworkActivity extends NativeActivity {
         }
 
         void hide() {
+            monitorCursor = false;
             keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
         }
 
@@ -519,6 +1056,23 @@ public final class PatchworkActivity extends NativeActivity {
             imeOptions = options;
             set(value, selStart, selEnd);
             keyboard.restartInput(this);
+            if (monitorCursor) {
+                pushCursorAnchor();
+            }
+        }
+
+        void startAndShow(
+                String value, int selStart, int selEnd, int type, int options, int generation) {
+            this.generation = generation;
+            inputType = type;
+            imeOptions = options;
+            set(value, selStart, selEnd);
+            requestFocus();
+            keyboard.restartInput(this);
+            keyboard.showSoftInput(this, 0);
+            if (monitorCursor) {
+                pushCursorAnchor();
+            }
         }
 
         void update(String value, int selStart, int selEnd, int generation) {
@@ -531,6 +1085,57 @@ public final class PatchworkActivity extends NativeActivity {
                 set(value, selStart, selEnd);
                 keyboard.restartInput(this);
             }
+            if (monitorCursor) {
+                pushCursorAnchor();
+            }
+        }
+
+        void setBounds(int left, int top, int right, int bottom) {
+            if (right <= left || bottom <= top) {
+                hasCursorBounds = false;
+                return;
+            }
+            cursorBounds.set(left, top, right, bottom);
+            hasCursorBounds = true;
+            if (monitorCursor) {
+                pushCursorAnchor();
+            }
+        }
+
+        void requestCursorUpdates(boolean immediate, boolean monitor) {
+            monitorCursor = monitor;
+            if (immediate || monitor) {
+                pushCursorAnchor();
+            }
+        }
+
+        void pushCursorAnchor() {
+            if (!hasCursorBounds || keyboard == null) {
+                return;
+            }
+            CursorAnchorInfo.Builder builder = new CursorAnchorInfo.Builder();
+            int selStart = Selection.getSelectionStart(text);
+            int selEnd = Selection.getSelectionEnd(text);
+            builder.setSelectionRange(selStart, selEnd);
+            int compStart = BaseInputConnection.getComposingSpanStart(text);
+            int compEnd = BaseInputConnection.getComposingSpanEnd(text);
+            if (compStart >= 0 && compEnd > compStart) {
+                builder.setComposingText(compStart, text.subSequence(compStart, compEnd));
+            }
+            getLocationOnScreen(windowOffset);
+            Matrix matrix = new Matrix();
+            matrix.setTranslate(windowOffset[0], windowOffset[1]);
+            builder.setMatrix(matrix);
+            builder.setInsertionMarkerLocation(
+                    cursorBounds.left,
+                    cursorBounds.top,
+                    cursorBounds.bottom,
+                    cursorBounds.bottom,
+                    CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+            if (Build.VERSION.SDK_INT >= 33) {
+                BoundsApi33.apply(builder, cursorBounds);
+            }
+            keyboard.updateCursorAnchorInfo(this, builder.build());
         }
 
         private void set(String value, int selStart, int selEnd) {
@@ -551,11 +1156,17 @@ public final class PatchworkActivity extends NativeActivity {
                     Selection.getSelectionEnd(text),
                     BaseInputConnection.getComposingSpanStart(text),
                     BaseInputConnection.getComposingSpanEnd(text));
+            if (monitorCursor) {
+                pushCursorAnchor();
+            }
         }
 
         /** Tells the keyboard and Rust what an edit left. */
         void edited() {
             tell();
+            if (autofill != null) {
+                autofill.notifyValueChanged(this);
+            }
             try {
                 nativeEdit(
                         text.toString(),
@@ -701,6 +1312,60 @@ public final class PatchworkActivity extends NativeActivity {
         @Override
         public boolean performEditorAction(int actionCode) {
             field.action();
+            return true;
+        }
+
+        @Override
+        public boolean requestCursorUpdates(int cursorUpdateMode) {
+            boolean immediate = (cursorUpdateMode & InputConnection.CURSOR_UPDATE_IMMEDIATE) != 0;
+            boolean monitor = (cursorUpdateMode & InputConnection.CURSOR_UPDATE_MONITOR) != 0;
+            field.requestCursorUpdates(immediate, monitor);
+            return true;
+        }
+
+        @Override
+        public boolean commitContent(InputContentInfo inputContentInfo, int flags, Bundle opts) {
+            if (inputContentInfo == null) {
+                return false;
+            }
+            boolean grant = (flags & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
+            if (grant) {
+                try {
+                    inputContentInfo.requestPermission();
+                } catch (RuntimeException denied) {
+                    return false;
+                }
+            }
+            Uri uri = inputContentInfo.getContentUri();
+            ContentResolver resolver = field.getContext().getContentResolver();
+            String mime =
+                    inputContentInfo.getDescription().getMimeTypeCount() > 0
+                            ? inputContentInfo.getDescription().getMimeType(0)
+                            : resolver.getType(uri);
+            new Thread(
+                            () -> {
+                                try {
+                                    String name = nameOf(resolver, uri);
+                                    if ("file".equals(name) && mime != null) {
+                                        String ext =
+                                                MimeTypeMap.getSingleton()
+                                                        .getExtensionFromMimeType(mime);
+                                        if (ext != null && !ext.isEmpty()) {
+                                            name = "pasted." + ext;
+                                        }
+                                    }
+                                    byte[] bytes = read(resolver, uri);
+                                    nativeFile(name, bytes);
+                                } catch (UnsatisfiedLinkError notYet) {
+                                    // Ignored before native registration.
+                                } finally {
+                                    if (grant) {
+                                        inputContentInfo.releasePermission();
+                                    }
+                                }
+                            },
+                            "Patchwork IME content")
+                    .start();
             return true;
         }
     }

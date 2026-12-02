@@ -2,6 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+mod back;
 mod device;
 mod dispatcher;
 mod display;
@@ -20,14 +21,16 @@ use std::rc::Rc;
 
 use android_activity::AndroidApp;
 
+pub use back::set_back_enabled;
+pub use crate::fling::touch_slop;
 pub use device::{
     DeviceEvent, Install, Speech, install_update, on_device_event, pick_files, speech_cancel,
     speech_start, speech_stop,
 };
 pub use display::refresh_rate;
-pub use window::{absorb_fling, finger};
 pub use frames::{Patchwork_onCreate, presented};
 pub use platform::AndroidPlatform;
+pub use window::{absorb_fling, finger, set_gesture_exclusion, take_finger_samples};
 
 thread_local! {
     /// The activity this thread's `android_main` runs.
@@ -47,7 +50,35 @@ pub fn haptic() {
 pub fn init(app: AndroidApp) {
     APP.with_borrow_mut(|slot| *slot = Some(app));
     keyboard::register();
+    insets::register();
+    back::register();
     device::register();
+}
+
+pub(crate) fn refresh_view_config(scale: f32) {
+    let result = java::with_activity(4, |env, activity| {
+        let value = env
+            .call_method(activity, "gestureConfig", "()[F", &[])?
+            .l()?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let array = jni::objects::JFloatArray::from(value);
+        let len = env.get_array_length(&array)?;
+        if len < 8 {
+            return Ok(None);
+        }
+        let mut buf = [0f32; 8];
+        env.get_float_array_region(&array, 0, &mut buf)?;
+        Ok(Some(buf))
+    });
+    match result {
+        Ok(Some(raw)) => {
+            crate::fling::set_view_config(crate::fling::ViewConfig::from_android(&raw, scale));
+        }
+        Ok(None) => {}
+        Err(error) => log::warn!("ViewConfiguration query failed: {error}"),
+    }
 }
 
 /// Returns the activity this thread's `android_main` gave to [`init`].

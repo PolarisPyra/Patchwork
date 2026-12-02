@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gpui::component::Root;
 use gpui::{App, AppContext as _, Application, WindowOptions};
 use patchwork_android_platform::android_activity::AndroidApp;
 use patchwork_client::{Pairing, Session};
@@ -45,6 +46,10 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
             patchwork_mobile::scan::set_camera(camera, cx);
             patchwork_mobile::set_haptic(patchwork_android_platform::haptic, cx);
             patchwork_mobile::set_absorb_fling(patchwork_android_platform::absorb_fling, cx);
+            patchwork_mobile::set_gesture_exclusion(
+                patchwork_android_platform::set_gesture_exclusion,
+                cx,
+            );
             crate::voice::connect(cx);
             if let Some(dir) = data {
                 keep_prefs(dir.clone(), cx);
@@ -57,7 +62,8 @@ pub extern "Rust" fn android_main(app: AndroidApp) {
                     window.appearance(),
                     cx,
                 );
-                cx.new(|cx| Nav::new(window, cx))
+                let nav = cx.new(|cx| Nav::new(window, cx));
+                cx.new(|cx| Root::new(nav, window, cx))
             });
             if let Err(error) = opened {
                 log::error!("failed to open the window: {error:#}");
