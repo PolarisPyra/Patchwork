@@ -26,7 +26,8 @@ use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::message::MessageAlignment;
 use gpui::component::speech::{SpeechEvent, SpeechState};
-use gpui::component::{Disableable as _, h_flex, v_flex};
+use gpui::component::progress::Progress;
+use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Autocapitalize, Context, Div,
     Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight, Hsla, ImageSource,
@@ -37,12 +38,14 @@ use gpui::{
 };
 use patchwork_client::{Features, Session};
 use patchwork_design_icons::IconName;
-use patchwork_design_icons::icon;
+use patchwork_design_icons::{Spinner, icon};
 use patchwork_design_text::full_elapsed;
 use patchwork_design_text::markdown::markdown;
 use patchwork_design_theme::{Theme, font_mono, fs, fs_md, fs_sm, fs_xs, tabular_figures, theme};
 use patchwork_protocol::chats::ChatStatus;
-use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
+use patchwork_protocol::messages::{
+    ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Role, ToolStatus,
+};
 use patchwork_views_chat::image_markdown::without_image_markdown;
 
 use crate::compat;
@@ -87,6 +90,7 @@ const BUBBLE_RADIUS: f32 = 12.;
 const BUBBLE_WIDTH: f32 = 0.8;
 const DOCK_RADIUS: f32 = 16.;
 const STOP_SQUARE: f32 = 10.;
+const PLAN_MAX_H: f32 = 240.;
 const INSET: f32 = 5.;
 const OVERDRAW: f32 = 800.;
 /// How long, in seconds, a streaming reply takes to catch up with the text that has arrived.
@@ -136,6 +140,7 @@ pub struct ChatScreen {
     /// Whether the chat is the first screen, so its top left opens the menu, not goes back.
     menu: bool,
     queue_collapsed: bool,
+    plan_open: bool,
     working_tick: Option<Task<()>>,
     /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
     /// the turn the rail is moved to, and puts what the microphone hears in the draft.
@@ -228,6 +233,7 @@ impl ChatScreen {
             sphere: (Instant::now(), 0.),
             menu: false,
             queue_collapsed: false,
+            plan_open: false,
             working_tick: None,
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
@@ -1112,6 +1118,7 @@ impl ChatScreen {
     ) -> Option<Div> {
         let messages = &Session::get(cx).messages.list;
         let activity = running.then(|| working_activity(messages, now_ms()));
+        let plan = running.then(|| plan_of(messages)).flatten();
         let waiting: Vec<&Message> = messages
             .iter()
             .filter(|m| m.status == MessageStatus::Queued)
@@ -1142,6 +1149,16 @@ impl ChatScreen {
                 });
             })
         };
+        let plan_toggle: DockTap = {
+            let me = cx.entity().downgrade();
+            Rc::new(move |_, cx| {
+                tick(cx);
+                let _ = me.update(cx, |this, cx| {
+                    this.plan_open = !this.plan_open;
+                    cx.notify();
+                });
+            })
+        };
         let edit: QueuedEdit = {
             let me = cx.entity().downgrade();
             Rc::new(move |id, text, window, cx| {
@@ -1151,7 +1168,9 @@ impl ChatScreen {
             })
         };
         dock_sheet(
-            activity.as_ref(),
+            activity
+                .as_ref()
+                .map(|a| (a, plan.map(|steps| (steps, self.plan_open)))),
             !talking,
             &waiting,
             self.queue_collapsed,
@@ -1160,6 +1179,7 @@ impl ChatScreen {
                 scroll: Some(scroll),
                 stop: Some(stop),
                 toggle: Some(toggle),
+                plan: Some(plan_toggle),
                 edit: Some(edit),
             },
             t,
@@ -1264,6 +1284,7 @@ struct WorkingActivity {
 }
 
 type DockTap = Rc<dyn Fn(&mut Window, &mut App)>;
+type ShownPlan<'a> = (&'a [PlanStep], bool);
 type QueuedEdit = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 
 #[derive(Default)]
@@ -1271,6 +1292,7 @@ struct DockHandlers {
     scroll: Option<DockTap>,
     stop: Option<DockTap>,
     toggle: Option<DockTap>,
+    plan: Option<DockTap>,
     edit: Option<QueuedEdit>,
 }
 
@@ -1462,6 +1484,143 @@ fn working_bar(
                 }))
                 .children(stop),
         )
+}
+
+fn plan_of(messages: &[Message]) -> Option<&[PlanStep]> {
+    let last = messages
+        .iter()
+        .rev()
+        .find(|m| m.status != MessageStatus::Queued)?;
+    if last.role != Role::Assistant {
+        return None;
+    }
+    last.parts
+        .iter()
+        .rev()
+        .find_map(|p| match p {
+            Part::Plan { steps } => Some(steps.as_slice()),
+            _ => None,
+        })
+        .filter(|steps| !steps.is_empty())
+}
+
+fn plan_done(steps: &[PlanStep]) -> usize {
+    steps
+        .iter()
+        .filter(|s| s.status == PlanStepStatus::Completed)
+        .count()
+}
+
+fn plan_current(steps: &[PlanStep]) -> Option<&PlanStep> {
+    steps
+        .iter()
+        .rev()
+        .find(|s| s.status == PlanStepStatus::InProgress)
+        .or_else(|| steps.iter().find(|s| s.status == PlanStepStatus::Pending))
+}
+
+fn plan_step_icon(status: PlanStepStatus, t: &Theme) -> AnyElement {
+    let slot = div().flex_none().mt_0p5();
+    match status {
+        PlanStepStatus::Completed => slot
+            .child(icon(IconName::Check, 14.).text_color(t.accent_text))
+            .into_any_element(),
+        PlanStepStatus::InProgress => slot
+            .child(Spinner::new().with_size(px(14.)).color(t.accent_text))
+            .into_any_element(),
+        PlanStepStatus::Pending | PlanStepStatus::Unknown => slot
+            .child(icon(IconName::Circle, 14.).text_color(t.text_subtle))
+            .into_any_element(),
+    }
+}
+
+fn plan_tray(steps: &[PlanStep], open: bool, on_toggle: Option<DockTap>, t: &Theme) -> Div {
+    let done = plan_done(steps);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a plan has far fewer steps than an f32 holds exactly"
+    )]
+    let percent = done as f32 * 100. / steps.len() as f32;
+    let header = h_flex()
+        .id("plan.toggle")
+        .w_full()
+        .min_h(px(40.))
+        .px_3()
+        .py_1p5()
+        .gap_2()
+        .items_center()
+        .cursor_pointer()
+        .active(|s| s.opacity(0.75))
+        .when_some(on_toggle, |d, f| {
+            d.on_click(move |_, window, cx| f(window, cx))
+        })
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(fs_sm()))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text)
+                .font_features(tabular_figures())
+                .child(format!("Tasks {done}/{}", steps.len())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_muted)
+                .children(plan_current(steps).map(|s| single_line(&s.text))),
+        )
+        .child(
+            Progress::new("plan.progress")
+                .small()
+                .value(percent)
+                .color(t.accent_text)
+                .flex_none()
+                .w_16(),
+        )
+        .child(
+            icon(
+                if open {
+                    IconName::CaretUp
+                } else {
+                    IconName::CaretDown
+                },
+                13.,
+            )
+            .flex_none()
+            .text_color(t.text_muted),
+        );
+    let list = open.then(|| {
+        v_flex()
+            .id("plan.steps")
+            .w_full()
+            .max_h(px(PLAN_MAX_H))
+            .overflow_y_scroll()
+            .gap_1p5()
+            .px_3()
+            .pb_2p5()
+            .text_size(px(fs_sm()))
+            .children(steps.iter().map(|step| {
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(plan_step_icon(step.status, t))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(if step.status == PlanStepStatus::Completed {
+                                t.text_muted
+                            } else {
+                                t.text
+                            })
+                            .child(step.text.clone()),
+                    )
+            }))
+    });
+    v_flex().w_full().child(header).children(list)
 }
 
 fn queued_tray(
@@ -1674,7 +1833,7 @@ fn queued_tray(
 }
 
 fn dock_sheet(
-    activity: Option<&WorkingActivity>,
+    working: Option<(&WorkingActivity, Option<ShownPlan<'_>>)>,
     show_stop: bool,
     waiting: &[&Message],
     queue_collapsed: bool,
@@ -1682,10 +1841,14 @@ fn dock_sheet(
     handlers: DockHandlers,
     t: &Theme,
 ) -> Option<Div> {
+    let activity = working.map(|(a, _)| a);
+    let plan = working.and_then(|(_, plan)| plan);
     if activity.is_none() && waiting.is_empty() {
         return None;
     }
-    let has_both = activity.is_some() && !waiting.is_empty();
+    let divider = || div().h(px(1.)).w_full().bg(t.border.opacity(0.6));
+    let plan_after_activity = activity.is_some() && plan.is_some();
+    let queue_after = (activity.is_some() || plan.is_some()) && !waiting.is_empty();
     Some(
         v_flex()
             .w_full()
@@ -1698,9 +1861,9 @@ fn dock_sheet(
             .children(
                 activity.map(|a| working_bar(a, show_stop, handlers.scroll, handlers.stop, t)),
             )
-            .when(has_both, |d| {
-                d.child(div().h(px(1.)).w_full().bg(t.border.opacity(0.6)))
-            })
+            .when(plan_after_activity, |d| d.child(divider()))
+            .children(plan.map(|(steps, open)| plan_tray(steps, open, handlers.plan, t)))
+            .when(queue_after, |d| d.child(divider()))
             .when(!waiting.is_empty(), |d| {
                 d.child(queued_tray(
                     waiting,
@@ -2020,7 +2183,8 @@ mod tests {
 
     use super::{
         ActivityTone, Block, GROW, Grow, Look, Toggle, advance, blocks, changed, extent,
-        fingerprint, message, queued, queued_display, revealed, tools_key, working_activity,
+        fingerprint, message, plan_current, plan_done, plan_of, queued, queued_display, revealed,
+        tools_key, working_activity,
     };
     use gpui::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui::{
@@ -2030,7 +2194,8 @@ mod tests {
     };
     use patchwork_design_theme::Theme;
     use patchwork_protocol::messages::{
-        ApprovalState, Message, MessageStatus, Part, Question, Role, ToolStatus,
+        ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Question, Role,
+        ToolStatus,
     };
 
     fn tool(summary: &str) -> Part {
@@ -2369,6 +2534,35 @@ mod tests {
         let act = working_activity(&[], 8_000);
         assert_eq!(act.label, "Working…");
         assert_eq!(act.elapsed, None);
+    }
+
+    #[test]
+    fn the_dock_shows_the_plan_of_the_reply_running_now() {
+        let step = |text: &str, status| PlanStep {
+            text: text.into(),
+            status,
+        };
+        let steps = vec![
+            step("Read", PlanStepStatus::Completed),
+            step("Edit", PlanStepStatus::InProgress),
+            step("Test", PlanStepStatus::Pending),
+        ];
+        let mut reply = sent(Role::Assistant, "");
+        reply.parts = vec![Part::Plan {
+            steps: steps.clone(),
+        }];
+        let mut queued_msg = sent(Role::User, "next");
+        queued_msg.status = MessageStatus::Queued;
+        let messages = [reply.clone(), queued_msg];
+        let shown = plan_of(&messages).expect("the reply's plan");
+        assert_eq!(plan_done(shown), 1);
+        assert_eq!(plan_current(shown).map(|s| s.text.as_str()), Some("Edit"));
+        assert!(plan_of(&[reply, sent(Role::User, "new turn")]).is_none());
+        let waiting = [
+            step("A", PlanStepStatus::Completed),
+            step("B", PlanStepStatus::Pending),
+        ];
+        assert_eq!(plan_current(&waiting).map(|s| s.text.as_str()), Some("B"));
     }
 
     #[test]
