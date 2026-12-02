@@ -15,7 +15,9 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::popover::Popover;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px, relative};
-use patchwork_client::local::core::chats::{BackgroundTask, Chat, TaskStatus};
+use patchwork_client::local::core::chats::{
+    ApprovalStatus, BackgroundTask, Chat, Part, StepStatus, TaskStatus,
+};
 use patchwork_design_icons::{IconName, Spinner, icon};
 use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius};
 use patchwork_platform::now_ms;
@@ -41,17 +43,91 @@ pub(crate) struct ChipState {
     ticking: bool,
 }
 
-/// A chat's background tasks, split as the chip counts them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LiveReply {
+    pub kind: String,
+    pub description: String,
+    pub started_at: u64,
+    pub waiting: bool,
+}
+
+fn single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl LiveReply {
+    pub(super) fn of(chat: &Chat) -> Option<Self> {
+        let reply = chat.live_reply()?;
+        let (kind, description, waiting) = if let Some(approval) = reply
+            .approvals
+            .iter()
+            .rfind(|a| a.status == ApprovalStatus::Pending)
+        {
+            let description = if let Some(first) = approval.questions.first() {
+                let q = single_line(&first.question);
+                if q.is_empty() {
+                    "Waiting for answer".to_string()
+                } else {
+                    q
+                }
+            } else {
+                let title = single_line(&approval.title);
+                if title.is_empty() {
+                    "Waiting for approval".to_string()
+                } else {
+                    title
+                }
+            };
+            ("Waiting".to_string(), description, true)
+        } else if let Some(tool) = reply
+            .tools
+            .iter()
+            .rfind(|t| t.status == StepStatus::Running)
+        {
+            let name = single_line(&tool.name);
+            let summary = single_line(&tool.summary);
+            let (kind, description) = match (name.is_empty(), summary.is_empty()) {
+                (false, false) => (name, summary),
+                (true, false) => ("Working".to_string(), summary),
+                (false, true) => ("Working".to_string(), name),
+                (true, true) => ("Reply".to_string(), "Running tool…".to_string()),
+            };
+            (kind, description, false)
+        } else if let Some(step) = reply
+            .plan
+            .iter()
+            .find(|s| s.status == StepStatus::Running)
+            .map(|s| single_line(&s.text))
+            .filter(|s| !s.is_empty())
+        {
+            ("Reply".to_string(), step, false)
+        } else if matches!(
+            reply.parts.last(),
+            Some(Part::Thinking { ended_at: None, .. })
+        ) {
+            ("Reply".to_string(), "Thinking…".to_string(), false)
+        } else if reply.text.trim().is_empty() {
+            ("Reply".to_string(), "Working…".to_string(), false)
+        } else {
+            ("Reply".to_string(), "Writing reply…".to_string(), false)
+        };
+        Some(Self {
+            kind,
+            description,
+            started_at: reply.created_at,
+            waiting,
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
-    /// Tasks still running or waiting, oldest first.
+    pub reply: Option<LiveReply>,
     pub live: Vec<BackgroundTask>,
-    /// Tasks that Patchwork closing ended, which the user has not run again or dismissed.
     pub stopped: Vec<BackgroundTask>,
 }
 
 impl Tasks {
-    /// The open chat's tasks, leaving out those in `hidden`, which another card lists.
     pub(super) fn of(chat: &Chat, hidden: &[String]) -> Self {
         let all = chat.messages.iter().flat_map(|m| &m.background);
         let mut live: Vec<BackgroundTask> = all
@@ -61,16 +137,18 @@ impl Tasks {
             .collect();
         live.sort_by_key(|task| task.started_at);
         let stopped = all.filter(|task| task.cut_off).cloned().collect();
-        Self { live, stopped }
+        Self {
+            reply: LiveReply::of(chat),
+            live,
+            stopped,
+        }
     }
 
-    /// Whether there is nothing to show, so the chip is left out.
     pub(super) fn is_empty(&self) -> bool {
-        self.live.is_empty() && self.stopped.is_empty()
+        self.reply.is_none() && self.live.is_empty() && self.stopped.is_empty()
     }
 }
 
-/// What the chip says: how many run and for how long the oldest has, else how many ended.
 fn chip_label(live: usize, stopped: usize, oldest_ms: Option<u64>) -> String {
     if live > 0 {
         let count = format!("{live} running");
@@ -80,7 +158,6 @@ fn chip_label(live: usize, stopped: usize, oldest_ms: Option<u64>) -> String {
     }
 }
 
-/// What a screen reader hears for the chip.
 fn chip_aria(live: usize, stopped: usize) -> String {
     match (live, stopped) {
         (0, n) => format!("{n} background tasks stopped when Patchwork closed"),
@@ -89,8 +166,41 @@ fn chip_aria(live: usize, stopped: usize) -> String {
     }
 }
 
+fn status_label(
+    reply: Option<&LiveReply>,
+    live: usize,
+    stopped: usize,
+    elapsed_ms: Option<u64>,
+) -> String {
+    let Some(reply) = reply else {
+        return chip_label(live, stopped, elapsed_ms);
+    };
+    let lead = if reply.waiting { "Waiting" } else { "Working" };
+    let head = if live > 0 {
+        format!("{lead} + {live}")
+    } else {
+        lead.to_string()
+    };
+    elapsed_ms.map_or(head.clone(), |ms| format!("{head} · {}", elapsed(ms)))
+}
+
+fn status_aria(reply: Option<&LiveReply>, live: usize, stopped: usize) -> String {
+    let Some(reply) = reply else {
+        return chip_aria(live, stopped);
+    };
+    let lead = if reply.waiting {
+        "Reply waiting for input"
+    } else {
+        "Reply working"
+    };
+    if live == 0 && stopped == 0 {
+        lead.to_string()
+    } else {
+        format!("{lead}, {}", chip_aria(live, stopped))
+    }
+}
+
 impl Composer {
-    /// The chip for the chat's background tasks, with their popover; none while there are none.
     pub(super) fn tasks_chip(
         &mut self,
         tasks: &Tasks,
@@ -102,15 +212,29 @@ impl Composer {
             return None;
         }
         let now = now_ms();
-        if !tasks.live.is_empty() {
+        if tasks.reply.is_some() || !tasks.live.is_empty() {
             self.tick_each_second(cx);
         }
-        let oldest = tasks
-            .live
-            .first()
-            .map(|task| now.saturating_sub(task.started_at));
+        let elapsed_ms = tasks
+            .reply
+            .as_ref()
+            .filter(|r| r.started_at > 0)
+            .map(|r| now.saturating_sub(r.started_at))
+            .or_else(|| {
+                tasks
+                    .live
+                    .first()
+                    .map(|task| now.saturating_sub(task.started_at))
+            });
         let (live, stopped) = (tasks.live.len(), tasks.stopped.len());
-        let lead = if live > 0 {
+        let waiting = tasks.reply.as_ref().is_some_and(|r| r.waiting);
+        let lead = if waiting {
+            div()
+                .size(px(6.))
+                .rounded_full()
+                .bg(t.warning)
+                .into_any_element()
+        } else if tasks.reply.is_some() || live > 0 {
             Spinner::new()
                 .with_size(px(12.))
                 .color(t.text_muted)
@@ -121,12 +245,24 @@ impl Composer {
                 .into_any_element()
         };
         let open = self.tasks.open;
+        let text_color = if waiting {
+            t.warning
+        } else if open {
+            t.text
+        } else {
+            t.text_muted
+        };
         let button = trigger(
             "background-tasks",
-            chip_aria(live, stopped),
+            status_aria(tasks.reply.as_ref(), live, stopped),
             div()
                 .child(div().flex_none().child(lead))
-                .child(div().flex_none().child(chip_label(live, stopped, oldest)))
+                .child(div().flex_none().child(status_label(
+                    tasks.reply.as_ref(),
+                    live,
+                    stopped,
+                    elapsed_ms,
+                )))
                 .child(
                     icon(
                         if open {
@@ -142,7 +278,7 @@ impl Composer {
             t,
             cx,
         )
-        .text_color(if open { t.text } else { t.text_muted });
+        .text_color(text_color);
         let body = open.then(|| self.tasks_body(tasks, now, t, cx));
         let composer = cx.entity().downgrade();
         Some(
@@ -166,7 +302,6 @@ impl Composer {
         )
     }
 
-    /// Draws the composer again in a second, for the elapsed times the chip shows.
     fn tick_each_second(&mut self, cx: &mut Context<Self>) {
         if self.tasks.ticking {
             return;
@@ -178,7 +313,6 @@ impl Composer {
         });
     }
 
-    /// The popover's list: the running tasks, then the ended ones under their own heading.
     fn tasks_body(
         &self,
         tasks: &Tasks,
@@ -186,12 +320,14 @@ impl Composer {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let reply = tasks.reply.as_ref().map(|r| reply_row(r, now, t, cx));
         let live: Vec<Div> = tasks
             .live
             .iter()
             .enumerate()
             .map(|(i, task)| live_row(i, task, now, t, cx))
             .collect();
+        let has_running = tasks.reply.is_some() || !tasks.live.is_empty();
         let stopped = (!tasks.stopped.is_empty()).then(|| {
             let rows: Vec<Div> = tasks
                 .stopped
@@ -203,7 +339,7 @@ impl Composer {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .when(!tasks.live.is_empty(), |d| {
+                .when(has_running, |d| {
                     d.mt_1().pt_2().border_t_1().border_color(t.border)
                 })
                 .child(
@@ -242,11 +378,56 @@ impl Composer {
             .max_h(px(POPOVER_MAX_H))
             .overflow_y_scrollbar()
             .text_size(px(fs_sm()))
-            // The elapsed times change in place; equal-width digits keep them still.
             .font_features(patchwork_design_theme::tabular_figures())
+            .children(reply)
             .children(live)
             .children(stopped)
     }
+}
+
+fn reply_row(reply: &LiveReply, now: u64, t: &Theme, cx: &mut Context<Composer>) -> Div {
+    let time = (reply.started_at > 0).then(|| elapsed(now.saturating_sub(reply.started_at)));
+    let stop = patchwork_design_theme::button("stop-reply")
+        .ghost()
+        .small()
+        .size(px(28.))
+        .p_0()
+        .child(
+            Icon::from(IconName::StopCircle)
+                .size(px(18.))
+                .text_color(t.danger),
+        )
+        .accessibility_label("Stop the reply")
+        .tooltip("Stop")
+        .flex_none()
+        .on_click(cx.listener(|_, _, _, cx| {
+            cx.emit(ChatEvent::Stop);
+        }));
+    div()
+        .flex()
+        .min_w_0()
+        .min_h(px(28.))
+        .items_center()
+        .gap_2()
+        .px_1()
+        .rounded(px(radius()))
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if reply.waiting { t.warning } else { t.text })
+                .child(reply.kind.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(t.text_muted)
+                .child(reply.description.clone()),
+        )
+        .children(time.map(|state| div().flex_none().text_color(t.text_muted).child(state)))
+        .child(stop)
 }
 
 /// The start of a row: the task's kind, and what it does, cut short to fit.
@@ -294,10 +475,11 @@ fn live_row(
         patchwork_design_theme::button(SharedString::from(format!("stop-task-{i}")))
             .ghost()
             .small()
-            // The button's own icon slot draws it at 12 px; a child keeps it at a readable 16.
+            .size(px(28.))
+            .p_0()
             .child(
                 Icon::from(IconName::StopCircle)
-                    .size(px(16.))
+                    .size(px(18.))
                     .text_color(t.danger),
             )
             .accessibility_label(format!("Stop {}", task.description))
@@ -339,7 +521,7 @@ fn stopped_row(i: usize, task: &BackgroundTask, t: &Theme, cx: &mut Context<Comp
 
 #[cfg(test)]
 mod tests {
-    use super::{chip_aria, chip_label};
+    use super::{LiveReply, chip_aria, chip_label, status_aria, status_label};
 
     #[test]
     fn the_chip_counts_running_tasks_and_times_the_oldest() {
@@ -362,5 +544,41 @@ mod tests {
             chip_aria(1, 1),
             "1 background tasks running, 1 stopped when Patchwork closed"
         );
+    }
+
+    #[test]
+    fn active_reply_shares_the_tasks_chip_label_and_aria() {
+        let working = LiveReply {
+            kind: "Bash".into(),
+            description: "cargo test".into(),
+            started_at: 1000,
+            waiting: false,
+        };
+        let waiting = LiveReply {
+            kind: "Waiting".into(),
+            description: "Run command".into(),
+            started_at: 1000,
+            waiting: true,
+        };
+        assert_eq!(
+            status_label(Some(&working), 0, 0, Some(18_000)),
+            "Working · 0:18"
+        );
+        assert_eq!(
+            status_label(Some(&working), 2, 0, Some(65_000)),
+            "Working + 2 · 1:05"
+        );
+        assert_eq!(
+            status_label(Some(&waiting), 0, 0, Some(5_000)),
+            "Waiting · 0:05"
+        );
+        assert_eq!(status_label(Some(&waiting), 1, 0, None), "Waiting + 1");
+        assert_eq!(status_label(None, 2, 0, Some(12_000)), "2 running · 0:12");
+        assert_eq!(status_aria(Some(&working), 0, 0), "Reply working");
+        assert_eq!(
+            status_aria(Some(&working), 1, 0),
+            "Reply working, 1 background tasks running"
+        );
+        assert_eq!(status_aria(Some(&waiting), 0, 0), "Reply waiting for input");
     }
 }
