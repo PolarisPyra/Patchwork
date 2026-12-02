@@ -1,10 +1,12 @@
 //! Keeping the agent CLIs current: each one's newest release, and updating it the way it was
 //! installed.
 //!
-//! A CLI updates itself (`claude update`, `codex update`, `agy update`, `opencode upgrade`,
-//! `qwen update`, `kimi update`) unless Homebrew or winget owns it, or it is too old to have an
-//! update command or has none (Auggie); then the command to run by hand is given instead, so
-//! Patchwork never fights a package manager.
+//! The newest release is looked up where the installed copy came from: npm's registry for a
+//! package manager's install, Homebrew's API for a keg, and the maker's own feed otherwise. An npm
+//! install is updated with the npm beside it. A native install updates itself (`claude update`,
+//! `codex update`, `agy update`, `opencode upgrade`, `qwen update`, `kimi update`) unless it is
+//! too old to have an update command. Homebrew, winget, bun, pnpm and yarn installs get the command
+//! to run by hand, so Patchwork never fights a package manager.
 
 // Rust guideline compliant 2026-10-09
 
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use patchwork_provider_core::{is_older, version_parts};
+use patchwork_provider_core::{command_at, find_binary, is_older, probe_command, version_parts};
 use serde_json::Value;
 
 use super::{AgentKind, ModelOption, acp, agent_binary, claude, cli_version, probe_in};
@@ -79,12 +81,13 @@ pub struct CliUpdate {
 pub fn check_cli_update(kind: AgentKind) -> Result<Option<CliUpdate>, Error> {
     let bin = agent_binary(kind)?;
     let installed = cli_version(kind).ok_or("Could not read the CLI's version")?;
-    let latest = latest_version(kind, &installed)?;
+    let channel = channel_of(&bin);
+    let latest = latest_version(kind, &channel, &installed)?;
     if !is_older(&installed, &latest) {
         return Ok(None);
     }
     Ok(Some(CliUpdate {
-        method: method(kind, &bin, &installed),
+        method: method(kind, &channel, &installed),
         installed,
         latest,
     }))
@@ -99,20 +102,36 @@ pub fn check_cli_update(kind: AgentKind) -> Result<Option<CliUpdate>, Error> {
 pub fn update_cli(kind: AgentKind) -> Result<(), Error> {
     let bin = agent_binary(kind)?;
     let installed = cli_version(kind).ok_or("Could not read the CLI's version")?;
-    if let UpdateMethod::Manual(command) = method(kind, &bin, &installed) {
+    let channel = channel_of(&bin);
+    if let UpdateMethod::Manual(command) = method(kind, &channel, &installed) {
         return Err(format!("Update it by running `{command}` in a terminal").into());
     }
-    let args: &[&str] = match kind {
-        AgentKind::OpenCode => &["upgrade"],
-        AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => &["update"],
-        _ => acp::spec(kind)
-            .and_then(|s| s.update)
-            .map(|(args, _)| args)
-            .ok_or("This CLI has no update command")?,
-    };
     let home = home_dir().ok_or("Could not find the home folder")?;
-    let shown = format!("{} {}", file_name(&bin), args.join(" "));
-    let run = probe_in(kind, args, &home, UPDATE_TIMEOUT).ok_or_else(|| {
+    let (shown, run) = if let Channel::Npm(package) = &channel {
+        let npm = npm_beside(&bin).ok_or("Could not find npm, which installed this CLI")?;
+        let target = format!("{package}@latest");
+        let args = ["install", "-g", target.as_str()];
+        let mut cmd = command_at(&npm);
+        cmd.current_dir(&home);
+        (
+            format!("npm {}", args.join(" ")),
+            probe_command(cmd, &args, UPDATE_TIMEOUT, |_| false),
+        )
+    } else {
+        let args: &[&str] = match kind {
+            AgentKind::OpenCode => &["upgrade"],
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => &["update"],
+            _ => acp::spec(kind)
+                .and_then(|s| s.update)
+                .map(|(args, _)| args)
+                .ok_or("This CLI has no update command")?,
+        };
+        (
+            format!("{} {}", file_name(&bin), args.join(" ")),
+            probe_in(kind, args, &home, UPDATE_TIMEOUT),
+        )
+    };
+    let run = run.ok_or_else(|| {
         format!("`{shown}` could not start, or ran longer than 10 minutes and was stopped")
     })?;
     if !run.success {
@@ -122,6 +141,10 @@ pub fn update_cli(kind: AgentKind) -> Result<(), Error> {
             &run.stderr
         };
         return Err(format!("`{shown}` failed: {}", last_lines(said, 3)).into());
+    }
+    let now = cli_version(kind).ok_or("Could not read the CLI's version after updating")?;
+    if !is_older(&installed, &now) {
+        return Err(format!("`{shown}` finished, but the CLI is still {now}").into());
     }
     log::info!(agent:? = kind; "updated the {{agent}} CLI");
     Ok(())
@@ -167,22 +190,96 @@ impl Core {
     }
 }
 
-/// How `kind`'s CLI at `bin`, at version `installed`, is brought up to date.
-fn method(kind: AgentKind, bin: &Path, installed: &str) -> UpdateMethod {
-    // An npm or Homebrew install is a link to the real program, whose path tells who owns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Channel {
+    Native,
+    Npm(String),
+    Bun(String),
+    Pnpm(String),
+    Yarn(String),
+    Homebrew { keg: String, cask: bool },
+    Winget(String),
+}
+
+fn channel_of(bin: &Path) -> Channel {
     let real = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
-    let path = real.to_string_lossy().replace('\\', "/");
-    if let Some(command) = homebrew_command(&path) {
-        return UpdateMethod::Manual(command);
+    channel(&real.to_string_lossy().replace('\\', "/"))
+}
+
+fn channel(path: &str) -> Channel {
+    for (folder, cask) in [("/Caskroom/", true), ("/Cellar/", false)] {
+        if let Some(keg) = segment_after(path, folder) {
+            return Channel::Homebrew {
+                keg: keg.to_string(),
+                cask,
+            };
+        }
     }
-    if kind == AgentKind::Claude && path.contains("Microsoft/WinGet/Packages/Anthropic.ClaudeCode_")
+    if let Some(id) = segment_after(path, "/WinGet/Packages/")
+        .and_then(|s| s.split('_').next())
+        .filter(|id| !id.is_empty())
     {
-        return UpdateMethod::Manual("winget upgrade Anthropic.ClaudeCode".into());
+        return Channel::Winget(id.to_string());
+    }
+    let Some(package) = npm_package(path) else {
+        return Channel::Native;
+    };
+    if path.contains("/.bun/install/global/") {
+        Channel::Bun(package)
+    } else if path.contains("/pnpm/") {
+        Channel::Pnpm(package)
+    } else if path.contains("/yarn/global/") {
+        Channel::Yarn(package)
+    } else {
+        Channel::Npm(package)
+    }
+}
+
+fn segment_after<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let rest = &path[path.find(folder)? + folder.len()..];
+    rest.split('/').next().filter(|s| !s.is_empty())
+}
+
+fn npm_package(path: &str) -> Option<String> {
+    let rest = &path[path.rfind("/node_modules/")? + "/node_modules/".len()..];
+    let mut parts = rest.split('/').filter(|s| !s.is_empty());
+    let first = parts.next()?;
+    if first.starts_with('@') {
+        Some(format!("{first}/{}", parts.next()?))
+    } else {
+        Some(first.to_string())
+    }
+}
+
+fn npm_beside(bin: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    bin.parent()
+        .map(|dir| dir.join(name))
+        .filter(|npm| npm.is_file())
+        .or_else(|| find_binary("npm"))
+}
+
+fn method(kind: AgentKind, channel: &Channel, installed: &str) -> UpdateMethod {
+    match channel {
+        Channel::Npm(_) => return UpdateMethod::Run,
+        Channel::Bun(package) => {
+            return UpdateMethod::Manual(format!("bun add -g {package}@latest"));
+        }
+        Channel::Pnpm(package) => {
+            return UpdateMethod::Manual(format!("pnpm add -g {package}@latest"));
+        }
+        Channel::Yarn(package) => {
+            return UpdateMethod::Manual(format!("yarn global add {package}@latest"));
+        }
+        Channel::Homebrew { keg, cask } => {
+            let flag = if *cask { " --cask" } else { "" };
+            return UpdateMethod::Manual(format!("brew upgrade{flag} {keg}"));
+        }
+        Channel::Winget(id) => return UpdateMethod::Manual(format!("winget upgrade {id}")),
+        Channel::Native => {}
     }
     if kind == AgentKind::Codex && is_older(installed, CODEX_UPDATE_SINCE) {
-        let command = if path.contains("/node_modules/@openai/codex/") {
-            "npm install -g @openai/codex@latest"
-        } else if cfg!(windows) {
+        let command = if cfg!(windows) {
             "powershell -c \"irm https://chatgpt.com/codex/install.ps1 | iex\""
         } else {
             "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
@@ -194,25 +291,53 @@ fn method(kind: AgentKind, bin: &Path, installed: &str) -> UpdateMethod {
             .update
             .is_some_and(|(_, since)| !is_older(installed, since));
         if !runs {
-            return UpdateMethod::Manual(format!("npm install -g {}@latest", spec.npm_package));
+            let script = if cfg!(windows) {
+                spec.install_script_windows
+                    .map(|url| format!("powershell -c \"irm {url} | iex\""))
+            } else {
+                spec.install_script
+                    .map(|url| format!("curl -fsSL {url} | bash"))
+            };
+            return UpdateMethod::Manual(
+                script.unwrap_or_else(|| format!("npm install -g {}@latest", spec.npm_package)),
+            );
         }
     }
     UpdateMethod::Run
 }
 
-/// `brew upgrade` for a program under a Homebrew keg, such as `/opt/homebrew/Caskroom/codex/…`.
-fn homebrew_command(path: &str) -> Option<String> {
-    [("/Caskroom/", " --cask"), ("/Cellar/", "")]
-        .into_iter()
-        .find_map(|(folder, flag)| {
-            let rest = &path[path.find(folder)? + folder.len()..];
-            let keg = rest.split('/').next().filter(|k| !k.is_empty())?;
-            Some(format!("brew upgrade{flag} {keg}"))
-        })
+fn latest_version(kind: AgentKind, channel: &Channel, installed: &str) -> Result<String, Error> {
+    match channel {
+        Channel::Npm(package)
+        | Channel::Bun(package)
+        | Channel::Pnpm(package)
+        | Channel::Yarn(package) => lookup(
+            format!(
+                "https://registry.npmjs.org/{}/latest",
+                package.replace('/', "%2f")
+            ),
+            |body| json_field(body, "version"),
+        ),
+        Channel::Homebrew { keg, cask: true } => lookup(
+            format!("https://formulae.brew.sh/api/cask/{keg}.json"),
+            |body| {
+                let version = json_field(body, "version")?;
+                Some(version.split(',').next().unwrap_or(&version).to_string())
+            },
+        ),
+        Channel::Homebrew { keg, cask: false } => lookup(
+            format!("https://formulae.brew.sh/api/formula/{keg}.json"),
+            |body| {
+                let value: Value = serde_json::from_str(body).ok()?;
+                value["versions"]["stable"].as_str().map(str::to_owned)
+            },
+        ),
+        Channel::Native | Channel::Winget(_) => vendor_latest(kind, installed),
+    }
 }
 
 /// The newest release of `kind`'s CLI. OpenCode's source depends on the `installed` major.
-fn latest_version(kind: AgentKind, installed: &str) -> Result<String, Error> {
+fn vendor_latest(kind: AgentKind, installed: &str) -> Result<String, Error> {
     let (url, read): (String, fn(&str) -> Option<String>) = match kind {
         AgentKind::Claude => (
             format!(
@@ -258,6 +383,10 @@ fn latest_version(kind: AgentKind, installed: &str) -> Result<String, Error> {
             |body| json_field(body, "version"),
         ),
     };
+    lookup(url, read)
+}
+
+fn lookup(url: String, read: fn(&str) -> Option<String>) -> Result<String, Error> {
     if let Some((_, _, version)) = LATEST
         .locked()
         .iter()
@@ -399,4 +528,109 @@ fn last_lines(text: &str, count: usize) -> String {
         .filter(|l| !l.is_empty())
         .collect();
     lines[lines.len().saturating_sub(count)..].join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn npm_install_under_nvm_is_npm() {
+        assert_eq!(
+            channel(
+                "/home/u/.nvm/versions/node/v26.12.1/lib/node_modules/@openai/codex/bin/codex.js"
+            ),
+            Channel::Npm("@openai/codex".into())
+        );
+        assert_eq!(
+            channel("/usr/lib/node_modules/opencode-ai/bin/opencode"),
+            Channel::Npm("opencode-ai".into())
+        );
+    }
+
+    #[test]
+    fn pnpm_store_path_names_the_package() {
+        assert_eq!(
+            channel(
+                "/home/u/.local/share/pnpm/global/5/node_modules/.pnpm/@anthropic-ai+claude-code@2.1.0/node_modules/@anthropic-ai/claude-code/cli.js"
+            ),
+            Channel::Pnpm("@anthropic-ai/claude-code".into())
+        );
+    }
+
+    #[test]
+    fn bun_and_yarn_globals_are_their_own() {
+        assert_eq!(
+            channel("/home/u/.bun/install/global/node_modules/@qwen-code/qwen-code/cli.js"),
+            Channel::Bun("@qwen-code/qwen-code".into())
+        );
+        assert_eq!(
+            channel("/home/u/.config/yarn/global/node_modules/@augmentcode/auggie/augment.mjs"),
+            Channel::Yarn("@augmentcode/auggie".into())
+        );
+    }
+
+    #[test]
+    fn homebrew_keg_wins_over_its_node_modules() {
+        assert_eq!(
+            channel(
+                "/opt/homebrew/Cellar/gemini-cli/1.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js"
+            ),
+            Channel::Homebrew {
+                keg: "gemini-cli".into(),
+                cask: false
+            }
+        );
+        assert_eq!(
+            channel("/opt/homebrew/Caskroom/codex/0.172.0/codex-aarch64-apple-darwin"),
+            Channel::Homebrew {
+                keg: "codex".into(),
+                cask: true
+            }
+        );
+    }
+
+    #[test]
+    fn winget_package_id_drops_its_source_suffix() {
+        assert_eq!(
+            channel(
+                "C:/Users/u/AppData/Local/Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+            ),
+            Channel::Winget("Anthropic.ClaudeCode".into())
+        );
+    }
+
+    #[test]
+    fn script_install_is_native() {
+        assert_eq!(
+            channel("/home/u/.local/share/claude/versions/2.1.321"),
+            Channel::Native
+        );
+        assert_eq!(channel("/home/u/.opencode/bin/opencode"), Channel::Native);
+    }
+
+    #[test]
+    fn only_npm_is_run_by_patchwork() {
+        let npm = Channel::Npm("@openai/codex".into());
+        assert_eq!(method(AgentKind::Codex, &npm, "0.100.0"), UpdateMethod::Run);
+        assert_eq!(
+            method(
+                AgentKind::Codex,
+                &Channel::Bun("@openai/codex".into()),
+                "0.172.0"
+            ),
+            UpdateMethod::Manual("bun add -g @openai/codex@latest".into())
+        );
+        assert_eq!(
+            method(
+                AgentKind::Codex,
+                &Channel::Homebrew {
+                    keg: "codex".into(),
+                    cask: true
+                },
+                "0.172.0"
+            ),
+            UpdateMethod::Manual("brew upgrade --cask codex".into())
+        );
+    }
 }
