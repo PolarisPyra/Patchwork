@@ -6,7 +6,8 @@
 //! starts it, interactive and as a login shell, and asked for its whole environment between
 //! markers, since startup files may print too. Commands, agents and terminals then run in this
 //! environment (`shell_command`), so they find the same tools a terminal does without re-reading
-//! the startup files. A change to them reaches Patchwork when it starts again.
+//! the startup files. A change to them reaches Patchwork when it starts again, or when
+//! [`reload_login_env`] reads them again, as after an agent CLI is installed.
 
 // Rust guideline compliant 2026-10-09
 
@@ -17,7 +18,7 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Set on a process Patchwork starts with the environment already read, such as its own agent,
@@ -43,7 +44,9 @@ const FALLBACK_SHELLS: [&str; 3] = ["/bin/zsh", "/bin/bash", "/bin/sh"];
 /// Variables Patchwork sets for the programs it starts, which the user's shell does not change.
 const LAUNCHER_OWNED: [&str; 1] = ["PATCHWORK_"];
 
-static LOGIN_ENV: OnceLock<Arc<Vec<(String, String)>>> = OnceLock::new();
+type Vars = Arc<Vec<(String, String)>>;
+
+static LOGIN_ENV: Mutex<Option<Vars>> = Mutex::new(None);
 
 /// The user's shell environment variables, read once and cached for the session.
 ///
@@ -52,12 +55,27 @@ static LOGIN_ENV: OnceLock<Arc<Vec<(String, String)>>> = OnceLock::new();
 /// it. Empty when the shell can't be read, on Windows, whose apps get the PATH from the registry,
 /// and in a process started with them already.
 pub fn login_env() -> Arc<Vec<(String, String)>> {
-    Arc::clone(LOGIN_ENV.get_or_init(|| {
-        if cfg!(windows) || std::env::var_os(ENV_READ).is_some() {
+    let mut env = LOGIN_ENV.locked();
+    Arc::clone(env.get_or_insert_with(|| {
+        if skips_login_env() {
             return Arc::default();
         }
         Arc::new(read_login_env().unwrap_or_default())
     }))
+}
+
+/// Reads the user's shell environment again, keeping the one before when it can't be read.
+pub fn reload_login_env() {
+    if skips_login_env() {
+        return;
+    }
+    if let Some(vars) = read_login_env() {
+        *LOGIN_ENV.locked() = Some(Arc::new(vars));
+    }
+}
+
+fn skips_login_env() -> bool {
+    cfg!(windows) || std::env::var_os(ENV_READ).is_some()
 }
 
 /// `name` as the user's shell sets it, else as Patchwork has it. None if unset or empty.

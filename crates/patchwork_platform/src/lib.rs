@@ -36,7 +36,9 @@ pub use files::editor::open_in_editor;
 #[doc(inline)]
 pub use time::{new_id, now_ms};
 #[doc(inline)]
-pub use processes::environment::{ENV_READ, find_program, login_env, login_var, search_path};
+pub use processes::environment::{
+    ENV_READ, find_program, login_env, login_var, reload_login_env, search_path,
+};
 #[doc(inline)]
 pub use processes::shells::{
     available_shells, command_shell, effective_shell, find_shell, is_posix, login_shell,

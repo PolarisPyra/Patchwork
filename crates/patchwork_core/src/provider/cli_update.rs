@@ -11,7 +11,7 @@
 // Rust guideline compliant 2026-10-09
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use patchwork_provider_core::{command_at, find_binary, is_older, probe_command, version_parts};
@@ -154,6 +154,27 @@ pub fn update_cli(kind: AgentKind) -> Result<(), Error> {
 const ANNOUNCED_KEY: &str = "cli-update-announced";
 
 impl Core {
+    /// Updates `kind`'s CLI, then reads again what depends on the CLIs installed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error [`update_cli`] returns.
+    pub fn update_cli(self: &Arc<Self>, kind: AgentKind) -> Result<(), Error> {
+        update_cli(kind)?;
+        self.cli_changed();
+        Ok(())
+    }
+
+    /// Reads the user's shell environment again and shares Patchwork's MCP servers with a CLI
+    /// that was just installed, off the calling thread.
+    pub(crate) fn cli_changed(self: &Arc<Self>) {
+        let share = self.settings().share_with_clis;
+        std::thread::spawn(move || {
+            crate::system::reload_login_env();
+            crate::provider::mcp::register(share);
+        });
+    }
+
     /// The connected CLIs with a newer release not yet announced, each marked announced.
     ///
     /// Empty when the notification is turned off in Settings → Notifications. A CLI whose release

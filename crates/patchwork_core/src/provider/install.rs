@@ -10,6 +10,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::provider::AgentKind;
@@ -51,7 +52,7 @@ impl Core {
     ///
     /// Returns an error when the agent has no CLI, the home or app data folder is unavailable, the
     /// installer cannot be downloaded or run, or it finishes without leaving the CLI in place.
-    pub fn install_cli(&self, kind: AgentKind) -> Result<(), Error> {
+    pub fn install_cli(self: &Arc<Self>, kind: AgentKind) -> Result<(), Error> {
         let home =
             crate::system::files::paths::home_dir().ok_or("Could not find the home folder")?;
         let (installer, bin) = plan(kind, &home)?;
@@ -89,7 +90,20 @@ impl Core {
         if let Some(folder) = bin.parent() {
             add_to_user_path(folder)?;
         }
+        let found = crate::provider::agent_binary(kind)
+            .map_err(|e| format!("The installer finished, but the CLI could not be found: {e}"))?;
+        if !same_file(&found, &bin) {
+            return Err(format!(
+                "Installed at {}, but Patchwork finds another copy first, at {}",
+                bin.display(),
+                found.display()
+            )
+            .into());
+        }
+        crate::provider::cli_version(kind)
+            .ok_or_else(|| format!("The installer finished, but {} does not run", bin.display()))?;
         log::info!(agent:? = kind, path:% = bin.display(); "installed {{agent}} at {{path}}");
+        self.cli_changed();
         Ok(())
     }
 }
@@ -251,6 +265,11 @@ fn plan(kind: AgentKind, home: &Path) -> Result<(Installer, Option<PathBuf>), Er
         _ => return Err("This agent has no CLI to install".into()),
     };
     Ok((installer, Some(bin)))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    real(a) == real(b)
 }
 
 /// Installs `package` globally with the npm on the user's PATH.

@@ -12,6 +12,7 @@ use patchwork_views_logos::{agent_label, agent_logo};
 use std::sync::Arc;
 
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
+use patchwork_client::AppState;
 use patchwork_model::provider::AgentKind;
 
 use super::{AGENT_KINDS, Onboarding, Probe};
@@ -62,7 +63,7 @@ impl Onboarding {
                 this.installing.remove(&kind);
                 match installed {
                     Ok(()) => {
-                        this.installed.insert(kind);
+                        AppState::update(cx, |s| s.clis += 1);
                         if let Some(agents) = this.agents.as_mut()
                             && !agents.contains(&kind)
                         {
