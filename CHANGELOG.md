@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.8] - 2026-12-02
+
+## What's Changed
+* docs(agents): reorganize AGENTS.md and add code and UI rules by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/472
+* Redesign desktop agent questions as a docked sheet by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/468
+* Dock mobile working bar and queued messages above composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/469
+* Enlarge and center desktop stop icons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/471
+* Show active reply status inside the desktop tasks chip by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/470
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.7...26.12.8
+
 ## [26.12.7] - 2026-12-01
 
 ## What's Changed
