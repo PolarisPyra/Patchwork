@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.7] - 2026-12-01
+
+## What's Changed
+* Add protocol capability versioning, feature bitmasks, and mobile settings UX by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/465
+* Fix mobile button tap responsiveness and add sidebar pull-to-refresh by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/466
+* Add mobile usage icon and desktop-style usage limits popup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/467
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.6...26.12.7
+
 ## [26.12.6] - 2026-12-01
 
 ## What's Changed
