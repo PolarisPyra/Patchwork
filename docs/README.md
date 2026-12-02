@@ -11,6 +11,7 @@ for people using it.
 | [Scheduled tasks, hooks, computer use](artifacts-and-automation.md) | The three features around the agents, and how each one decides what to do |
 | [Chat app replies](chat-app-replies.md) | How a chat app's chats read other chats' progress, and the personalities they talk in |
 | [CI and deploys](ci.md) | The workflows, what starts each, their caches and secrets, and how long they take |
+| [Git sync](git-sync.md) | Syncing local `main` after PRs merge and releases land |
 | [Releasing](release.md) | Versions, the changelog, the release workflow, and the GitHub releases |
 | [GPUI Kit design guides](gpui-kit/design-guides.md) | The UI rules: look, layout, interaction, cursors and copy |
 | [GPUI Kit coding guides](gpui-kit/coding-guides.md) | The UI coding rules: state, tokens, focus, scrolling and tests |
