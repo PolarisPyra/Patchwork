@@ -17,7 +17,7 @@ use patchwork_client::local::core::{Error, Core};
 
 use super::devices::{AndroidEvent, AndroidPanel, Run};
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use patchwork_design_icons::IconName;
+use patchwork_design_icons::{IconName, icon};
 use patchwork_design_theme::{fs_sm, Theme};
 
 /// What stops a command in a terminal: the interrupt key.
@@ -338,7 +338,9 @@ impl AndroidPanel {
                 patchwork_design_theme::button("android-stop-run")
                     .ghost()
                     .small()
-                    .icon(IconName::Stop)
+                    .size_6()
+                    .p_0()
+                    .child(icon(IconName::Stop, 16.))
                     .accessibility_label("Stop the run")
                     .tooltip("Stop the run")
                     .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))

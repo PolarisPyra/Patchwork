@@ -179,11 +179,11 @@ impl Composer {
                 .accessibility_label(label)
                 .size(px(DISC))
                 .tooltip(label)
-                .px_0()
+                .p_0()
                 .rounded_full()
                 .bg(bg)
                 .text_color(t.text)
-                .child(icon(IconName::StopFill, 12.))
+                .child(icon(IconName::StopFill, 16.))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(crate::host::ChatEvent::Stop);
                 }))
