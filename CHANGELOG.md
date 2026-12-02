@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.9] - 2026-12-02
+
+## What's Changed
+* feat(mobile): add an edit button to queued messages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/475
+* fix(agents): CLI updates follow how each CLI was installed by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/473
+* feat(mobile): show the agent's task list above the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/474
+* fix(agents): installing or updating a CLI takes effect without restarting by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/476
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.8...26.12.9
+
 ## [26.12.8] - 2026-12-02
 
 ## What's Changed
