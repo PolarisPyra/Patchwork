@@ -3,6 +3,20 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.10] - 2026-12-02
+
+## What's Changed
+* feat(desktop): fold runs of tool calls into a strip like mobile by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/477
+* feat(mobile): tap the working banner to list what is running by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/478
+* docs(agents): split agent rules into root, UI, and git-sync docs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/479
+* feat(mobile): native-feel gestures and turn rail teardrop by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/483
+* feat(markdown): file tree header, icons and collapse all by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/481
+* refactor(core): move MCP out of provider into its own module by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/480
+* feat(desktop): animate queued messages and rework agent questions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/482
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.9...26.12.10
+
 ## [26.12.9] - 2026-12-02
 
 ## What's Changed
