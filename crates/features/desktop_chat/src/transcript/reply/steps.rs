@@ -21,7 +21,7 @@ use patchwork_views_chat::{
     turn_contents::CommandResult, turn_contents::Entry, turn_contents::Step,
     turn_contents::action_of, turn_contents::command_result, turn_contents::details_of,
     turn_contents::entry_active, turn_contents::entry_label, turn_contents::lines_of,
-    turn_contents::steps_of, turn_contents::work_key,
+    turn_contents::count_of, turn_contents::steps_of, turn_contents::work_key,
 };
 use super::{approvals, subagent_cards};
 use crate::above_composer::proposed_plan;
@@ -62,17 +62,7 @@ pub(super) fn reply_step<W: ChatWindow>(
             t,
             cx,
         )),
-        Step::Work(entries) => div()
-            .flex()
-            .flex_col()
-            .when(part.end >= entries.len(), gpui::Styled::pb_2)
-            .children(
-                entries
-                    .get(part)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|e| entry_row(w, m, e, t, cx)),
-            ),
+        Step::Work(entries) => work_strip(w, m, entries, part, t, cx),
         Step::Agents(tools) => subagent_cards::subagents(w, m, tools, t, cx),
         Step::Note(tool) => note_pill(m, i, tool, t),
         Step::Quilt(tool) => quilt_card(w, m, tool, t, cx),
@@ -84,6 +74,119 @@ pub(super) fn reply_step<W: ChatWindow>(
             t,
         )),
     }
+}
+
+pub(super) fn work_group_key(m: &Message, entries: &[Entry]) -> String {
+    entries
+        .first()
+        .map_or_else(|| m.id.clone(), |e| format!("work:{}", work_key(m, e)))
+}
+
+fn work_heading(tools: usize, entries: usize) -> String {
+    match (tools, entries) {
+        (1, 1) => "Ran 1 tool".into(),
+        (n, total) if n == total => format!("Ran {n} tools"),
+        (_, total) => count_of(total),
+    }
+}
+
+fn work_strip<W: ChatWindow>(
+    w: &W,
+    m: &Message,
+    entries: &[Entry],
+    part: Range<usize>,
+    t: &Theme,
+    cx: &mut Context<W>,
+) -> Div {
+    let key = work_group_key(m, entries);
+    let open = w.transcript.open_work.contains(&key);
+    let toggle = {
+        let key = key.clone();
+        cx.listener(move |w, _: &gpui::ClickEvent, _, cx| {
+            if !w.transcript.open_work.remove(&key) {
+                w.transcript.open_work.insert(key.clone());
+            }
+            w.transcript.work_toggles += 1;
+            cx.notify();
+        })
+    };
+    let (head_click, strip_click) = if open {
+        (Some(toggle), None)
+    } else {
+        (None, Some(toggle))
+    };
+    let tools = entries
+        .iter()
+        .filter(|e| matches!(e, Entry::Tool(_)))
+        .count();
+    let heading = (part.start == 0).then(|| {
+        div()
+            .id(SharedString::from(format!("{key}-heading")))
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_subtle)
+            .cursor_pointer()
+            .child(work_heading(tools, entries.len()))
+            .child(icon(
+                if open {
+                    IconName::CaretDown
+                } else {
+                    IconName::CaretRight
+                },
+                12.,
+            ))
+    });
+    let last = (!open).then(|| {
+        div()
+            .truncate()
+            .font_family(font_mono())
+            .text_size(px(fs_xs()))
+            .text_color(t.text_muted)
+            .children(entries.last().map(entry_label))
+    });
+    let rows: Vec<Div> = if open {
+        entries
+            .get(part.clone())
+            .unwrap_or_default()
+            .iter()
+            .map(|e| entry_row(w, m, e, t, cx))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let strip = div()
+        .id(SharedString::from(format!("{key}-strip")))
+        .flex()
+        .items_stretch()
+        .min_w_0()
+        .gap_3()
+        .child(
+            div()
+                .flex_none()
+                .w(px(2.))
+                .rounded_full()
+                .bg(t.border_strong),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .when(part.start == 0, gpui::Styled::pt_0p5)
+                .when(part.end >= entries.len(), gpui::Styled::pb_0p5)
+                .children(heading.map(|h| h.when_some(head_click, |h, f| h.on_click(f))))
+                .children(last)
+                .children(rows),
+        )
+        .when_some(strip_click, |d, f| d.cursor_pointer().on_click(f));
+    div()
+        .when(part.start == 0, gpui::Styled::pt_1)
+        .when(part.end >= entries.len(), gpui::Styled::pb_2)
+        .child(strip)
 }
 
 /// One call or block of reasoning: its icon, label, result and mark, and
@@ -277,4 +380,17 @@ pub(super) fn entry_row<W: ChatWindow>(
             )
             .when_some(details, Collapsible::content),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::work_heading;
+
+    #[test]
+    fn a_run_of_calls_is_headed_by_its_count() {
+        assert_eq!(work_heading(1, 1), "Ran 1 tool");
+        assert_eq!(work_heading(3, 3), "Ran 3 tools");
+        assert_eq!(work_heading(2, 4), "4 steps");
+        assert_eq!(work_heading(0, 1), "1 step");
+    }
 }

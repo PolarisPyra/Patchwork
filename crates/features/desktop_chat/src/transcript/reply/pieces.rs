@@ -4,7 +4,7 @@
 
 use crate::prelude::*;
 use super::frame::foot;
-use super::steps::reply_step;
+use super::steps::{reply_step, work_group_key};
 use super::frame::head;
 use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Chat};
@@ -79,6 +79,15 @@ pub fn pieces_of(w: &crate::ChatUi, notes: bool, m: &Message) -> Vec<Piece> {
                         to: part.end,
                     }),
             ),
+            Step::Work(entries)
+                if !w.transcript.open_work.contains(&work_group_key(m, entries)) =>
+            {
+                pieces.push(Piece::Step {
+                    step: i,
+                    from: 0,
+                    to: entries.len(),
+                });
+            }
             Step::Work(entries) => pieces.extend((0..entries.len()).step_by(CALLS_PER_PIECE).map(
                 |from| Piece::Step {
                     step: i,

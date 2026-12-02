@@ -66,6 +66,7 @@ pub struct Pieces {
     of: Option<Arc<Message>>,
     /// Whether the reply's steps were open.
     open: bool,
+    toggles: u64,
     cut: Vec<Piece>,
 }
 
@@ -95,9 +96,11 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
             streaming.push(i);
         }
         let open = m.role != MessageRole::User && is_open(w, m);
-        let kept = cut
-            .get(i)
-            .is_some_and(|c| c.open == open && c.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, m)));
+        let kept = cut.get(i).is_some_and(|c| {
+            c.open == open
+                && c.toggles == w.transcript.work_toggles
+                && c.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, m))
+        });
         if kept {
             continue;
         }
@@ -111,6 +114,7 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
             id: m.id.clone(),
             of: (!live).then(|| Arc::clone(m)),
             open,
+            toggles: w.transcript.work_toggles,
             cut: pieces,
         };
         match cut.get_mut(i) {

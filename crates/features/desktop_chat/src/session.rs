@@ -66,6 +66,7 @@ pub trait SessionExt: ChatWindow {
             self.chat = Some(chat);
             self.transcript.open_folds.clear();
             self.transcript.open_steps.clear();
+            self.transcript.open_work.clear();
             self.transcript.open_agents.clear();
             let (core, last) = (Arc::clone(&self.core), id.to_string());
             cx.background_spawn(async move {
