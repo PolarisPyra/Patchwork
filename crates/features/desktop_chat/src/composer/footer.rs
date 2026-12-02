@@ -3,10 +3,15 @@
 
 // Rust guideline compliant 2026-11-29
 
+use std::time::Duration;
+
 use patchwork_client::AppState;
 use patchwork_views_logos::agent_logo;
 use gpui::base::Popup;
-use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Stateful, Window, div,
+    ease_out_quint, prelude::*, px,
+};
 use patchwork_design_icons::IconName;
 use patchwork_design_theme::{Theme, fs_md};
 use gpui::component::Disableable as _;
@@ -20,6 +25,8 @@ use super::menus::Menu;
 
 /// The send and stop discs, as the web's `size-7`.
 const DISC: f32 = 28.;
+const CONTROL_ENTER: Duration = Duration::from_millis(160);
+const SEND_PULSE: Duration = Duration::from_millis(180);
 
 /// What the footer shows, read from the window before any of its buttons is built.
 #[expect(
@@ -163,6 +170,10 @@ impl Composer {
             window,
             cx,
         );
+        if s.busy && !self.motion.was_busy {
+            self.motion.stop_seq = self.motion.stop_seq.wrapping_add(1);
+        }
+        self.motion.was_busy = s.busy;
         let stop = s.busy.then(|| {
             let (bg, hover) = (t.bg_selected_muted, t.bg_hover);
             let label = if s.working {
@@ -174,19 +185,29 @@ impl Composer {
                 .foreground(t.text)
                 .hover(hover)
                 .active(hover);
-            patchwork_design_theme::button("stop")
-                .custom(look)
-                .accessibility_label(label)
-                .size(px(DISC))
-                .tooltip(label)
-                .p_0()
-                .rounded_full()
-                .bg(bg)
-                .text_color(t.text)
-                .child(icon(IconName::StopFill, 16.))
-                .on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(crate::host::ChatEvent::Stop);
-                }))
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    patchwork_design_theme::button("stop")
+                        .custom(look)
+                        .accessibility_label(label)
+                        .size(px(DISC))
+                        .tooltip(label)
+                        .p_0()
+                        .rounded_full()
+                        .bg(bg)
+                        .text_color(t.text)
+                        .child(icon(IconName::StopFill, 16.))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(crate::host::ChatEvent::Stop);
+                        })),
+                )
+                .with_animation(
+                    ("composer-stop-in", self.motion.stop_seq),
+                    Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(4. * (1. - d))),
+                )
         });
         let send = self.send_controls(s, t, window, cx);
         div()
@@ -277,7 +298,13 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if s.working && s.empty && !s.editing {
+        let shown = !(s.working && s.empty && !s.editing);
+        if shown && !self.motion.was_send_shown {
+            self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);
+        }
+        self.motion.was_send_shown = shown;
+        if !shown {
+            self.motion.was_split_mode = false;
             return None;
         }
         let label = if s.editing {
@@ -291,6 +318,11 @@ impl Composer {
         };
         let blocked = s.folder_missing || (s.empty && !s.editing);
         let split = s.working && !s.editing;
+        let show_mode = split && !s.empty;
+        if show_mode && !self.motion.was_split_mode {
+            self.motion.send_mode_seq = self.motion.send_mode_seq.wrapping_add(1);
+        }
+        self.motion.was_split_mode = show_mode;
         let (fill, glyph) = (t.text, t.bg_editor);
         // The text's colour with the editor's on it, a shade lighter on hover; faint while there
         // is nothing to send.
@@ -298,6 +330,45 @@ impl Composer {
             .foreground(glyph)
             .hover(fill.opacity(0.9))
             .active(fill.opacity(0.9));
+        let glyph_el = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(
+                if s.editing {
+                    IconName::Check
+                } else {
+                    IconName::ArrowUpBold
+                },
+                16.,
+            ));
+        let glyph_el = if !s.editing && self.motion.send_seq > 0 {
+            glyph_el
+                .with_animation(
+                    ("composer-send-pulse", self.motion.send_seq),
+                    Animation::new(SEND_PULSE).with_easing(ease_out_quint()),
+                    |el, d| el.top(px(-(d * std::f32::consts::PI).sin() * 4.)),
+                )
+                .into_any_element()
+        } else {
+            glyph_el.into_any_element()
+        };
+        let glyph_el = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph_el)
+            .with_animation(
+                SharedString::from(if s.editing {
+                    "composer-send-glyph-edit"
+                } else {
+                    "composer-send-glyph-send"
+                }),
+                Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(3. * (1. - d))),
+            );
         let disc = patchwork_design_theme::button("send")
             .custom(look)
             .accessibility_label(label)
@@ -322,15 +393,8 @@ impl Composer {
                 }
             })
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
-            .child(icon(
-                if s.editing {
-                    IconName::Check
-                } else {
-                    IconName::ArrowUpBold
-                },
-                16.,
-            ));
-        let mode = (split && !s.empty).then(|| {
+            .child(glyph_el);
+        let mode = show_mode.then(|| {
             let hover = fill.opacity(0.9);
             // The border's colour is also the variant's, so hovering keeps it.
             let look = ButtonCustomVariant::new(cx)
@@ -353,18 +417,39 @@ impl Composer {
                 .bg(fill)
                 .text_color(glyph)
                 .child(icon(IconName::CaretDown, 12.));
-            self.chip_with_menu(Menu::Send, caret, &s.picks, s.can_compact, t, window, cx)
-        });
-        Some(
+            let popup =
+                self.chip_with_menu(Menu::Send, caret, &s.picks, s.can_compact, t, window, cx);
             div()
-                .ml_1()
-                .flex()
                 .flex_none()
-                .items_center()
-                .text_size(px(fs_md()))
-                .child(disc)
-                .children(mode)
-                .into_any_element(),
-        )
+                .overflow_hidden()
+                .child(popup)
+                .with_animation(
+                    ("composer-send-mode-in", self.motion.send_mode_seq),
+                    Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.w(px(22. * d)).opacity(d),
+                )
+        });
+        let group = div()
+            .relative()
+            .ml_1()
+            .flex()
+            .flex_none()
+            .items_center()
+            .text_size(px(fs_md()))
+            .child(disc)
+            .children(mode);
+        if self.motion.send_show_seq > 1 {
+            Some(
+                group
+                    .with_animation(
+                        ("composer-send-in", self.motion.send_show_seq),
+                        Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                        |el, d| el.opacity(d).top(px(4. * (1. - d))),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            Some(group.into_any_element())
+        }
     }
 }

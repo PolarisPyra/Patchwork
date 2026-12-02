@@ -3,10 +3,13 @@
 
 // Rust guideline compliant 2026-11-28
 
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use patchwork_client::AppState;
 use gpui::{
-    ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role, SharedString, Window, div,
-    prelude::*, px,
+    Animation, AnimationExt as _, ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role,
+    SharedString, Window, canvas, div, ease_out_quint, prelude::*, px,
 };
 use gpui::component::menu::ContextMenuExt as _;
 use patchwork_design_editor::{Paste, TextArea};
@@ -29,6 +32,8 @@ use crate::host::ChatEvent;
 const LINE: f32 = 22.;
 /// The widest the composer grows, as the web's `max-w-[760px]`.
 pub(crate) const MAX_W: f32 = 760.;
+const CHIP_ENTER: Duration = Duration::from_millis(180);
+const CHIP_RISE: f32 = 6.;
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -151,21 +156,26 @@ impl Composer {
                 cx.notify();
             });
         }
+        let focused = editor_focus.is_focused(window);
+        self.motion.sync_attachment_ids(&self.attachments);
         let attachments: Vec<_> = self
             .attachments
             .iter()
-            .enumerate()
-            .map(|(i, a)| {
-                attachment_chip(format!("attachment-{i}"), a, &t).on_remove(cx.listener(
-                    move |this, _, window, cx| {
-                        if i < this.attachments.len() {
-                            this.attachments.remove(i);
-                        }
-                        // The button pressed is gone; the keyboard carries on in the editor.
+            .map(|a| {
+                let key = self.motion.attachment_id(&a.path);
+                let path = a.path.clone();
+                let chip = attachment_chip(format!("attachment-{key}"), a, &t).on_remove(
+                    cx.listener(move |this, _, window, cx| {
+                        this.attachments.retain(|item| item.path != path);
                         window.focus(&this.editor.focus_handle(cx), cx);
                         cx.notify();
-                    },
-                ))
+                    }),
+                );
+                div().relative().child(chip).with_animation(
+                    ("composer-chip-in", key),
+                    Animation::new(CHIP_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(CHIP_RISE * (1. - d))),
+                )
             })
             .collect();
         let access = access_of(footer_access);
@@ -192,19 +202,70 @@ impl Composer {
         let row = self.workspace_row(row, &footer.picks, &t, window, cx);
         let footer = self.footer(&footer, tasks, &t, window, cx);
         let sigil_menu = self.sigil_menu(agent, &provider_commands, &t, window, cx);
-        // What the message attaches, at the top of the card above the draft.
-        let attached = (!attachments.is_empty()).then(|| {
-            div()
+        let now = Instant::now();
+        if attachments.is_empty() {
+            let mut eased = self.motion.attachments_grow.get();
+            if eased.to > 0.5 {
+                eased.ease_to(0., now);
+                self.motion.attachments_grow.set(eased);
+            }
+        }
+        let att_state = self.motion.attachments_grow.get();
+        let (att_height, att_easing) = att_state.at(now);
+        if att_easing {
+            window.request_animation_frame();
+        }
+        let attached = if !attachments.is_empty() {
+            let grow = Rc::clone(&self.motion.attachments_grow);
+            let measure = canvas(
+                move |bounds, window, _| {
+                    let natural = f32::from(bounds.size.height);
+                    let mut eased = grow.get();
+                    if (natural - eased.to).abs() > 0.5 {
+                        eased.ease_to(natural, Instant::now());
+                        grow.set(eased);
+                        window.refresh();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full();
+            let list = div()
                 .id("composer-attachments")
                 .role(Role::List)
                 .aria_label("Attachments")
+                .w_full()
                 .flex()
                 .flex_wrap()
                 .gap_1p5()
                 .px_2()
                 .pt_2()
-                .children(attachments)
-        });
+                .children(attachments);
+            let inner = div()
+                .w_full()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(measure)
+                .child(list);
+            Some(
+                div()
+                    .w_full()
+                    .relative()
+                    .overflow_hidden()
+                    .h(px(att_height.max(0.)))
+                    .opacity(att_state.open_alpha(att_height))
+                    .child(inner),
+            )
+        } else if att_height > 0.5 || att_easing {
+            Some(div().w_full().overflow_hidden().h(px(att_height.max(0.))))
+        } else {
+            None
+        };
         let card = div()
             .relative()
             .flex()
@@ -212,7 +273,11 @@ impl Composer {
             .cursor_text()
             .rounded(px(16.))
             .border_1()
-            .border_color(t.border_tint())
+            .border_color(if focused {
+                t.border_strong
+            } else {
+                t.border_tint()
+            })
             .bg(t.bg_tint())
             .children(sigil_menu)
             .children(attached)

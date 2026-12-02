@@ -14,7 +14,10 @@ use std::time::Duration;
 
 use gpui::component::collapsible::Collapsible;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::{App, Div, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, App, Div, FontWeight, Role, SharedString, Stateful,
+    div, ease_out_quint, prelude::*, px,
+};
 use patchwork_client::local::core::chats::{Attachment, Message};
 
 use super::goal_bar::strip_action;
@@ -24,6 +27,9 @@ use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Disableable as _, Sizable as _};
 use patchwork_design_icons::icon;
 use crate::window::{is_working};
+
+const STRIP_ENTER: Duration = Duration::from_millis(200);
+const ROW_ENTER: Duration = Duration::from_millis(180);
 
 /// What is written and attached in the composer, unsent.
 type Draft = (String, Vec<Attachment>);
@@ -310,7 +316,7 @@ fn queued_row<W: ChatWindow>(
     working: bool,
     t: &Theme,
     cx: &mut Context<W>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let hover = t.bg_hover;
     let text = if m.text.is_empty() {
         "Attachments only".to_string()
@@ -377,6 +383,7 @@ fn queued_row<W: ChatWindow>(
     div()
         .id(SharedString::from(format!("queued-{}", m.id)))
         .role(Role::ListItem)
+        .relative()
         .flex()
         .min_w_0()
         // A tall message keeps its buttons at the top right, beside its first line.
@@ -406,6 +413,12 @@ fn queued_row<W: ChatWindow>(
         .child(edit)
         .child(steer)
         .child(remove)
+        .with_animation(
+            SharedString::from(format!("queued-row-in-{}", m.id)),
+            Animation::new(ROW_ENTER).with_easing(ease_out_quint()),
+            |el, d| el.opacity(d).top(px(6. * (1. - d))),
+        )
+        .into_any_element()
 }
 
 /// The queued strip, over the composer, while the chat has queued messages: a row for each,
@@ -430,7 +443,7 @@ pub fn queued_strip<W: ChatWindow>(
     } else {
         format!("{} queued messages", queued.len())
     };
-    let rows: Vec<Stateful<Div>> = queued
+    let rows: Vec<AnyElement> = queued
         .iter()
         .enumerate()
         .map(|(i, m)| queued_row(w, m, i == 0, working, t, cx))
@@ -503,55 +516,64 @@ pub fn queued_strip<W: ChatWindow>(
             .role(Role::Region)
             .aria_label("Queued messages")
             .mb_1p5()
-            .overflow_hidden()
-            .rounded(px(radius_sm()))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.bg_panel)
-            .text_size(px(fs_sm()))
             .child(
-                Collapsible::new()
-                    .open(open)
+                div()
+                    .relative()
+                    .overflow_hidden()
+                    .rounded(px(radius_sm()))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.bg_panel)
+                    .text_size(px(fs_sm()))
                     .child(
-                        div()
-                            .flex()
-                            .h_9()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            // The strip's `overflow_hidden` clips to a rectangle, so the row
-                            // rounds its own corners to match the strip's: only the top two
-                            // while the queue is open under it.
-                            .map(|d| {
-                                if open {
-                                    d.rounded_t(px(radius_sm()))
-                                } else {
-                                    d.rounded(px(radius_sm()))
-                                }
-                            })
-                            .bg(t.bg_app)
-                            .px_2p5()
-                            .child(toggle)
-                            .child(actions),
-                    )
-                    .when(open, |c| {
-                        c.content(
-                            div()
-                                .relative()
-                                .child(
+                        Collapsible::new()
+                            .open(open)
+                            .child(
+                                div()
+                                    .flex()
+                                    .h_9()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    // The strip's `overflow_hidden` clips to a rectangle, so the row
+                                    // rounds its own corners to match the strip's: only the top two
+                                    // while the queue is open under it.
+                                    .map(|d| {
+                                        if open {
+                                            d.rounded_t(px(radius_sm()))
+                                        } else {
+                                            d.rounded(px(radius_sm()))
+                                        }
+                                    })
+                                    .bg(t.bg_app)
+                                    .px_2p5()
+                                    .child(toggle)
+                                    .child(actions),
+                            )
+                            .when(open, |c| {
+                                c.content(
                                     div()
-                                        .id("queued-rows")
-                                        .role(Role::List)
-                                        .aria_label("Queued messages")
-                                        // About four rows, then the list scrolls.
-                                        .max_h(px(148.))
-                                        .overflow_y_scroll()
-                                        .track_scroll(&w.queue_scroll)
-                                        .children(rows),
+                                        .relative()
+                                        .child(
+                                            div()
+                                                .id("queued-rows")
+                                                .role(Role::List)
+                                                .aria_label("Queued messages")
+                                                // About four rows, then the list scrolls.
+                                                .max_h(px(148.))
+                                                .overflow_y_scroll()
+                                                .track_scroll(&w.queue_scroll)
+                                                .children(rows),
+                                        )
+                                        .vertical_scrollbar(&w.queue_scroll),
                                 )
-                                .vertical_scrollbar(&w.queue_scroll),
-                        )
-                    }),
+                            }),
+                    )
+                    .with_animation(
+                        "queued-strip-in",
+                        Animation::new(STRIP_ENTER).with_easing(ease_out_quint()),
+                        |el, d| el.opacity(d).top(px(8. * (1. - d))),
+                    ),
             ),
     )
 }

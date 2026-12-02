@@ -10,9 +10,14 @@ use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::component::IconName;
 use crate::prelude::*;
 use patchwork_client::AppState;
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Window, div, ease_out_quint,
+    prelude::*, px,
+};
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
 
@@ -70,6 +75,44 @@ pub struct Pieces {
     cut: Vec<Piece>,
 }
 
+const BUBBLE_ENTER: Duration = Duration::from_millis(240);
+const BUBBLE_RISE: f32 = 12.;
+const PIECE_ENTER: Duration = Duration::from_millis(200);
+const PIECE_RISE: f32 = 6.;
+const JUMP_ENTER: Duration = Duration::from_millis(180);
+
+fn track_transcript_arrivals(
+    seen: &mut HashSet<String>,
+    entered: &mut HashSet<String>,
+    primed: &mut bool,
+    messages: &[Arc<Message>],
+    same_chat: bool,
+    expect_new: bool,
+) {
+    if !same_chat {
+        seen.clear();
+        entered.clear();
+        *primed = expect_new;
+    }
+    let visible = messages.iter().filter(|m| !m.queued);
+    if !*primed {
+        let mut any = false;
+        for m in visible {
+            seen.insert(m.id.clone());
+            any = true;
+        }
+        if any {
+            *primed = true;
+        }
+        return;
+    }
+    for m in visible {
+        if seen.insert(m.id.clone()) {
+            entered.insert(m.id.clone());
+        }
+    }
+}
+
 /// Keeps the transcript's list in step with the open chat.
 ///
 /// Another chat starts over at its end, items that arrive or go are spliced in, and the last item
@@ -82,6 +125,19 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
         return;
     };
     let same_chat = w.transcript.rows.0.as_deref() == Some(chat.id.as_str());
+    let expect_new = if same_chat {
+        false
+    } else {
+        w.transcript.expect_new_chat.take().as_deref() == Some(chat.id.as_str())
+    };
+    track_transcript_arrivals(
+        &mut w.transcript.seen_messages,
+        &mut w.transcript.entered_messages,
+        &mut w.transcript.primed,
+        &chat.messages,
+        same_chat,
+        expect_new,
+    );
     let mut cut = std::mem::take(&mut w.transcript.pieces);
     if !same_chat {
         cut.clear();
@@ -369,7 +425,10 @@ pub fn transcript<W: ChatWindow>(
     // The button to catch up shows and hides as the transcript scrolls.
     .on_scroll(move |_, cx| cx.notify(view));
     // A pane out of focus has no rail, and no button to catch up with its chat.
-    let jump = pane.is_none().then(|| jump_to_latest(&list, cx)).flatten();
+    let jump = pane
+        .is_none()
+        .then(|| jump_to_latest(&list, &w.transcript.jump_anim, cx))
+        .flatten();
     div()
         .relative()
         .flex()
@@ -408,10 +467,25 @@ pub fn transcript<W: ChatWindow>(
 }
 
 /// The button that returns to the newest message, shown while the transcript is scrolled up.
-fn jump_to_latest<W: ChatWindow>(list: &TranscriptList, cx: &mut Context<W>) -> Option<AnyElement> {
+fn jump_to_latest<W: ChatWindow>(
+    list: &TranscriptList,
+    jump_anim: &std::cell::Cell<(bool, u64)>,
+    cx: &mut Context<W>,
+) -> Option<AnyElement> {
+    let (was_up, seq) = jump_anim.get();
     if !list.is_scrolled_up() {
+        if was_up {
+            jump_anim.set((false, seq));
+        }
         return None;
     }
+    let seq = if was_up {
+        seq
+    } else {
+        let next = seq.wrapping_add(1);
+        jump_anim.set((true, next));
+        next
+    };
     let tokens = cx.theme().semantic_tokens();
     Some(
         div()
@@ -422,20 +496,29 @@ fn jump_to_latest<W: ChatWindow>(list: &TranscriptList, cx: &mut Context<W>) -> 
             .flex()
             .justify_center()
             .child(
-                patchwork_design_theme::button("transcript-jump-to-latest")
-                    .secondary()
-                    .icon(IconName::ArrowDown)
-                    .tooltip("Jump to latest")
-                    .accessibility_label("Jump to latest")
-                    .rounded(cx.theme().radius_full())
-                    .border_1()
-                    .border_color(tokens.colors.border)
-                    .bg(tokens.colors.background)
-                    .text_color(tokens.colors.foreground)
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.transcript.list.jump_to_end();
-                        cx.notify();
-                    })),
+                div()
+                    .relative()
+                    .child(
+                        patchwork_design_theme::button("transcript-jump-to-latest")
+                            .secondary()
+                            .icon(IconName::ArrowDown)
+                            .tooltip("Jump to latest")
+                            .accessibility_label("Jump to latest")
+                            .rounded(cx.theme().radius_full())
+                            .border_1()
+                            .border_color(tokens.colors.border)
+                            .bg(tokens.colors.background)
+                            .text_color(tokens.colors.foreground)
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.transcript.list.jump_to_end();
+                                cx.notify();
+                            })),
+                    )
+                    .with_animation(
+                        ("transcript-jump-in", seq),
+                        Animation::new(JUMP_ENTER).with_easing(ease_out_quint()),
+                        |el, d| el.opacity(d).top(px(8. * (1. - d))),
+                    ),
             )
             .into_any_element(),
     )
@@ -555,10 +638,37 @@ fn transcript_row<W: ChatWindow>(
     {
         return div().id(row).into_any_element();
     }
+    let entered = w.transcript.entered_messages.contains(&m.id);
     let body = if m.role == MessageRole::User {
-        user_message::user_message(w, m, t, cx).into_any_element()
+        let el = user_message::user_message(w, m, t, cx).into_any_element();
+        if entered {
+            div()
+                .relative()
+                .child(el)
+                .with_animation(
+                    SharedString::from(format!("msg-in-{}", m.id)),
+                    Animation::new(BUBBLE_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(BUBBLE_RISE * (1. - d))),
+                )
+                .into_any_element()
+        } else {
+            el
+        }
     } else {
-        reply_piece(w, chat, m, previous, piece, t, cx).into_any_element()
+        let el = reply_piece(w, chat, m, previous, piece, t, cx).into_any_element();
+        if entered {
+            div()
+                .relative()
+                .child(el)
+                .with_animation(
+                    SharedString::from(format!("piece-in-{row}")),
+                    Animation::new(PIECE_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(PIECE_RISE * (1. - d))),
+                )
+                .into_any_element()
+        } else {
+            el
+        }
     };
     // A reply's first piece stands for the whole reply.
     let label = match (m.role == MessageRole::User, first) {
@@ -584,7 +694,10 @@ fn transcript_row<W: ChatWindow>(
 
 #[cfg(test)]
 mod tests {
-    use super::compaction_state;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use super::{compaction_state, track_transcript_arrivals};
     use patchwork_client::local::core::chats::Message;
     use patchwork_views_chat::turn_contents::Compaction;
 
@@ -629,6 +742,56 @@ mod tests {
             compaction_state(Some(&reply("complete", COMPACTED)), false),
             Compaction::Compacted
         );
+    }
+
+    fn msg(id: &str, role: &str, queued: bool) -> Arc<Message> {
+        Arc::new(
+            serde_json::from_str(&format!(
+                r#"{{"id":"{id}","role":"{role}","text":"hi","createdAt":0,"status":"complete","queued":{queued},"parts":[]}}"#
+            ))
+            .expect("a message"),
+        )
+    }
+
+    #[test]
+    fn transcript_arrivals_skip_loaded_history_and_animate_live_additions() {
+        let mut seen = HashSet::new();
+        let mut entered = HashSet::new();
+        let mut primed = false;
+
+        let m1 = msg("m1", "user", false);
+        let m2 = msg("m2", "assistant", false);
+        let m3_queued = msg("m3", "user", true);
+        track_transcript_arrivals(
+            &mut seen,
+            &mut entered,
+            &mut primed,
+            &[Arc::clone(&m1), Arc::clone(&m2), Arc::clone(&m3_queued)],
+            false,
+            false,
+        );
+        assert!(primed);
+        assert!(entered.is_empty());
+        assert!(seen.contains("m1"));
+        assert!(!seen.contains("m3"));
+
+        let m3_sent = msg("m3", "user", false);
+        let m4 = msg("m4", "assistant", false);
+        track_transcript_arrivals(
+            &mut seen,
+            &mut entered,
+            &mut primed,
+            &[Arc::clone(&m1), m2, m3_sent, m4],
+            true,
+            false,
+        );
+        assert!(!entered.contains("m1"));
+        assert!(entered.contains("m3"));
+        assert!(entered.contains("m4"));
+
+        track_transcript_arrivals(&mut seen, &mut entered, &mut primed, &[m1], false, true);
+        assert!(primed);
+        assert!(entered.contains("m1"));
     }
 }
 
