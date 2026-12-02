@@ -90,9 +90,7 @@ pub fn focused_chat<W: ChatWindow>(
     let plan = (!steps.is_empty()).then(|| plan_steps::plan_panel(w, &steps, &t, cx));
     let banner = w.approval_banner(cx);
     w.shown_choice = None;
-    let prompt = w
-        .prompt(cx)
-        .map(|p| agent_questions::choice_panel(w, p, &t, window, cx));
+    let prompt = agent_questions::panel(w, &t, window, cx);
     // What sits over the composer is as wide as it and centred with it.
     let centred = || {
         div()
