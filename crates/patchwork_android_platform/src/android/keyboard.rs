@@ -163,6 +163,7 @@ pub(super) fn call(method: &str, signature: &str, args: &[Argument<'_>]) -> bool
             values.push(match arg {
                 Argument::Text(_) => JValue::Object(strings.next().expect("one string per text")),
                 Argument::Int(value) => JValue::Int(*value),
+                Argument::Bool(value) => JValue::Bool(u8::from(*value)),
             });
         }
         env.call_method(activity, method, signature, &values)?;
@@ -178,6 +179,7 @@ pub(super) fn call(method: &str, signature: &str, args: &[Argument<'_>]) -> bool
 pub(super) enum Argument<'a> {
     Text(&'a str),
     Int(i32),
+    Bool(bool),
 }
 
 /// A field as the keyboard sees it: its text, and its selection's anchor and caret in UTF-16.
@@ -202,6 +204,7 @@ pub(crate) struct Keyboard {
     known: RefCell<Option<Field>>,
     /// The number of the last state sent to the keyboard.
     generation: Cell<i32>,
+    bounds: Cell<Option<(i32, i32, i32, i32)>>,
 }
 
 impl Default for Keyboard {
@@ -213,6 +216,7 @@ impl Default for Keyboard {
             focus: Cell::new(None),
             known: RefCell::new(None),
             generation: Cell::new(0),
+            bounds: Cell::new(None),
         }
     }
 }
@@ -231,6 +235,18 @@ impl Keyboard {
         self.active.set(active);
         self.restart.set(true);
         self.known.replace(None);
+        if !active && self.bounds.replace(None).is_some() {
+            call(
+                "keyboardBounds",
+                "(IIII)V",
+                &[
+                    Argument::Int(0),
+                    Argument::Int(0),
+                    Argument::Int(0),
+                    Argument::Int(0),
+                ],
+            );
+        }
     }
 
     /// Applies an edit from the keyboard to `handler`'s field, unless the app changed the field
@@ -264,25 +280,71 @@ impl Keyboard {
 
     /// Sends the keyboard any change to `handler`'s field it has not seen: a new field, new
     /// settings, or text or a selection the app changed.
-    pub(crate) fn sync(&self, handler: &mut PlatformInputHandler) {
+    pub(crate) fn sync(&self, handler: &mut PlatformInputHandler, scale: f32) {
+        let _ = self.sync_inner(handler, scale, false);
+    }
+
+    pub(crate) fn sync_and_show(&self, handler: &mut PlatformInputHandler, scale: f32) -> bool {
+        self.sync_inner(handler, scale, true)
+    }
+
+    fn sync_bounds(
+        &self,
+        handler: &mut PlatformInputHandler,
+        range: std::ops::Range<usize>,
+        scale: f32,
+    ) {
+        let next = handler.bounds_for_range(range).map(|rect| {
+            #[expect(clippy::cast_possible_truncation, reason = "screen pixel coordinate")]
+            let px_i32 = |v: f32| (v * scale).round() as i32;
+            (
+                px_i32(f32::from(rect.origin.x)),
+                px_i32(f32::from(rect.origin.y)),
+                px_i32(f32::from(rect.right())),
+                px_i32(f32::from(rect.bottom())),
+            )
+        });
+        if self.bounds.replace(next) != next {
+            let (l, t, r, b) = next.unwrap_or((0, 0, 0, 0));
+            call(
+                "keyboardBounds",
+                "(IIII)V",
+                &[
+                    Argument::Int(l),
+                    Argument::Int(t),
+                    Argument::Int(r),
+                    Argument::Int(b),
+                ],
+            );
+        }
+    }
+
+    fn sync_inner(&self, handler: &mut PlatformInputHandler, scale: f32, show: bool) -> bool {
         if !self.active.get() {
-            return;
+            return false;
         }
         let Some(field) = read(handler) else {
-            return;
+            return false;
         };
+        let range = field.start.min(field.end)..field.start.max(field.end);
+        self.sync_bounds(handler, range, scale);
         let focus = handler.focus_id();
         let restart = self.restart.replace(false) | (self.focus.replace(focus) != focus);
         if !restart && self.known.borrow().as_ref() == Some(&field) {
-            return;
+            return false;
         }
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
         let (start, end) = (int(field.start), int(field.end));
-        if restart {
+        let shown = if restart {
             let (input_type, ime_options) = self.kind.get();
+            let method = if show {
+                "keyboardStartAndShow"
+            } else {
+                "keyboardStart"
+            };
             call(
-                "keyboardStart",
+                method,
                 "(Ljava/lang/String;IIIII)V",
                 &[
                     Argument::Text(&field.text),
@@ -292,7 +354,7 @@ impl Keyboard {
                     Argument::Int(ime_options),
                     Argument::Int(generation),
                 ],
-            );
+            ) && show
         } else {
             call(
                 "keyboardUpdate",
@@ -304,8 +366,10 @@ impl Keyboard {
                     Argument::Int(generation),
                 ],
             );
-        }
+            false
+        };
         self.known.replace(Some(field));
+        shown
     }
 }
 

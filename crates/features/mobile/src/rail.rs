@@ -15,9 +15,10 @@ use std::rc::Rc;
 
 use gpui::base::slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
 use gpui::{
-    AnimationExt as _, AnyElement, App, AppContext as _, Axis, BoxShadow, Div, ElementId, Entity,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SpringAnimation,
-    SpringConfig, Styled, black, div, point, prelude::FluentBuilder as _, px,
+    AnimationExt as _, AnyElement, App, AppContext as _, Axis, Bounds, BoxShadow, DispatchPhase,
+    Div, ElementId, Entity, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, ScrollEvent, ScrollSource, SpringAnimation, SpringConfig,
+    Styled, TouchPhase, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs};
 use patchwork_protocol::messages::{Message, Part, Role};
@@ -49,9 +50,21 @@ const HELD: f32 = 26.;
 const THICK: f32 = 3.;
 /// The spring the pill slides in and out on: critically damped, settling in about a third of a
 /// second.
-const SPRING: SpringConfig = SpringConfig::new(300., 34.6, 1.);
+const SPRING: SpringConfig = SpringConfig::new(110., 21., 1.);
+const DRAG_SPRING: SpringConfig = SpringConfig::new(2200., 94., 1.);
 /// How close to its end the spring has to come to rest.
 const REST: f32 = 0.002;
+const EDGE_OPEN: f32 = 80.;
+const EDGE_CLOSE: f32 = PILL + MARGIN + SLACK + 24.;
+const EXCLUSION_WIDTH: f32 = 36.;
+const SWIPE_SLOP: f32 = 12.;
+const PULL_SPAN: f32 = 72.;
+const COMMIT_PULL: f32 = 0.45;
+const SETTLED: f32 = 0.995;
+const DROP_MIN: f32 = 12.;
+const DROP_HEAD: f32 = 64.;
+const DROP_TAIL: f32 = 48.;
+const STEM: f32 = 0.35;
 /// How opaque the pill's glass is: enough that its strips read over the transcript's text.
 const PILL_FILL: f32 = 0.55;
 /// How opaque the held turn's card is: its text sits over the transcript's, so more than the pill.
@@ -168,6 +181,31 @@ impl Strip {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+enum SweepState {
+    #[default]
+    Idle,
+    Watching {
+        start: (f32, f32),
+        trail: (f32, f32),
+        closing: bool,
+    },
+    Opening {
+        start_x: f32,
+        trail: (f32, f32),
+        pull: f32,
+        ticked: bool,
+    },
+    Closing {
+        start_x: f32,
+        trail: (f32, f32),
+        pull: f32,
+        ticked: bool,
+    },
+    Coasting,
+    Ignored,
+}
+
 /// The rail's slider, the rows its turns start at, the turn a finger holds, and whether it is out.
 #[derive(Debug)]
 pub(crate) struct Rail {
@@ -184,6 +222,9 @@ pub(crate) struct Rail {
     /// Whether the pill is out, or sliding out. The layer over the transcript reads it too, as a
     /// pan that starts while the pill is out scrubs it.
     shown: Rc<Cell<bool>>,
+    live_pull: Rc<Cell<Option<f32>>>,
+    anchor_y: Rc<Cell<Option<f32>>>,
+    sweep_state: Rc<Cell<SweepState>>,
 }
 
 impl Rail {
@@ -195,6 +236,9 @@ impl Rail {
             sent: None,
             stands: None,
             shown: Rc::default(),
+            live_pull: Rc::default(),
+            anchor_y: Rc::default(),
+            sweep_state: Rc::default(),
         }
     }
 
@@ -209,11 +253,15 @@ impl Rail {
         self.held = None;
         self.sent = None;
         self.shown.set(false);
+        self.live_pull.set(None);
+        self.anchor_y.set(None);
+        self.sweep_state.set(SweepState::Idle);
     }
 
     /// Brings the pill out.
     pub(crate) fn show(&mut self) {
         self.shown.set(true);
+        self.live_pull.set(None);
     }
 
     /// Whether the pill is out.
@@ -226,8 +274,260 @@ impl Rail {
         let hides = self.shown.get() && self.held.is_none();
         if hides {
             self.shown.set(false);
+            self.live_pull.set(None);
+            self.anchor_y.set(None);
         }
         hides
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.held.is_some() || self.live_pull.get().is_some()
+    }
+
+    pub(crate) fn dismiss(&mut self) {
+        self.held = None;
+        self.sent = None;
+        self.shown.set(false);
+        self.live_pull.set(None);
+    }
+
+    pub(crate) fn sweep(
+        &self,
+        on_update: impl Fn(&mut Window, &mut App) + 'static,
+        on_open: impl Fn(&mut Window, &mut App) + 'static,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let shown = Rc::clone(&self.shown);
+        let live_pull = Rc::clone(&self.live_pull);
+        let anchor_y = Rc::clone(&self.anchor_y);
+        let sweep_state = Rc::clone(&self.sweep_state);
+        let on_update = Rc::new(on_update);
+        let on_open = Rc::new(on_open);
+        let on_close = Rc::new(on_close);
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, cx| {
+                if crate::overlay::is_open(cx) {
+                    crate::exclude_system_gesture(None, cx);
+                } else {
+                    let width = f32::from(bounds.size.width).min(EXCLUSION_WIDTH);
+                    let strip = Bounds::new(
+                        point(bounds.right() - px(width), bounds.origin.y),
+                        size(px(width), bounds.size.height),
+                    );
+                    crate::exclude_system_gesture(Some(strip), cx);
+                }
+                let shown = Rc::clone(&shown);
+                let live_pull = Rc::clone(&live_pull);
+                let anchor_y = Rc::clone(&anchor_y);
+                let sweep_state = Rc::clone(&sweep_state);
+                let on_update = Rc::clone(&on_update);
+                let on_open = Rc::clone(&on_open);
+                let on_close = Rc::clone(&on_close);
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                        return;
+                    }
+                    let delta = event.delta.pixel_delta(px(1.));
+                    let step = (f32::from(delta.x), f32::from(delta.y));
+                    if event.touch_phase == TouchPhase::Started {
+                        live_pull.set(None);
+                        if !bounds.contains(&event.position)
+                            || !hitbox.is_hovered_at(event.position, window)
+                        {
+                            sweep_state.set(SweepState::Ignored);
+                            return;
+                        }
+                        let from_right = f32::from(bounds.right() - event.position.x);
+                        let closing = shown.get();
+                        let edge = if closing { EDGE_CLOSE } else { EDGE_OPEN };
+                        if from_right < 0. || from_right > edge {
+                            sweep_state.set(SweepState::Ignored);
+                            return;
+                        }
+                        let start = (f32::from(event.position.x), f32::from(event.position.y));
+                        let trail = (start.0 + step.0, start.1 + step.1);
+                        sweep_state.set(SweepState::Watching {
+                            start,
+                            trail,
+                            closing,
+                        });
+                    }
+                    let clamp_anchor = |y: f32| {
+                        let height = f32::from(bounds.size.height);
+                        let local = y - f32::from(bounds.origin.y);
+                        let min_y = ROOM.min(height / 2.);
+                        let max_y = (height - ROOM).max(min_y);
+                        local.clamp(min_y, max_y)
+                    };
+                    match sweep_state.get() {
+                        SweepState::Idle | SweepState::Ignored => {}
+                        SweepState::Coasting => {
+                            cx.stop_propagation();
+                            if event.touch_phase == TouchPhase::Cancelled {
+                                sweep_state.set(SweepState::Idle);
+                            }
+                        }
+                        SweepState::Watching {
+                            start,
+                            mut trail,
+                            closing,
+                        } => {
+                            if event.touch_phase == TouchPhase::Moved {
+                                trail = (trail.0 + step.0, trail.1 + step.1);
+                            } else if matches!(
+                                event.touch_phase,
+                                TouchPhase::Ended | TouchPhase::Cancelled
+                            ) {
+                                sweep_state.set(SweepState::Idle);
+                                return;
+                            }
+                            let dx = trail.0 - start.0;
+                            let dy = trail.1 - start.1;
+                            if dy.abs() >= SWIPE_SLOP && dy.abs() > dx.abs() {
+                                sweep_state.set(SweepState::Ignored);
+                                return;
+                            }
+                            if !closing && -dx >= SWIPE_SLOP && -dx >= dy.abs() {
+                                let pull = ((-dx - SWIPE_SLOP) / PULL_SPAN).clamp(0., 1.);
+                                let ticked = pull >= COMMIT_PULL;
+                                if ticked {
+                                    crate::tick(cx);
+                                }
+                                anchor_y.set(Some(clamp_anchor(trail.1)));
+                                live_pull.set(Some(pull));
+                                sweep_state.set(SweepState::Opening {
+                                    start_x: start.0 - SWIPE_SLOP,
+                                    trail,
+                                    pull,
+                                    ticked,
+                                });
+                                cx.stop_propagation();
+                                on_update(window, cx);
+                                window.refresh();
+                            } else if closing && dx >= SWIPE_SLOP && dx >= dy.abs() {
+                                let pull = (1. - (dx - SWIPE_SLOP) / PULL_SPAN).clamp(0., 1.);
+                                let ticked = pull <= 1. - COMMIT_PULL;
+                                if ticked {
+                                    crate::tick(cx);
+                                }
+                                anchor_y.set(Some(clamp_anchor(trail.1)));
+                                live_pull.set(Some(pull));
+                                sweep_state.set(SweepState::Closing {
+                                    start_x: start.0 + SWIPE_SLOP,
+                                    trail,
+                                    pull,
+                                    ticked,
+                                });
+                                cx.stop_propagation();
+                                on_update(window, cx);
+                                window.refresh();
+                            } else {
+                                sweep_state.set(SweepState::Watching {
+                                    start,
+                                    trail,
+                                    closing,
+                                });
+                            }
+                        }
+                        SweepState::Opening {
+                            start_x,
+                            mut trail,
+                            mut pull,
+                            mut ticked,
+                        } => {
+                            cx.stop_propagation();
+                            match event.touch_phase {
+                                TouchPhase::Started | TouchPhase::Moved => {
+                                    trail = (trail.0 + step.0, trail.1 + step.1);
+                                    pull = ((start_x - trail.0) / PULL_SPAN).clamp(0., 1.);
+                                    if !ticked && pull >= COMMIT_PULL {
+                                        ticked = true;
+                                        crate::tick(cx);
+                                    }
+                                    anchor_y.set(Some(clamp_anchor(trail.1)));
+                                    live_pull.set(Some(pull));
+                                    sweep_state.set(SweepState::Opening {
+                                        start_x,
+                                        trail,
+                                        pull,
+                                        ticked,
+                                    });
+                                    on_update(window, cx);
+                                    window.refresh();
+                                }
+                                TouchPhase::Ended | TouchPhase::Cancelled => {
+                                    let commit = event.touch_phase == TouchPhase::Ended
+                                        && pull >= COMMIT_PULL;
+                                    live_pull.set(None);
+                                    sweep_state.set(if event.touch_phase == TouchPhase::Ended {
+                                        SweepState::Coasting
+                                    } else {
+                                        SweepState::Idle
+                                    });
+                                    crate::absorb_fling(cx);
+                                    if commit {
+                                        on_open(window, cx);
+                                    } else {
+                                        on_update(window, cx);
+                                    }
+                                    window.refresh();
+                                }
+                            }
+                        }
+                        SweepState::Closing {
+                            start_x,
+                            mut trail,
+                            mut pull,
+                            mut ticked,
+                        } => {
+                            cx.stop_propagation();
+                            match event.touch_phase {
+                                TouchPhase::Started | TouchPhase::Moved => {
+                                    trail = (trail.0 + step.0, trail.1 + step.1);
+                                    pull = (1. - ((trail.0 - start_x) / PULL_SPAN).max(0.))
+                                        .clamp(0., 1.);
+                                    if !ticked && pull <= 1. - COMMIT_PULL {
+                                        ticked = true;
+                                        crate::tick(cx);
+                                    }
+                                    anchor_y.set(Some(clamp_anchor(trail.1)));
+                                    live_pull.set(Some(pull));
+                                    sweep_state.set(SweepState::Closing {
+                                        start_x,
+                                        trail,
+                                        pull,
+                                        ticked,
+                                    });
+                                    on_update(window, cx);
+                                    window.refresh();
+                                }
+                                TouchPhase::Ended | TouchPhase::Cancelled => {
+                                    let close = event.touch_phase == TouchPhase::Ended
+                                        && pull <= 1. - COMMIT_PULL;
+                                    live_pull.set(None);
+                                    sweep_state.set(if event.touch_phase == TouchPhase::Ended {
+                                        SweepState::Coasting
+                                    } else {
+                                        SweepState::Idle
+                                    });
+                                    crate::absorb_fling(cx);
+                                    if close {
+                                        on_close(window, cx);
+                                    } else {
+                                        on_update(window, cx);
+                                    }
+                                    window.refresh();
+                                }
+                            }
+                        }
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 
     /// Takes in the slider's `event`: the row to scroll to, when the finger reached a new turn.
@@ -355,6 +655,9 @@ impl Rail {
             preview_text(turns[named].ask).unwrap_or_else(|| "message".into())
         );
         let shown = self.shown.get();
+        let live = self.live_pull.get();
+        let pill_center_y = top + tall / 2.;
+        let anchor = self.anchor_y.get().unwrap_or(pill_center_y);
         let slider = Slider::new(&self.slider)
             .vertical()
             .accessibility_label(label)
@@ -381,27 +684,61 @@ impl Rail {
                     .children(strips)
                     .children(thumb),
             );
-        let spring = SpringAnimation::new(SPRING)
-            .to(if shown { 1. } else { 0. })
+        let target = live.unwrap_or(if shown { 1. } else { 0. });
+        let config = if live.is_some() { DRAG_SPRING } else { SPRING };
+        let spring = SpringAnimation::new(config)
+            .to(target)
             .from(0.)
             .with_epsilon(REST);
+        let theme = *t;
         let rail = div()
-            .id("chat.rail")
+            .id("chat.rail.layer")
             .absolute()
-            .top(px(top))
-            .w(px(PILL))
-            .h(px(tall))
-            .map(|pill| glass(pill, PILL_FILL, t))
-            .rounded_full()
-            .child(slider)
+            .inset_0()
             .with_spring(
                 ElementId::from("chat.rail.spring"),
                 spring,
-                move |pill, amount: f32| {
-                    // Out past the screen's edge when away, with the slack its touches take
-                    // around it, so none of it lands on the screen.
-                    let away = (1. - amount.clamp(0., 1.)) * (PILL + 2. * MARGIN + SLACK);
-                    pill.right(px(MARGIN - away))
+                move |layer, amount: f32| {
+                    let p = amount.clamp(0., 1.);
+                    let shape = morph(p, anchor, pill_center_y, tall);
+                    let settled = p >= SETTLED;
+                    let blob = shape.is_some().then(|| {
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| {
+                                if let Some(shape) = shape {
+                                    paint_blob(bounds, &shape, p, &theme, window);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                    });
+                    let content = div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(smoothstep(0.55, 0.95, p))
+                        .child(slider);
+                    let pill = div()
+                        .id("chat.rail")
+                        .absolute()
+                        .rounded_full()
+                        .when(!settled, Styled::overflow_hidden)
+                        .child(content);
+                    let pill = match shape {
+                        Some(shape) => pill
+                            .top(px(shape.top))
+                            .h(px(shape.h))
+                            .w(px(shape.w))
+                            .right(px(shape.gap)),
+                        None => pill
+                            .top(px(top))
+                            .h(px(tall))
+                            .w(px(PILL))
+                            .right(px(-(PILL + 2. * MARGIN + SLACK)))
+                            .opacity(0.),
+                    };
+                    layer.children(blob).child(pill)
                 },
             )
             .into_any_element();
@@ -479,28 +816,189 @@ fn card(turn: &Turn<'_>, index: usize, count: usize, t: &Theme) -> AnyElement {
 }
 
 /// `el` drawn as glass: the raised surface at `fill` opacity over the transcript, a hairline edge,
-/// a highlight along its top, and a soft shadow that lifts it off the page. gpui draws no blur
+/// and a highlight along its top. gpui draws no blur
 /// behind an element, so the fill stays high enough for the strips and text on it to read.
 fn glass<E: Styled>(el: E, fill: f32, t: &Theme) -> E {
     el.bg(t.bg_elevated.opacity(fill))
         .border_1()
         .border_color(t.text.opacity(0.12))
-        .shadow(vec![
-            BoxShadow {
-                color: t.text.opacity(0.10),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-                inset: true,
-            },
-            BoxShadow {
-                color: black().opacity(0.28),
-                offset: point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-        ])
+        .shadow(vec![BoxShadow {
+            color: t.text.opacity(0.10),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: true,
+        }])
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Morph {
+    gap: f32,
+    w: f32,
+    top: f32,
+    h: f32,
+    neck: f32,
+}
+
+fn morph(p: f32, anchor_y: f32, center_y: f32, tall: f32) -> Option<Morph> {
+    if p <= 0.002 {
+        return None;
+    }
+    let grow = smoothstep(0., 0.4, p);
+    let narrow = smoothstep(0.3, 0.7, p);
+    let stretch = smoothstep(0.35, 0.9, p);
+    let head = lerp(DROP_MIN, DROP_HEAD, grow);
+    let w = lerp(head, PILL, narrow);
+    let h = lerp(head, tall, stretch).max(w);
+    let gap = lerp(lerp(2., DROP_TAIL, grow), MARGIN, smoothstep(0.5, 0.95, p));
+    let cy = lerp(anchor_y, center_y, smoothstep(0.2, 0.85, p));
+    Some(Morph {
+        gap,
+        w,
+        top: cy - h / 2.,
+        h,
+        neck: 1. - smoothstep(0.75, 0.98, p),
+    })
+}
+
+fn arc(builder: &mut PathBuilder, center: (f32, f32), r: f32, from: f32, to: f32) {
+    let turns = ((to - from).abs() / std::f32::consts::FRAC_PI_2)
+        .ceil()
+        .max(1.);
+    let step = (to - from) / turns;
+    let k = 4. / 3. * (step / 4.).tan() * r;
+    let at = |angle: f32| (center.0 + r * angle.cos(), center.1 + r * angle.sin());
+    let mut a = from;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a handful of quarter turns"
+    )]
+    for _ in 0..turns as usize {
+        let b = a + step;
+        let (p0, p3) = (at(a), at(b));
+        let c1 = (p0.0 - k * a.sin(), p0.1 + k * a.cos());
+        let c2 = (p3.0 + k * b.sin(), p3.1 - k * b.cos());
+        builder.cubic_bezier_to(
+            point(px(p3.0), px(p3.1)),
+            point(px(c1.0), px(c1.1)),
+            point(px(c2.0), px(c2.1)),
+        );
+        a = b;
+    }
+}
+
+fn cubic(builder: &mut PathBuilder, c1: (f32, f32), c2: (f32, f32), to: (f32, f32)) {
+    builder.cubic_bezier_to(
+        point(px(to.0), px(to.1)),
+        point(px(c1.0), px(c1.1)),
+        point(px(c2.0), px(c2.1)),
+    );
+}
+
+fn blob_outline(builder: &mut PathBuilder, edge_x: f32, origin_y: f32, shape: &Morph) {
+    use std::f32::consts::PI;
+    let r = shape.w / 2.;
+    let xr = edge_x - shape.gap;
+    let cx = xr - r;
+    let yt = origin_y + shape.top;
+    let yb = yt + shape.h;
+    let cy = yt + shape.h / 2.;
+    let (top_c, bottom_c) = ((cx, yt + r), (cx, yb - r));
+    let tip_x = lerp(xr, edge_x, shape.neck);
+    if tip_x - xr <= 0.5 {
+        builder.move_to(point(px(xr), px(top_c.1)));
+        arc(builder, top_c, r, 0., -PI);
+        builder.line_to(point(px(cx - r), px(bottom_c.1)));
+        arc(builder, bottom_c, r, PI, 0.);
+        builder.close();
+        return;
+    }
+    let stem = r * STEM * shape.neck * shape.neck;
+    let alpha = (r / (tip_x - cx)).clamp(-1., 1.).acos();
+    let wall = (bottom_c.1 - top_c.1) / 2.;
+    let reach = (r * alpha.sin() + 0.8 * wall.min(r) * shape.neck).min(wall + r * 0.98);
+    let u = {
+        let (dx, dy) = (r.mul_add(alpha.cos(), cx) - tip_x, -r * alpha.sin());
+        let len = dx.hypot(dy).max(1e-3);
+        let (x, y) = (lerp(dx / len, -1., 0.5), lerp(dy / len, 0., 0.5));
+        let len = x.hypot(y).max(1e-3);
+        (x / len, y / len)
+    };
+    let (e, t, theta) = if reach <= wall {
+        ((xr, cy - reach), (0., -1.), 0.)
+    } else {
+        let theta = -((reach - wall) / r).clamp(0., 1.).asin();
+        (
+            (r.mul_add(theta.cos(), cx), r.mul_add(theta.sin(), top_c.1)),
+            (theta.sin(), -theta.cos()),
+            theta,
+        )
+    };
+    let (upper, lower) = ((tip_x, cy - stem), (tip_x, cy + stem));
+    let span = (e.0 - upper.0).hypot(e.1 - upper.1) / 3.;
+    builder.move_to(point(px(upper.0), px(upper.1)));
+    cubic(
+        builder,
+        (u.0.mul_add(span, upper.0), u.1.mul_add(span, upper.1)),
+        (t.0.mul_add(-span, e.0), t.1.mul_add(-span, e.1)),
+        e,
+    );
+    if reach <= wall {
+        builder.line_to(point(px(xr), px(top_c.1)));
+    }
+    arc(builder, top_c, r, theta, -PI);
+    builder.line_to(point(px(cx - r), px(bottom_c.1)));
+    arc(builder, bottom_c, r, PI, -theta);
+    let e_low = (e.0, 2. * cy - e.1);
+    if reach <= wall {
+        builder.line_to(point(px(e_low.0), px(e_low.1)));
+    }
+    cubic(
+        builder,
+        ((-t.0).mul_add(span, e_low.0), t.1.mul_add(span, e_low.1)),
+        (u.0.mul_add(span, lower.0), (-u.1).mul_add(span, lower.1)),
+        lower,
+    );
+    if stem > 0.01 {
+        let nose = (stem.mul_add(1.3, tip_x), cy);
+        let toward = |from: (f32, f32)| {
+            (
+                (nose.0 - from.0).mul_add(2. / 3., from.0),
+                (nose.1 - from.1).mul_add(2. / 3., from.1),
+            )
+        };
+        cubic(builder, toward(lower), toward(upper), upper);
+    }
+    builder.close();
+}
+
+fn paint_blob(bounds: Bounds<gpui::Pixels>, shape: &Morph, p: f32, t: &Theme, window: &mut Window) {
+    let alpha = smoothstep(0., 0.12, p);
+    if alpha <= 0.005 {
+        return;
+    }
+    let edge_x = f32::from(bounds.right());
+    let origin_y = f32::from(bounds.origin.y);
+    let mut body = PathBuilder::fill();
+    blob_outline(&mut body, edge_x, origin_y, shape);
+    if let Ok(path) = body.build() {
+        window.paint_path(path, t.bg_elevated.opacity(PILL_FILL * alpha));
+    }
+    let mut rim = PathBuilder::stroke(px(1.));
+    blob_outline(&mut rim, edge_x, origin_y, shape);
+    if let Ok(path) = rim.build() {
+        window.paint_path(path, t.text.opacity(0.12 * alpha));
+    }
 }
 
 #[cfg(test)]
@@ -742,5 +1240,226 @@ mod tests {
         let _ = rail.moved(&SliderEvent::Release(0f32.into()));
         assert!(rail.hide());
         assert!(!rail.shown.get());
+    }
+
+    struct SweepHost {
+        rail: Rail,
+        messages: Vec<Message>,
+        scrolled: Rc<Cell<usize>>,
+        covered: bool,
+    }
+
+    impl Render for SweepHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let view = f32::from(window.viewport_size().height);
+            let turns = turns_of(&self.messages);
+            let rail = self
+                .rail
+                .render(&turns, None, view, &Theme::dark())
+                .map(|(rail, _)| rail);
+            let me = cx.entity().downgrade();
+            let sweep = rail.is_some().then(|| {
+                let on_update = me.clone();
+                let on_open = me.clone();
+                let on_close = me;
+                self.rail.sweep(
+                    move |_, cx| {
+                        let _ = on_update.update(cx, |_, cx| cx.notify());
+                    },
+                    move |_, cx| {
+                        let _ = on_open.update(cx, |this, cx| {
+                            this.rail.show();
+                            cx.notify();
+                        });
+                    },
+                    move |_, cx| {
+                        let _ = on_close.update(cx, |this, cx| {
+                            this.rail.dismiss();
+                            cx.notify();
+                        });
+                    },
+                )
+            });
+            self.rail.sync(cx);
+            let scrolled = Rc::clone(&self.scrolled);
+            div()
+                .id("transcript")
+                .size_full()
+                .relative()
+                .on_scroll(move |_, _, _| scrolled.set(scrolled.get() + 1))
+                .children(sweep)
+                .children(rail)
+                .children(self.covered.then(|| div().absolute().inset_0().occlude()))
+        }
+    }
+
+    fn sweep_host(
+        turns: usize,
+        cx: &mut TestAppContext,
+    ) -> (Entity<SweepHost>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+        });
+        let messages = (0..turns)
+            .flat_map(|_| {
+                [
+                    sent(Role::User, vec![text("ask")]),
+                    sent(Role::Assistant, vec![text("answer")]),
+                ]
+            })
+            .collect();
+        cx.add_window_view(|_, cx| SweepHost {
+            rail: Rail::new(cx),
+            messages,
+            scrolled: Rc::default(),
+            covered: false,
+        })
+    }
+
+    #[gpui::test]
+    fn right_edge_leftward_swipe_pulls_teardrop_and_opens_rail(cx: &mut TestAppContext) {
+        let (host, cx) = sweep_host(5, cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let size = cx.update(|window, _| window.viewport_size());
+        let right = f32::from(size.width) - 12.;
+        let y = f32::from(size.height) / 2.;
+
+        touch(cx, TouchPhase::Started, right, y);
+        touch(cx, TouchPhase::Moved, right - 36., y);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mid_pull = host.read_with(cx, |h, _| h.rail.live_pull.get());
+        assert!(mid_pull.is_some_and(|p| p > 0. && p < 1.));
+        assert!(!host.read_with(cx, |h, _| h.rail.is_out()));
+
+        touch(cx, TouchPhase::Moved, right - 90., y);
+        touch(cx, TouchPhase::Ended, right - 90., y);
+        host.read_with(cx, |h, _| {
+            assert!(h.rail.is_out());
+            assert!(h.rail.live_pull.get().is_none());
+            assert_eq!(h.scrolled.get(), 0);
+        });
+    }
+
+    #[gpui::test]
+    fn short_right_edge_swipe_retracts_and_keeps_rail_closed(cx: &mut TestAppContext) {
+        let (host, cx) = sweep_host(5, cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let size = cx.update(|window, _| window.viewport_size());
+        let right = f32::from(size.width) - 12.;
+        let y = f32::from(size.height) / 2.;
+
+        touch(cx, TouchPhase::Started, right, y);
+        touch(cx, TouchPhase::Moved, right - 24., y);
+        touch(cx, TouchPhase::Ended, right - 24., y);
+        host.read_with(cx, |h, _| {
+            assert!(!h.rail.is_out());
+            assert!(h.rail.live_pull.get().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn vertical_pan_near_right_edge_scrolls_transcript_without_opening_rail(
+        cx: &mut TestAppContext,
+    ) {
+        let (host, cx) = sweep_host(5, cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let size = cx.update(|window, _| window.viewport_size());
+        let right = f32::from(size.width) - 16.;
+        let y = f32::from(size.height) / 2.;
+
+        touch(cx, TouchPhase::Started, right, y);
+        touch(cx, TouchPhase::Moved, right, y - 80.);
+        touch(cx, TouchPhase::Ended, right, y - 80.);
+        host.read_with(cx, |h, _| {
+            assert!(!h.rail.is_out());
+            assert!(h.scrolled.get() > 0);
+        });
+    }
+
+    #[gpui::test]
+    fn rightward_swipe_on_open_rail_dismisses_it(cx: &mut TestAppContext) {
+        let (host, cx) = sweep_host(5, cx);
+        host.update(cx, |h, cx| {
+            h.rail.show();
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let size = cx.update(|window, _| window.viewport_size());
+        let near_rail = f32::from(size.width) - 48.;
+        let y = f32::from(size.height) / 2.;
+
+        touch(cx, TouchPhase::Started, near_rail, y);
+        touch(cx, TouchPhase::Moved, near_rail + 72., y);
+        touch(cx, TouchPhase::Ended, near_rail + 72., y);
+        host.read_with(cx, |h, _| {
+            assert!(!h.rail.is_out());
+            assert!(h.rail.live_pull.get().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn right_edge_swipe_under_a_covering_layer_leaves_rail_closed(cx: &mut TestAppContext) {
+        let (host, cx) = sweep_host(5, cx);
+        host.update(cx, |h, cx| {
+            h.covered = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let size = cx.update(|window, _| window.viewport_size());
+        let right = f32::from(size.width) - 12.;
+        let y = f32::from(size.height) / 2.;
+
+        touch(cx, TouchPhase::Started, right, y);
+        touch(cx, TouchPhase::Moved, right - 90., y);
+        touch(cx, TouchPhase::Ended, right - 90., y);
+        host.read_with(cx, |h, _| {
+            assert!(!h.rail.is_out());
+            assert!(h.rail.live_pull.get().is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn rail_sweep_registers_right_edge_gesture_exclusion(cx: &mut TestAppContext) {
+        let recorded = Rc::new(Cell::new(None));
+        let sink = Rc::clone(&recorded);
+        cx.update(|cx| {
+            crate::set_gesture_exclusion(move |rect| sink.set(rect), cx);
+        });
+        let (_host, cx) = sweep_host(5, cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let strip = recorded
+            .get()
+            .expect("rail sweep should register an exclusion rect");
+        assert!((f32::from(strip.right()) - f32::from(viewport.width)).abs() < 1.);
+        assert!((f32::from(strip.size.width) - super::EXCLUSION_WIDTH).abs() < 1.);
+        assert!(f32::from(strip.size.height) > 0.);
+    }
+
+    #[test]
+    fn the_morph_lands_on_the_resting_pill_and_moves_without_jumps() {
+        let (anchor, center, tall) = (120., 300., 260.);
+        assert_eq!(super::morph(0., anchor, center, tall), None);
+        let rest = super::morph(1., anchor, center, tall);
+        assert!(rest.is_some_and(|shape| {
+            (shape.top - (center - tall / 2.)).abs() < 1e-3
+                && (shape.h - tall).abs() < 1e-3
+                && (shape.w - super::PILL).abs() < 1e-3
+                && (shape.gap - super::MARGIN).abs() < 1e-3
+                && shape.neck == 0.
+        }));
+        let mut last = super::morph(0.01, anchor, center, tall);
+        for step in 2..=1000 {
+            #[expect(clippy::cast_precision_loss, reason = "a small step count")]
+            let next = super::morph(step as f32 / 1000., anchor, center, tall);
+            if let (Some(a), Some(b)) = (last, next) {
+                assert!((a.top - b.top).abs() < 2.);
+                assert!((a.h - b.h).abs() < 2.);
+                assert!((a.w - b.w).abs() < 1.);
+                assert!((a.gap - b.gap).abs() < 1.);
+            }
+            last = next;
+        }
     }
 }

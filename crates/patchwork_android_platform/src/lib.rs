@@ -12,6 +12,9 @@
 mod android;
 
 #[cfg(any(target_os = "android", test))]
+mod centroid;
+
+#[cfg(any(target_os = "android", test))]
 mod edit;
 
 #[cfg(any(target_os = "android", test))]
@@ -28,7 +31,8 @@ mod fling;
 pub use android::{
     AndroidPlatform, DeviceEvent, Install, Patchwork_onCreate, Speech, absorb_fling,
     current_platform, finger, haptic, init, install_update, on_device_event, pick_files, presented,
-    refresh_rate, speech_cancel, speech_start, speech_stop,
+    refresh_rate, set_back_enabled, set_gesture_exclusion, speech_cancel, speech_start,
+    speech_stop, take_finger_samples, touch_slop,
 };
 
 #[cfg(target_os = "android")]

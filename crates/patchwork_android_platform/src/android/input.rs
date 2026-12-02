@@ -7,8 +7,8 @@ use android_activity::input::{
     KeyAction, KeyEvent, KeyMapChar, Keycode, MetaState, MotionAction, MotionEvent,
 };
 use gpui::{
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, PlatformInput, Pixels, TouchEvent, TouchId,
-    TouchPhase, point, px,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformInput, Point, TouchEvent,
+    TouchId, TouchPhase, point, px,
 };
 
 /// Converts a motion event into one touch event per pointer it changed.
@@ -43,6 +43,57 @@ pub(crate) fn touches(event: &MotionEvent<'_>, scale: f32, touch_base: u64) -> V
         MotionAction::Cancel => all(TouchPhase::Cancelled),
         _ => Vec::new(),
     }
+}
+
+pub(crate) fn centroid(event: &MotionEvent<'_>, scale: f32) -> Option<(usize, Point<Pixels>)> {
+    let skip = matches!(event.action(), MotionAction::PointerUp).then(|| event.pointer_index());
+    let mut sum_x = 0.0_f32;
+    let mut sum_y = 0.0_f32;
+    let mut count = 0_usize;
+    for index in 0..event.pointer_count() {
+        if skip == Some(index) {
+            continue;
+        }
+        let pointer = event.pointer_at_index(index);
+        sum_x += pointer.x() / scale;
+        sum_y += pointer.y() / scale;
+        count += 1;
+    }
+    (count > 0).then(|| {
+        #[expect(clippy::cast_precision_loss, reason = "pointer count is small")]
+        let denom = count as f32;
+        (count, point(px(sum_x / denom), px(sum_y / denom)))
+    })
+}
+
+pub(crate) fn centroid_history(
+    event: &MotionEvent<'_>,
+    scale: f32,
+) -> Vec<(i64, usize, Point<Pixels>)> {
+    let mut slots: Vec<(i64, f32, f32, usize)> = Vec::new();
+    for index in 0..event.pointer_count() {
+        let pointer = event.pointer_at_index(index);
+        for (slot, sample) in pointer.history().enumerate() {
+            let x = sample.x() / scale;
+            let y = sample.y() / scale;
+            if let Some(entry) = slots.get_mut(slot) {
+                entry.1 += x;
+                entry.2 += y;
+                entry.3 += 1;
+            } else {
+                slots.push((sample.event_time(), x, y, 1));
+            }
+        }
+    }
+    slots
+        .into_iter()
+        .filter(|&(_, _, _, count)| count > 0)
+        .map(|(time, sum_x, sum_y, count)| {
+            #[expect(clippy::cast_precision_loss, reason = "pointer count is small")]
+            let denom = count as f32;
+            (time, count, point(px(sum_x / denom), px(sum_y / denom)))
+        })
+        .collect()
 }
 
 /// Converts a key event into a GPUI key press or release, or `None` for keys GPUI has no name for.

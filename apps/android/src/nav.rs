@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui::base::TextSelection;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyView, App, AppContext as _, BackGestureEvent, BackGesturePhase, BoxShadow, Context,
@@ -90,6 +91,7 @@ pub struct Nav {
     keyboard_up: bool,
     /// The slide of the shown page off to the right, which goes back.
     pull: PageSlide,
+    back_scrubbing: bool,
     /// The slide of the app's menu in from the left.
     slide: DrawerSlide,
     /// The swipe rightward that draws the app's menu out, shared with its listener.
@@ -126,6 +128,11 @@ impl Nav {
         let overlay = cx.new(Overlay::new);
         let fps = cx.new(FpsMeter::new);
         cx.observe_global::<Hud>(|_, cx| cx.notify()).detach();
+        let nav_weak = cx.weak_entity();
+        TextSelection::observe_touch_selection(window, cx, move |cx| {
+            let _ = nav_weak.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         cx.observe_window_appearance(window, |_, window, cx| {
             patchwork_design_theme::follow(window.appearance(), cx);
         })
@@ -199,6 +206,7 @@ impl Nav {
             hide_keyboard: false,
             keyboard_up: false,
             pull: PageSlide::default(),
+            back_scrubbing: false,
             slide: DrawerSlide::default(),
             swipe: Rc::default(),
             trail: Rc::default(),
@@ -274,6 +282,7 @@ impl Nav {
         if !self.can_open_drawer(cx) {
             return;
         }
+        TextSelection::clear(window, cx);
         window.blur(cx);
         window.dismiss_virtual_keyboard();
         self.slide.open(f32::from(window.viewport_size().width));
@@ -299,8 +308,11 @@ impl Nav {
     /// Whether the system back button has a step to go back. With no page behind the shown one,
     /// no menu out and on pairing with no camera open, it has none, so it leaves the app as
     /// Android's back does.
-    fn can_go_back(&self, cx: &App) -> bool {
-        if overlay::is_open(cx) || self.slide.is_open() {
+    fn can_go_back(&self, window: &Window, cx: &App) -> bool {
+        if overlay::is_open(cx)
+            || TextSelection::touch_selection(window, cx).is_some()
+            || self.slide.is_open()
+        {
             return true;
         }
         match self.shown {
@@ -316,6 +328,10 @@ impl Nav {
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if overlay::is_open(cx) {
             overlay::close(window, cx);
+        } else if TextSelection::touch_selection(window, cx).is_some()
+            || TextSelection::has_selection(window, cx)
+        {
+            TextSelection::clear(window, cx);
         } else if self.slide.is_open() {
             self.close_drawer(window, cx);
         } else if self.shown == Screen::Pairing {
@@ -373,8 +389,19 @@ impl Nav {
                     }
                     window.prevent_default();
                     cx.stop_propagation();
-                    if event.phase == BackGesturePhase::Committed {
-                        let _ = nav.update(cx, |nav, cx| nav.leave(window, cx));
+                    match event.phase {
+                        BackGesturePhase::Started | BackGesturePhase::Progressed => {
+                            let progress = event.progress.clamp(0., 1.);
+                            let _ = nav.update(cx, |nav, cx| nav.scrub_back(progress, window, cx));
+                            window.refresh();
+                        }
+                        BackGesturePhase::Cancelled => {
+                            let _ = nav.update(cx, |nav, cx| nav.cancel_back(window, cx));
+                            window.refresh();
+                        }
+                        BackGesturePhase::Committed => {
+                            let _ = nav.update(cx, |nav, cx| nav.commit_back(window, cx));
+                        }
                     }
                 });
             },
@@ -383,10 +410,51 @@ impl Nav {
         .size_0()
     }
 
+    fn scrub_back(&mut self, progress: f32, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if progress <= 0. && !self.back_scrubbing {
+            return;
+        }
+        if overlay::is_open(cx) {
+            return;
+        }
+        self.back_scrubbing = true;
+        if self.slide.is_open() {
+            let width = f32::from(window.viewport_size().width);
+            let target = (reach(width) * (1. - progress)).max(1.);
+            self.slide.hold(target);
+            cx.notify();
+        } else if self.can_pull(cx) {
+            self.pull.hold(progress);
+            cx.notify();
+        }
+    }
+
+    fn cancel_back(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !std::mem::take(&mut self.back_scrubbing) {
+            return;
+        }
+        if self.slide.is_open() {
+            self.slide.open(f32::from(window.viewport_size().width));
+            cx.notify();
+        } else if self.can_pull(cx) {
+            self.pull.cancel();
+            cx.notify();
+        }
+    }
+
+    fn commit_back(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.back_scrubbing = false;
+        self.leave(window, cx);
+    }
+
     /// Goes back for the system back button: a page slides off to the right first, so the move
     /// reads as going back.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.can_pull(cx) && !overlay::is_open(cx) {
+        if self.can_pull(cx)
+            && !overlay::is_open(cx)
+            && TextSelection::touch_selection(window, cx).is_none()
+            && !TextSelection::has_selection(window, cx)
+        {
             self.pull.leave();
             cx.notify();
         } else {
@@ -427,23 +495,37 @@ impl Nav {
                     if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
                         return;
                     }
+                    if TextSelection::touch_selection(window, cx)
+                        .is_some_and(|selection| selection.dragging().is_some())
+                    {
+                        return;
+                    }
                     let width = f32::from(bounds.size.width);
                     if event.touch_phase == TouchPhase::Started {
                         trail.set(event.position);
                     }
                     trail.set(trail.get() + event.delta.pixel_delta(px(1.)));
                     let at = finger(event, trail.get()).map(|p| (f32::from(p.x), f32::from(p.y)));
+                    let samples = finger_samples();
                     let now = Instant::now();
                     let menu = slide.frame(now).0;
-                    let step =
-                        swipe
-                            .borrow_mut()
-                            .pan(event.touch_phase, at, menu, reach(width), now);
+                    let mut swipe_guard = swipe.borrow_mut();
+                    swipe_guard.set_slop(touch_slop());
+                    let step = swipe_guard.pan_with_samples(
+                        event.touch_phase,
+                        at,
+                        &samples,
+                        menu,
+                        reach(width),
+                        now,
+                    );
+                    drop(swipe_guard);
                     match step {
                         Step::Pass => return,
                         Step::Swallow => {}
                         Step::Hold(offset) => {
                             if !slide.is_open() {
+                                TextSelection::clear(window, cx);
                                 window.blur(cx);
                                 window.dismiss_virtual_keyboard();
                             }
@@ -543,6 +625,10 @@ impl Nav {
                     }])
                     .child(self.drawer.clone()),
             )
+            .child(canvas(
+                |_, _, _| {},
+                |_, (), _, _| clear_gesture_exclusion(),
+            ))
             .into_any_element()
     }
 }
@@ -550,6 +636,7 @@ impl Nav {
 impl Render for Nav {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if std::mem::take(&mut self.hide_keyboard) {
+            TextSelection::clear(window, cx);
             window.dismiss_virtual_keyboard();
         }
         // The keyboard put away with the system's own button leaves the field typed in; take
@@ -633,6 +720,12 @@ impl Render for Nav {
             )
             .children(drawer)
             .children(swipe);
+        let can_go_back = self.can_go_back(window, cx);
+        if self.shown != Screen::Chat {
+            clear_gesture_exclusion();
+        }
+        #[cfg(target_os = "android")]
+        patchwork_android_platform::set_back_enabled(can_go_back);
         div()
             .size_full()
             .flex()
@@ -647,9 +740,7 @@ impl Render for Nav {
             .text_size(gpui::px(fs_md()))
             .relative()
             .child(stage)
-            .when(self.can_go_back(cx), |root| {
-                root.child(Self::back_listener(cx))
-            })
+            .when(can_go_back, |root| root.child(Self::back_listener(cx)))
             .child(self.overlay.clone())
             .when(Hud::get(cx).shown, |root| root.child(self.fps.clone()))
     }
@@ -668,6 +759,37 @@ fn finger(event: &ScrollEvent, trail: Point<Pixels>) -> Option<Point<Pixels>> {
     let ended = matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
     (!ended).then_some(trail)
 }
+
+#[cfg(target_os = "android")]
+fn finger_samples() -> Vec<(Instant, (f32, f32))> {
+    patchwork_android_platform::take_finger_samples()
+        .into_iter()
+        .map(|(at, p)| (at, (f32::from(p.x), f32::from(p.y))))
+        .collect()
+}
+
+#[cfg(not(target_os = "android"))]
+fn finger_samples() -> Vec<(Instant, (f32, f32))> {
+    Vec::new()
+}
+
+#[cfg(target_os = "android")]
+fn touch_slop() -> f32 {
+    patchwork_android_platform::touch_slop()
+}
+
+#[cfg(not(target_os = "android"))]
+fn touch_slop() -> f32 {
+    12.
+}
+
+#[cfg(target_os = "android")]
+fn clear_gesture_exclusion() {
+    patchwork_android_platform::set_gesture_exclusion(None);
+}
+
+#[cfg(not(target_os = "android"))]
+fn clear_gesture_exclusion() {}
 
 #[cfg(test)]
 mod tests {
@@ -831,6 +953,68 @@ mod tests {
         });
         // With the menu shut and nothing behind the first screen, back is Android's.
         assert!(!press_back(window, cx));
+    }
+
+    #[gpui::test]
+    fn predictive_back_scrubs_cancels_and_commits_page_slide(cx: &mut TestAppContext) {
+        let (window, nav) = cx.update(|cx| {
+            gpui::init(cx);
+            cx.set_global(Theme::dark());
+            Session::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(400.), px(600.)),
+                })),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, |window, cx| cx.new(|cx| Nav::new(window, cx)))
+                .expect("a test window")
+        });
+        nav.update(cx, |nav, cx| {
+            nav.restart(Screen::Projects, cx);
+            nav.open(Screen::Chats, cx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(320));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+
+        let send = |phase, progress, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                let event = BackGestureEvent {
+                    phase,
+                    start_position: point(px(12.), px(300.)),
+                    progress,
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+            })
+            .expect("the window is open");
+            cx.run_until_parked();
+        };
+
+        send(BackGesturePhase::Started, 0.0, cx);
+        send(BackGesturePhase::Progressed, 0.45, cx);
+        assert!(matches!(
+            nav.read_with(cx, |nav, _| nav.pull.frame(std::time::Instant::now(), 400.)),
+            super::Frame::At { offset, moving: false } if (offset - 180.).abs() < 1.
+        ));
+        send(BackGesturePhase::Cancelled, 0.0, cx);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Chats);
+        assert!(matches!(
+            nav.read_with(cx, |nav, _| nav.pull.frame(std::time::Instant::now(), 400.)),
+            super::Frame::At { offset, moving: false } if offset == 0.
+        ));
+
+        send(BackGesturePhase::Started, 0.0, cx);
+        send(BackGesturePhase::Progressed, 0.5, cx);
+        send(BackGesturePhase::Committed, 1.0, cx);
+        std::thread::sleep(std::time::Duration::from_millis(220));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        assert_eq!(nav.read_with(cx, |nav, _| nav.shown), Screen::Projects);
     }
 
     /// Touches the window at `x`, `y` with one finger, in `phase`.

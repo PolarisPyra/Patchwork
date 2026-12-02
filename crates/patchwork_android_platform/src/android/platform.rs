@@ -26,7 +26,7 @@ use super::dispatcher::{self, AndroidDispatcher};
 use super::queue::{self, Receiver};
 use super::display::{self, AndroidDisplay};
 use super::window::{AndroidWindow, WindowState};
-use super::{CallbackSlot, app, input};
+use super::{CallbackSlot, app, back, input, insets};
 
 /// The most main-thread tasks run between two looper polls, so input and frames keep flowing.
 const MAX_TASKS_PER_TURN: usize = 256;
@@ -290,17 +290,29 @@ impl Platform for AndroidPlatform {
         let mut launch = Some(on_finish_launching);
         let mut last_frame = Instant::now();
         display::follow_refresh_rate();
+        display::reset_vsync();
         loop {
-            // One frame per refresh of the panel, so motion is as smooth as the panel allows.
             let frame_interval = display::frame_interval();
-            let timeout = if state.main_receiver.is_empty() {
-                frame_interval.saturating_sub(last_frame.elapsed())
+            let has_surface = state.window().is_some_and(|window| window.has_surface());
+            let vsync_active = has_surface && display::schedule_vsync();
+            let timeout = if !state.main_receiver.is_empty()
+                || insets::has_pending()
+                || back::has_pending()
+                || display::vsync_due()
+            {
+                Some(Duration::ZERO)
+            } else if !has_surface {
+                None
+            } else if vsync_active {
+                Some(frame_interval.saturating_mul(2))
             } else {
-                Duration::ZERO
+                Some(frame_interval.saturating_sub(last_frame.elapsed()))
             };
             let mut destroyed = false;
-            app().poll_events(Some(timeout), |event| {
+            let mut redraw_needed = false;
+            app().poll_events(timeout, |event| {
                 if let PollEvent::Main(event) = event {
+                    redraw_needed |= matches!(event, MainEvent::RedrawNeeded { .. });
                     destroyed |= state.handle_main(&event, &mut launch);
                 }
             });
@@ -308,12 +320,17 @@ impl Platform for AndroidPlatform {
                 break;
             }
             state.handle_input();
+            let mut immediate_frame = redraw_needed;
             if let Some(window) = state.window() {
-                window.take_keyboard_input();
+                immediate_frame |= window.take_insets();
+                immediate_frame |= window.take_back_events();
+                immediate_frame |= window.take_keyboard_input();
             }
             super::device::deliver();
             state.run_main_tasks();
-            if last_frame.elapsed() >= frame_interval {
+            let vsync = display::take_vsync();
+            let fallback_due = !vsync_active && last_frame.elapsed() >= frame_interval;
+            if immediate_frame || vsync || fallback_due {
                 last_frame = Instant::now();
                 if let Some(window) = state.window() {
                     window.request_frame();
