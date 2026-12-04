@@ -53,8 +53,6 @@ pub(crate) struct ModelSheet {
     pub(crate) agent: String,
     /// The agent and model the chat runs on now.
     pub(crate) picked: (String, Option<String>),
-    /// Whether only the chat's own agent can be picked, as once its first turn ran.
-    pub(crate) locked: bool,
     /// Whether the agent's legacy models are in view, on their own page.
     pub(crate) legacy_open: bool,
 }
@@ -249,7 +247,6 @@ fn tile(
     cx: &mut Context<'_, Overlay>,
 ) -> AnyElement {
     let browsing = sheet.agent == id;
-    let open = !sheet.locked || sheet.picked.0 == id;
     let mark = agent_mark(&id, None, TILE_MARK)
         .unwrap_or_else(|| icon(IconName::Robot, TILE_MARK).into_any_element());
     let name: SharedString = agent_kind(&id)
@@ -266,7 +263,6 @@ fn tile(
         .items_center()
         .gap_1p5()
         .when(browsing, |d| d.bg(lit(t)))
-        .when(!open, |d| d.opacity(0.35))
         .debug_selector(move || format!("overlay.models.agent.{ix}"))
         .child(
             div()
@@ -287,7 +283,7 @@ fn tile(
                 .text_color(if browsing { t.text } else { t.text_muted })
                 .child(name),
         )
-        .when(open && !browsing, |d| {
+        .when(!browsing, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 this.browse(id.clone(), cx);
             }))
@@ -438,7 +434,6 @@ mod tests {
             target: ModelTarget::Draft,
             agent: "gone".into(),
             picked: ("gone".into(), None),
-            locked: false,
             legacy_open: false,
         };
         let cx = gpui::TestAppContext::single();

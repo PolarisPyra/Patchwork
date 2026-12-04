@@ -11,14 +11,12 @@ use std::sync::Arc;
 use super::lifecycle::note;
 
 impl Core {
-    /// Sets the chat's model. The agent can only change before the first message,
-    /// since the conversation session belongs to one CLI. An imported chat has no session yet,
-    /// so it can take any agent until its first turn.
+    /// Sets the chat's model. A new agent is given the conversation so far at its first turn.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, its agent would change after the conversation
-    /// has started, or the change cannot be saved.
+    /// Returns an error when the chat is unknown, its agent would change while a reply runs, or
+    /// the change cannot be saved.
     pub(crate) fn set_chat_model(
         &self,
         id: &str,
@@ -26,7 +24,9 @@ impl Core {
         model: Option<String>,
     ) -> Result<(), Error> {
         let chat = self.chat(id)?;
-        can_switch(&chat, agent)?;
+        if chat.agent != agent && self.runner.is_running(id) {
+            return Err("The agent can't change while a reply is running".into());
+        }
         if chat.agent == agent && chat.model == model {
             return Ok(());
         }
@@ -45,7 +45,8 @@ impl Core {
     /// Saves `agent`, `model` and, when given, `effort` as what `chat` runs with, and notes it.
     ///
     /// An undone or forked Claude chat kept its Claude session to resume; another agent is given
-    /// the conversation as a transcript instead, so a new agent drops the session.
+    /// the conversation as a transcript instead, so a new agent drops the session and is told
+    /// the conversation at its first turn. A wait for the old agent's usage limit is dropped.
     ///
     /// # Errors
     ///
@@ -65,6 +66,7 @@ impl Core {
         let switched = chat.agent != agent;
         if switched {
             self.set_resume_point(&chat.id, None)?;
+            self.cancel_limit_resume(&chat.id)?;
         }
         self.store.update_chat(&chat.id, |t| {
             t.agent = agent;
@@ -72,6 +74,7 @@ impl Core {
             t.effort = effort;
             if switched {
                 t.session_id = None;
+                t.context_pending = t.context_pending || !t.messages.is_empty();
             }
         })?;
         note(&chat.id, shown);

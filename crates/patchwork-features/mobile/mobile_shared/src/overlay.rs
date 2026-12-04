@@ -386,12 +386,10 @@ pub fn usage(window: &mut Window, cx: &mut App) {
 }
 
 /// Opens the sheet that picks the agent and model `target` runs on, now `agent` and `model`.
-/// With `locked`, as once a chat's first turn ran, only its models can be picked.
 pub fn models(
     target: ModelTarget,
     agent: String,
     model: Option<String>,
-    locked: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -408,7 +406,6 @@ pub fn models(
             target,
             agent: agent.clone(),
             picked: (agent.clone(), model),
-            locked,
             legacy_open: false,
         });
         let from = match this.drag.height() {

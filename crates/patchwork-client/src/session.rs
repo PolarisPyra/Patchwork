@@ -428,8 +428,8 @@ impl Session {
         });
     }
 
-    /// Moves chat `chat_id` to `agent` and `model`. The list shows it at once; the agent only
-    /// changes before the chat's first turn, and a refusal loads the chats again.
+    /// Moves chat `chat_id` to `agent` and `model`. The list shows it at once, and a refusal
+    /// loads the chats again.
     pub fn set_chat_model(chat_id: String, agent: String, model: Option<String>, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
             session.chats.update(&chat_id, |c| {
