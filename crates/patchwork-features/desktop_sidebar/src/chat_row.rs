@@ -148,11 +148,10 @@ pub(crate) fn chat_row(
         (gpui::transparent_black(), t.tree_hover)
     };
     let provider = div()
-        .size_4()
+        .h_4()
         .flex_none()
         .flex()
         .items_center()
-        .justify_center()
         .text_size(px(fs_md()))
         .text_color(t.text_muted)
         .child("#");
@@ -222,6 +221,11 @@ pub(crate) fn chat_row(
         .host
         .worktree_mark(&th.id, cx)
         .and_then(|mark| worktree_mark(mark, &t));
+    let app_mark = chat_app_mark(AppState::get(cx).chat_apps.get(&th.id), &t, cx);
+    let provider = provider.when(
+        mark.is_none() && worktree.is_none() && app_mark.is_none(),
+        Styled::mr_neg_1,
+    );
     let label: SharedString = match &worktree {
         Some((_, says)) => format!("{title}, {}", says.to_lowercase()).into(),
         None => title.clone().into(),
@@ -285,11 +289,7 @@ pub(crate) fn chat_row(
         .child(provider)
         .children(mark)
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
-        .children(chat_app_mark(
-            AppState::get(cx).chat_apps.get(&th.id),
-            &t,
-            cx,
-        ))
+        .children(app_mark)
         .child(name)
         .child(
             // The time, spinner and archive button share one centre, so they line up down the
@@ -298,11 +298,11 @@ pub(crate) fn chat_row(
                 .relative()
                 .w_7()
                 .h_5()
-                .mr(px(-3.))
+                .mr(px(-9.))
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_end()
+                .justify_center()
                 .when(!hovered, |s| {
                     s.child(div().flex().items_center().child(state))
                 })
