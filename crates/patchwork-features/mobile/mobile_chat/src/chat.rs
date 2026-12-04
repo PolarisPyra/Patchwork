@@ -3100,6 +3100,29 @@ fn sent_files(names: &[String], t: &Theme) -> Div {
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
         .children(names.iter().map(|name| {
+            if let Some(title) = name.strip_suffix(" chat.md") {
+                let name = name.clone();
+                return div()
+                    .id(SharedString::from(format!("message.chat:{name}")))
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(BUBBLE_TEXT))
+                    .text_color(t.text)
+                    .child(format!("#{title}"))
+                    .on_click(move |_, _, cx| {
+                        let id = Session::get(cx)
+                            .chats
+                            .list
+                            .iter()
+                            .find(|c| mention::context_name(c) == name)
+                            .map(|c| c.id.clone());
+                        if let Some(id) = id {
+                            haptic(Haptic::VirtualKey, cx);
+                            Session::open(id, cx);
+                        }
+                    })
+                    .into_any_element();
+            }
             let glyph = if is_image_name(name) {
                 IconName::Image
             } else {
@@ -3110,6 +3133,7 @@ fn sent_files(names: &[String], t: &Theme) -> Div {
                 .min_w_0()
                 .child(icon(glyph, 14.))
                 .child(div().min_w_0().truncate().child(name.clone()))
+                .into_any_element()
         }))
 }
 
