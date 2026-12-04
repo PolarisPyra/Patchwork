@@ -110,6 +110,7 @@ const DOCK_RADIUS: f32 = 16.;
 const STOP_SQUARE: f32 = 10.;
 const PLAN_MAX_H: f32 = 240.;
 const INSET: f32 = 5.;
+const FIELD_PULL: f32 = 6.;
 const OVERDRAW: f32 = 800.;
 /// How long, in seconds, a streaming reply takes to catch up with the text that has arrived.
 const CATCH_UP: f32 = 0.3;
@@ -2097,7 +2098,7 @@ impl ChatScreen {
         let sphere = talking.then(|| self.sphere_button(window, cx));
         let inline = div().flex_1().min_w_0().map(|d| {
             if phone {
-                d.pl_1()
+                d.ml(px(-FIELD_PULL))
             } else {
                 d.pl(px(FIELD_PAD - INSET))
             }
