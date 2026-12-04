@@ -75,7 +75,8 @@ impl Composer {
             effort: picks.effort,
             compact_window: picks.compact,
         };
-        let attachments = std::mem::take(&mut self.attachments);
+        let mut attachments = std::mem::take(&mut self.attachments);
+        attachments.extend(self.chat_context(&text, cx));
         host.send(
             Outgoing {
                 text,

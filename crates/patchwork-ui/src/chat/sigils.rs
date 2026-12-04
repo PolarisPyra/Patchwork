@@ -10,6 +10,8 @@ use std::collections::HashMap;
 
 use gpui::Global;
 
+const SPARE: [char; 8] = ['#', '!', '%', '^', '~', '+', '=', ';'];
+
 /// The app state key the changed sigils are kept under.
 pub const STATE_KEY: &str = "sigils";
 
@@ -19,14 +21,16 @@ pub enum SigilKind {
     Skills,
     Agents,
     Commands,
+    Chats,
 }
 
 /// Each kind, its key in the saved state, and what its menu does.
-pub const SIGIL_KINDS: [(SigilKind, &str, &str); 4] = [
+pub const SIGIL_KINDS: [(SigilKind, &str, &str); 5] = [
     (SigilKind::Files, "files", "Mention a file or folder"),
     (SigilKind::Skills, "skills", "Use a skill"),
     (SigilKind::Agents, "agents", "Summon an agent"),
     (SigilKind::Commands, "commands", "Run a command"),
+    (SigilKind::Chats, "chats", "Bring in a chat"),
 ];
 
 #[must_use]
@@ -36,6 +40,7 @@ pub fn default_sigil(kind: SigilKind) -> char {
         SigilKind::Skills => '$',
         SigilKind::Agents => '&',
         SigilKind::Commands => '/',
+        SigilKind::Chats => '#',
     }
 }
 
@@ -131,12 +136,29 @@ pub fn from_saved(saved: Option<&str>) -> Sigils {
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default();
     let mut sigils = Sigils::default();
+    let mut kept = Vec::new();
     for &(kind, key, _) in &SIGIL_KINDS {
         let mut chars = saved.get(key).map(|s| s.chars()).into_iter().flatten();
         if let (Some(c), None) = (chars.next(), chars.next())
             && is_sigil(c)
         {
             sigils.0.insert(kind, c);
+            kept.push(kind);
+        }
+    }
+    for &(kind, _, _) in &SIGIL_KINDS {
+        let c = sigils.of(kind);
+        let clash = SIGIL_KINDS
+            .iter()
+            .any(|&(k, _, _)| k != kind && sigils.of(k) == c);
+        if clash
+            && !kept.contains(&kind)
+            && let Some(free) = SPARE
+                .iter()
+                .copied()
+                .find(|&s| SIGIL_KINDS.iter().all(|&(k, _, _)| sigils.of(k) != s))
+        {
+            sigils.0.insert(kind, free);
         }
     }
     if sigils.distinct() {
@@ -155,4 +177,79 @@ pub fn to_saved(sigils: &Sigils) -> String {
         .map(|&(k, key, _)| (key, sigils.of(k).to_string()))
         .collect();
     serde_json::to_string(&changed).unwrap_or_else(|_| "{}".into())
+}
+
+#[must_use]
+pub fn referenced_chats(text: &str, picked: &[(String, String)]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for (name, id) in picked {
+        let kept = text.match_indices(name.as_str()).any(|(at, _)| {
+            text[at + name.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation())
+        });
+        if kept && !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
+}
+
+#[must_use]
+pub fn chat_token(text: &str, sigil: char) -> Option<(usize, String)> {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let word = text.get(start..)?;
+    let query = word.strip_prefix(sigil)?;
+    Some((start, query.to_lowercase()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SigilKind, chat_token, from_saved, referenced_chats};
+
+    #[test]
+    fn a_picked_chat_counts_while_its_name_is_written() {
+        let picked = vec![
+            ("# Fix login".to_string(), "a".to_string()),
+            ("# Ship it".to_string(), "b".to_string()),
+        ];
+        assert_eq!(
+            referenced_chats("continue the work in # Fix login, please", &picked),
+            vec!["a".to_string()]
+        );
+        assert!(referenced_chats("continue in # Fix loginpage", &picked).is_empty());
+        assert_eq!(
+            referenced_chats("# Ship it", &picked),
+            vec!["b".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_word_at_the_end_opens_the_chats() {
+        assert_eq!(chat_token("go on in #Fi", '#'), Some((9, "fi".to_string())));
+        assert_eq!(chat_token("#", '#'), Some((0, String::new())));
+        assert_eq!(chat_token("go on in # ", '#'), None);
+        assert_eq!(chat_token("go on", '#'), None);
+    }
+
+    #[test]
+    fn a_saved_sigil_keeps_its_place_when_a_new_kind_wants_it() {
+        let sigils = from_saved(Some(r##"{"skills":"#","agents":"!"}"##));
+        assert_eq!(sigils.of(SigilKind::Skills), '#');
+        assert_eq!(sigils.of(SigilKind::Agents), '!');
+        assert_eq!(sigils.of(SigilKind::Files), '@');
+        assert_eq!(sigils.of(SigilKind::Chats), '%');
+    }
+
+    #[test]
+    fn saved_sigils_that_clash_with_each_other_fall_back_to_the_defaults() {
+        let sigils = from_saved(Some(r#"{"skills":"!","agents":"!"}"#));
+        assert_eq!(sigils.of(SigilKind::Skills), '$');
+        assert_eq!(sigils.of(SigilKind::Chats), '#');
+    }
 }

@@ -53,6 +53,8 @@ use patchwork_design_theme::chat::image_markdown::without_image_markdown;
 use patchwork_mobile_shared::compat;
 use patchwork_mobile_shared::{ModelTarget, overlay};
 use crate::keyboard::KeyboardFollow;
+
+mod mention;
 use crate::overscroll::Overscroll;
 use crate::rail::{Rail, turns_of};
 use crate::voice;
@@ -192,6 +194,7 @@ pub struct ChatScreen {
     working_open: bool,
     working_tick: Option<Task<()>>,
     rail_idle: Option<Task<()>>,
+    picked_chats: Vec<(String, String)>,
     /// Redraws the screen whenever the session changes and as the draft is typed in, and scrolls
     /// to the turn the rail is moved to.
     _subscriptions: [Subscription; 3],
@@ -291,6 +294,7 @@ impl ChatScreen {
             working_open: false,
             working_tick: None,
             rail_idle: None,
+            picked_chats: Vec::new(),
             _subscriptions: [
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 typed,
@@ -302,7 +306,9 @@ impl ChatScreen {
     /// Sends the draft and the files picked, when there are any, and shows the newest message.
     /// Files that can't be sent stay behind, so their chips say why.
     fn send(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let ready = self.files.iter().any(|file| file.data.is_ok());
+        let text = self.draft.read(cx).value();
+        let context = self.chat_context(&text, cx);
+        let ready = self.files.iter().any(|file| file.data.is_ok()) || !context.is_empty();
         let queuing = running(cx);
         let mut required = Features::CHATS | Features::STREAMING;
         if ready {
@@ -321,7 +327,6 @@ impl ChatScreen {
         if !compat::gate(action, required, window, cx) {
             return;
         }
-        let text = self.draft.read(cx).value();
         if !text.trim().is_empty() || ready {
             self.draft
                 .update(cx, |draft, cx| draft.set_value("", window, cx));
@@ -339,6 +344,8 @@ impl ChatScreen {
                 }
             }
             self.files = kept;
+            files.extend(context);
+            self.picked_chats.clear();
             self.sent_at = Some(now);
             self.view.borrow_mut().primed = true;
             if self.shown.0.is_none() {
@@ -1997,6 +2004,7 @@ impl ChatScreen {
             .pt_2()
             .pb_3()
             .children(dock_el)
+            .children(self.chat_menu(t, cx))
             .child(
                 div()
                     .id("composer")

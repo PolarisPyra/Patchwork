@@ -59,6 +59,8 @@ pub struct SigilMenu {
     pub(super) open: Option<(Token, Rc<[Item]>)>,
     /// gpui-kit's list of the entries, made the first time a menu shows.
     pub(super) list: Option<Rows>,
+    pub(super) chat_ids: Vec<(String, String)>,
+    pub(super) picked_chats: Vec<(String, String)>,
 }
 
 /// gpui-kit's list of the open menu's entries, and the composer hearing a click on one.
