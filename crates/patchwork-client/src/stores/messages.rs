@@ -95,6 +95,14 @@ impl MessagesStore {
         self.kept.truncate(KEPT);
     }
 
+    #[must_use]
+    pub fn kept(&self, chat_id: &str) -> Option<&[Message]> {
+        self.kept
+            .iter()
+            .find(|(id, _)| id == chat_id)
+            .map(|(_, list)| list.as_slice())
+    }
+
     /// Whether chat `chat_id` has messages kept.
     #[must_use]
     pub fn has_kept(&self, chat_id: &str) -> bool {

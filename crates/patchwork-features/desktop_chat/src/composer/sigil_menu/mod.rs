@@ -10,6 +10,7 @@ pub mod commands;
 pub mod open_menu;
 pub mod layout;
 pub mod keys;
+pub(crate) mod chats;
 mod rows;
 
 pub use commands::{local_command};

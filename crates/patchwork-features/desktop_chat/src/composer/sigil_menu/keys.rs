@@ -167,6 +167,20 @@ impl Composer {
         } else {
             0..self.editor.read(cx).content.len()
         };
+        let mut name = name.to_string();
+        if tk.kind == SigilKind::Chats {
+            let id = self
+                .sigil
+                .chat_ids
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, id)| id.clone());
+            name = format!("# {}", name.get(1..).unwrap_or_default());
+            if let Some(id) = id {
+                self.sigil.picked_chats.retain(|(n, _)| *n != name);
+                self.sigil.picked_chats.push((name.clone(), id));
+            }
+        }
         let text = format!("{name} ");
         self.editor
             .update(cx, |e, cx| e.replace(range, &text, window, cx));

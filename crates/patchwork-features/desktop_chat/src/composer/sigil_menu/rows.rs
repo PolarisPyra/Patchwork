@@ -32,6 +32,7 @@ fn words(kind: SigilKind) -> (&'static str, &'static str, IconName) {
         SigilKind::Commands => ("Commands", "No matching command.", IconName::Terminal),
         SigilKind::Skills => ("Skills", "No matching skill.", IconName::Sparkle),
         SigilKind::Agents => ("Agents", "No matching agent.", IconName::Robot),
+        SigilKind::Chats => ("Chats", "No matching chat.", IconName::ChatCircle),
     }
 }
 
@@ -78,7 +79,11 @@ impl ListDelegate for SigilRows {
         let item = self.items.get(ix.row)?;
         let t = *theme(cx);
         let files = self.kind == SigilKind::Files;
-        let shown = format!("{}{}", self.sigil, item.name.get(1..).unwrap_or_default());
+        let shown = if self.kind == SigilKind::Chats {
+            format!("{} {}", self.sigil, item.name.get(1..).unwrap_or_default())
+        } else {
+            format!("{}{}", self.sigil, item.name.get(1..).unwrap_or_default())
+        };
         let content = div()
             .w_full()
             .min_w_0()
@@ -125,7 +130,9 @@ impl ListDelegate for SigilRows {
                 .child(
                     div()
                         .flex_none()
-                        .font_family(font_mono())
+                        .when(self.kind != SigilKind::Chats, |d| {
+                            d.font_family(font_mono())
+                        })
                         .child(shown.clone()),
                 )
                 .child(

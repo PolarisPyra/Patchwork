@@ -11,7 +11,9 @@ use super::commands::FILE_LIMIT;
 use super::commands::token;
 use super::commands::{Runs, Token, runs_of};
 use super::open_menu::Mentions;
+use super::chats::chat_items;
 use super::rows;
+use patchwork_client::AppState;
 use std::rc::Rc;
 use gpui::{AnyElement, WeakEntity, Window, deferred, div, prelude::*, px, relative};
 use patchwork_model::provider::{AgentKind, ProviderSlashCommand};
@@ -95,6 +97,14 @@ impl Composer {
                         .collect(),
                     Roles::Loading => Vec::new(),
                 },
+                SigilKind::Chats => {
+                    let state = AppState::get(cx);
+                    let open = self.host.chat(cx).map(|c| c.id.as_str());
+                    let (items, ids) = chat_items(&state.chats, open, &state.settings.projects);
+                    self.sigil.chat_ids = ids;
+                    let items = scored(items, &query);
+                    return (!items.is_empty()).then_some((items, tk));
+                }
             };
             let items = scored(items, &query);
             // Later in a draft, a "/" that matches nothing is a path, so no menu shows for it.
