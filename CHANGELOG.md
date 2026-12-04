@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.14] - 2026-12-04
+
+## What's Changed
+* fix(android): follow the keyboard and system insets by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/492
+* feat(mobile): tidy the drawer and chat screen by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/494
+* feat(desktop): tidy the sidebar rows and reply headings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/493
+* feat: bring another chat into a message with # by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/495
+* feat(desktop): hand off a task to another agent when its usage limit runs out by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/496
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.13...26.12.14
+
 ## [26.12.13] - 2026-12-04
 
 ## What's Changed
