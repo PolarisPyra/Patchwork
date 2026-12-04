@@ -77,6 +77,7 @@ impl Render for TextArea {
             .child(TextElement {
                 area: cx.entity(),
                 theme: theme_colors(cx),
+                chips: chip_colors(cx),
             })
             .context_menu({
                 let field = cx.entity();
@@ -88,16 +89,24 @@ impl Render for TextArea {
 /// Lays the text out at the field's width and draws it with its selection and caret.
 struct TextElement {
     area: Entity<TextArea>,
-    /// The theme's text, `text_subtle` and selection colors, read as the field is built: a
-    /// part of the window drawn in the other scheme builds it in that one's, and a menu's
-    /// field is laid out after that part is done.
+    /// The theme's text, `text_subtle` and selection colors, read as the field is built: a part
+    /// of the window drawn in the other scheme builds it in that one's, and a menu's field is laid
+    /// out after that part is done.
     theme: [Hsla; 3],
+    /// Each kind of chip's text and background, read with `theme`.
+    chips: [(Hsla, Hsla); 5],
 }
 
 /// The colors a field takes from the theme when its owner sets none.
 fn theme_colors(cx: &App) -> [Hsla; 3] {
     let t = theme(cx);
     [t.text, t.text_subtle, t.text_selection()]
+}
+
+/// Each kind of chip's text and background, by its sigil.
+fn chip_colors(cx: &App) -> [(Hsla, Hsla); 5] {
+    let t = theme(cx);
+    markdown::SIGILS.map(|sigil| t.chip(sigil))
 }
 
 struct Prepainted {
@@ -114,6 +123,7 @@ struct Prepainted {
 struct Look<'a> {
     color: Hsla,
     mark_color: Hsla,
+    chips: [(Hsla, Hsla); 5],
     styles: Option<&'a [u8]>,
 }
 
@@ -146,6 +156,9 @@ fn shape(
         (flags, marked.is_some_and(|m| m.contains(&i)))
     };
     let run = |len: usize, (flags, composing): (u8, bool)| {
+        let chip = (flags & markdown::MENTION != 0)
+            .then(|| look.chips.get(usize::from(flags & markdown::KIND)).copied())
+            .flatten();
         let mut font = base.clone();
         if flags & markdown::BOLD != 0 {
             font.weight = FontWeight::BOLD;
@@ -159,12 +172,14 @@ fn shape(
         TextRun {
             len,
             font,
-            color: if flags & markdown::MARK != 0 {
+            color: if let Some((ink, _)) = chip {
+                ink
+            } else if flags & markdown::MARK != 0 {
                 look.mark_color
             } else {
                 look.color
             },
-            background_color: None,
+            background_color: chip.map(|(_, background)| background),
             underline: composing.then_some(underline),
             strikethrough: (flags & markdown::STRIKE != 0).then_some(StrikethroughStyle {
                 color: Some(look.color),
@@ -246,6 +261,7 @@ impl Element for TextElement {
             let look = Look {
                 color: gpui::white(),
                 mark_color: gpui::white(),
+                chips: [(gpui::white(), gpui::white()); 5],
                 styles: styles.as_deref(),
             };
             let lines = shape(
@@ -301,6 +317,7 @@ impl Element for TextElement {
             Look {
                 color,
                 mark_color: placeholder_color,
+                chips: self.chips,
                 styles: area.styles().as_deref(),
             },
             &field_font(window),

@@ -155,7 +155,7 @@ fn matches_in(
             return (found, false);
         }
         let key = user_text_key(&m.id);
-        let text = shown_text(m, expanded);
+        let text = shown_text(m, expanded, cx);
         let ranges = found_in(&key, &text, true, needle, cx);
         add(key, ranges, cx);
         return (found, parsing);

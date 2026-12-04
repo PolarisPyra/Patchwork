@@ -180,6 +180,13 @@ impl Composer {
                 self.sigil.picked_chats.retain(|(n, _)| *n != name);
                 self.sigil.picked_chats.push((name.clone(), id));
             }
+            let mentions = self
+                .sigil
+                .picked_chats
+                .iter()
+                .map(|(n, _)| n.clone())
+                .collect();
+            self.editor.update(cx, |e, _| e.set_mentions(mentions));
         }
         let text = format!("{name} ");
         self.editor

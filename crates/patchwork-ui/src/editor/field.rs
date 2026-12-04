@@ -185,6 +185,8 @@ pub struct TextArea {
     pub masked: bool,
     /// Markdown is styled as it is typed, with its marks dimmed.
     pub markdown: bool,
+    /// `/goal`, `$skill`, `&agent`, `@path` and the chats named with `#` are drawn as chips.
+    pub chips: bool,
     /// A menu above the field has Up, Down and Tab, which go to the owner as [`Arrow`] and
     /// [`Tabbed`].
     pub menu_keys: bool,
@@ -201,6 +203,8 @@ pub struct TextArea {
     /// The text last styled as Markdown and its styles, so a frame that changes nothing parses
     /// nothing.
     pub(crate) styled: std::cell::RefCell<(String, std::rc::Rc<[u8]>)>,
+    /// The chats named in the text, each as `# Title`, drawn as chips.
+    pub(crate) mentions: Vec<String>,
 }
 
 /// What a masked field draws for each character.
@@ -255,6 +259,7 @@ impl TextArea {
             enter_newline: false,
             masked: false,
             markdown: false,
+            chips: false,
             menu_keys: false,
             scroll: ScrollHandle::new(),
             revealed: (0, 0),
@@ -262,6 +267,7 @@ impl TextArea {
             history: History::default(),
             blink: crate::editor::blink::Blink::default(),
             styled: std::cell::RefCell::new((String::new(), std::rc::Rc::from([]))),
+            mentions: Vec::new(),
         }
     }
 

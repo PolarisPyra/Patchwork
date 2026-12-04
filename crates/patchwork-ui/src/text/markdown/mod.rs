@@ -17,7 +17,7 @@ mod tree;
 mod view;
 
 #[doc(inline)]
-pub use chips::with_chips;
+pub use chips::{plain_with_chips, with_chips};
 #[doc(inline)]
 pub use find::{Found, find_in};
 #[doc(inline)]
@@ -26,6 +26,7 @@ pub use parts::parts_of;
 pub use plain::plain_text;
 #[doc(inline)]
 pub use store::{found_in, is_parsing, mark_found, reveal};
+pub(crate) use chips::chip_spans;
 pub(crate) use store::show_all_selected;
 #[doc(inline)]
 pub use view::{Markdown, code_label, markdown, markdown_part, user_markdown};

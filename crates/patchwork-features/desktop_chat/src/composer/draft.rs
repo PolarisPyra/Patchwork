@@ -186,7 +186,7 @@ impl Composer {
     pub fn new(host: Rc<dyn ChatHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
             let mut area = TextArea::new(PLACEHOLDER, "Message", cx);
-            area.markdown = true;
+            area.chips = true;
             area
         });
         let subscriptions = vec![
