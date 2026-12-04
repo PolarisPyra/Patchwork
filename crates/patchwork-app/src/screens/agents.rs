@@ -397,14 +397,14 @@ impl Workspace {
         }
     }
 
-    /// Asks, then deletes agent `id`. Its conversations stay, as chats.
+    /// Asks, then deletes agent `id`. Its conversations go to the archive.
     pub fn delete_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.delete_agents(vec![id.to_string()], window, cx);
     }
 
-    /// Asks once, then deletes the agents `ids`. Their conversations stay, as chats.
+    /// Asks once, then deletes the agents `ids`. Their conversations go to the archive.
     pub fn delete_agents(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, message) = match ids.as_slice() {
+        let title = match ids.as_slice() {
             [] => return,
             [id] => {
                 let name = AppState::get(cx)
@@ -412,23 +412,14 @@ impl Workspace {
                     .iter()
                     .find(|b| &b.id == id)
                     .map_or_else(|| "this agent".to_string(), |b| b.name.clone());
-                (
-                    "Delete agent".to_string(),
-                    format!("Delete {name}? Its conversations stay as chats."),
-                )
+                format!("Delete {name}?")
             }
-            _ => (
-                format!("Delete {} agents", ids.len()),
-                format!(
-                    "Delete all {} agents? Their conversations stay as chats.",
-                    ids.len()
-                ),
-            ),
+            _ => format!("Delete all {} agents?", ids.len()),
         };
         let answer = window.prompt(
             PromptLevel::Warning,
             &title,
-            Some(&message),
+            None,
             &["Delete", "Cancel"],
             cx,
         );
@@ -450,7 +441,7 @@ impl Workspace {
                     log::warn!(error:% = e; "could not delete the agent: {{error}}");
                     AppState::set_error(cx, Some(format!("Couldn't delete the agent. {e}")));
                 }
-                // Drops its page, and lists its conversations with the chats.
+                // Drops its page, and lists its conversations with the archived chats.
                 this.reload_agents(cx);
                 this.reload(cx);
             });

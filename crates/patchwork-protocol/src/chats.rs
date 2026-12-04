@@ -110,6 +110,13 @@ pub struct Chat {
     pub run_of: Option<RunOf>,
 }
 
+/// Params naming one agent chats are runs of, by the id [`RunOf`] has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunAgentParams {
+    pub agent_id: String,
+}
+
 /// Params naming one chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

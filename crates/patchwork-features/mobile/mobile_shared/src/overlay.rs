@@ -725,7 +725,7 @@ fn popover(
     popover_card("overlay.menu", at, CONTROL_RADIUS + 6., t).children(rows)
 }
 
-/// The card that asks before something is lost: `title`, `note` under it, then Cancel and the
+/// The card that asks before something is lost: `title`, `note` under it when it has one, then Cancel and the
 /// one choice in `items`, in red.
 fn confirm_card(
     title: &SharedString,
@@ -778,12 +778,12 @@ fn confirm_card(
                         .text_color(t.text)
                         .child(title.clone()),
                 )
-                .child(
+                .children((!note.is_empty()).then(|| {
                     div()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
-                        .child(note.clone()),
-                )
+                        .child(note.clone())
+                }))
                 .child(
                     h_flex()
                         .pt_3()

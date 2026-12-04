@@ -26,7 +26,7 @@ use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 use patchwork_protocol::app::ProjectInfo;
 
-use patchwork_mobile_shared::actions::{self, chat_key, project_key, title_of};
+use patchwork_mobile_shared::actions::{self, agent_key, chat_key, project_key, title_of};
 use crate::chats::{approval_badge, approval_counts, hold};
 use patchwork_mobile_shared::hold::{Hold, Run, on_hold};
 use patchwork_mobile_shared::overlay;
@@ -431,7 +431,8 @@ impl DrawerScreen {
         icon(glyph, 14.).text_color(t.text_muted)
     }
 
-    /// The row an agent named `name` heads its runs with; a tap folds them away or lists them.
+    /// The row an agent named `name` heads its runs with; a tap folds them away or lists them,
+    /// and a long press opens its menu beside it, lit meanwhile.
     fn agent_row(
         id: &str,
         name: &str,
@@ -440,10 +441,12 @@ impl DrawerScreen {
         cx: &Context<'_, Self>,
     ) -> AnyElement {
         let key = GroupKey::Agent(id.to_string());
-        ListItem::new(SharedString::from(format!("drawer.agent:{id}")))
+        let lit = overlay::held(cx).is_some_and(|held| held.as_ref() == agent_key(id));
+        let item = ListItem::new(SharedString::from(format!("drawer.agent:{id}")))
             .h(px(ROW))
             .px_3()
             .rounded(px(CONTROL_RADIUS))
+            .when(lit, |item| item.bg(patchwork_mobile_shared::lit(t)))
             .child(
                 h_flex()
                     .w_full()
@@ -460,7 +463,15 @@ impl DrawerScreen {
                     )
                     .child(Self::fold_caret(folded, t)),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.fold(&key, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.fold(&key, cx)));
+        let (id, name) = (id.to_string(), name.to_string());
+        let hold: Hold = Rc::new(move |at, window, cx| {
+            actions::agent_menu(id.clone(), &name, at, window, cx);
+        });
+        div()
+            .relative()
+            .child(item)
+            .child(on_hold(hold))
             .into_any_element()
     }
 
