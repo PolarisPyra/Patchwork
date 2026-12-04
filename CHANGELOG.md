@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.16] - 2026-12-04
+
+## What's Changed
+* feat(mobile): pick chats with # in the composer and open them from messages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/507
+* feat(mobile): update Patchwork on the computer from the phone by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/505
+* fix(settings): connect agents the user signs in to after setup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/508
+* fix(android): pick a keyboard suggestion with one space press by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/504
+* feat(chat): switch provider in the middle of a chat by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/506
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.15...26.12.16
+
 ## [26.12.15] - 2026-12-04
 
 ## What's Changed
