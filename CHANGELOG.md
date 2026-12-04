@@ -3,6 +3,20 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.15] - 2026-12-04
+
+## What's Changed
+* feat(desktop): drop files anywhere on the chat to attach them by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/500
+* fix(desktop): put the sidebar's # right before the chat title by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/502
+* fix(claude): reuse the prompt cache across turns by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/498
+* feat(desktop): give each sigil its own chip color and open # chats from messages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/499
+* feat(harness): run the model's scripts in a code mode sandbox by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/497
+* feat(desktop): remove the Continue in terminal header button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/501
+* fix(ui): show the pointing hand on every enabled button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/503
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.14...26.12.15
+
 ## [26.12.14] - 2026-12-04
 
 ## What's Changed
