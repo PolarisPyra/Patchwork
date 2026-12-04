@@ -246,3 +246,8 @@ implicit_hasher = "allow"
 # Views are one element tree per function and the turn parsers one match over every event;
 # splitting either only moves the lines apart.
 too_many_lines = "allow"
+
+# Vendored copy of gpui-component 0.11.0 with the button cursor fix:
+# enabled buttons show the pointing hand, not the arrow (vendor/gpui-component/src/button/button.rs).
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }

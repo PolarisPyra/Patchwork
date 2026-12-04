@@ -2693,8 +2693,6 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdfec0424e4d9d78dcec4b4410e310b43ac1c4ef3efb971cfb63f5855754798b"
 dependencies = [
  "anyhow",
  "core-text",
@@ -4682,14 +4680,14 @@ dependencies = [
 
 [[package]]
 name = "loom-accessibility"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-android"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -4707,11 +4705,11 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "26.12.13"
+version = "26.12.14"
 
 [[package]]
 name = "loom-elements"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
  "loom-layout",
@@ -4720,7 +4718,7 @@ dependencies = [
 
 [[package]]
 name = "loom-gpui"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "gpui-kit",
  "loom-core",
@@ -4729,7 +4727,7 @@ dependencies = [
 
 [[package]]
 name = "loom-input"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
  "loom-motion",
@@ -4737,7 +4735,7 @@ dependencies = [
 
 [[package]]
 name = "loom-ios"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
  "loom-platform",
@@ -4746,36 +4744,36 @@ dependencies = [
 
 [[package]]
 name = "loom-layout"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-motion"
-version = "26.12.13"
+version = "26.12.14"
 
 [[package]]
 name = "loom-navigation"
-version = "26.12.13"
+version = "26.12.14"
 
 [[package]]
 name = "loom-platform"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-style"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-testing"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
  "loom-platform",
@@ -4783,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "loom-web"
-version = "26.12.13"
+version = "26.12.14"
 dependencies = [
  "loom-core",
  "loom-platform",
