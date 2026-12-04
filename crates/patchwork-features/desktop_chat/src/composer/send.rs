@@ -76,18 +76,6 @@ impl Composer {
             compact_window: picks.compact,
         };
         let attachments = std::mem::take(&mut self.attachments);
-        // On an agent's page the message starts a run of the agent.
-        if host.agent_shown(cx) {
-            let kept = attachments.clone();
-            if !host.send_to_agent(text, attachments, new, cx) {
-                self.attachments = kept;
-                return;
-            }
-            self.motion.send_seq = self.motion.send_seq.wrapping_add(1);
-            self.editor.update(cx, |e, cx| e.clear(window, cx));
-            cx.notify();
-            return;
-        }
         host.send(
             Outgoing {
                 text,

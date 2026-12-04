@@ -93,20 +93,11 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             .iter()
             .filter(|t| t.archived_at.is_none() && t.parent.is_none())
             .map(|t| {
-                // An agent's runs are found under the agent's name.
-                let agent = t
-                    .agent_id
-                    .as_ref()
-                    .and_then(|id| AppState::get(cx).agents.iter().find(|b| &b.id == id));
                 let project = t
                     .project_id
                     .as_ref()
                     .and_then(|id| projects.iter().find(|p| &p.id == id));
-                let group = match (agent, project) {
-                    (Some(agent), _) => agent.name.as_str(),
-                    (None, Some(p)) => p.name.as_str(),
-                    (None, None) => "Chats",
-                };
+                let group = project.map_or("Chats", |p| p.name.as_str());
                 item(
                     group,
                     display_title(&t.title),

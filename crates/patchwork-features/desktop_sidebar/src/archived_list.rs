@@ -1,4 +1,4 @@
-//! `ArchivedView`: agents, chats and tasks moved out of the task list, under the project and
+//! `ArchivedView`: chats and tasks moved out of the task list, under the project and
 //! folder each came from, in their task-list order. Restoring one puts it back where it was.
 
 // Rust guideline compliant 2026-11-28
@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
-use patchwork_client::local::core::agents::Agent;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
 use gpui::component::button::ButtonVariants as _;
@@ -32,33 +31,13 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .cloned();
     let selected = w.host.open_chat(cx);
     let selected = selected.as_deref();
-    // An agent's runs are listed under the agent, not with the chats and projects.
-    let agent_of = |th: &Chat| {
-        th.agent_id
-            .as_ref()
-            .and_then(|id| state.agents.iter().find(|b| &b.id == id))
-            .cloned()
-    };
-    let (runs, archived): (Vec<Arc<Chat>>, Vec<Arc<Chat>>) =
-        archived.partition(|th| agent_of(th).is_some());
-    let run_agents: Vec<Agent> = state
-        .agents
-        .iter()
-        .filter(|b| runs.iter().any(|th| th.agent_id.as_ref() == Some(&b.id)))
-        .cloned()
-        .collect();
+    let archived: Vec<Arc<Chat>> = archived.collect();
     let chats: Vec<&Chat> = archived
         .iter()
         .map(Arc::as_ref)
         .filter(|th| th.project_id.is_none())
         .collect();
-
-    let agents: Vec<&Agent> = state
-        .agents
-        .iter()
-        .filter(|b| b.archived_at.is_some())
-        .collect();
-    let empty = archived.is_empty() && runs.is_empty() && agents.is_empty();
+    let empty = archived.is_empty();
 
     let muted = t.text_muted;
     let heading = div()
@@ -89,12 +68,6 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
                             .iter()
                             .map(|p| p.id.clone());
                         this.archived_collapsed.insert("chats".into());
-                        this.archived_collapsed.insert("agents".into());
-                        let runs = AppState::get(cx)
-                            .agents
-                            .iter()
-                            .map(|b| format!("agent:{}", b.id));
-                        this.archived_collapsed.extend(runs);
                         this.archived_collapsed.extend(projects);
                         cx.notify();
                     })),
@@ -102,31 +75,6 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         });
 
     let mut groups = div().mx(px(-8.)).flex_none();
-    if !agents.is_empty() {
-        groups = groups.child(agents_group(w, &agents, cx));
-    }
-    for agent in &run_agents {
-        let mine: Vec<&Chat> = runs
-            .iter()
-            .map(Arc::as_ref)
-            .filter(|th| th.agent_id.as_ref() == Some(&agent.id))
-            .collect();
-        let rows = mine
-            .iter()
-            .map(|th| archived_row(w, th, false, selected, cx))
-            .collect();
-        let key = format!("agent:{}", agent.id);
-        groups = groups.child(group(
-            w,
-            &key,
-            agent.name.clone(),
-            false,
-            &mine,
-            16.,
-            rows,
-            cx,
-        ));
-    }
     if !chats.is_empty() {
         let mut rows = Vec::new();
         for th in &chats {
@@ -286,100 +234,6 @@ fn group(
                 .flex_col()
                 .py(px(1.))
                 .child(indent_guide(guide, &t))
-                .children(rows),
-        )
-    })
-}
-
-/// The archived agents' header, which opens and closes them, and each agent with its restore button.
-/// The header's menu deletes every archived agent.
-fn agents_group(w: &Sidebar, agents: &[&Agent], cx: &mut Context<Sidebar>) -> Div {
-    let t = *theme(cx);
-    let open = !w.archived_collapsed.contains("agents");
-    let header = tree_row(
-        "archived:agents".into(),
-        "Agents".into(),
-        1,
-        open,
-        false,
-        &t,
-    )
-    .pl_1()
-    .child(twistie(open))
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .font_weight(FontWeight::MEDIUM)
-            .child("Agents"),
-    )
-    .on_click(cx.listener(|this, _, _, cx| {
-        if !this.archived_collapsed.remove("agents") {
-            this.archived_collapsed.insert("agents".into());
-        }
-        cx.notify();
-    }));
-    let ids = agents.iter().map(|a| a.id.clone()).collect();
-    let header = w.with_menu(header, Row::ArchivedAgents(ids), false, cx);
-    let row_hover = t.tree_hover;
-    let rows = agents.iter().map(|agent| {
-        let restore = agent.id.clone();
-        let target = Row::Agent(agent.id.clone());
-        let row = div()
-            .id(SharedString::from(format!("archived-agent:{}", agent.id)))
-            .role(Role::TreeItem)
-            .aria_level(2)
-            .aria_label(agent.name.clone())
-            .tab_index(0)
-            .h(px(patchwork_design_theme::roomy(28.)))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .ml(px(30.))
-            .mr_1()
-            .pl_2()
-            .pr_2()
-            .mb_0p5()
-            .rounded(px(radius_sm()))
-            .text_color(t.text)
-            .hover(move |s| s.bg(row_hover))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(agent.name.clone()),
-            )
-            .child(
-                patchwork_design_theme::button(SharedString::from(format!(
-                    "restore-agent:{}",
-                    agent.id
-                )))
-                .ghost()
-                .accessibility_label(format!("Restore {}", agent.name))
-                .tooltip("Restore")
-                .size_5()
-                .p_0()
-                .rounded(px(radius_sm()))
-                .text_color(t.text_muted)
-                .child(icon(IconName::ArrowCounterClockwise, 16.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_agent_archived(&restore, false, cx);
-                })),
-            );
-        w.with_menu(row, target, false, cx)
-    });
-    let rows: Vec<_> = rows.collect();
-    div().flex_none().child(header).when(open, |s| {
-        s.child(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .py(px(1.))
-                .child(indent_guide(16., &t))
                 .children(rows),
         )
     })

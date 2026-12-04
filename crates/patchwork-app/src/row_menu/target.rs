@@ -16,11 +16,8 @@ pub enum Target {
     Chat(String),
     Project(String),
     Folder(String),
-    Agent(String),
     /// An archived view header: the archived chats or tasks under it.
     Archived(Vec<String>),
-    /// The archived view's Agents header: the archived agents under it.
-    ArchivedAgents(Vec<String>),
     /// Rows picked together with Ctrl or Shift.
     Many(Vec<Target>),
     /// The chat tabs' add button, for the project (or none) whose tabs show.
@@ -73,7 +70,6 @@ pub(super) enum Act {
     OpenTab(String),
     Favorite(bool),
     Pin(bool),
-    Background,
     Granular,
     Export,
     OpenLogs,
@@ -83,11 +79,7 @@ pub(super) enum Act {
     ChangeFolder,
     OpenFolder,
     Remove,
-    /// Move an agent to the Archived view, as its row's archive button does.
-    Archive,
     Restore,
-    /// Show an agent's page: its instructions, files, tools and runs.
-    Details,
     /// Stop continuing the chat in this conversation on a chat app.
     StopOn(Platform, String),
 }
@@ -173,9 +165,7 @@ impl From<Row> for Target {
             Row::Chat(id) => Self::Chat(id),
             Row::Project(id) => Self::Project(id),
             Row::Folder(id) => Self::Folder(id),
-            Row::Agent(id) => Self::Agent(id),
             Row::Archived(ids) => Self::Archived(ids),
-            Row::ArchivedAgents(ids) => Self::ArchivedAgents(ids),
             Row::Many(rows) => Self::Many(rows.into_iter().map(Self::from).collect()),
         }
     }
@@ -188,9 +178,7 @@ impl Target {
             Self::Chat(id) => Row::Chat(id.clone()),
             Self::Project(id) => Row::Project(id.clone()),
             Self::Folder(id) => Row::Folder(id.clone()),
-            Self::Agent(id) => Row::Agent(id.clone()),
             Self::Archived(ids) => Row::Archived(ids.clone()),
-            Self::ArchivedAgents(ids) => Row::ArchivedAgents(ids.clone()),
             Self::Many(targets) => Row::Many(targets.iter().filter_map(Self::row).collect()),
             Self::Tabs(_) | Self::Layouts | Self::Pane(_) => return None,
         })

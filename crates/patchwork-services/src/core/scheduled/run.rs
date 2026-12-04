@@ -21,10 +21,7 @@ impl Core {
         self: &Arc<Self>,
         task: &crate::core::scheduled::Task,
     ) -> Result<Chat, Error> {
-        let chat = match &task.agent_id {
-            Some(agent) => self.start_agent_routine(agent, task)?,
-            None => self.start_plain_task(task)?,
-        };
+        let chat = self.start_plain_task(task)?;
         // Named after the task, not after its prompt: the first message is what the schedule says,
         // and the task's own name is what the list should show. This comes after the message so
         // the naming a new chat gets from its first line cannot take the name back.
@@ -38,14 +35,6 @@ impl Core {
         });
         let chat = self.store.chat(&chat.id).unwrap_or(chat);
         Ok(chat)
-    }
-
-    /// Runs agent `agent_id` with the task's prompt. A project the agent is no longer linked to is
-    /// dropped, so the run happens in the agent's own folder.
-    fn start_agent_routine(self: &Arc<Self>, agent_id: &str, task: &Task) -> Result<Chat, Error> {
-        let linked = self.agent(agent_id).map(|b| b.projects).unwrap_or_default();
-        let project_id = task.project_id.clone().filter(|id| linked.contains(id));
-        self.run_agent(agent_id, &task.prompt, project_id)
     }
 
     /// Starts the task's prompt on its own agent in a new chat.

@@ -87,53 +87,12 @@ pub fn project_key(project_id: &str) -> String {
     format!("project:{project_id}")
 }
 
-/// The key a held agent's row is lit by while its menu is up.
-#[must_use]
-pub fn agent_key(agent_id: &str) -> String {
-    format!("agent:{agent_id}")
-}
-
-/// Asks whether to delete agent `agent_id`, named `name`, and deletes it if so. Its runs go to
-/// the archive.
-fn confirm_delete_agent(agent_id: String, name: &str, window: &mut Window, cx: &mut App) {
-    if !compat::gate("delete agents", Features::CHATS, window, cx) {
-        return;
-    }
-    let delete = Item::new("Delete", IconName::Trash, move |window, cx| {
-        if compat::gate("delete agents", Features::CHATS, window, cx) {
-            Session::delete_agent(agent_id.clone(), cx);
-            overlay::toast("Agent deleted", None, cx);
-        }
-    })
-    .danger();
-    let menu = Menu::confirm(format!("Delete \u{201c}{name}\u{201d}?"), "", delete);
-    overlay::menu(menu, window, cx);
-}
-
-/// Opens the menu of agent `agent_id`, named `name`, beside its row at `at`: delete.
-pub fn agent_menu(
-    agent_id: String,
-    name: &str,
-    at: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let held = agent_key(&agent_id);
-    let name = name.to_string();
-    let delete = Item::new("Delete", IconName::Trash, move |window, cx| {
-        confirm_delete_agent(agent_id.clone(), &name, window, cx);
-    })
-    .danger();
-    overlay::menu(Menu::at(at, held, vec![delete]), window, cx);
-}
-
-/// Opens the menu of chat `chat` beside its row at `at`: pin when it is in a project, rename,
+/// Opens the menu of chat `chat` beside its row at `at`: pin, rename,
 /// archive or restore, and delete.
 pub fn chat_menu(chat: &Chat, at: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let title = title_of(chat);
     let mut items = Vec::with_capacity(4);
-    // Only chats in a project can be pinned; the Patchwork refuses the rest.
-    if chat.project_id.is_some() && chat.archived_at.is_none() {
+    if chat.archived_at.is_none() {
         let (id, pinned) = (chat.id.clone(), chat.pinned);
         items.push(if pinned {
             Item::new("Unpin", IconName::PushPinSlash, move |window, cx| {
@@ -257,7 +216,6 @@ mod tests {
             worktree_path: None,
             branch: None,
             checkpoint_ref: None,
-            run_of: None,
         }
     }
 

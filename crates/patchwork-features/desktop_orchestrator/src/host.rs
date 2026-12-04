@@ -5,7 +5,7 @@
 
 use gpui::{App, EventEmitter, FocusHandle, WeakEntity, Window, div, prelude::*};
 use patchwork_client::AppState;
-use patchwork_client::local::core::chats::{Attachment, Chat, NewChat};
+use patchwork_client::local::core::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_design_theme::Theme;
 use patchwork_desktop_chat::{ChatHost, Mention, Outgoing, WorktreeParts};
@@ -51,10 +51,6 @@ impl ChatHost for PageHost {
         false
     }
 
-    fn agent_shown(&self, _: &App) -> bool {
-        false
-    }
-
     fn has_queued(&self, _: &App) -> bool {
         false
     }
@@ -91,10 +87,6 @@ impl ChatHost for PageHost {
         let _ = self
             .0
             .update(cx, |page, cx| page.respond(true, Some(answer), cx));
-    }
-
-    fn send_to_agent(&self, _: String, _: Vec<Attachment>, _: NewChat, _: &mut App) -> bool {
-        false
     }
 
     fn send(&self, message: Outgoing, _: &mut Window, cx: &mut App) {

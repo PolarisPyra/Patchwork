@@ -47,14 +47,7 @@ pub(super) fn screen(turn: &Turn, item: Parsed) -> Option<Parsed> {
         return None;
     }
     let asks = *turn.mode.locked() != crate::core::chats::AccessMode::FullAccess;
-    // A tool the agent blocks goes on to be refused as an approval, where the chat shows why.
-    let blocked = turn
-        .core
-        .agent_refuses(&turn.chat_id, Path::new(&turn.root), &target);
-    if !blocked
-        && unasked(&turn.core, &turn.chat_id, &turn.root, &target, asks)
-            == permissions::Unasked::Run
-    {
+    if unasked(&turn.core, &turn.chat_id, &turn.root, &target, asks) == permissions::Unasked::Run {
         write_line(
             &turn.stdin,
             &provider::approval_reply(turn.agent, &reply, true, &HashMap::new()),
@@ -176,17 +169,7 @@ pub(super) fn request_approval(
             .unwrap_or_default(),
         ..Approval::pending(title, detail)
     };
-    // The agent blocks it, or a hook refuses it, whatever the rules and the user would say.
-    let refused = target.as_ref().and_then(|t| {
-        if turn
-            .core
-            .agent_refuses(&turn.chat_id, Path::new(&turn.root), t)
-        {
-            Some(crate::core::agents::BLOCKED_REASON.to_string())
-        } else {
-            refused_by_hook(turn, t)
-        }
-    });
+    let refused = target.as_ref().and_then(|t| refused_by_hook(turn, t));
     if let Some(reason) = refused {
         let mut reply = reply;
         reply["message"] = Value::from(reason.as_str());

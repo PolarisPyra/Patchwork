@@ -212,10 +212,10 @@ fn key(project_id: &str) -> String {
 
 impl Core {
     /// The project whose board the chat uses: a task's, unless it is a sub agent's, which works on
-    /// its parent's task, or an agent's run, which is kept to its own runs.
+    /// its parent's task.
     fn board_project(&self, chat_id: &str) -> Option<String> {
         let chat: Chat = self.store.chat(chat_id)?;
-        if chat.parent.is_some() || chat.agent_id.is_some() {
+        if chat.parent.is_some() {
             return None;
         }
         if !crate::core::chats::tools::offered(self, &chat) {

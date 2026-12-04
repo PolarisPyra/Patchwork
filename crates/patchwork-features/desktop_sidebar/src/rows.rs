@@ -17,12 +17,8 @@ pub enum Row {
     Project(String),
     /// A folder in a project, by its id.
     Folder(String),
-    /// An agent, by its id.
-    Agent(String),
     /// An archived view header: the archived chats or tasks under it.
     Archived(Vec<String>),
-    /// The archived view's Agents header: the archived agents under it.
-    ArchivedAgents(Vec<String>),
     /// Rows picked together with Ctrl or Shift.
     Many(Vec<Row>),
 }

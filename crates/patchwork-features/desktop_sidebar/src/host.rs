@@ -24,7 +24,7 @@ pub const SIDEBAR_MAX: f32 = 480.;
 /// The sidebar's views, one per activity bar icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    /// The projects, their folders and tasks, and the agents.
+    /// The projects, their folders and tasks, and the chats.
     Tasks,
     /// Source Control's changes.
     Changes,
@@ -39,9 +39,6 @@ pub trait SidebarHost {
 
     /// The open chat's id.
     fn open_chat(&self, cx: &App) -> Option<String>;
-
-    /// The agent whose page shows in place of the chat.
-    fn agent_shown(&self, cx: &App) -> Option<String>;
 
     /// The project the window is about: the open chat's, else the active one.
     fn project(&self, cx: &App) -> Option<Project>;
@@ -91,26 +88,6 @@ pub enum SidebarEvent {
     },
     /// The open folder button was pressed.
     OpenFolder,
-    /// The new agent button was pressed.
-    NewAgent,
-    /// An agent's row was clicked.
-    OpenAgent(String),
-    /// An agent's Delete key was pressed.
-    DeleteAgent(String),
-    /// An agent was archived or restored.
-    SetAgentArchived {
-        /// The agent's id.
-        id: String,
-        /// Whether it is archived now.
-        archived: bool,
-    },
-    /// An agent was renamed in place.
-    RenameAgent {
-        /// The agent's id.
-        id: String,
-        /// Its new name.
-        name: String,
-    },
     /// A task should start in the open project.
     StartTask {
         /// The task's title.

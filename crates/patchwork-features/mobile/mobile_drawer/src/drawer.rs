@@ -26,7 +26,7 @@ use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 use patchwork_protocol::app::ProjectInfo;
 
-use patchwork_mobile_shared::actions::{self, agent_key, chat_key, project_key, title_of};
+use patchwork_mobile_shared::actions::{self, chat_key, project_key, title_of};
 use crate::chats::{approval_badge, approval_counts, hold};
 use patchwork_mobile_shared::hold::{Hold, Run, on_hold};
 use patchwork_mobile_shared::overlay;
@@ -58,17 +58,15 @@ pub enum DrawerEvent {
 /// What a group of the menu's chats belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKey {
-    /// The agent with this id.
-    Agent(String),
     /// The project with this id; `None` for the chats in no project.
     Project(Option<String>),
 }
 
-/// An agent's runs or a project's threads, in the order the menu lists them.
+/// A project's threads, in the order the menu lists them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group<'a> {
     pub key: GroupKey,
-    /// The agent's or the project's name.
+    /// The project's name.
     pub name: String,
     pub chats: Vec<&'a Chat>,
 }
@@ -76,15 +74,15 @@ pub struct Group<'a> {
 /// The chats the menu lists when nothing is searched, each in one group only.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Groups<'a> {
-    /// The agents that have runs, by name, each with its runs newest first.
-    pub agents: Vec<Group<'a>>,
-    /// The projects that have threads in sidebar order, then the threads in no project. Pinned
-    /// threads come first, then the most recently changed.
+    /// The chats in no project. Pinned chats come first, then the most recently changed.
+    pub chats: Vec<&'a Chat>,
+    /// The projects that have threads in sidebar order. Pinned threads come first, then the most
+    /// recently changed.
     pub projects: Vec<Group<'a>>,
 }
 
-/// Sorts `chats` into the menu's groups. Archived chats are in none, and neither are chats in no
-/// listed project, which the desktop's sidebar leaves to search as well.
+/// Sorts `chats` into the menu's groups. Archived chats are in none, and neither are chats of a
+/// project that is not listed, which the desktop's sidebar leaves to search as well.
 #[must_use]
 pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
     let mut out = Groups::default();
@@ -97,20 +95,8 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
         })
         .collect();
     for chat in chats.iter().filter(|c| c.archived_at.is_none()) {
-        if let Some(agent) = &chat.run_of {
-            let at = out
-                .agents
-                .iter()
-                .position(|group| matches!(&group.key, GroupKey::Agent(id) if *id == agent.id));
-            if let Some(at) = at {
-                out.agents[at].chats.push(chat);
-            } else {
-                out.agents.push(Group {
-                    key: GroupKey::Agent(agent.id.clone()),
-                    name: agent.name.clone(),
-                    chats: vec![chat],
-                });
-            }
+        if chat.project_id.is_none() {
+            out.chats.push(chat);
             continue;
         }
         let own = chat.project_id.as_deref().and_then(|id| {
@@ -122,10 +108,8 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
             own.chats.push(chat);
         }
     }
-    out.agents.sort_by_key(|group| group.name.to_lowercase());
-    for group in &mut out.agents {
-        group.chats.sort_by_key(|c| std::cmp::Reverse(c.created_at));
-    }
+    out.chats
+        .sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.updated_at)));
     listed.retain(|group| !group.chats.is_empty());
     for group in &mut listed {
         group
@@ -141,8 +125,8 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
 enum RowKind {
     /// Under its project, led by a `#`.
     Thread,
-    /// Under its agent.
-    Run,
+    /// Among the chats in no project, led by a `#`.
+    Chat,
     /// Among what a search found.
     Found,
 }
@@ -344,7 +328,7 @@ impl DrawerScreen {
         let live = chat.status == ChatStatus::Running;
         let section = match kind {
             RowKind::Thread => "thread",
-            RowKind::Run => "run",
+            RowKind::Chat => "chat",
             RowKind::Found => "found",
         };
         let key = ElementId::from(SharedString::from(format!("drawer.{section}:{id}")));
@@ -359,7 +343,7 @@ impl DrawerScreen {
                     .text_color(t.text_muted)
                     .child(mark)
             });
-        let hash = (kind == RowKind::Thread).then(|| {
+        let hash = (kind != RowKind::Found).then(|| {
             div()
                 .flex_none()
                 .text_size(px(fs_md()))
@@ -384,10 +368,10 @@ impl DrawerScreen {
                 h_flex()
                     .w_full()
                     .map(|row| match kind {
-                        RowKind::Thread => row.gap_1p5(),
-                        RowKind::Run | RowKind::Found => row.gap_3(),
+                        RowKind::Thread | RowKind::Chat => row.gap_1p5(),
+                        RowKind::Found => row.gap_3(),
                     })
-                    .when(kind != RowKind::Found, gpui::Styled::pl_6)
+                    .when(kind == RowKind::Thread, gpui::Styled::pl_6)
                     .children(lead)
                     .child(
                         div()
@@ -429,50 +413,6 @@ impl DrawerScreen {
             IconName::CaretDown
         };
         icon(glyph, 14.).text_color(t.text_muted)
-    }
-
-    /// The row an agent named `name` heads its runs with; a tap folds them away or lists them,
-    /// and a long press opens its menu beside it, lit meanwhile.
-    fn agent_row(
-        id: &str,
-        name: &str,
-        folded: bool,
-        t: &Theme,
-        cx: &Context<'_, Self>,
-    ) -> AnyElement {
-        let key = GroupKey::Agent(id.to_string());
-        let lit = overlay::held(cx).is_some_and(|held| held.as_ref() == agent_key(id));
-        let item = ListItem::new(SharedString::from(format!("drawer.agent:{id}")))
-            .h(px(ROW))
-            .px_3()
-            .rounded(px(CONTROL_RADIUS))
-            .when(lit, |item| item.bg(patchwork_mobile_shared::lit(t)))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(icon(IconName::ChatCircle, 20.).text_color(t.text_muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_md()))
-                            .text_color(t.text)
-                            .child(name.to_string()),
-                    )
-                    .child(Self::fold_caret(folded, t)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.fold(&key, cx)));
-        let (id, name) = (id.to_string(), name.to_string());
-        let hold: Hold = Rc::new(move |at, window, cx| {
-            actions::agent_menu(id.clone(), &name, at, window, cx);
-        });
-        div()
-            .relative()
-            .child(item)
-            .child(on_hold(hold))
-            .into_any_element()
     }
 
     /// A row for a project named `name`; a long press opens its menu beside it, lit meanwhile.
@@ -666,39 +606,49 @@ impl Render for DrawerScreen {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowArchived))),
             ];
             body.extend(places.into_iter().map(IntoElement::into_any_element));
-            for (label, list) in [("Agents", &parts.agents), ("Projects", &parts.projects)] {
-                if list.is_empty() {
-                    continue;
+            if !parts.chats.is_empty() {
+                body.push(heading("Chats", &t).into_any_element());
+                for chat in &parts.chats {
+                    let count = pending.get(&chat.id).copied().unwrap_or(0);
+                    body.push(Self::chat_row(
+                        RowKind::Chat,
+                        chat,
+                        open.as_deref(),
+                        count,
+                        &t,
+                        cx,
+                    ));
                 }
-                body.push(heading(label, &t).into_any_element());
-                for group in list {
+            }
+            if !parts.projects.is_empty() {
+                body.push(heading("Projects", &t).into_any_element());
+                for group in &parts.projects {
                     let folded = self.folded.contains(&group.key);
-                    let kind = match &group.key {
-                        GroupKey::Agent(id) => {
-                            body.push(Self::agent_row(id, &group.name, folded, &t, cx));
-                            RowKind::Run
-                        }
-                        GroupKey::Project(id) => {
-                            body.push(Self::project_row(
-                                id.clone(),
-                                &group.name,
-                                Some(folded),
-                                &t,
-                                cx,
-                            ));
-                            RowKind::Thread
-                        }
-                    };
+                    let GroupKey::Project(id) = &group.key;
+                    body.push(Self::project_row(
+                        id.clone(),
+                        &group.name,
+                        Some(folded),
+                        &t,
+                        cx,
+                    ));
                     if folded {
                         continue;
                     }
                     for chat in &group.chats {
                         let count = pending.get(&chat.id).copied().unwrap_or(0);
-                        body.push(Self::chat_row(kind, chat, open.as_deref(), count, &t, cx));
+                        body.push(Self::chat_row(
+                            RowKind::Thread,
+                            chat,
+                            open.as_deref(),
+                            count,
+                            &t,
+                            cx,
+                        ));
                     }
                 }
             }
-            if parts.agents.is_empty() && parts.projects.is_empty() && loaded {
+            if parts.chats.is_empty() && parts.projects.is_empty() && loaded {
                 body.push(
                     div()
                         .px_3()
@@ -831,7 +781,6 @@ mod tests {
     use patchwork_protocol::usage::{AgentUsage, UsageWindow};
 
     use patchwork_protocol::app::ProjectInfo;
-    use patchwork_protocol::chats::RunOf;
 
     use super::{DrawerSession, GroupKey, groups, search_chats};
 
@@ -854,7 +803,6 @@ mod tests {
             worktree_path: None,
             branch: None,
             checkpoint_ref: None,
-            run_of: None,
         }
     }
 
@@ -938,18 +886,14 @@ mod tests {
         }
     }
 
-    fn run(id: &str, agent: &str, created_at: u64) -> Chat {
-        let mut run = chat(id, 0);
-        run.created_at = created_at;
-        run.run_of = Some(RunOf {
-            id: agent.to_lowercase(),
-            name: agent.to_string(),
-        });
-        run
+    fn single(id: &str, updated_at: u64) -> Chat {
+        let mut single = chat(id, updated_at);
+        single.project_id = None;
+        single
     }
 
     #[test]
-    fn threads_are_under_their_project_and_runs_under_their_agent() {
+    fn threads_are_under_their_project_and_single_chats_apart() {
         let mut pinned = chat("pinned", 2);
         pinned.pinned = true;
         let mut gone = chat("gone", 9);
@@ -960,14 +904,14 @@ mod tests {
         other.project_id = Some("q".into());
         let chats = vec![
             chat("old", 3),
-            run("first", "Velvet Gecko", 1),
+            single("first", 1),
             pinned,
-            run("lemur", "Mellow Lemur", 1),
+            single("lemur", 7),
             chat("new", 8),
             gone,
             loose,
             other,
-            run("second", "Velvet Gecko", 2),
+            single("second", 2),
         ];
         let projects = [
             project("q", "Quilt"),
@@ -976,21 +920,7 @@ mod tests {
         ];
         let parts = groups(&chats, &projects);
 
-        let agents: Vec<_> = parts
-            .agents
-            .iter()
-            .map(|group| (group.name.as_str(), ids(&group.chats)))
-            .collect();
-        assert_eq!(
-            agents,
-            [
-                ("Mellow Lemur", vec!["lemur".to_string()]),
-                (
-                    "Velvet Gecko",
-                    vec!["second".to_string(), "first".to_string()]
-                ),
-            ]
-        );
+        assert_eq!(ids(&parts.chats), ["lemur", "second", "first"]);
         let listed: Vec<_> = parts
             .projects
             .iter()
@@ -1007,7 +937,6 @@ mod tests {
             ]
         );
         assert_eq!(parts.projects[1].key, GroupKey::Project(Some("p".into())));
-        assert_eq!(parts.agents[1].key, GroupKey::Agent("velvet gecko".into()));
     }
 
     #[test]
@@ -1159,9 +1088,7 @@ mod tests {
             cx.set_global(Theme::dark());
             Session::init(cx);
             cx.update_global::<Session, _>(|session, _| {
-                session.chats.list = (0..80)
-                    .map(|i| run(&format!("chat-{i}"), &format!("Agent {i}"), i))
-                    .collect();
+                session.chats.list = (0..80).map(|i| single(&format!("chat-{i}"), i)).collect();
             });
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {

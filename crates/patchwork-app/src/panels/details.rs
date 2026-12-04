@@ -1,4 +1,4 @@
-//! The details beside the chat: the agent's details while they are shown, then the file panel.
+//! The details beside the chat: the file panel.
 //! They are the right dock of the chat's gpui-kit dock area, which
 //! resizes them by their edge; the dock opens while there is something to show.
 
@@ -13,7 +13,6 @@ use crate::window::Workspace;
 /// The details beside the chat, drawn in the dock area's right dock. The views in it belong to
 /// the workspace, which hands them over as they change.
 pub(crate) struct DetailsPanel {
-    agent: Option<AnyView>,
     content: Option<AnyView>,
     focus: FocusHandle,
 }
@@ -21,26 +20,24 @@ pub(crate) struct DetailsPanel {
 impl DetailsPanel {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            agent: None,
             content: None,
             focus: cx.focus_handle(),
         }
     }
 
-    /// Shows `agent`'s details and `content` beside the chat, redrawing only when either changed.
-    fn show(&mut self, agent: Option<AnyView>, content: Option<AnyView>, cx: &mut Context<Self>) {
+    /// Shows `content` beside the chat, redrawing only when it changed.
+    fn show(&mut self, content: Option<AnyView>, cx: &mut Context<Self>) {
         let id = |v: &Option<AnyView>| v.as_ref().map(AnyView::entity_id);
-        if id(&agent) == id(&self.agent) && id(&content) == id(&self.content) {
+        if id(&content) == id(&self.content) {
             return;
         }
-        self.agent = agent;
         self.content = content;
         cx.notify();
     }
 
     /// Whether there is anything to show.
     fn is_empty(&self) -> bool {
-        self.agent.is_none() && self.content.is_none()
+        self.content.is_none()
     }
 }
 
@@ -61,7 +58,6 @@ impl Render for DetailsPanel {
             .flex()
             .min_h_0()
             .bg(theme(cx).bg_editor)
-            .children(self.agent.clone())
             .children(
                 self.content
                     .clone()
@@ -103,10 +99,9 @@ impl Workspace {
     /// Hands the details panel what shows beside the chat now, and opens the right dock while
     /// there is something to show and closes it when there is not.
     pub(super) fn sync_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agent = self.agent_details_view(window, cx);
         let content = self.canvas_area(cx);
         let details = self.chat_dock.details.clone();
-        details.update(cx, |d, cx| d.show(agent, content, cx));
+        details.update(cx, |d, cx| d.show(content, cx));
         let wanted = !details.read(cx).is_empty();
         self.show_details_dock(wanted, window, cx);
     }

@@ -17,7 +17,6 @@ impl Workspace {
     pub(crate) fn place(&self) -> Option<Place> {
         match self.page {
             Page::Orchestrator => Some(Place::Orchestrator),
-            Page::Chats if self.agent_shown.is_some() => self.agent_shown.clone().map(Place::Agent),
             Page::Chats => self.chat.as_ref().map(|t| {
                 if self.peeking {
                     Place::Peek(t.id.clone())
@@ -33,7 +32,6 @@ impl Workspace {
         Some(match self.place()? {
             Place::Orchestrator => LastPlace::Orchestrator,
             Place::Chat(id) | Place::Peek(id) => LastPlace::Chat(id),
-            Place::Agent(id) => LastPlace::Agent(id),
         })
     }
 
@@ -62,7 +60,6 @@ impl Workspace {
             Some(LastPlace::Chat(id)) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
                 self.show(&Place::Chat(id), cx)
             }
-            Some(LastPlace::Agent(id)) => self.show(&Place::Agent(id), cx),
             Some(LastPlace::Chat(_) | LastPlace::Orchestrator) | None => false,
         };
         if !shown {

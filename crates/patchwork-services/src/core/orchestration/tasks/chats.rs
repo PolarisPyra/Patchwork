@@ -417,15 +417,8 @@ fn readable(core: &Core, caller: &Chat) -> Vec<Chat> {
                 && t.parent.is_none()
                 && t.archived_at.is_none()
                 && (everywhere || t.project_id == caller.project_id)
-                && reachable(caller, t)
         })
         .collect()
-}
-
-/// Whether the caller may see and drive chat `t`: an agent's run reaches only its own agent's
-/// runs, so it can't hand work to a chat outside the agent.
-fn reachable(caller: &Chat, t: &Chat) -> bool {
-    caller.agent_id.is_none() || t.agent_id == caller.agent_id
 }
 
 /// A step's status as `read_chat` words it.
@@ -459,11 +452,7 @@ fn target(core: &Core, caller: &Chat, args: &Value) -> Result<Chat, Error> {
     let chat = core
         .store
         .chat(id)
-        .filter(|t| {
-            t.parent.is_none()
-                && (everywhere || t.project_id == caller.project_id)
-                && reachable(caller, t)
-        })
+        .filter(|t| t.parent.is_none() && (everywhere || t.project_id == caller.project_id))
         .ok_or(if everywhere {
             "No chat with that id; list_chats lists them"
         } else {
@@ -494,11 +483,6 @@ fn start_chat(core: &Arc<Core>, caller: &Chat, args: &Value) -> Result<String, E
     } else {
         (caller.project_id.clone(), given("model"))
     };
-    // A chat an agent's run starts is part of that run, under the same limits.
-    let agent_id = caller.agent_id.clone().or_else(|| {
-        let parent = caller.parent.as_ref()?;
-        core.store.chat(&parent.chat_id)?.agent_id
-    });
     let new = NewChat {
         id: None,
         project_id,
@@ -513,12 +497,7 @@ fn start_chat(core: &Arc<Core>, caller: &Chat, args: &Value) -> Result<String, E
         if !dispatcher {
             core.inherit_account(&caller.id, &chat.id)?;
         }
-        match agent_id {
-            Some(agent_id) => core
-                .store
-                .update_chat(&chat.id, |t| t.agent_id = Some(agent_id)),
-            None => Ok(()),
-        }
+        Ok(())
     })?;
     let id = chat.id;
     core.chat_app_visits(&caller.id, &id);

@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, Window, prelude::*};
-use patchwork_client::local::core::agents::Agent;
 use patchwork_model::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
 use patchwork_client::local::core::chats::{AccessMode, Attachment, NewChat};
@@ -348,16 +347,6 @@ impl Composer {
             effort,
             compact_window: self.draft.compact,
         }
-    }
-
-    /// Has the next new chat start with `agent`'s agent, model, effort and access, for its page.
-    pub fn pick_as(&mut self, agent: &Agent, cx: &mut Context<Self>) {
-        self.draft.agent = Some(agent.agent);
-        self.draft.model.clone_from(&agent.model);
-        self.draft.effort.clone_from(&agent.effort);
-        self.draft.access = agent.access_mode;
-        self.draft.role = None;
-        cx.notify();
     }
 
     /// Reads the custom agents the chat's project can summon, for the open menu.

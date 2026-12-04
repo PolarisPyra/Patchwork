@@ -31,8 +31,6 @@ pub use patchwork_desktop_sidebar::SIDEBAR_WIDTH;
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
-    /// The page of the agent shown in place of the chat, once drawn.
-    pub agent_page: Option<Entity<patchwork_desktop_agents::AgentPage>>,
     pub view: Option<View>,
     pub page: Page,
     /// Whether the orchestrator page has the task list beside it. Its own, so opening or closing
@@ -146,7 +144,6 @@ impl Workspace {
         let ui = ChatUi::new(core, composer, home_focus, cx);
         let mut this = Self {
             ui,
-            agent_page: None,
             view: Some(View::Tasks),
             page: Page::Orchestrator,
             orchestrator_tasks: true,
@@ -438,13 +435,6 @@ impl ChatWindow for Workspace {
         Workspace::can_go_back(self)
     }
 
-    fn chat_agent<'a>(
-        &'a self,
-        cx: &'a gpui::App,
-    ) -> Option<&'a patchwork_services::core::agents::Agent> {
-        Workspace::chat_agent(self, cx)
-    }
-
     fn go_back(&mut self, cx: &mut Context<Self>) {
         Workspace::go_back(self, cx);
     }
@@ -483,10 +473,6 @@ impl ChatWindow for Workspace {
         Workspace::read_git(self, sync, cx);
     }
 
-    fn reload_agents(&mut self, cx: &mut Context<Self>) {
-        Workspace::reload_agents(self, cx);
-    }
-
     fn remember_project(&mut self, id: Option<String>, cx: &mut gpui::App) {
         Workspace::remember_project(self, id, cx);
     }
@@ -509,15 +495,13 @@ impl ChatWindow for Workspace {
     }
 
     fn shows_notes(&self, cx: &gpui::App) -> bool {
-        Workspace::shows_notes(self, cx)
+        self.chat
+            .as_ref()
+            .is_some_and(|c| AppState::get(cx).chat_apps.dispatchers.contains(&c.id))
     }
 
     fn sync_panel(&mut self, cx: &mut Context<Self>) {
         Workspace::sync_panel(self, cx);
-    }
-
-    fn toggle_agent_details(&mut self, cx: &mut Context<Self>) {
-        Workspace::toggle_agent_details(self, cx);
     }
 }
 

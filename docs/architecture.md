@@ -49,7 +49,6 @@ feature depends on no other feature and reaches the core only through
   strips above the composer, and the composer (draft, pickers, chips, menus, and sending). Its
   state is `ChatUi`; what it needs from the window is the `ChatWindow` trait (`window.rs`), and its
   code is extension traits over any `ChatWindow`, re-exported by `prelude.rs`
-- `desktop_agents` (`patchwork-desktop-agents`) — an agent's home page and its details
 - `desktop_orchestrator` (`patchwork-desktop-orchestrator`) — the orchestrator page and its
   backdrop
 - `desktop_canvas` (`patchwork-desktop-canvas`) — the file panel beside the chat: code, diffs, and

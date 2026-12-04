@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::core::orchestration::turn::start::PendingApproval;
 use crate::core::orchestration::{Runner, publish, unasked};
 use crate::core::{Core, Error};
-use crate::core::permissions::{self, PermissionKind, Target, Unasked};
+use crate::core::permissions::{self, Target, Unasked};
 use crate::core::events::ChatEvent;
 use crate::core::chats::{AccessMode, Approval, ApprovalStatus, Role};
 
@@ -43,10 +43,6 @@ impl Runner {
             .store
             .chat(&chat_id)
             .is_some_and(|t| t.access_mode == AccessMode::FullAccess);
-        // A tool the agent blocks is refused before any rule is read.
-        if core.agent_refuses(&chat_id, Path::new(&root), &target) {
-            return Self::refuse_blocked(core, &chat_id, &text("title"), &text("detail"), kind);
-        }
         let denied = match unasked(core, &chat_id, &root, &target, !full) {
             Unasked::Run => {
                 return self.claim(core, &chat_id, Path::new(&root), &text("title"), &target);
@@ -93,38 +89,6 @@ impl Runner {
             Ok(()) => self.claim(core, &chat_id, Path::new(&root), &text("title"), &target),
             Err(reason) => refused(reason),
         }
-    }
-
-    /// Records a call the agent behind chat `chat_id` blocks as refused, in its latest reply,
-    /// and returns the hook's answer that refuses it.
-    fn refuse_blocked(
-        core: &Core,
-        chat_id: &str,
-        title: &str,
-        detail: &str,
-        kind: PermissionKind,
-    ) -> Value {
-        let reason = crate::core::agents::BLOCKED_REASON;
-        if let Some(message_id) = reply_id(core, chat_id) {
-            let approval = Approval {
-                status: ApprovalStatus::Denied,
-                kind: Some(kind),
-                auto: true,
-                ..Approval::pending(
-                    title.to_string(),
-                    format!("{reason}: {}", crate::core::provider::one_line(detail)),
-                )
-            };
-            publish(
-                core,
-                chat_id,
-                ChatEvent::ApprovalRequested {
-                    message_id,
-                    approval,
-                },
-            );
-        }
-        json!({"deny": format!("{reason}. Do not try it again.")})
     }
 
     /// Asks the person, in the latest reply of the chat `chat_id`, to allow what `title` and

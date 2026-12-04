@@ -1,4 +1,4 @@
-//! A chat's or an agent's own background as the window drives it: opening the picker's card,
+//! A chat's own background as the window drives it: opening the picker's card,
 //! saving each pick, and closing it.
 
 // Rust guideline compliant 2026-10-09
@@ -19,7 +19,6 @@ use patchwork_design_theme::text::display_title;
 #[derive(Clone)]
 pub(crate) enum Owner {
     Chat(String),
-    Agent(String),
 }
 
 impl Workspace {
@@ -48,52 +47,21 @@ impl Workspace {
         );
     }
 
-    /// Opens the background of agent `id`, which its page and its runs show.
-    pub fn open_agent_background_dialog(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(agent) = self.core.agent(id) else {
-            return;
-        };
-        let owner = Owner::Agent(agent.id);
-        self.open_picker(
-            owner,
-            agent.name,
-            "Background of this agent",
-            agent.background,
-            window,
-            cx,
-        );
-    }
-
     /// The background `owner` has of its own, read again.
     fn own_background(&self, owner: &Owner) -> Option<ChatBackground> {
         match owner {
             Owner::Chat(id) => self.core.chat(id).ok().and_then(|t| t.background),
-            Owner::Agent(id) => self.core.agent(id).and_then(|b| b.background),
         }
     }
 
-    /// Saves `background` as `owner`'s own, and shows it on the agent's page.
+    /// Saves `background` as `owner`'s own.
     fn save_background(
-        &mut self,
+        &self,
         owner: &Owner,
         background: Option<ChatBackground>,
-        cx: &mut Context<Self>,
     ) -> Result<(), patchwork_services::core::Error> {
         match owner {
             Owner::Chat(id) => self.core.set_chat_background(id, background),
-            Owner::Agent(id) => {
-                let agent = self.core.set_agent_background(id, background)?;
-                if let Some(page) = &self.agent_page {
-                    page.update(cx, |page, cx| page.show_saved(agent, cx));
-                }
-                self.reload_agents(cx);
-                Ok(())
-            }
         }
     }
 
@@ -123,7 +91,7 @@ impl Workspace {
             };
             match e {
                 PickerEvent::Picked(background) => {
-                    if let Err(e) = this.save_background(&owner, background.clone(), cx) {
+                    if let Err(e) = this.save_background(&owner, background.clone()) {
                         let before = this.own_background(&owner);
                         picker.update(cx, |p, cx| p.failed(before, e.to_string(), cx));
                     }
@@ -133,7 +101,6 @@ impl Workspace {
                 PickerEvent::PicturesChanged => {
                     this.backgrounds.reload();
                     AppState::update(cx, AppState::reload_settings);
-                    this.agent_pictures_changed(cx);
                     let value = this.own_background(&owner);
                     let shared = AppState::get(cx).settings.chat_background.clone();
                     picker.update(cx, |p, cx| {

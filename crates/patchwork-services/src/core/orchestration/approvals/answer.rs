@@ -40,7 +40,7 @@ pub(in crate::core::orchestration) fn decide(
         chat.as_ref().and_then(|t| t.project_id.as_deref()),
         std::path::Path::new(root),
         target,
-        &readable(core, chat_id, chat.as_ref(), &settings),
+        &readable(chat.as_ref(), &settings),
     )
 }
 
@@ -60,16 +60,14 @@ pub(in crate::core::orchestration) fn unasked(
         chat.as_ref().and_then(|t| t.project_id.as_deref()),
         std::path::Path::new(root),
         target,
-        &readable(core, chat_id, chat.as_ref(), &settings),
+        &readable(chat.as_ref(), &settings),
         asks,
     )
 }
 
-/// The folders chat `chat_id`'s agent reads without asking: the skills, every file and
-/// folder the user attached in the chat, and for an agent's run the files the agent knows.
+/// The folders chat `chat_id`'s agent reads without asking: the skills and every file and
+/// folder the user attached in the chat.
 fn readable(
-    core: &Core,
-    chat_id: &str,
     chat: Option<&Chat>,
     settings: &crate::core::settings::Settings,
 ) -> Vec<std::path::PathBuf> {
@@ -80,7 +78,6 @@ fn readable(
             .flat_map(|m| &m.attachments)
             .map(|a| std::path::PathBuf::from(&a.path)),
     );
-    folders.extend(core.run_knowledge_dir(chat_id));
     folders
 }
 
@@ -159,9 +156,7 @@ impl Runner {
             return false;
         };
         for (approval_id, target, root) in waiting {
-            let blocked = core.agent_refuses(chat_id, std::path::Path::new(&root), &target);
-            if blocked || unasked(core, chat_id, &root, &target, false) != permissions::Unasked::Run
-            {
+            if unasked(core, chat_id, &root, &target, false) != permissions::Unasked::Run {
                 continue;
             }
             let decision = ApprovalDecision {

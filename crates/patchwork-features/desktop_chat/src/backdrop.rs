@@ -1,5 +1,4 @@
-//! The chat's background, behind everything it draws: its own, else its agent's, else the one in
-//! Settings. An agent's page draws the agent's the same way.
+//! The chat's background, behind everything it draws: its own, else the one in Settings.
 //!
 //! A preset or an animated backdrop is drawn as Settings previews it; a picture covers the chat,
 //! with the window's color laid over it.
@@ -75,19 +74,10 @@ pub trait BackdropExt: ChatWindow {
 
 impl<W: ChatWindow> BackdropExt for W {}
 
-/// The chat's own background, else its agent's, else the one in Settings.
+/// The chat's own background, else the one in Settings.
 fn chat_background<W: ChatWindow>(w: &W, cx: &gpui::App) -> ChatBackground {
     let chat = w.chat.as_ref();
     chat.and_then(|t| t.background.clone())
-        .or_else(|| {
-            let agent = chat?.agent_id.as_ref()?;
-            AppState::get(cx)
-                .agents
-                .iter()
-                .find(|b| &b.id == agent)?
-                .background
-                .clone()
-        })
         .unwrap_or_else(|| AppState::get(cx).settings.chat_background.clone())
 }
 

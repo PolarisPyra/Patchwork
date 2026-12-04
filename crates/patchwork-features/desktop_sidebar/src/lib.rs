@@ -1,7 +1,7 @@
 //! Patchwork's sidebar: the search button, its views (the task tree, Source Control's changes, and
 //! what was archived), the usage button, and the edge that resizes it.
 //!
-//! The sidebar reads the chats, projects and agents from [`AppState`], and what the window shows
+//! The sidebar reads the chats and projects from [`AppState`], and what the window shows
 //! through a [`SidebarHost`]. What needs the window, such as opening a chat, it asks for with a
 //! [`SidebarEvent`]; a row's right-click menu gets the window's items from
 //! [`SidebarHost::row_menu`].
@@ -13,9 +13,9 @@
 
 // Rust guideline compliant 2026-11-29
 
-mod agents_section;
 mod archived_list;
 mod chat_row;
+mod chats_section;
 mod collapsed;
 mod frame;
 mod host;
@@ -154,25 +154,6 @@ impl Sidebar {
 
     fn open_folder(&mut self, cx: &mut Context<Self>) {
         cx.emit(SidebarEvent::OpenFolder);
-    }
-
-    fn new_agent(&mut self, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::NewAgent);
-    }
-
-    fn open_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::OpenAgent(id.to_owned()));
-    }
-
-    fn delete_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::DeleteAgent(id.to_owned()));
-    }
-
-    fn set_agent_archived(&mut self, id: &str, archived: bool, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::SetAgentArchived {
-            id: id.to_owned(),
-            archived,
-        });
     }
 
     fn add_dropped_folders(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {

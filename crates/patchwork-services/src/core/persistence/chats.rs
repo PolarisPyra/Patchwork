@@ -16,9 +16,9 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
         "INSERT INTO chats
              (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
               position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
-              context_pending, role, role_pending, agent_id)
+              context_pending, role, role_pending)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19, ?20)
+                 ?19)
          ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
              title = excluded.title, agent = excluded.agent, model = excluded.model,
              session_id = excluded.session_id, access_mode = excluded.access_mode,
@@ -26,7 +26,7 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
              parent = excluded.parent,
              slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
              context_pending = excluded.context_pending, role = excluded.role,
-             role_pending = excluded.role_pending, agent_id = excluded.agent_id",
+             role_pending = excluded.role_pending",
         params![
             t.id,
             t.project_id,
@@ -46,8 +46,7 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
             t.imported_from,
             t.context_pending,
             t.role,
-            t.role_pending,
-            t.agent_id
+            t.role_pending
         ],
     )?;
     // Kept in `app_state` rather than columns of their own, so the schema stays the same and a
@@ -262,7 +261,7 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
     let mut stmt = conn.prepare(
         "SELECT id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
                 position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
-                context_pending, role, role_pending, agent_id
+                context_pending, role, role_pending
          FROM chats ORDER BY position",
     )?;
     let mut chats: Vec<Chat> = stmt
@@ -296,7 +295,6 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
                 role_pending: r.get(18)?,
                 favorite: false,
                 pinned: false,
-                agent_id: r.get(19)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

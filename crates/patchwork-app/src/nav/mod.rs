@@ -2,7 +2,7 @@
 //! forward return to.
 //!
 //! `history.rs` keeps back and forward and the place saved for the next launch; `open.rs` opens a
-//! chat or an agent's page in this window.
+//! chat in this window.
 
 // Rust guideline compliant 2026-10-09
 
@@ -19,8 +19,6 @@ pub(crate) enum Place {
     Chat(String),
     /// A chat opened from an orchestrator card: read-only, with the sidebar closed.
     Peek(String),
-    /// An agent's page, by the agent's id.
-    Agent(String),
 }
 
 /// What fills the window beside the activity bar.

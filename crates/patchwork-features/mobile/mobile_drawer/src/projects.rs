@@ -109,7 +109,7 @@ pub fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Vec<Proje
             row.latest = Some((chat.title.clone(), chat.updated_at));
         }
     };
-    let listed = |chat: &&Chat| chat.archived_at.is_none() && chat.run_of.is_none();
+    let listed = |chat: &&Chat| chat.archived_at.is_none();
     for chat in chats.iter().filter(listed) {
         if let Some(indices) = chat.project_id.as_deref().and_then(|id| indexes.get(id)) {
             for &ix in indices {
@@ -394,7 +394,6 @@ mod tests {
             worktree_path: None,
             branch: None,
             checkpoint_ref: None,
-            run_of: None,
         }
     }
 

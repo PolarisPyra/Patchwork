@@ -26,10 +26,6 @@ impl SidebarHost for Host {
         workspace.read(cx).chat.as_ref().map(|t| t.id.clone())
     }
 
-    fn agent_shown(&self, cx: &App) -> Option<String> {
-        self.0.upgrade()?.read(cx).agent_shown.clone()
-    }
-
     fn project(&self, cx: &App) -> Option<Project> {
         self.0.upgrade()?.read(cx).project(cx).cloned()
     }
@@ -94,15 +90,6 @@ impl Workspace {
                 self.new_chat_in(project.clone(), folder.as_deref(), window, cx);
             }
             SidebarEvent::OpenFolder => self.open_folder(window, cx),
-            SidebarEvent::NewAgent => self.new_agent(cx),
-            SidebarEvent::OpenAgent(id) => self.open_agent(id, cx),
-            SidebarEvent::DeleteAgent(id) => self.delete_agent(id, window, cx),
-            SidebarEvent::SetAgentArchived { id, archived } => {
-                self.set_agent_archived(id, *archived, cx);
-            }
-            SidebarEvent::RenameAgent { id, name } => {
-                self.rename_agent(id.clone(), name.clone(), cx);
-            }
             SidebarEvent::StartTask { title, prompt } => self.start_task(title, prompt.clone(), cx),
             SidebarEvent::Changed => self.reload(cx),
             SidebarEvent::FocusWindow => window.focus(&self.focus, cx),

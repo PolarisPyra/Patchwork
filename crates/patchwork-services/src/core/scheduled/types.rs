@@ -28,10 +28,6 @@ pub struct Task {
     /// The newest few runs, newest first.
     #[serde(default)]
     pub recent_runs: Vec<Run>,
-    /// The agent the task runs as, with its instructions and files; None for a plain
-    /// agent.
-    #[serde(default)]
-    pub agent_id: Option<String>,
     /// What starts the task: its schedule, or an event in its project's repository or a webhook.
     #[serde(default)]
     pub trigger: Trigger,

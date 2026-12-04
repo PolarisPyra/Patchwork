@@ -114,9 +114,9 @@ pub(crate) trait Inbound {
     /// Sends the message to `chat`, or to a new chat when the chat has none.
     fn pass_on(self: &Arc<Self>, message: &Incoming, chat: Option<String>);
 
-    /// Binds a chat app conversation to the platform's agent's chat, and returns the chat's id
-    /// and whether it was made for this message. The agent is made the first time its platform
-    /// sends a message, and its chat with the first conversation; `/new` starts a run of its own.
+    /// Binds a chat app conversation to the platform's chat, and returns the chat's id and
+    /// whether it was made for this message. The chat is made with the platform's first
+    /// conversation; `/new` starts another.
     fn open_gateway_chat(
         self: &Arc<Self>,
         platform: Platform,
@@ -416,20 +416,19 @@ impl Inbound for Core {
         platform: Platform,
         conversation: &str,
     ) -> Result<(String, bool), Error> {
-        let profile = self.chat_app_agent(platform)?;
         let chosen = HUB
             .lock()
             .conversations
             .get_mut(&(platform, conversation.to_string()))
             .and_then(|c| c.project.take());
         if chosen.is_none()
-            && let Some(id) = self.agent_chat(&profile)
+            && let Some(id) = self.chat_app_chat(platform)
         {
             self.bind_conversation(platform, conversation, Some(&id));
             return Ok((id, false));
         }
         let main = chosen.is_none();
-        let id = self.open_chat_app_run(&profile, chosen, main)?.id;
+        let id = self.open_chat_app_run(platform, chosen, main)?.id;
         self.bind_conversation(platform, conversation, Some(&id));
         Ok((id, true))
     }

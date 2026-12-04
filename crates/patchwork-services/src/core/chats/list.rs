@@ -160,16 +160,13 @@ impl Core {
         self.store.update_chat(id, |t| t.favorite = favorite)
     }
 
-    /// Lists a task first in its project, or back in its folder. Only tasks in a project pin.
+    /// Lists a task first in its project, or a chat first among the chats, or back where it was.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is not in a project, is unknown, or the change cannot be
-    /// saved.
+    /// Returns an error when the chat is unknown or the change cannot be saved.
     pub fn set_chat_pinned(&self, id: &str, pinned: bool) -> Result<(), Error> {
-        if pinned && self.chat(id)?.project_id.is_none() {
-            return Err("Only tasks in a project can be pinned".into());
-        }
+        self.chat(id)?;
         self.store.update_chat(id, |t| t.pinned = pinned)
     }
 }

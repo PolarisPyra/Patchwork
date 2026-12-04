@@ -85,7 +85,6 @@ impl AgentProvider for Claude {
                     &launch.settings.agent_vars(AgentKind::Claude),
                 )),
                 super::launch::agents_args(launch.agents, launch.root),
-                launch.core.agent_claude_args(launch.chat_id),
             ]
             .concat()
         };

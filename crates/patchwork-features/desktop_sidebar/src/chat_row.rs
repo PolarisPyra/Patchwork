@@ -133,10 +133,8 @@ pub(crate) fn chat_row(
     });
     let busy = th.is_busy();
     let title = display_title(&th.title);
-    let run = th.agent_id.is_some();
     let (ml, mr) = match depth {
         0 => (-2., -4.),
-        1 if run => (14., -4.),
         1 => (22., 4.),
         _ => (30., 4.),
     };
@@ -162,14 +160,7 @@ pub(crate) fn chat_row(
         .justify_center()
         .aria_label(agent_label(th.agent))
         .child(agent_logo(th.agent, th.model.as_deref(), 14.));
-    let (lead, trail) = if run {
-        (Some(provider), None)
-    } else {
-        (None, Some(provider))
-    };
-    let mark: Option<AnyElement> = if let Some(lead) = lead {
-        Some(lead.into_any_element())
-    } else if th.favorite {
+    let mark: Option<AnyElement> = if th.favorite {
         Some(
             icon(IconName::StarFill, 13.)
                 .text_color(t.text_muted)
@@ -367,7 +358,7 @@ pub(crate) fn chat_row(
             &t,
             cx,
         ))
-        .children(trail)
+        .child(provider)
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let now = over.then(|| hover_id.clone());
             if *over || this.hovered_row.as_ref() == Some(&hover_id) {

@@ -5,7 +5,6 @@
 
 pub mod accounts;
 pub mod backgrounds;
-pub mod agents;
 pub mod board;
 pub mod checks;
 pub mod costs;
@@ -98,7 +97,6 @@ pub struct Core {
     /// its card, and the one that finished first could be what it is left showing.
     checks_running: std::sync::Mutex<std::collections::HashSet<String>>,
     /// One folder per agent, which holds the files it knows.
-    agents_dir: PathBuf,
     /// The window's end: every chat event and every window command reaches it.
     sink: Arc<dyn Fn(ToWindow) + Send + Sync>,
     /// The watcher on the folder Source Control shows for the active project.
@@ -217,7 +215,6 @@ impl Core {
             worktrees_dir: data_dir.join("worktrees"),
             worktree_steps: std::sync::Mutex::default(),
             checks_running: std::sync::Mutex::default(),
-            agents_dir: agents::agents_folder(data_dir),
             sink: Arc::from(sink),
             project_watch: std::sync::Mutex::default(),
             skills_watch: std::sync::Mutex::default(),

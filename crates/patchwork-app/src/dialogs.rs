@@ -26,7 +26,7 @@ pub(crate) struct Dialogs {
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
-    /// A chat's or an agent's background picker, with whose background it picks.
+    /// A chat's background picker, with whose background it picks.
     pub(crate) background: Option<(Owner, Entity<BackgroundDialog>)>,
     pub(crate) granular: Option<Entity<GranularDialog>>,
     /// Git's sign-in questions, shown while a command waits on one.

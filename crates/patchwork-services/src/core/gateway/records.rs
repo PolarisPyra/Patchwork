@@ -23,8 +23,9 @@ const BINDINGS: &str = "gateway.bindings";
 /// The app state key of the ids of the dispatcher chats.
 const DISPATCHERS: &str = "gateway.dispatchers";
 
-/// The app state key of the ids of the chats the chat apps started, which run in the background.
-const OPENED: &str = "gateway.opened";
+const HIDDEN: &str = "gateway.hidden";
+
+const MAIN_CHAT: &str = "gateway.main";
 
 /// The app state key of the chats a conversation is told about without talking to them.
 const WATCHES: &str = "gateway.watches";
@@ -215,7 +216,7 @@ impl Core {
             log::warn!(error:% = error; "could not save a conversation's chat: {{error}}");
         }
         self.unwatch(chat_id);
-        let saved = self.change_list(OPENED, |list: &mut Vec<String>| {
+        let saved = self.change_list(HIDDEN, |list: &mut Vec<String>| {
             list.retain(|id| id != chat_id);
         });
         if let Err(error) = saved {
@@ -239,26 +240,29 @@ impl Core {
             .any(|id| id == chat_id)
     }
 
-    /// Whether `chat_id` was started from a chat app before chat apps had agents, so it runs in
-    /// the background: the window neither lists it nor notifies about it. A chat app agent's
-    /// runs are listed under the agent.
+    /// The ids of every dispatcher.
+    #[must_use]
+    pub fn dispatchers(&self) -> Vec<String> {
+        self.read_list::<String>(DISPATCHERS)
+    }
+
     pub(crate) fn in_background(&self, chat_id: &str) -> bool {
         self.background_chats().iter().any(|id| id == chat_id)
     }
 
-    /// The ids of every chat a chat app started that is not an agent's run. See `in_background`.
     pub(crate) fn background_chats(&self) -> Vec<String> {
-        let mut ids = self.read_list::<String>(OPENED);
-        ids.extend(self.read_list::<String>(DISPATCHERS));
-        let runs: Vec<String> = self.store.with_chats(|chats| {
-            chats
-                .iter()
-                .filter(|t| t.agent_id.is_some() && ids.contains(&t.id))
-                .map(|t| t.id.clone())
-                .collect()
-        });
-        ids.retain(|id| !runs.contains(id));
-        ids
+        self.read_list::<String>(HIDDEN)
+    }
+
+    pub(crate) fn chat_app_chat(&self, platform: Platform) -> Option<String> {
+        let id = self.store.state(&main_chat_key(platform))?;
+        self.store
+            .with_chats(|chats| chats.iter().any(|t| t.id == id && t.archived_at.is_none()))
+            .then_some(id)
+    }
+
+    pub(super) fn set_chat_app_chat(&self, platform: Platform, chat_id: &str) -> Result<(), Error> {
+        self.store.set_state(&main_chat_key(platform), chat_id)
     }
 
     /// Makes `chat_id` a dispatcher.
@@ -329,4 +333,9 @@ impl Core {
         let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
         self.store.set_state(key, &json)
     }
+}
+
+fn main_chat_key(platform: Platform) -> String {
+    let name = serde_json::to_string(&platform).unwrap_or_default();
+    format!("{MAIN_CHAT}:{}", name.trim_matches('"'))
 }
