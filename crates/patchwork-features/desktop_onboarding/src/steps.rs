@@ -256,7 +256,20 @@ impl Onboarding {
         }
         if self.step == 0 && self.agents.is_some() {
             let agents = self.ordered_agents();
-            self.save(|s| s.agents = agents, cx);
+            let declined: Vec<AgentKind> = AGENT_KINDS
+                .into_iter()
+                .filter(|k| self.probes.get(k).is_some_and(Probe::ready) && !agents.contains(k))
+                .collect();
+            self.save(
+                |s| {
+                    s.disconnected_agents.retain(|k| !agents.contains(k));
+                    for kind in declined {
+                        s.set_agent_connected(kind, false);
+                    }
+                    s.agents = agents;
+                },
+                cx,
+            );
         }
         if self.step == IMPORTS_STEP {
             return self.import_selected(window, cx);

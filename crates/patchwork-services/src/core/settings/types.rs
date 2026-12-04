@@ -51,6 +51,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Connected agents; the first is the default for new tasks.
     pub agents: Vec<AgentKind>,
+    /// Agents the user switched off, which are never connected again on their own.
+    pub disconnected_agents: Vec<AgentKind>,
     /// Agent CLIs the user located by hand, used instead of searching for them.
     pub agent_paths: HashMap<AgentKind, String>,
     /// The Claude accounts added beside the one in Claude Code's own folder.
@@ -175,6 +177,7 @@ impl Default for Settings {
             onboarded: false,
             theme: Theme::default(),
             agents: Vec::new(),
+            disconnected_agents: Vec::new(),
             agent_paths: HashMap::new(),
             claude_accounts: Vec::new(),
             claude_account: None,
@@ -307,6 +310,30 @@ impl Settings {
         if in_place {
             self.edit_in_place.push(project_id.to_owned());
         }
+    }
+
+    /// Connects or disconnects `kind` as the user chose, so it is not connected again on its own.
+    pub fn set_agent_connected(&mut self, kind: AgentKind, on: bool) {
+        self.agents.retain(|k| *k != kind);
+        self.disconnected_agents.retain(|k| *k != kind);
+        if on {
+            self.agents.push(kind);
+        } else {
+            self.disconnected_agents.push(kind);
+        }
+    }
+
+    /// Connects each of `ready` the user never switched off, after the connected ones.
+    ///
+    /// Returns whether any was connected.
+    pub fn connect_ready(&mut self, ready: &[AgentKind]) -> bool {
+        let before = self.agents.len();
+        for kind in ready {
+            if !self.agents.contains(kind) && !self.disconnected_agents.contains(kind) {
+                self.agents.push(*kind);
+            }
+        }
+        self.agents.len() != before
     }
 
     /// The agent new chats start on: the first connected one, else Claude.
@@ -519,6 +546,43 @@ impl TokenSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_agents_join_the_ones_settings_kept() {
+        let mut settings = Settings {
+            agents: vec![AgentKind::Codex],
+            ..Settings::default()
+        };
+        let ready = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity];
+        assert!(settings.connect_ready(&ready));
+        assert_eq!(
+            settings.agents,
+            [AgentKind::Codex, AgentKind::Claude, AgentKind::Antigravity]
+        );
+        assert!(!settings.connect_ready(&ready));
+    }
+
+    #[test]
+    fn an_agent_switched_off_stays_off_when_ready() {
+        let mut settings = Settings {
+            agents: vec![AgentKind::Codex, AgentKind::Claude],
+            ..Settings::default()
+        };
+        settings.set_agent_connected(AgentKind::Claude, false);
+        assert!(!settings.connect_ready(&[AgentKind::Claude]));
+        assert_eq!(settings.agents, [AgentKind::Codex]);
+        settings.set_agent_connected(AgentKind::Claude, true);
+        assert_eq!(settings.agents, [AgentKind::Codex, AgentKind::Claude]);
+        assert!(settings.disconnected_agents.is_empty());
+    }
+
+    #[test]
+    fn settings_saved_before_disconnecting_existed_load() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"agents":["codex"]}"#).unwrap_or_default();
+        assert_eq!(settings.agents, [AgentKind::Codex]);
+        assert!(settings.disconnected_agents.is_empty());
+    }
 
     #[test]
     fn upgrade_clears_antigravity_vision_model() {
