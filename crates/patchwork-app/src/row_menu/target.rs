@@ -127,12 +127,6 @@ impl Item {
         self.danger = true;
         self
     }
-
-    #[must_use]
-    pub(super) fn keys(mut self, action: impl Action) -> Self {
-        self.keys = Some(Rc::new(action));
-        self
-    }
 }
 
 /// The items of each group in turn, with a line between one group and the next.

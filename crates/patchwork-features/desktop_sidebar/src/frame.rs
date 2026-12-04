@@ -138,11 +138,11 @@ pub(crate) fn section_label(text: &str, first: bool, action: Option<AnyElement>,
         .items_center()
         .justify_between()
         .pt(px(if first { 4. } else { 10. }))
-        .pl_1p5()
+        .pl_0p5()
         .text_size(px(fs_sm()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
-        .child(div().child(text.to_owned()))
+        .child(div().child(text.to_uppercase()))
         .children(action)
 }
 
@@ -186,5 +186,8 @@ pub(crate) fn fold_caret(open: bool, t: &Theme) -> impl IntoElement {
     } else {
         IconName::CaretRight
     };
-    icon(glyph, 14.).text_color(t.text_muted)
+    div()
+        .flex_none()
+        .mr(px(1.))
+        .child(icon(glyph, 14.).text_color(t.text_muted))
 }

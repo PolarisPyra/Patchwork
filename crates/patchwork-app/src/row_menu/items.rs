@@ -13,8 +13,8 @@ use super::target::grouped;
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{ActiveTheme as _, h_flex};
 use patchwork_design_theme::actions::{
-    DeleteChat, MaximizePane, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft,
-    SwapPaneRight, SwapPaneUp,
+    MaximizePane, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft, SwapPaneRight,
+    SwapPaneUp,
 };
 use std::sync::Arc;
 use gpui::{Entity, SharedString, Window, prelude::*, px};
@@ -185,7 +185,7 @@ impl Workspace {
         if state.settings.logging.chat_menu {
             more.push(item("Open logs", IconName::FileText, Act::OpenLogs));
         }
-        let archive = item("Archive", IconName::Archive, Act::Remove).keys(DeleteChat);
+        let archive = item("Archive", IconName::Archive, Act::Remove);
         grouped([tabs, listed, more, vec![archive]])
     }
 

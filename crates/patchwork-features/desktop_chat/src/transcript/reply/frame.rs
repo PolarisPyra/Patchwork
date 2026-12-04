@@ -234,7 +234,7 @@ fn fold_trigger(id: &str, head: FoldSummary, actions: usize, open: bool, t: &The
                 .child(head.label)
                 .children(
                     head.action
-                        .map(|a| div().text_color(t.text_subtle).child(a)),
+                        .map(|a| div().text_color(t.text_subtle).child(format!("· {a}"))),
                 )
                 .when(actions > 0, |b| {
                     b.child(icon(

@@ -96,15 +96,15 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     let projects_action = div()
         .flex()
         .items_center()
-        .gap_1()
+        .gap_2p5()
         .child(
             patchwork_design_theme::button("collapse-all")
-                .text()
+                .ghost()
                 .small()
+                .icon(IconName::ArrowsInLineVertical)
                 .accessibility_label("Collapse all")
+                .tooltip("Collapse all")
                 .text_color(muted)
-                .child(icon(IconName::ArrowsInLineVertical, 15.))
-                .child(div().text_size(px(fs_sm())).child("Collapse all"))
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
         )
         .child(
@@ -158,17 +158,21 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         rows.push(target.clone());
         let picked = w.is_picked(&target);
         let pick = target.clone();
+        let group_name = SharedString::from(format!("project-row:{}", p.id));
         let name = w.rename_field(&target, cx).unwrap_or_else(|| {
             div()
-                .flex_1()
+                .flex_shrink_1()
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(p.name.clone())
+                .text_size(px(fs_sm()))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_muted)
+                .group_hover(group_name.clone(), |s| s.text_color(t.text))
+                .child(p.name.to_uppercase())
                 .into_any_element()
         });
         let sorted = folders.iter().any(|f| f.sorted_by.is_some());
-        let (sort_id, folder_id, task_id) = (p.id.clone(), p.id.clone(), p.id.clone());
+        let task_id = p.id.clone();
         let key = SharedString::from(format!("project:{}", p.id));
         let group = SharedString::from(format!("project-row:{}", p.id));
         // Shown on hover or focus, and always in the accessibility tree, over the end of the name.
@@ -200,32 +204,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             })
             .child(reveal(
                 reveal_button(
-                    &format!("sort:{}", p.id),
-                    format!("Sort tasks in {} into folders by provider", p.name),
-                    IconName::MagicWand,
-                    &t,
-                )
-                // The wand is drawn right of centre, so it needs 2px more to look evenly spaced.
-                .mr_0p5()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.sort_by_agent(&sort_id, cx);
-                })),
-            ))
-            .child(reveal(
-                reveal_button(
-                    &format!("folder:{}", p.id),
-                    format!("New folder in {}", p.name),
-                    IconName::FolderPlus,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.new_folder(&folder_id, window, cx);
-                })),
-            ))
-            .child(reveal(
-                reveal_button(
                     &format!("task:{}", p.id),
                     format!("New task in {}", p.name),
                     IconName::Plus,
@@ -236,23 +214,24 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     this.new_chat_in(Some(task_id.clone()), None, cx);
                 })),
             ));
-        // On hover the name ends before the buttons: 24px each, 4px apart (6px after the wand),
-        // 2px from the edge.
-        let buttons = if sorted { 4. } else { 3. };
-        let clear = buttons * 28. + 6.;
+        let buttons = if sorted { 2. } else { 1. };
+        let clear = buttons * 28.;
         let row = tree_row(key, p.name.clone(), 1, open, picked, &t)
             .group(group.clone())
             .group_hover(group.clone(), move |s| s.pr(px(clear)))
             .relative()
-            .pl_1()
-            .child(group_icon(IconName::FolderSimple, &t))
+            .pl_1p5()
+            .gap_1()
             .child(name)
-            .child(
-                div()
-                    .flex_none()
-                    .group_hover(group, gpui::Styled::invisible)
-                    .child(fold_caret(open, &t)),
-            )
+            .child(div().flex_none().text_color(t.text_muted).child(icon(
+                if open {
+                    IconName::CaretDown
+                } else {
+                    IconName::CaretRight
+                },
+                12.,
+            )))
+            .child(div().flex_1())
             .child(actions)
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if !this.pick_row(&pick, e.modifiers(), cx) {
@@ -284,6 +263,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                         .flex_1()
                         .min_w_0()
                         .truncate()
+                        .relative()
+                        .top(px(1.))
                         .text_size(px(fs_md()))
                         .child(f.name.clone())
                         .into_any_element()
@@ -295,7 +276,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let group = SharedString::from(format!("folder-row:{}", f.id));
                 let folder = tree_row(key, f.name.clone(), 2, open, picked, &t)
                     .group(group.clone())
-                    .pl_3()
+                    .pl_2p5()
                     .child(group_icon(IconName::FolderSimple, &t))
                     .child(name)
                     .child(fold_caret(open, &t))
