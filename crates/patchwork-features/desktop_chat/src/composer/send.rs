@@ -167,6 +167,15 @@ impl Composer {
         self.attach_with(move |core| Ok(core.attach_paths(&paths)), cx);
     }
 
+    /// Attaches files dropped on the chat box or the transcript above it, and gives the chat box
+    /// the keys. A drop is the start of a message: the usage popover goes, as a press outside it
+    /// would close it.
+    pub fn drop_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ChatEvent::DismissUsage);
+        self.attach_paths(paths, cx);
+        self.focus(window, cx);
+    }
+
     /// Attaches what `load` brings in, which it reads off the main thread.
     fn attach_with(
         &mut self,

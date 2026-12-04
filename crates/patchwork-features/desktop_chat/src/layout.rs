@@ -15,7 +15,7 @@ use gpui::{
     Entity, FocusHandle, Subscription, WeakEntity,
 };
 use patchwork_design_theme::icons::IconName;
-use patchwork_design_theme::{InScheme, Theme, fs_md, fs_sm, fs_xl, radius_sm, theme};
+use patchwork_design_theme::{InScheme, Theme, fs_md, fs_sm, fs_xl, radius_lg, radius_sm, theme};
 use patchwork_design_theme::text::display_title;
 
 use crate::panes::PaneId;
@@ -33,6 +33,44 @@ pub const OPEN_HOLD: std::time::Duration = std::time::Duration::from_millis(250)
 
 /// The last messages whose files a chat just chosen waits for: about a screenful.
 pub(super) const HELD_MESSAGES: usize = 10;
+
+/// What covers the chat while files are held over it, naming where they go.
+fn drop_overlay(t: &Theme) -> impl IntoElement {
+    div()
+        .id("drop-overlay")
+        .absolute()
+        .inset_0()
+        .invisible()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.bg_app.opacity(0.8))
+        .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.visible())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .max_w(px(360.))
+                .px_8()
+                .py_6()
+                .rounded(px(radius_lg()))
+                .bg(t.accent)
+                .text_color(t.text_on_accent)
+                .child(patchwork_design_theme::icons::icon(
+                    IconName::Paperclip,
+                    28.,
+                ))
+                .child(
+                    div()
+                        .text_size(px(fs_xl()))
+                        .font_weight(FontWeight::BOLD)
+                        .text_center()
+                        .child("Attach to conversation"),
+                ),
+        )
+}
 
 /// The focused pane `pane`: the open chat whole, with its tabs over it.
 pub fn focused_chat<W: ChatWindow>(
@@ -108,6 +146,7 @@ pub fn focused_chat<W: ChatWindow>(
     let parent = subagent_footer(w, &t, cx);
     let header = (!is_new).then(|| header(w, v, &t, window, cx));
     w.reveal_find(v, window, cx);
+    let composer = w.composer.clone();
     let chat = div()
         .id("chat")
         .role(Role::Main)
@@ -127,7 +166,10 @@ pub fn focused_chat<W: ChatWindow>(
         .children(header)
         .when_some(parent, gpui::ParentElement::child)
         .when(w.composer_shown(), |c| {
-            c.child(
+            c.on_drop(move |files: &gpui::ExternalPaths, window, cx| {
+                composer.update(cx, |c, cx| c.drop_paths(files.paths(), window, cx));
+            })
+            .child(
                 div().w_full().flex_none().px_6().pb_4().child(
                     centred()
                         .children(plan)
@@ -140,6 +182,7 @@ pub fn focused_chat<W: ChatWindow>(
                         .child(w.composer.clone()),
                 ),
             )
+            .child(drop_overlay(&t))
         });
     let chat = match tabs::tab_strip(w, pane, &t, cx) {
         Some(strip) => div()
