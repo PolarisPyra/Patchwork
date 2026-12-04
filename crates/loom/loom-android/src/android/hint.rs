@@ -71,7 +71,7 @@ fn open() -> Option<Session> {
             return None;
         }
         let thread = gettid();
-        create_session(manager, &thread, 1, TARGET_NANOS)
+        create_session(manager, &raw const thread, 1, TARGET_NANOS)
     };
     if session.is_null() {
         log::info!("no performance hint session; frames run on the default CPU governor");

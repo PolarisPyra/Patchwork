@@ -4,9 +4,9 @@
 
 #![cfg_attr(
     target_os = "android",
-    expect(
+    allow(
         clippy::missing_const_for_thread_local,
-        reason = "the initializers are already const; the lint misfires on this target"
+        reason = "the initializers are already const; the lint misfires on this target with some toolchains, so it cannot be expected"
     )
 )]
 
