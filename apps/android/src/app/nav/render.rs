@@ -33,7 +33,11 @@ impl Render for Nav {
         }
         // The keyboard put away with the system's own button leaves the field typed in; take
         // its focus, so it hears Blur and its screen answers, as the search closing.
-        let up = window.insets().ime.bottom > gpui::px(0.);
+        #[cfg(target_os = "android")]
+        let hiding = patchwork_android_platform::keyboard_hiding();
+        #[cfg(not(target_os = "android"))]
+        let hiding = false;
+        let up = window.insets().ime.bottom > gpui::px(0.) && !hiding;
         if std::mem::replace(&mut self.keyboard_up, up) && !up {
             window.defer(cx, Window::blur);
         }

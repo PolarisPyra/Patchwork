@@ -58,6 +58,7 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static BRIDGED: AtomicBool = AtomicBool::new(false);
 static ANIMATING: AtomicBool = AtomicBool::new(false);
 static STALLED: AtomicBool = AtomicBool::new(false);
+static HIDING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn register() {
     let result = java::with_activity(4, |env, activity| {
@@ -75,6 +76,11 @@ pub(crate) fn register() {
                     sig: "(I)V".into(),
                     fn_ptr: native_ime_settled as *mut c_void,
                 },
+                NativeMethod {
+                    name: "nativeImeHiding".into(),
+                    sig: "(Z)V".into(),
+                    fn_ptr: native_ime_hiding as *mut c_void,
+                },
             ],
         )
     });
@@ -90,6 +96,12 @@ pub(crate) fn is_bridged() -> bool {
 
 pub(crate) fn is_ime_animating() -> bool {
     ANIMATING.load(Ordering::Relaxed)
+}
+
+/// Whether the on-screen keyboard is on its way down, from the start of the move that hides it.
+#[must_use]
+pub fn keyboard_hiding() -> bool {
+    HIDING.load(Ordering::Relaxed)
 }
 
 pub(crate) fn has_pending() -> bool {
@@ -130,6 +142,7 @@ extern "system" fn native_insets(
     ANIMATING.store(animating, Ordering::Relaxed);
     if !animating {
         STALLED.store(false, Ordering::Relaxed);
+        HIDING.store(false, Ordering::Relaxed);
     }
     let reported = Reported {
         bars: Sides {
@@ -158,11 +171,17 @@ extern "system" fn native_insets(
 extern "system" fn native_ime_settled(_env: JNIEnv<'_>, _class: JClass<'_>, ime_bottom: jint) {
     ANIMATING.store(false, Ordering::Relaxed);
     STALLED.store(false, Ordering::Relaxed);
+    HIDING.store(false, Ordering::Relaxed);
     let last = INBOX.lock().unwrap_or_else(PoisonError::into_inner).last;
     if let Some(mut reported) = last {
         reported.keyboard.bottom = ime_bottom;
         push(reported, true);
     }
+    keyboard::wake();
+}
+
+extern "system" fn native_ime_hiding(_env: JNIEnv<'_>, _class: JClass<'_>, hiding: jboolean) {
+    HIDING.store(hiding != 0, Ordering::Relaxed);
     keyboard::wake();
 }
 
