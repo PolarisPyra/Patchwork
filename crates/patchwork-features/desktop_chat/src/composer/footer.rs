@@ -1,0 +1,455 @@
+//! The row under the draft, as the web composer's footer: the "+" menu, the model and the agent
+//! role at the left; the context ring, access, Stop and the round send button at the right.
+
+// Rust guideline compliant 2026-11-29
+
+use std::time::Duration;
+
+use patchwork_client::AppState;
+use patchwork_design_theme::logos::agent_logo;
+use gpui::base::Popup;
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Stateful, Window, div,
+    ease_out_quint, prelude::*, px,
+};
+use patchwork_design_theme::icons::IconName;
+use patchwork_design_theme::{Theme, fs_md};
+use gpui::component::Disableable as _;
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use patchwork_design_theme::icons::icon;
+
+use super::account_picker::account_label;
+use super::chips::{chip, fill_ring, trigger};
+use super::draft::{Composer, Picks};
+use super::menus::Menu;
+
+/// The send and stop discs, as the web's `size-7`.
+const DISC: f32 = 28.;
+const CONTROL_ENTER: Duration = Duration::from_millis(160);
+const SEND_PULSE: Duration = Duration::from_millis(180);
+
+/// What the footer shows, read from the window before any of its buttons is built.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact about the turn that the buttons read"
+)]
+pub(super) struct FooterState {
+    pub picks: Picks,
+    pub model_label: String,
+    /// The effort's name beside the model, when the model takes one.
+    pub effort: Option<String>,
+    /// How full the context is, the tokens in it and the label saying so, when its limit is
+    /// known.
+    pub context: Option<(f32, u64, String)>,
+    pub compact: String,
+    pub access: (&'static str, IconName),
+    pub working: bool,
+    pub busy: bool,
+    pub editing: bool,
+    pub empty: bool,
+    pub folder_missing: bool,
+    pub queue_next: bool,
+    pub can_compact: bool,
+}
+
+impl Composer {
+    /// The footer row inside the card, with `tasks`, the background tasks chip, at the right.
+    pub(super) fn footer(
+        &mut self,
+        s: &FooterState,
+        tasks: Option<AnyElement>,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let picks = &s.picks;
+        let attach = {
+            let (hover, fg) = (t.bg_hover, t.text);
+            let plus = patchwork_design_theme::button("attach")
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(fg)
+                        .hover(hover)
+                        .active(hover),
+                )
+                .accessibility_label("Add context")
+                .tooltip("Add context")
+                .size_6()
+                .px_0()
+                .flex_none()
+                .rounded_full()
+                .text_color(t.text_muted)
+                .child(icon(IconName::Plus, 16.));
+            self.chip_with_menu(Menu::Attach, plus, picks, s.can_compact, t, window, cx)
+        };
+        let model = {
+            let mut aria = format!("Choose model: {}", s.model_label);
+            if let Some(effort) = &s.effort {
+                aria = format!("{aria}, effort {effort}");
+            }
+            // The model and the agent role give way first when the row runs short, as the
+            // send button does when a draft is typed while a reply runs; their names cut short.
+            let row = div()
+                .child(div().flex_none().child(agent_logo(
+                    picks.agent,
+                    picks.model.as_deref(),
+                    14.,
+                )))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(180.))
+                        .truncate()
+                        .child(s.model_label.clone()),
+                )
+                .children(
+                    s.effort
+                        .clone()
+                        .map(|effort| div().flex_none().text_color(t.text_muted).child(effort)),
+                )
+                .child(
+                    icon(IconName::CaretDown, 12.)
+                        .flex_none()
+                        .text_color(t.text_muted),
+                );
+            let button = trigger("model", aria, row, t, cx).flex_shrink(1.);
+            self.chip_with_menu(Menu::Model, button, picks, s.can_compact, t, window, cx)
+        };
+        // The agent role the chat runs as: Rust's own, kept beside the model.
+        let role = picks.role.clone();
+        let agent_role = self.chip_with_menu(
+            Menu::Agent,
+            chip(
+                "agent-role",
+                match &role {
+                    Some(role) => format!("Agent: {role}"),
+                    None => "Agent: none".into(),
+                },
+                icon(IconName::Robot, 14.).into_any_element(),
+                role.unwrap_or_else(|| "Agent".into()),
+                t,
+                cx,
+            )
+            .flex_shrink(1.),
+            picks,
+            s.can_compact,
+            t,
+            window,
+            cx,
+        );
+        // The Claude account the chat runs on, once there is more than one to pick from.
+        let account = account_label(&AppState::get(cx).settings, picks).map(|name| {
+            let button = chip(
+                "account",
+                format!("Account: {name}"),
+                icon(IconName::Key, 14.).into_any_element(),
+                name,
+                t,
+                cx,
+            )
+            .flex_shrink(1.);
+            self.chip_with_menu(Menu::Account, button, picks, s.can_compact, t, window, cx)
+        });
+        let context = self.context_trigger(s, t, window, cx);
+        let (access, access_icon) = s.access;
+        let access = self.chip_with_menu(
+            Menu::Access,
+            trigger(
+                "access",
+                format!("Access: {access}"),
+                div()
+                    .child(icon(access_icon, 14.))
+                    .child(div().min_w_0().max_w_32().truncate().child(access))
+                    .child(icon(IconName::CaretDown, 14.).text_color(t.text_muted)),
+                t,
+                cx,
+            ),
+            picks,
+            s.can_compact,
+            t,
+            window,
+            cx,
+        );
+        if s.busy && !self.motion.was_busy {
+            self.motion.stop_seq = self.motion.stop_seq.wrapping_add(1);
+        }
+        self.motion.was_busy = s.busy;
+        let stop = s.busy.then(|| {
+            let (bg, hover) = (t.bg_selected_muted, t.bg_hover);
+            let label = if s.working {
+                "Stop the reply"
+            } else {
+                "Stop background commands"
+            };
+            let look = ButtonCustomVariant::new(cx)
+                .foreground(t.text)
+                .hover(hover)
+                .active(hover);
+            div()
+                .relative()
+                .flex_none()
+                .child(
+                    patchwork_design_theme::button("stop")
+                        .custom(look)
+                        .accessibility_label(label)
+                        .size(px(DISC))
+                        .tooltip(label)
+                        .p_0()
+                        .rounded_full()
+                        .bg(bg)
+                        .text_color(t.text)
+                        .child(icon(IconName::StopFill, 16.))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(crate::host::ChatEvent::Stop);
+                        })),
+                )
+                .with_animation(
+                    ("composer-stop-in", self.motion.stop_seq),
+                    Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.opacity(d).top(px(4. * (1. - d))),
+                )
+        });
+        let send = self.send_controls(s, t, window, cx);
+        div()
+            .id("composer-controls")
+            .role(Role::Toolbar)
+            .aria_label("Composer controls")
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_1()
+            .px_2()
+            .pt_1()
+            .pb_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .child(attach)
+                    .child(model)
+                    .child(agent_role)
+                    .children(account),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .children(tasks)
+                    .child(context)
+                    .child(access)
+                    .children(stop)
+                    .children(send),
+            )
+    }
+
+    /// How full the context is, as the web's ring and count, opening the Compact menu.
+    fn context_trigger(
+        &mut self,
+        s: &FooterState,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Popup {
+        let compact = &s.compact;
+        let button = match &s.context {
+            Some((used, tokens, detail)) => trigger(
+                "compact",
+                format!("{detail}. Compact at: {compact}"),
+                div()
+                    .child(fill_ring(*used, t))
+                    .child(patchwork_design_theme::text::format_tokens(*tokens)),
+                t,
+                cx,
+            )
+            .h(px(DISC))
+            .px_2()
+            .text_color(t.text_muted),
+            None => chip(
+                "compact",
+                format!("Compact at: {compact}"),
+                icon(IconName::ArrowsInSimple, 14.).into_any_element(),
+                compact.clone(),
+                t,
+                cx,
+            ),
+        };
+        self.chip_with_menu(
+            Menu::Compact,
+            button,
+            &s.picks,
+            s.can_compact,
+            t,
+            window,
+            cx,
+        )
+    }
+
+    /// The round send button, and while a turn runs the caret choosing whether it queues or
+    /// steers, which the web's lacks. None when a turn runs and there is nothing to send.
+    fn send_controls(
+        &mut self,
+        s: &FooterState,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shown = !(s.working && s.empty && !s.editing);
+        if shown && !self.motion.was_send_shown {
+            self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);
+        }
+        self.motion.was_send_shown = shown;
+        if !shown {
+            self.motion.was_split_mode = false;
+            return None;
+        }
+        let label = if s.editing {
+            "Update queued message"
+        } else if !s.working {
+            "Send message"
+        } else if s.queue_next {
+            "Queue message"
+        } else {
+            "Steer message"
+        };
+        let blocked = s.folder_missing || (s.empty && !s.editing);
+        let split = s.working && !s.editing;
+        let show_mode = split && !s.empty;
+        if show_mode && !self.motion.was_split_mode {
+            self.motion.send_mode_seq = self.motion.send_mode_seq.wrapping_add(1);
+        }
+        self.motion.was_split_mode = show_mode;
+        let (fill, glyph) = (t.text, t.bg_editor);
+        // The text's colour with the editor's on it, a shade lighter on hover; faint while there
+        // is nothing to send.
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(glyph)
+            .hover(fill.opacity(0.9))
+            .active(fill.opacity(0.9));
+        let glyph_el = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(
+                if s.editing {
+                    IconName::Check
+                } else {
+                    IconName::ArrowUpBold
+                },
+                16.,
+            ));
+        let glyph_el = if !s.editing && self.motion.send_seq > 0 {
+            glyph_el
+                .with_animation(
+                    ("composer-send-pulse", self.motion.send_seq),
+                    Animation::new(SEND_PULSE).with_easing(ease_out_quint()),
+                    |el, d| el.top(px(-(d * std::f32::consts::PI).sin() * 4.)),
+                )
+                .into_any_element()
+        } else {
+            glyph_el.into_any_element()
+        };
+        let glyph_el = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph_el)
+            .with_animation(
+                SharedString::from(if s.editing {
+                    "composer-send-glyph-edit"
+                } else {
+                    "composer-send-glyph-send"
+                }),
+                Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(3. * (1. - d))),
+            );
+        let disc = patchwork_design_theme::button("send")
+            .custom(look)
+            .accessibility_label(label)
+            .disabled(blocked)
+            .tooltip(label)
+            .h(px(DISC))
+            .w(px(DISC))
+            .px_0()
+            .rounded(px(0.))
+            .map(|b| {
+                if split {
+                    b.rounded_l_full()
+                } else {
+                    b.rounded_full()
+                }
+            })
+            .map(|b| {
+                if blocked {
+                    b.bg(t.bg_selected_muted).text_color(t.text_subtle)
+                } else {
+                    b.bg(fill).text_color(glyph)
+                }
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
+            .child(glyph_el);
+        let mode = show_mode.then(|| {
+            let hover = fill.opacity(0.9);
+            // The border's colour is also the variant's, so hovering keeps it.
+            let look = ButtonCustomVariant::new(cx)
+                .color(glyph.opacity(0.2))
+                .foreground(glyph)
+                .hover(hover)
+                .active(hover);
+            let caret = patchwork_design_theme::button("send-mode")
+                .custom(look)
+                .accessibility_label("Choose queue or steer")
+                .tooltip("Choose queue or steer")
+                .h(px(DISC))
+                .w(px(22.))
+                .px_0()
+                .flex_none()
+                .rounded(px(0.))
+                .rounded_r_full()
+                .border_l_1()
+                .border_color(glyph.opacity(0.2))
+                .bg(fill)
+                .text_color(glyph)
+                .child(icon(IconName::CaretDown, 12.));
+            let popup =
+                self.chip_with_menu(Menu::Send, caret, &s.picks, s.can_compact, t, window, cx);
+            div()
+                .flex_none()
+                .overflow_hidden()
+                .child(popup)
+                .with_animation(
+                    ("composer-send-mode-in", self.motion.send_mode_seq),
+                    Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                    |el, d| el.w(px(22. * d)).opacity(d),
+                )
+        });
+        let group = div()
+            .relative()
+            .ml_1()
+            .flex()
+            .flex_none()
+            .items_center()
+            .text_size(px(fs_md()))
+            .child(disc)
+            .children(mode);
+        if self.motion.send_show_seq > 1 {
+            Some(
+                group
+                    .with_animation(
+                        ("composer-send-in", self.motion.send_show_seq),
+                        Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
+                        |el, d| el.opacity(d).top(px(4. * (1. - d))),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            Some(group.into_any_element())
+        }
+    }
+}

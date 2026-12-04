@@ -1,0 +1,23 @@
+[package]
+name = "patchwork-socket"
+description = "Waiting on a WebSocket and on calls from other threads at once, without polling either"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+# One wait for both the socket and a wake from another thread: epoll, kqueue or IOCP underneath.
+log = { workspace = true, default-features = true }
+polling = { workspace = true, default-features = true }
+tungstenite = { workspace = true }
+
+[dev-dependencies]
+tungstenite = { workspace = true, features = ["handshake"] }
+
+[lints]
+workspace = true

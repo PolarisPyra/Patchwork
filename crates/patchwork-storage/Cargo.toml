@@ -1,0 +1,19 @@
+[package]
+name = "patchwork-storage"
+description = "Patchwork persistence and database migrations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+patchwork-model.workspace = true
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
+serde_json = { workspace = true, default-features = true }
+
+[lints]
+workspace = true

@@ -313,7 +313,8 @@ jobs:
       # re-run. Keep this step's name in step with retry.yml.
       - name: Build the app
         run: |
-          cargo build --release -p patchwork-remote --target-dir target/remote \
+          cargo build --release -p patchwork-services --bin patchwork-remote --no-default-features \
+            --target-dir target/remote \
             --target aarch64-apple-darwin --target x86_64-apple-darwin &
           helpers=$!
           cargo build --release -p patchwork
@@ -491,9 +492,9 @@ jobs:
           [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] \
             || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; }
           key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
-            crates/patchwork_lifecycle/src/updates/release.rs)
+            crates/patchwork-services/src/lifecycle/updates/release.rs)
           [ -n "$key" ] \
-            || { echo "::error::Could not read SIGNING_KEY from crates/patchwork_lifecycle/src/updates/release.rs"; exit 1; }
+            || { echo "::error::Could not read SIGNING_KEY from crates/patchwork-services/src/lifecycle/updates/release.rs"; exit 1; }
           sign() {
             "$signer" signer sign --app-version "$VERSION" "$1" > /dev/null
             base64 -d "$1.sig" > "$1.minisig"

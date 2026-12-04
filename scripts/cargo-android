@@ -77,6 +77,8 @@ fi
 
 rm -rf "$out/apk"
 mkdir -p "$out/apk/lib"
+catalog=
+$dev && catalog=$(cargo run -q -p patchwork-services --example model_catalog) || catalog=
 cargo_flags=()
 [[ $profile == release ]] && cargo_flags+=(--release)
 for abi in "${abis[@]}"; do
@@ -87,8 +89,9 @@ for abi in "${abis[@]}"; do
   esac
   env_triple=${triple//-/_}
   clang=$toolchain/$triple$min_api-clang
-  dev_env=(-u PATCHWORK_ANDROID_DEV)
-  $dev && dev_env=(PATCHWORK_ANDROID_DEV=1)
+  dev_env=(-u PATCHWORK_ANDROID_DEV -u PATCHWORK_ANDROID_MODELS)
+  $dev && dev_env=(PATCHWORK_ANDROID_DEV=1 "PATCHWORK_ANDROID_MODELS=$catalog")
+  [[ $profile == debug ]] && dev_env+=(CARGO_PROFILE_DEV_OPT_LEVEL=2)
   env "${dev_env[@]}" "CC_$env_triple=$clang" "CXX_$env_triple=$clang++" "AR_$env_triple=$toolchain/llvm-ar" \
     "CARGO_TARGET_${env_triple^^}_LINKER=$clang" \
     cargo build -p patchwork-android --target "$triple" "${cargo_flags[@]}"

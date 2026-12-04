@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 
 # Build all three SSH helpers in one cargo-zigbuild invocation in a separate target dir so build
 # scripts and proc macros compile once and run alongside the main app's build.
-cargo zigbuild --release -p patchwork-remote --target-dir target/remote \
+cargo zigbuild --release -p patchwork-services --bin patchwork-remote --no-default-features \
+  --target-dir target/remote \
   --target x86_64-unknown-linux-musl \
   --target aarch64-unknown-linux-musl \
   --target x86_64-pc-windows-gnu &
