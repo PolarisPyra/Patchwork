@@ -28,7 +28,7 @@ use patchwork_mobile_shared::hold::{Hold, Run, on_hold};
 use patchwork_mobile_shared::install;
 use patchwork_mobile_shared::overlay;
 use patchwork_mobile_shared::pull::{Pull, on_pull, pull_gap};
-use patchwork_mobile_shared::time::{now_ms, short_ms};
+use patchwork_mobile_shared::time::{ago_ms, now_ms};
 use patchwork_mobile_shared::{
     MARK, count, empty_state, lead_button, list_head, list_row, mark, round_button,
 };
@@ -205,7 +205,7 @@ impl Render for ProjectsScreen {
                 let live = row.running > 0;
                 let time = match (&row.latest, live) {
                     (_, true) => "Now".to_string(),
-                    (Some((_, at)), false) => short_ms(*at, now),
+                    (Some((_, at)), false) => ago_ms(*at, now),
                     (None, false) => String::new(),
                 };
                 let preview = row.latest.as_ref().map_or_else(

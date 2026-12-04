@@ -1,25 +1,17 @@
 //! The phone's microphone and file picker, as the chat's composer uses them.
 //!
 //! The app hands its phone to [`set_phone`] and passes on what the phone reports with [`hear`]
-//! and [`picked`]. Speech goes through gpui-kit's [`SpeechState`]: the phone's recognizer is a
-//! [`SpeechRecognizer`], and the loudness it reports becomes the audio a [`SpeechState`] measures
-//! its levels from, since the phone keeps the microphone's sound to itself.
+//! and [`picked`].
 
 // Rust guideline compliant 2026-10-09
 
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui::component::speech::{
-    AudioFormat, AudioInput, AudioSink, RecognitionSession, SpeechError, SpeechRecognizer,
-    SpeechSink, SpeechState,
-};
-use gpui::{App, Context, Global, Subscription, WeakEntity};
+use gpui::component::speech::{AudioSink, SpeechError, SpeechSink};
+use gpui::{App, Global, WeakEntity};
 
 use crate::chat::ChatScreen;
 
-/// How long a stop waits for the phone's final phrase.
-const STOP_WAIT: Duration = Duration::from_secs(4);
 /// How much sound one loudness report stands for: one of gpui-kit's levels.
 const REPORT_SAMPLES: usize = 1280;
 /// The quietest the phone reports a voice, in its decibels.
@@ -171,69 +163,6 @@ fn tone(level: f32) -> Vec<i16> {
     (0..REPORT_SAMPLES)
         .map(|i| if i % 2 == 0 { peak } else { -peak })
         .collect()
-}
-
-/// A speech state that listens through the phone, for `SpeechState::new` in a `cx.new`.
-pub(crate) fn speech_state(cx: &mut Context<'_, SpeechState>) -> SpeechState {
-    let state = SpeechState::new(cx)
-        .system_fallback(false)
-        .stop_timeout(STOP_WAIT);
-    match phone(cx) {
-        Some(phone) => state
-            .recognizer(PhoneRecognizer(phone))
-            .input(PhoneLoudness),
-        None => state,
-    }
-}
-
-/// The phone's speech recognizer.
-struct PhoneRecognizer(Rc<dyn Phone>);
-
-impl SpeechRecognizer for PhoneRecognizer {
-    fn start(
-        &self,
-        sink: SpeechSink,
-        cx: &mut App,
-    ) -> Result<Box<dyn RecognitionSession>, SpeechError> {
-        cx.default_global::<Ears>().speech = Some(sink);
-        self.0.listen();
-        Ok(Box::new(Listening(Rc::clone(&self.0))))
-    }
-}
-
-/// One phrase the phone listens for. The phone hears for itself, so the audio pushed is only
-/// for the levels.
-struct Listening(Rc<dyn Phone>);
-
-impl RecognitionSession for Listening {
-    fn push_audio(&mut self, _: &[i16], _: &mut App) {}
-
-    fn finish(&mut self, _: &mut App) {
-        self.0.stop_listening();
-    }
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        // A session dropped before its phrase came is cancelled; after it, this does nothing.
-        self.0.cancel_listening();
-    }
-}
-
-/// The voice's loudness as the phone reports it, as sound for gpui-kit's level meter.
-struct PhoneLoudness;
-
-impl AudioInput for PhoneLoudness {
-    fn start(
-        &self,
-        _: AudioFormat,
-        sink: AudioSink,
-        cx: &mut App,
-    ) -> Result<Subscription, SpeechError> {
-        cx.default_global::<Ears>().audio = Some(sink);
-        // The sink ignores reports once its session ends, so nothing needs undoing.
-        Ok(Subscription::new(|| {}))
-    }
 }
 
 #[cfg(test)]

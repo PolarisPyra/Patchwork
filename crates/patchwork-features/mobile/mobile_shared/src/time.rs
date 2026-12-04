@@ -60,6 +60,18 @@ pub fn short_ms(at: u64, now: u64) -> String {
     short(local(at), local(now))
 }
 
+/// How long before `now` the moment `at` was, as a list row shows it: "now", "5m", "3h", "2d".
+#[must_use]
+pub fn ago_ms(at: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(at) / 60_000;
+    match minutes {
+        0 => "now".to_string(),
+        1..60 => format!("{minutes}m"),
+        _ if minutes / 60 < 24 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 60 / 24),
+    }
+}
+
 /// [`stamp`] for two moments in milliseconds since the Unix epoch.
 #[must_use]
 pub fn stamp_ms(at: u64, now: u64) -> String {
@@ -75,7 +87,7 @@ pub fn needs_stamp(before: Option<u64>, at: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{HOUR_MS, needs_stamp, short, stamp};
+    use super::{HOUR_MS, ago_ms, needs_stamp, short, stamp};
     use chrono::{NaiveDate, NaiveDateTime};
 
     fn at(day: u32, hour: u32, min: u32) -> NaiveDateTime {
@@ -103,6 +115,17 @@ mod tests {
         assert_eq!(stamp(at(29, 18, 20), now), "Yesterday 6:20 PM");
         assert_eq!(stamp(at(26, 8, 0), now), "Thursday 8:00 AM");
         assert_eq!(stamp(at(2, 8, 0), now), "Nov 2, 8:00 AM");
+    }
+
+    #[test]
+    fn a_row_shows_how_long_ago_in_one_short_word() {
+        let minute = 60_000;
+        let now = 1_000 * 24 * 60 * minute;
+        assert_eq!(ago_ms(now - 30_000, now), "now");
+        assert_eq!(ago_ms(now - 5 * minute, now), "5m");
+        assert_eq!(ago_ms(now - 3 * 60 * minute, now), "3h");
+        assert_eq!(ago_ms(now - 2 * 24 * 60 * minute, now), "2d");
+        assert_eq!(ago_ms(now + minute, now), "now");
     }
 
     #[test]
