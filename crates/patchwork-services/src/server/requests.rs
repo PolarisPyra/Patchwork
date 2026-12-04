@@ -12,15 +12,16 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
-    AgentInfo, AgentParams, ModelInfo, ProjectInfo, ProjectParams, ServerInfo, Settings,
+    AgentInfo, AgentParams, DesktopUpdate, DesktopUpdateState, ModelInfo, ProjectInfo,
+    ProjectParams, ServerInfo, Settings,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
 };
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUsage,
-    ListAgents, ListChats, ListModels, ListMessages, ListProjects, ListProviders, RemoveProject,
-    SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUpdate,
+    GetUsage, InstallUpdate, ListAgents, ListChats, ListModels, ListMessages, ListProjects,
+    ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
@@ -33,6 +34,7 @@ use super::{Handler, PairingStore, Touched, events};
 use crate::core::chats::{AccessMode, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
 use crate::core::Core;
+use crate::core::updates::{UpdateState, UpdateStatus};
 use crate::platform::Error;
 
 impl Handler for Core {
@@ -174,6 +176,17 @@ impl Handler for Core {
             }),
             ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
             GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
+            GetUpdate::NAME => answer::<GetUpdate>(params, |_| {
+                let status = core.update_status();
+                if status.state == UpdateState::Idle {
+                    core.check_for_updates();
+                }
+                Ok(desktop_update(status))
+            }),
+            InstallUpdate::NAME => answer::<InstallUpdate>(params, |_| {
+                core.install_update_and_restart()?;
+                Ok(desktop_update(core.update_status()))
+            }),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
     }
@@ -190,6 +203,31 @@ fn answer<M: Method>(
 ) -> Result<Value, Error> {
     let output = op(decode::<M>(params)?)?;
     Ok(encode::<M>(&output)?)
+}
+
+/// Where updating stands, as a paired device reads it.
+fn desktop_update(status: UpdateStatus) -> DesktopUpdate {
+    let state = match status.state {
+        UpdateState::Idle => DesktopUpdateState::Idle,
+        UpdateState::Checking => DesktopUpdateState::Checking,
+        UpdateState::UpToDate => DesktopUpdateState::UpToDate,
+        UpdateState::Available { version } => DesktopUpdateState::Available { version },
+        UpdateState::Downloading {
+            version,
+            downloaded,
+            total,
+        } => DesktopUpdateState::Downloading {
+            version,
+            downloaded,
+            total,
+        },
+        UpdateState::Ready { version } => DesktopUpdateState::Ready { version },
+        UpdateState::Failed { message } => DesktopUpdateState::Failed { message },
+    };
+    DesktopUpdate {
+        can_install: status.can_install,
+        state,
+    }
 }
 
 /// The platform as Node names it, which the web client expects.

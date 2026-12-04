@@ -6,7 +6,10 @@
 // Rust guideline compliant 2026-10-09
 
 use crate::{Method, NoParams};
-use crate::app::{AgentInfo, AgentParams, ModelInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
+use crate::app::{
+    AgentInfo, AgentParams, DesktopUpdate, ModelInfo, ProjectInfo, ProjectParams, ServerInfo,
+    Settings,
+};
 use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::Message;
@@ -116,4 +119,12 @@ method!(
 method!(
     /// `usage.list`: subscription usage limits for connected agents.
     GetUsage, "usage.list", UsageParams, UsageSnapshot
+);
+method!(
+    /// `update.status`: where updating Patchwork on the computer stands; the first ask checks.
+    GetUpdate, "update.status", NoParams, DesktopUpdate
+);
+method!(
+    /// `update.install`: downloads the newest release on the computer and restarts into it.
+    InstallUpdate, "update.install", NoParams, DesktopUpdate
 );

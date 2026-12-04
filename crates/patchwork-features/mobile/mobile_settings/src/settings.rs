@@ -26,7 +26,7 @@ use gpui::{
 use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Pairing, Session, is_newer};
 use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, theme};
-use patchwork_protocol::app::ServerInfo;
+use patchwork_protocol::app::{DesktopUpdate, DesktopUpdateState, ServerInfo};
 use patchwork_protocol::devices::Device;
 use patchwork_model::themes::TextSize;
 
@@ -265,6 +265,8 @@ enum Update {
         release: Option<AppRelease>,
         desktop: String,
     },
+    /// Compatible, and a release newer than both this app and the computer's is out.
+    Newer(AppRelease),
     /// Compatible, and the computer is on an older release.
     DesktopOlder(String),
     /// Incompatible: this app requires a newer capability version than the computer speaks.
@@ -296,19 +298,41 @@ impl Update {
         }
     }
 
+    /// Offers `latest`, the newest release the computer knows of, when it is newer than `app`
+    /// and the computer's own version offered nothing.
+    fn or_newer(self, app: &str, latest: Option<&str>) -> Self {
+        let Some(latest) = latest.filter(|latest| is_newer(latest, app)) else {
+            return self;
+        };
+        match self {
+            Self::UpToDate | Self::DesktopOlder(_) => Self::Newer(AppRelease::of(latest)),
+            Self::Required {
+                release: None,
+                desktop,
+            } => Self::Required {
+                release: Some(AppRelease::of(latest)),
+                desktop,
+            },
+            other => other,
+        }
+    }
+
     /// How this app stands against the Patchwork in `cx`'s session.
     fn now(cx: &App) -> Self {
-        Self::of(
+        let session = Session::get(cx);
+        Self::of(VERSION, session.server.as_ref(), Capabilities::current()).or_newer(
             VERSION,
-            Session::get(cx).server.as_ref(),
-            Capabilities::current(),
+            session
+                .desktop_update
+                .as_ref()
+                .and_then(DesktopUpdate::latest),
         )
     }
 
     /// The release this app can download and install, if one is offered.
     fn release(&self) -> Option<&AppRelease> {
         match self {
-            Self::Available(release) => Some(release),
+            Self::Available(release) | Self::Newer(release) => Some(release),
             Self::Required { release, .. } => release.as_ref(),
             Self::Unknown | Self::UpToDate | Self::DesktopOlder(_) | Self::DesktopTooOld(_) => None,
         }
@@ -330,6 +354,7 @@ impl Update {
                     release.version
                 )
             }
+            Self::Newer(release) => format!("Update available \u{b7} {}", release.version),
             Self::Required { desktop, .. } => {
                 format!("Update required \u{b7} your computer has {desktop}")
             }
@@ -367,9 +392,49 @@ fn about_detail_color(update: &Update, progress: Option<&Progress>, t: &Theme) -
     }
     match update {
         Update::Required { .. } | Update::DesktopTooOld(_) => t.warning,
-        Update::Available(_) => t.accent_text,
+        Update::Available(_) | Update::Newer(_) => t.accent_text,
         Update::UpToDate => t.success,
         Update::Unknown | Update::DesktopOlder(_) => t.text_muted,
+    }
+}
+
+/// The quiet line under the computer's version, and its color: how its update stands, or why
+/// the last ask to update it failed.
+fn desktop_detail(update: &DesktopUpdate, error: Option<&str>, t: &Theme) -> (String, Hsla) {
+    if let Some(error) = error {
+        return (error.to_string(), t.danger);
+    }
+    match &update.state {
+        DesktopUpdateState::Idle | DesktopUpdateState::Checking => {
+            ("Checking for updates".to_string(), t.text_muted)
+        }
+        DesktopUpdateState::UpToDate => ("Up to date".to_string(), t.success),
+        DesktopUpdateState::Available { version } if update.can_install => {
+            (format!("Update available \u{b7} {version}"), t.accent_text)
+        }
+        DesktopUpdateState::Available { version } => (
+            format!("{version} is out \u{b7} update Patchwork on your computer"),
+            t.text_muted,
+        ),
+        DesktopUpdateState::Downloading {
+            version,
+            downloaded,
+            total: Some(total),
+        } if *total > 0 => (
+            format!(
+                "Downloading {version} \u{b7} {}%",
+                downloaded.saturating_mul(100) / total
+            ),
+            t.accent_text,
+        ),
+        DesktopUpdateState::Downloading { version, .. } => {
+            (format!("Downloading {version}"), t.accent_text)
+        }
+        DesktopUpdateState::Ready { version } => (
+            format!("{version} is ready \u{b7} restart to finish"),
+            t.accent_text,
+        ),
+        DesktopUpdateState::Failed { message } => (message.clone(), t.danger),
     }
 }
 
@@ -498,6 +563,7 @@ impl SettingsScreen {
         self.confirm = Confirm::Nothing;
         Session::load_devices(cx);
         Session::load_server_info(cx);
+        Session::load_desktop_update(cx);
         cx.notify();
     }
 
@@ -1058,7 +1124,94 @@ impl SettingsScreen {
                     .child(div().flex_none().child(trailing)),
             );
 
-        group(Some("About"), vec![version_row.into_any_element()], t)
+        let rows = Self::desktop_row(t, cx)
+            .into_iter()
+            .chain([version_row.into_any_element()])
+            .collect();
+        group(Some("About"), rows, t)
+    }
+
+    /// The computer's Patchwork version and how its update stands, with what updates it from
+    /// here, once the computer says.
+    fn desktop_row(t: &Theme, cx: &App) -> Option<AnyElement> {
+        let session = Session::get(cx);
+        let server = session.server.as_ref()?;
+        let update = session.desktop_update.as_ref()?;
+        let (detail, color) = desktop_detail(update, session.desktop_update_error.as_deref(), t);
+        let action = |label: &'static str| {
+            Button::new("settings.desktop-update")
+                .h(px(TOUCH))
+                .px_4()
+                .rounded_full()
+                .outline()
+                .label(label)
+                .debug_selector(|| "settings.desktop-update".into())
+                .on_click(|_, _, cx| {
+                    cx.stop_propagation();
+                    haptic(Haptic::Confirm, cx);
+                    Session::install_desktop_update(cx);
+                })
+                .into_any_element()
+        };
+        let trailing = match &update.state {
+            _ if !update.can_install => None,
+            DesktopUpdateState::Checking => Some(
+                ProgressCircle::new("settings.desktop-update.progress")
+                    .size(px(28.))
+                    .color(t.accent)
+                    .loading(true)
+                    .accessibility_label("Checking for updates")
+                    .into_any_element(),
+            ),
+            DesktopUpdateState::Downloading {
+                downloaded, total, ..
+            } => {
+                let done = total
+                    .filter(|total| *total > 0)
+                    .map(|total| *downloaded as f32 / total as f32);
+                Some(
+                    ProgressCircle::new("settings.desktop-update.progress")
+                        .size(px(28.))
+                        .color(t.accent)
+                        .value(done.unwrap_or(0.) * 100.)
+                        .loading(done.is_none())
+                        .accessibility_label("Updating your computer")
+                        .into_any_element(),
+                )
+            }
+            DesktopUpdateState::Available { .. } => Some(action("Update")),
+            DesktopUpdateState::Failed { .. } => Some(action("Try again")),
+            DesktopUpdateState::Ready { .. } => Some(action("Restart")),
+            DesktopUpdateState::Idle | DesktopUpdateState::UpToDate => None,
+        };
+        Some(
+            h_flex()
+                .id("settings.desktop")
+                .debug_selector(|| "settings.desktop".into())
+                .w_full()
+                .min_w_0()
+                .min_h(px(ROW_MIN_H))
+                .gap_3()
+                .px_4()
+                .py_3()
+                .child(icon(device_icon(&server.platform), GLYPH).text_color(t.text))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(fs_md()))
+                                .text_color(t.text)
+                                .child(format!("Patchwork on your computer {}", server.version)),
+                        )
+                        .child(div().text_size(px(fs_sm())).text_color(color).child(detail)),
+                )
+                .children(trailing.map(|trailing| div().flex_none().child(trailing)))
+                .into_any_element(),
+        )
     }
 
     /// Standalone danger card at the bottom for unpairing this phone, matching Claude's Sign Out
@@ -1892,8 +2045,9 @@ mod tests {
 
     use super::{
         Confirm, Page, SUBPAGE_SLIDE_DURATION, SettingsScreen, SettingsSession, SubpageFrame,
-        SubpageSlide, Update, detail_lines, device_icon, explain, seen, standard,
+        SubpageSlide, Update, desktop_detail, detail_lines, device_icon, explain, seen, standard,
     };
+    use patchwork_protocol::app::{DesktopUpdate, DesktopUpdateState};
 
     fn caps(current: u32, min: u32, features: Features) -> Capabilities {
         Capabilities {
@@ -2322,5 +2476,73 @@ mod tests {
                 "frame-rate switch stayed focused after toggling off"
             );
         });
+    }
+
+    #[test]
+    fn update_offers_the_newest_release_even_when_the_computer_is_older() {
+        let local = caps(2, 2, Features::ALL_CURRENT);
+        let older = Update::of(
+            "26.12.9",
+            Some(&server("26.12.7", caps(2, 1, Features::ALL_CURRENT))),
+            local,
+        );
+        assert_eq!(
+            older.clone().or_newer("26.12.9", Some("26.12.11")),
+            Update::Newer(AppRelease::of("26.12.11"))
+        );
+        assert_eq!(older.clone().or_newer("26.12.9", Some("26.12.9")), older);
+        assert_eq!(older.clone().or_newer("26.12.9", None), older);
+
+        let same = Update::of(
+            "26.12.9",
+            Some(&server("26.12.9", caps(2, 1, Features::ALL_CURRENT))),
+            local,
+        )
+        .or_newer("26.12.9", Some("26.12.11"));
+        assert_eq!(same.detail(), "Update available \u{b7} 26.12.11");
+        assert_eq!(same.release(), Some(&AppRelease::of("26.12.11")));
+
+        let newer_desktop = Update::of(
+            "26.12.9",
+            Some(&server("26.12.10", caps(2, 1, Features::ALL_CURRENT))),
+            local,
+        );
+        assert_eq!(
+            newer_desktop.clone().or_newer("26.12.9", Some("26.12.11")),
+            newer_desktop
+        );
+    }
+
+    #[test]
+    fn desktop_detail_follows_the_computers_update() {
+        let t = Theme::dark();
+        let update = |can_install, state| DesktopUpdate { can_install, state };
+        let downloading = update(
+            true,
+            DesktopUpdateState::Downloading {
+                version: "26.12.11".into(),
+                downloaded: 25,
+                total: Some(100),
+            },
+        );
+        assert_eq!(
+            desktop_detail(&downloading, None, &t).0,
+            "Downloading 26.12.11 \u{b7} 25%"
+        );
+        let available = DesktopUpdateState::Available {
+            version: "26.12.11".into(),
+        };
+        assert_eq!(
+            desktop_detail(&update(true, available.clone()), None, &t).0,
+            "Update available \u{b7} 26.12.11"
+        );
+        assert_eq!(
+            desktop_detail(&update(false, available), None, &t).0,
+            "26.12.11 is out \u{b7} update Patchwork on your computer"
+        );
+        assert_eq!(
+            desktop_detail(&downloading, Some("Replies are still running"), &t),
+            ("Replies are still running".to_string(), t.danger)
+        );
     }
 }

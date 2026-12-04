@@ -88,6 +88,8 @@ impl Features {
     pub const USAGE: Self = Self(1 << 7);
     /// Streaming text sent as what was added (`message.appended`), not the whole message again.
     pub const DELTAS: Self = Self(1 << 8);
+    /// Updating Patchwork on the computer from a paired device (`update.status`, `update.install`).
+    pub const UPDATES: Self = Self(1 << 9);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -100,6 +102,7 @@ impl Features {
         (Self::VOICE, "Voice dictation"),
         (Self::USAGE, "Usage limits"),
         (Self::DELTAS, "Incremental streaming"),
+        (Self::UPDATES, "Desktop updates"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -115,7 +118,8 @@ impl Features {
     );
 
     /// Every feature this build supports.
-    pub const ALL_CURRENT: Self = Self(Self::BASELINE.0 | Self::USAGE.0 | Self::DELTAS.0);
+    pub const ALL_CURRENT: Self =
+        Self(Self::BASELINE.0 | Self::USAGE.0 | Self::DELTAS.0 | Self::UPDATES.0);
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.
     #[must_use]
@@ -425,7 +429,7 @@ mod tests {
         assert!(future.contains(Features::CHATS));
         assert_eq!(future.bits() & (1 << 60), 1 << 60);
         assert_eq!(Features::parse_wire("0x7f"), Some(Features::BASELINE));
-        assert_eq!(Features::parse_wire("0x1ff"), Some(Features::ALL_CURRENT));
+        assert_eq!(Features::parse_wire("0x3ff"), Some(Features::ALL_CURRENT));
         assert_eq!(
             Features::parse_wire(&Features::ALL_CURRENT.bits().to_string()),
             Some(Features::ALL_CURRENT)
