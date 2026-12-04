@@ -28,15 +28,14 @@ use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
 use gpui::component::message::MessageAlignment;
 use gpui::component::progress::Progress;
-use gpui::component::speech::{SpeechEvent, SpeechState};
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{
     AnimationExt as _, AnyElement, App, AppContext as _, Autocapitalize, AvailableSpace,
     ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, FontWeight,
     Hsla, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement, ListAlignment,
-    ListOffset, ListState, MouseButton, ParentElement as _, Render, Role as A11yRole, SharedString,
+    ListOffset, ListState, ParentElement as _, Render, Role as A11yRole, SharedString,
     StatefulInteractiveElement as _, Subscription, Styled as _, Task, TextInputAction, Window,
-    canvas, div, img, list, prelude::FluentBuilder as _, px, relative, size,
+    canvas, div, list, prelude::FluentBuilder as _, px, relative, size,
 };
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::icons::IconName;
@@ -56,7 +55,7 @@ use patchwork_mobile_shared::{ModelTarget, overlay};
 use crate::keyboard::KeyboardFollow;
 use crate::overscroll::Overscroll;
 use crate::rail::{Rail, turns_of};
-use crate::{sphere, voice};
+use crate::voice;
 use patchwork_mobile_shared::time::{needs_stamp, now_ms, stamp_ms};
 use patchwork_mobile_shared::motion::presets::{DECELERATED, DURATION, STANDARD};
 use patchwork_mobile_shared::motion::{Leaving, animated, motion, played, scaled, timed};
@@ -65,12 +64,10 @@ use patchwork_mobile_shared::{
     lead_button, live_dot, round_button,
 };
 /// What the empty composer says.
-const PLACEHOLDER: &str = "Type or hold to talk";
+const PLACEHOLDER: &str = "Ask anything";
 /// The most a message's files may hold together: the Patchwork takes about 16 MB a message, and
 /// sending them as text makes them a third larger.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
-/// How much faster the sphere turns at the loudest voice than in silence.
-const SPHERE_SPEED: f32 = 2.;
 const RAIL_IDLE: Duration = Duration::from_secs(1);
 /// The height of a line of the draft: Claude's 24dp line height.
 const LINE: f32 = 24.;
@@ -84,9 +81,9 @@ const DRAFT_ROOM: f32 = 200.;
 const DISC: f32 = 38.;
 /// The height of the composer's button row: a 44dp touch target, with the circle at its center.
 const TARGET: f32 = TOUCH;
-/// The side of the + and mic glyphs.
+/// The side of the + glyph.
 const QUIET_GLYPH: f32 = 20.;
-/// The side of the send arrow and the talk waveform.
+/// The side of the send arrow.
 const SEND_GLYPH: f32 = 22.;
 /// The size of a sent message's text and its line: Claude's 15 with lines of 1.4.
 const BUBBLE_TEXT: f32 = 15.;
@@ -125,7 +122,8 @@ const SEND_PULSE: Duration = Duration::from_millis(180);
 const DOCK_ROW: Duration = Duration::from_millis(180);
 const TOOL_OUTPUT_MAX: usize = 4000;
 const HEADER_HEIGHT: f32 = TOUCH + 16.;
-const HEADER_FILL: f32 = 0.88;
+const HEADER_FADE: f32 = 16.;
+const FADE_STEPS: usize = 8;
 
 /// What the chat asks the app for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,8 +171,6 @@ pub struct ChatScreen {
     /// When the composer last turned from the pill to the open box or back, so its draft fades
     /// in at its new place while the box eases to its new height.
     morph: Cell<Option<Instant>>,
-    /// The send or talk glyph the button shows, and the one fading out of it.
-    swap: Cell<Swap>,
     dock_grow: Rc<Cell<Grow>>,
     jump_anim: Cell<(bool, u64)>,
     /// The files picked to send with the next message.
@@ -189,12 +185,6 @@ pub struct ChatScreen {
     sent_at: Option<Instant>,
     revealing_in: RevealStart,
     expect_new_chat: bool,
-    /// The microphone, through gpui-kit's speech state.
-    speech: Entity<SpeechState>,
-    /// What the microphone is for just now.
-    voice: Voice,
-    /// When the sphere was last drawn, and how far through its loop it is.
-    sphere: (Instant, f32),
     /// Whether the chat is the first screen, so its top left opens the menu, not goes back.
     menu: bool,
     queue_collapsed: bool,
@@ -202,9 +192,9 @@ pub struct ChatScreen {
     working_open: bool,
     working_tick: Option<Task<()>>,
     rail_idle: Option<Task<()>>,
-    /// Redraws the screen whenever the session changes and as the draft is typed in, scrolls to
-    /// the turn the rail is moved to, and puts what the microphone hears in the draft.
-    _subscriptions: [Subscription; 4],
+    /// Redraws the screen whenever the session changes and as the draft is typed in, and scrolls
+    /// to the turn the rail is moved to.
+    _subscriptions: [Subscription; 3],
 }
 
 /// A file picked to send with the next message.
@@ -216,21 +206,6 @@ struct Picked {
     /// What it holds, or why it can't be sent.
     data: Result<Vec<u8>, &'static str>,
     preview: Option<Arc<Image>>,
-}
-
-/// What the microphone is listening for.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-enum Voice {
-    /// Nothing.
-    #[default]
-    Off,
-    /// Words for the draft, while the mic is held, after the draft's text `base`.
-    Dictating {
-        /// The draft as it was when the mic was pressed.
-        base: String,
-    },
-    /// Voice mode: each phrase is sent as a message, and it listens for the next.
-    Talking,
 }
 
 impl std::fmt::Debug for ChatScreen {
@@ -245,8 +220,6 @@ impl ChatScreen {
     /// Makes the screen, which draws again whenever the session changes.
     #[must_use]
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
-        // The sphere's frames take a moment to draw, so they start now, not on the first tap.
-        let _ = sphere::frames(sphere_size(window).0, cx);
         let draft_lines = draft_lines(chat_room(window));
         let draft = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -267,10 +240,6 @@ impl ChatScreen {
             InputEvent::Change => cx.notify(),
             InputEvent::PressEnter { .. } => this.send(window, cx),
             InputEvent::Focus | InputEvent::Blur => {}
-        });
-        let speech = cx.new(voice::speech_state);
-        let heard = cx.subscribe_in(&speech, window, |this, _, event, window, cx| {
-            this.heard(event, window, cx);
         });
         let rail = Rail::new(cx);
         let scrubbed = cx.subscribe_in(rail.slider(), window, |this, _, event, _, cx| {
@@ -306,7 +275,6 @@ impl ChatScreen {
             slide: None,
             was_pill: Cell::new(false),
             morph: Cell::new(None),
-            swap: Cell::default(),
             dock_grow: Rc::default(),
             jump_anim: Cell::new((false, 0)),
             files: Vec::new(),
@@ -317,9 +285,6 @@ impl ChatScreen {
             sent_at: None,
             revealing_in: RevealStart::default(),
             expect_new_chat: false,
-            speech,
-            voice: Voice::Off,
-            sphere: (Instant::now(), 0.),
             menu: false,
             queue_collapsed: false,
             plan_open: false,
@@ -330,7 +295,6 @@ impl ChatScreen {
                 cx.observe_global::<Session>(|_, cx| cx.notify()),
                 typed,
                 scrubbed,
-                heard,
             ],
         }
     }
@@ -416,96 +380,6 @@ impl ChatScreen {
             data,
             preview,
         });
-        cx.notify();
-    }
-
-    /// Starts listening for words to add to the draft, while the mic is held.
-    fn dictate(&mut self, cx: &mut Context<'_, Self>) {
-        if self.voice != Voice::Off {
-            return;
-        }
-        haptic(Haptic::VirtualKey, cx);
-        let base = self.draft.read(cx).value().to_string();
-        self.voice = Voice::Dictating { base };
-        self.speech.update(cx, SpeechState::start);
-        cx.notify();
-    }
-
-    /// The mic was let go: what was said so far ends the dictation.
-    fn stop_dictating(&mut self, cx: &mut Context<'_, Self>) {
-        if matches!(self.voice, Voice::Dictating { .. }) {
-            self.speech.update(cx, SpeechState::stop);
-        }
-    }
-
-    /// Starts voice mode, or ends it.
-    fn toggle_talking(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        haptic(Haptic::VirtualKey, cx);
-        if self.voice == Voice::Talking {
-            self.voice = Voice::Off;
-            self.speech.update(cx, SpeechState::cancel);
-            self.draft
-                .update(cx, |draft, cx| draft.set_value("", window, cx));
-        } else if self.voice == Voice::Off {
-            self.voice = Voice::Talking;
-            self.sphere = (Instant::now(), 0.);
-            self.speech.update(cx, SpeechState::start);
-        }
-        cx.notify();
-    }
-
-    /// Puts what the microphone heard where it belongs: in the draft while dictating, and sent
-    /// as a message in voice mode.
-    fn heard(&mut self, event: &SpeechEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
-        match (&self.voice, event) {
-            (Voice::Dictating { base }, SpeechEvent::Partial(said) | SpeechEvent::Final(said)) => {
-                let text = joined(base, said);
-                if matches!(event, SpeechEvent::Final(_)) {
-                    self.voice = Voice::Off;
-                }
-                self.draft
-                    .update(cx, |draft, cx| draft.set_value(text, window, cx));
-            }
-            (Voice::Talking, SpeechEvent::Partial(said)) => {
-                let said = said.clone();
-                self.draft
-                    .update(cx, |draft, cx| draft.set_value(said, window, cx));
-            }
-            (Voice::Talking, SpeechEvent::Final(said)) => {
-                self.draft
-                    .update(cx, |draft, cx| draft.set_value("", window, cx));
-                let queuing = running(cx);
-                let mut required = Features::CHATS | Features::STREAMING | Features::VOICE;
-                if queuing {
-                    required |= Features::TURN_QUEUE;
-                }
-                if let Some(gap) = compat::check("use voice mode", required, cx) {
-                    // Voice mode can't send, so it ends rather than listen on.
-                    self.voice = Voice::Off;
-                    self.speech.update(cx, SpeechState::cancel);
-                    compat::warn(gap, window, cx);
-                    cx.notify();
-                    return;
-                }
-                if !said.trim().is_empty() {
-                    Session::send(said.trim().to_string(), Vec::new(), queuing, cx);
-                    self.list.set_follow_mode(FollowMode::Tail);
-                }
-                // Listens for the next phrase until the sphere is tapped.
-                self.speech.update(cx, SpeechState::start);
-            }
-            (
-                Voice::Dictating { .. } | Voice::Talking,
-                SpeechEvent::Cancelled | SpeechEvent::Error(_),
-            ) => {
-                if self.voice == Voice::Talking {
-                    self.draft
-                        .update(cx, |draft, cx| draft.set_value("", window, cx));
-                }
-                self.voice = Voice::Off;
-            }
-            _ => {}
-        }
         cx.notify();
     }
 
@@ -1287,7 +1161,6 @@ impl Focusable for ChatScreen {
 impl Render for ChatScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         patchwork_mobile_shared::pwperf(0);
-        self.advance_sphere(window, cx);
         let lines = draft_lines(chat_room(window));
         if lines != self.draft_lines {
             self.draft_lines = lines;
@@ -1316,16 +1189,7 @@ impl Render for ChatScreen {
         let choice = model_choice(cx);
         let subtitle = header_subtitle(chat).or_else(|| {
             let (_, agent, model, _) = choice.as_ref()?;
-            Some(
-                model
-                    .as_deref()
-                    .map(short_model)
-                    .filter(|m| !m.is_empty())
-                    .map_or_else(
-                        || patchwork_mobile_shared::agent_title(agent),
-                        str::to_owned,
-                    ),
-            )
+            Some(patchwork_mobile_shared::model_name(agent, model.as_deref()))
         });
         let pick = choice.map(|choice| {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1437,14 +1301,14 @@ impl Render for ChatScreen {
                             Button::new("chat.jump_latest")
                                 .custom(
                                     ButtonCustomVariant::new(cx)
-                                        .color(t.bg_panel)
-                                        .foreground(t.text)
-                                        .hover(t.bg_hover)
-                                        .active(t.bg_selected_muted),
+                                        .color(t.text)
+                                        .foreground(t.bg_editor)
+                                        .hover(t.text)
+                                        .active(t.text.opacity(SEND_PRESSED)),
                                 )
-                                .border_1()
-                                .border_color(t.border_strong)
-                                .size(px(36.))
+                                .bg(t.text)
+                                .text_color(t.bg_editor)
+                                .size(px(DISC))
                                 .p_0()
                                 .rounded_full()
                                 .shadow_md()
@@ -1614,22 +1478,9 @@ fn model_choice(cx: &App) -> Option<(ModelTarget, String, Option<String>, bool)>
     Some((ModelTarget::Draft, agent, draft.model.clone(), false))
 }
 
-fn short_model(model: &str) -> &str {
-    let model = model.trim();
-    model.rsplit_once('/').map_or(model, |(_, tail)| tail)
-}
-
 fn header_subtitle(chat: Option<&Chat>) -> Option<String> {
     let chat = chat?;
-    let base = match chat
-        .model
-        .as_deref()
-        .map(short_model)
-        .filter(|m| !m.is_empty())
-    {
-        Some(model) => model.to_owned(),
-        None => patchwork_mobile_shared::agent_name(&chat.agent),
-    };
+    let base = patchwork_mobile_shared::model_name(&chat.agent, chat.model.as_deref());
     (!base.is_empty()).then_some(base)
 }
 
@@ -1688,8 +1539,21 @@ fn header(
         .right_0()
         .pt(top)
         .occlude()
-        .bg(t.bg_app.opacity(HEADER_FILL))
+        .bg(t.bg_app)
         .child(bar)
+        .child(
+            v_flex()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(-HEADER_FADE))
+                .h(px(HEADER_FADE))
+                .children((0..FADE_STEPS).map(|step| {
+                    #[expect(clippy::cast_precision_loss, reason = "a handful of steps")]
+                    let share = 1. - (step as f32 + 0.5) / FADE_STEPS as f32;
+                    div().flex_1().w_full().bg(t.bg_app.opacity(share))
+                })),
+        )
 }
 
 /// The time above a group of messages, centered and quiet.
@@ -1735,15 +1599,6 @@ fn morph_fade(scale: AnimationScale, elapsed: Duration) -> f32 {
     };
     let p = elapsed.as_secs_f32() / span.as_secs_f32();
     STANDARD.apply(((p - MORPH_WAIT) / (1. - MORPH_WAIT)).clamp(0., 1.))
-}
-
-/// The send or talk glyph in the composer's white button.
-#[derive(Debug, Clone, Copy, Default)]
-struct Swap {
-    /// Whether the glyph shown is send, once there is one.
-    shown: Option<bool>,
-    /// The glyph fading out, whether it is send, and when it started to go.
-    out: Option<(bool, Instant)>,
 }
 
 /// A height easing from one value to another.
@@ -1835,9 +1690,8 @@ impl Grow {
 }
 
 impl ChatScreen {
-    /// The box a reply is typed into, with + to pick files, the mic to hold while talking, and a
-    /// white button that starts voice mode, or sends once there is something to send. In voice
-    /// mode that button is the sphere, and Stop shows while the agent runs.
+    /// The box a reply is typed into, with + to pick files and a white button that sends once
+    /// there is something to send.
     ///
     /// As in the Claude app, an idle, empty composer is one pill with the placeholder between +
     /// and the buttons; once it is focused or holds something, the draft moves to its own line
@@ -1937,134 +1791,66 @@ impl ChatScreen {
                     voice::pick_files(cx.weak_entity(), cx);
                 }))
         });
-        let model = model_choice(cx).map(|(target, agent, model, locked)| {
-            let mark = patchwork_mobile_shared::agent_mark(&agent, model.as_deref(), QUIET_GLYPH);
-            Button::new("composer.model")
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .foreground(t.text)
-                        .hover(t.bg_selected_muted)
-                        .active(t.text.opacity(PRESSED)),
-                )
-                .size(px(DISC))
-                .p_0()
-                .flex_none()
-                .rounded_full()
-                .bg(t.bg_selected_muted)
-                .children(mark)
-                .accessibility_label("Choose model")
-                .on_click(move |_, window, cx| {
-                    haptic(Haptic::VirtualKey, cx);
-                    overlay::models(
-                        target.clone(),
-                        agent.clone(),
-                        model.clone(),
-                        locked,
-                        window,
-                        cx,
-                    );
-                })
-        });
-        let dictating = matches!(self.voice, Voice::Dictating { .. });
-        // Held, not tapped: it listens from the press until the finger lifts, wherever it lifts.
+        let model = model_choice(cx)
+            .filter(|_| !pill)
+            .map(|(target, agent, model, locked)| {
+                let mark =
+                    patchwork_mobile_shared::agent_mark(&agent, model.as_deref(), QUIET_GLYPH);
+                let name = patchwork_mobile_shared::model_name(&agent, model.as_deref());
+                Button::new("composer.model")
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(t.text)
+                            .hover(t.bg_selected_muted)
+                            .active(t.text.opacity(PRESSED)),
+                    )
+                    .h(px(DISC))
+                    .px_3()
+                    .gap_1p5()
+                    .flex_none()
+                    .rounded_full()
+                    .bg(t.bg_selected_muted)
+                    .children(mark)
+                    .child(div().text_size(px(fs(14.))).child(name))
+                    .accessibility_label("Choose model")
+                    .on_click(move |_, window, cx| {
+                        haptic(Haptic::VirtualKey, cx);
+                        overlay::models(
+                            target.clone(),
+                            agent.clone(),
+                            model.clone(),
+                            locked,
+                            window,
+                            cx,
+                        );
+                    })
+            });
         let something = !self.draft.read(cx).value().trim().is_empty()
             || self.files.iter().any(|file| file.data.is_ok());
-        let mic = phone.then(|| {
-            div()
-                .flex_none()
-                .rounded_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.dictate(cx)),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.stop_dictating(cx)),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.stop_dictating(cx)),
-                )
-                .child(
-                    quiet("composer.mic", IconName::MicrophoneBold, cx)
-                        .accessibility_label("Hold to talk")
-                        .when(dictating, |b| b.bg(t.text).text_color(t.bg_editor)),
-                )
-        });
-        let talking = self.voice == Voice::Talking;
-        let main = (!talking).then(|| {
+        let stopping = running && !something;
+        let main = {
             let (fill, glyph) = (t.text, t.bg_editor);
-            let is_send = something || !phone;
-            let (arrow, label, mode_id) = if is_send {
-                (IconName::ArrowUpBold, "Send message", "send")
-            } else {
-                (IconName::WaveformBold, "Talk", "talk")
-            };
-            let blocked = !something && !phone;
-            let glyph_el = div()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(arrow, SEND_GLYPH));
-            let glyph_el = div()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph_el)
-                .with_animation(
-                    SharedString::from(format!("composer.mode:{mode_id}")),
-                    scaled(scale, DURATION, STANDARD),
-                    |el, d| el.opacity(d).top(px(3. * (1. - d))),
-                );
-            let now = Instant::now();
-            let mut swap = self.swap.get();
-            if swap.shown.is_some_and(|was| was != is_send) {
-                swap.out = Some((!is_send, now));
-            }
-            swap.shown = Some(is_send);
-            let leaving = swap.out.and_then(|(was_send, since)| {
-                let p = played(scale, DURATION, now.saturating_duration_since(since));
-                (p < 1.).then(|| (was_send, STANDARD.apply(p)))
-            });
-            if leaving.is_none() {
-                swap.out = None;
-            } else {
-                window.request_animation_frame();
-            }
-            self.swap.set(swap);
-            let leaving = leaving.map(|(was_send, e)| {
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(-3. * e))
-                    .size(px(SEND_GLYPH))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(1. - e)
-                    .child(icon(
-                        if was_send {
-                            IconName::ArrowUpBold
-                        } else {
-                            IconName::WaveformBold
-                        },
-                        SEND_GLYPH,
-                    ))
-            });
+            let blocked = !something && !stopping;
             let lift = self
                 .sent_at
-                .and_then(|at| send_lift(scale, now.saturating_duration_since(at)));
+                .and_then(|at| send_lift(scale, Instant::now().saturating_duration_since(at)));
             if lift.is_some() {
                 window.request_animation_frame();
             }
             let glyph_el = div()
                 .relative()
                 .size(px(SEND_GLYPH))
+                .flex()
+                .items_center()
+                .justify_center()
                 .when_some(lift, |d, lift| d.top(px(-lift)))
-                .child(glyph_el)
-                .children(leaving);
+                .map(|d| {
+                    if stopping {
+                        d.child(div().size(px(STOP_SQUARE)).rounded(px(2.)).bg(glyph))
+                    } else {
+                        d.child(icon(IconName::ArrowUpBold, SEND_GLYPH))
+                    }
+                });
             Button::new("composer.send")
                 .custom(
                     ButtonCustomVariant::new(cx)
@@ -2085,17 +1871,19 @@ impl ChatScreen {
                         b.bg(fill).text_color(glyph)
                     }
                 })
-                .accessibility_label(label)
+                .accessibility_label(if stopping { "Stop" } else { "Send message" })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if something || !phone {
-                        haptic(Haptic::VirtualKey, cx);
-                        this.send(window, cx);
-                    } else {
-                        this.toggle_talking(window, cx);
+                    if stopping {
+                        if compat::gate("stop replies", Features::STREAMING, window, cx) {
+                            haptic(Haptic::VirtualKey, cx);
+                            Session::stop(cx);
+                        }
+                        return;
                     }
+                    haptic(Haptic::VirtualKey, cx);
+                    this.send(window, cx);
                 }))
-        });
-        let sphere = talking.then(|| self.sphere_button(window, cx));
+        };
         let inline = div().flex_1().min_w_0().map(|d| {
             if phone {
                 d.ml(px(-FIELD_PULL))
@@ -2115,9 +1903,7 @@ impl ChatScreen {
             } else {
                 div().flex_1()
             })
-            .children(mic)
-            .children(main)
-            .children(sphere);
+            .child(main);
         let body = v_flex()
             .w_full()
             .child(measure)
@@ -2141,7 +1927,7 @@ impl ChatScreen {
                 }
             })
             .child(row);
-        let dock = self.dock(running, talking, t, cx);
+        let dock = self.dock(running, t, cx);
         let now = Instant::now();
         if dock.is_none() {
             let mut eased = self.dock_grow.get();
@@ -2235,13 +2021,7 @@ impl ChatScreen {
             )
     }
 
-    fn dock(
-        &self,
-        running: bool,
-        talking: bool,
-        t: &Theme,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<Div> {
+    fn dock(&self, running: bool, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let messages = &Session::get(cx).messages.list;
         let now = now_ms();
         let activity = running.then(|| working_activity(messages, now));
@@ -2274,13 +2054,6 @@ impl ChatScreen {
                 let _ = me.update(cx, ChatScreen::scroll_to_bottom);
             })
         };
-        let stop: DockTap = Rc::new(|window, cx| {
-            if !compat::gate("stop replies", Features::STREAMING, window, cx) {
-                return;
-            }
-            haptic(Haptic::VirtualKey, cx);
-            Session::stop(cx);
-        });
         let toggle: DockTap = {
             let me = cx.entity().downgrade();
             Rc::new(move |_, cx| {
@@ -2328,7 +2101,6 @@ impl ChatScreen {
         });
         dock_sheet(
             work.as_ref(),
-            !talking,
             &waiting,
             &leaving,
             self.queue_collapsed,
@@ -2336,7 +2108,6 @@ impl ChatScreen {
             DockHandlers {
                 scroll: Some(scroll),
                 work: Some(work_toggle),
-                stop: Some(stop),
                 toggle: Some(toggle),
                 plan: Some(plan_toggle),
                 edit: Some(edit),
@@ -2419,58 +2190,6 @@ impl ChatScreen {
             .px(px(INSET + 4.))
             .children(chips)
     }
-
-    /// The sphere that stands for the white button in voice mode: it turns faster as the voice
-    /// gets louder, and a tap ends voice mode. Its frames are as many pixels across as it is on
-    /// screen, so nothing resizes them.
-    fn sphere_button(&self, window: &Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let (pixels, side) = sphere_size(window);
-        let frames = sphere::frames(pixels, cx);
-        let drawn = frames.map(|frames| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::cast_precision_loss,
-                reason = "a loop fraction times a small frame count"
-            )]
-            let at = ((self.sphere.1 * sphere::FRAMES as f32) as usize).min(frames.len() - 1);
-            img(ImageSource::Render(Arc::clone(&frames[at])))
-                .absolute()
-                .size(px(side))
-                .top(px((DISC - side) / 2.))
-                .left(px((DISC - side) / 2.))
-        });
-        div()
-            .id("composer.sphere")
-            .relative()
-            .flex_none()
-            .size(px(DISC))
-            .rounded_full()
-            .children(drawn)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_talking(window, cx)))
-            .with_animation(
-                "composer.sphere.in",
-                motion(DURATION, STANDARD, cx),
-                |el, d| el.opacity(d).top(px(4. * (1. - d))),
-            )
-    }
-
-    /// Moves the sphere on by the time since its last frame, faster as the voice gets louder,
-    /// and asks for the next frame while voice mode lasts.
-    fn advance_sphere(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.voice != Voice::Talking {
-            return;
-        }
-        let now = Instant::now();
-        let level = self.speech.read(cx).levels().last().unwrap_or(0.);
-        let step = now
-            .duration_since(self.sphere.0)
-            .as_secs_f32()
-            .min(MOST_STEP);
-        let turn = step * (1. + (SPHERE_SPEED - 1.) * level) / sphere::LOOP_SECS;
-        self.sphere = (now, (self.sphere.1 + turn).fract());
-        window.request_animation_frame();
-    }
 }
 
 /// Whether the open chat's agent is working, so a message sent now waits for it.
@@ -2519,7 +2238,6 @@ type QueuedEdit = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 struct DockHandlers {
     scroll: Option<DockTap>,
     work: Option<DockTap>,
-    stop: Option<DockTap>,
     toggle: Option<DockTap>,
     plan: Option<DockTap>,
     edit: Option<QueuedEdit>,
@@ -2721,11 +2439,10 @@ fn queued_display(m: &Message) -> (String, usize) {
 
 fn working_bar(
     work: &ShownWork<'_>,
-    show_stop: bool,
-    handlers: (Option<DockTap>, Option<DockTap>, Option<DockTap>),
+    handlers: (Option<DockTap>, Option<DockTap>),
     t: &Theme,
 ) -> Div {
-    let (on_work, on_scroll, on_stop) = handlers;
+    let (on_work, on_scroll) = handlers;
     let activity = work.activity;
     let more = work.item_count;
     let open = work.open && more > 0;
@@ -2765,25 +2482,29 @@ fn working_bar(
                 .child(dot),
         )
         .child(
-            div()
+            h_flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .items_center()
                 .text_size(px(fs_sm()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(label_color)
-                .child(activity.label.clone()),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(label_color)
+                        .child(activity.label.trim_end_matches('…').to_string()),
+                )
+                .children(activity.elapsed.as_ref().map(|elapsed| {
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(t.text_muted)
+                        .font_features(tabular_figures())
+                        .ml_1()
+                        .child(format!("· {elapsed}"))
+                })),
         )
-        .when(more > 0, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .text_size(px(fs_xs()))
-                    .text_color(t.text_muted)
-                    .font_features(tabular_figures())
-                    .child(format!("+{more}")),
-            )
-        })
         .when(more > 0, |d| {
             d.child(
                 icon(
@@ -2798,33 +2519,6 @@ fn working_bar(
                 .text_color(t.text_muted),
             )
         });
-    let stop = show_stop.then(|| {
-        h_flex()
-            .id("working.stop")
-            .flex_none()
-            .h(px(28.))
-            .px_2p5()
-            .gap_1p5()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(t.danger_soft)
-            .text_color(t.danger)
-            .cursor_pointer()
-            .hover(|s| s.bg(t.danger.opacity(0.22)))
-            .active(|s| s.bg(t.danger.opacity(0.3)))
-            .when_some(on_stop, |d, f| {
-                d.on_click(move |_, window, cx| f(window, cx))
-            })
-            .child(div().size(px(STOP_SQUARE)).rounded(px(2.)).bg(t.danger))
-            .child(
-                div()
-                    .text_size(px(fs_xs()))
-                    .line_height(px(fs_xs()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Stop"),
-            )
-    });
     let bar = h_flex()
         .w_full()
         .min_h(px(40.))
@@ -2832,21 +2526,7 @@ fn working_bar(
         .py_1p5()
         .gap_2()
         .items_center()
-        .child(status)
-        .child(
-            h_flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .children(activity.elapsed.as_ref().map(|elapsed| {
-                    div()
-                        .text_size(px(fs_xs()))
-                        .text_color(t.text_subtle)
-                        .font_features(tabular_figures())
-                        .child(elapsed.clone())
-                }))
-                .children(stop),
-        );
+        .child(status);
     let list = open.then(|| {
         v_flex()
             .id("working.items")
@@ -3118,10 +2798,7 @@ fn queued_tray(
         }
     }
     let mut rows = v_flex().w_full();
-    for (i, (m, gone)) in shown.into_iter().enumerate() {
-        if i > 0 {
-            rows = rows.child(div().h(px(1.)).w_full().bg(t.border.opacity(0.45)));
-        }
+    for (m, gone) in shown {
         let (text, attachments) = queued_display(m);
         let edit_text = text.clone();
         let (steer_id, drop_id) = (m.id.clone(), m.id.clone());
@@ -3198,11 +2875,10 @@ fn queued_tray(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(t.bg_accent_soft)
                 .text_color(t.accent_text)
                 .cursor_pointer()
-                .hover(|s| s.bg(t.accent.opacity(0.24)))
-                .active(|s| s.bg(t.accent.opacity(0.32)))
+                .hover(|s| s.bg(t.bg_hover))
+                .active(|s| s.bg(t.text.opacity(PRESSED)))
                 .when(!gone, |d| {
                     d.on_click(move |_, window, cx| {
                         if !compat::gate("steer queued messages", Features::TURN_QUEUE, window, cx)
@@ -3301,13 +2977,8 @@ fn queued_tray(
     v_flex().w_full().children(header).child(rows)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the dock's parts, each drawn as the screen holds it"
-)]
 fn dock_sheet(
     working: Option<&ShownWork<'_>>,
-    show_stop: bool,
     waiting: &[&Message],
     leaving: &[(usize, &Message)],
     queue_collapsed: bool,
@@ -3321,29 +2992,15 @@ fn dock_sheet(
     if activity.is_none() && !queue {
         return None;
     }
-    let divider = || div().h(px(1.)).w_full().bg(t.border.opacity(0.6));
-    let plan_after_activity = activity.is_some() && plan.is_some();
-    let queue_after = (activity.is_some() || plan.is_some()) && queue;
     Some(
         v_flex()
             .w_full()
             .mb_2()
             .rounded(px(DOCK_RADIUS))
-            .border_1()
-            .border_color(t.border_tint())
             .bg(t.bg_panel)
             .overflow_hidden()
-            .children(working.map(|w| {
-                working_bar(
-                    w,
-                    show_stop,
-                    (handlers.work, handlers.scroll, handlers.stop),
-                    t,
-                )
-            }))
-            .when(plan_after_activity, |d| d.child(divider()))
+            .children(working.map(|w| working_bar(w, (handlers.work, handlers.scroll), t)))
             .children(plan.map(|(steps, open)| plan_tray(steps, open, handlers.plan, t)))
-            .when(queue_after, |d| d.child(divider()))
             .when(queue, |d| {
                 d.child(queued_tray(
                     waiting,
@@ -3364,30 +3021,7 @@ fn queued(messages: &[Message], t: &Theme) -> Option<impl IntoElement> {
         .iter()
         .filter(|m| m.status == MessageStatus::Queued)
         .collect();
-    dock_sheet(
-        None,
-        false,
-        &waiting,
-        &[],
-        false,
-        true,
-        DockHandlers::default(),
-        t,
-    )
-}
-
-/// How many pixels across the sphere's frames are on this window's screen, and how wide that is
-/// in points: a whole number of pixels, so the frames land on them exactly.
-fn sphere_size(window: &Window) -> (usize, f32) {
-    let scale = window.scale_factor();
-    let pixels = (DISC * scale).round().max(1.);
-    // A small whole number after the round.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "rounded, at least 1"
-    )]
-    (pixels as usize, pixels / scale)
+    dock_sheet(None, &waiting, &[], false, true, DockHandlers::default(), t)
 }
 
 fn image_format_of(name: &str, bytes: &[u8]) -> Option<ImageFormat> {
@@ -3469,20 +3103,6 @@ fn sent_files(names: &[String], t: &Theme) -> Div {
                 .child(icon(glyph, 14.))
                 .child(div().min_w_0().truncate().child(name.clone()))
         }))
-}
-
-/// `said` after the draft's `base`, with a space between when both have words.
-fn joined(base: &str, said: &str) -> String {
-    let said = said.trim();
-    if base.trim().is_empty() {
-        said.to_owned()
-    } else if said.is_empty() {
-        base.to_owned()
-    } else if base.ends_with(char::is_whitespace) {
-        format!("{base}{said}")
-    } else {
-        format!("{base} {said}")
-    }
 }
 
 /// `bytes` as a short size, such as `2.4 MB` or `812 KB`.
@@ -3625,13 +3245,6 @@ fn tools(
         .iter()
         .filter(|c| c.status == ToolStatus::Failed)
         .count();
-    let bar = if error_count > 0 {
-        t.danger
-    } else if running_count > 0 {
-        t.accent_text
-    } else {
-        t.border_strong
-    };
     let start = if open {
         0
     } else {
@@ -3645,43 +3258,28 @@ fn tools(
     let heading = h_flex()
         .items_center()
         .gap_1p5()
+        .child(
+            icon(
+                if open {
+                    IconName::CaretDown
+                } else {
+                    IconName::CaretRight
+                },
+                12.,
+            )
+            .flex_none(),
+        )
         .child(title)
         .when(running_count > 0, |h| {
-            h.child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(t.bg_accent_soft)
-                    .text_color(t.accent_text)
-                    .child(Spinner::new().with_size(px(10.)).color(t.accent_text))
-                    .child(format!("{running_count} running")),
-            )
+            h.child(Spinner::new().with_size(px(10.)).color(t.text_subtle))
         })
         .when(error_count > 0, |h| {
             h.child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1p5()
-                    .py_0p5()
-                    .rounded_full()
-                    .bg(t.danger_soft)
+                div()
                     .text_color(t.danger)
-                    .child(icon(IconName::XCircle, 10.))
                     .child(format!("{error_count} failed")),
             )
-        })
-        .child(icon(
-            if open {
-                IconName::CaretDown
-            } else {
-                IconName::CaretRight
-            },
-            12.,
-        ));
+        });
     let rows = calls[start..].iter().enumerate().map(|(offset, call)| {
         let call_ix = start + offset;
         let out_key = tool_output_key(message_id, block_ix, call_ix);
@@ -3777,7 +3375,19 @@ fn tools(
         .py_1()
         .cursor_pointer()
         .on_click(move |_, window, cx| toggle(&key, window, cx))
-        .child(quote(heading, v_flex().gap_1p5().children(rows), bar, t))
+        .child(
+            v_flex()
+                .min_w_0()
+                .gap_0p5()
+                .py_0p5()
+                .child(
+                    div()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_subtle)
+                        .child(heading),
+                )
+                .child(v_flex().gap_1p5().children(rows)),
+        )
 }
 
 /// How a message's blocks draw beyond its parts.
@@ -3857,6 +3467,9 @@ fn message(
             };
             let line = match shows {
                 Showing::Whole => draw(i, block, "message.text"),
+                Showing::Partly(_) if matches!(block, RichBlock::Tools(_)) => {
+                    draw(i, block, "message.text")
+                }
                 Showing::Partly(part) => div()
                     .relative()
                     .child(hidden(draw(i, block, "message.full")))
@@ -3909,7 +3522,10 @@ fn message(
                 .line_height(px(BUBBLE_LINE))
         })
         .when(variant == BubbleVariant::Ghost, |c| {
-            c.px_0().py_0().text_base()
+            c.px_0()
+                .py_0()
+                .text_size(px(BUBBLE_TEXT))
+                .line_height(px(BUBBLE_LINE))
         });
     let bubble = div()
         .id(SharedString::from(format!(
@@ -4801,9 +4417,9 @@ mod tests {
             branch: None,
             checkpoint_ref: None,
         };
-        assert_eq!(header_subtitle(Some(&chat)), Some("claude-sonnet-4".into()));
+        assert_eq!(header_subtitle(Some(&chat)), Some("Sonnet 4".into()));
         chat.status = ChatStatus::Running;
-        assert_eq!(header_subtitle(Some(&chat)), Some("claude-sonnet-4".into()));
+        assert_eq!(header_subtitle(Some(&chat)), Some("Sonnet 4".into()));
         chat.model = None;
         chat.status = ChatStatus::Error;
         assert_eq!(header_subtitle(Some(&chat)), Some("Claude".into()));

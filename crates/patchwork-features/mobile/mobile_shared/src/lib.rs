@@ -26,7 +26,6 @@ use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, Global,
@@ -34,7 +33,7 @@ use gpui::{
     RenderOnce, ScrollEvent, ScrollSource, SharedString, Styled as _, TouchClickEvent, TouchPhase,
     Window, canvas, div, px,
 };
-use patchwork_design_theme::icons::{IconName, icon};
+use patchwork_design_theme::icons::{IconName, Spinner, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm};
 
 /// The height of a field or a button a thumb taps: 44, the smallest a touch target should be.
@@ -45,11 +44,8 @@ pub const BUTTON_GAP: f32 = 8.;
 pub const PRESSED: f32 = 0.16;
 /// The corner radius of fields and buttons.
 pub const CONTROL_RADIUS: f32 = 10.;
-/// The size of the dot that marks an agent running a turn.
-const DOT: f32 = 6.;
-/// How long the live dot takes to fade and come back once.
-const PULSE: Duration = Duration::from_millis(1400);
-const DOT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></svg>"#;
+/// The size of the spinner that marks an agent running a turn.
+const SPIN: f32 = 12.;
 /// The size of a list row's mark.
 pub const MARK: f32 = 44.;
 /// The size of a screen's large title.
@@ -70,11 +66,11 @@ pub const DEV_BUILD: bool = option_env!("PATCHWORK_ANDROID_DEV").is_some();
 /// The "Dev" tag the dev build shows beside its name, so it is not mistaken for the release app.
 /// None in the release app.
 #[must_use]
-pub fn dev_tag(t: &Theme) -> Option<gpui::component::tag::Tag> {
+pub fn dev_tag(t: &Theme) -> Option<Div> {
     DEV_BUILD.then(|| {
-        gpui::component::tag::Tag::custom(t.warning_soft, t.warning, t.warning)
-            .xsmall()
-            .rounded_full()
+        div()
+            .text_size(px(patchwork_design_theme::fs_sm()))
+            .text_color(t.text_muted)
             .child("Dev")
     })
 }
@@ -403,47 +399,16 @@ pub fn empty_state(title: &'static str, t: &Theme) -> Empty {
     )
 }
 
-/// A still accent dot, as the one that marks a live connection.
-fn dot(t: &Theme) -> Div {
-    div().flex_none().size(px(DOT)).rounded_full().bg(t.accent)
-}
-
-/// The dot that marks an agent running a turn, the one place the accent shows in a list. It
-/// breathes, fading and coming back, while the agent works; `id` keeps its place in the pulse.
+/// The spinner that marks an agent running a turn, as the desktop sidebar shows it.
 pub fn live_dot(id: impl Into<ElementId>, t: &Theme) -> impl IntoElement {
-    LiveDot {
-        id: id.into(),
-        theme: *t,
-    }
-}
-
-/// The breathing dot of [`live_dot`], still when the system turns animation off.
-#[derive(IntoElement)]
-struct LiveDot {
-    id: ElementId,
-    theme: Theme,
-}
-
-impl RenderOnce for LiveDot {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        match motion::timed(animation_scale(cx), PULSE) {
-            Some(pulse) => gpui::svg()
-                .data(DOT_SVG)
-                .flex_none()
-                .size(px(DOT))
-                .text_color(self.theme.accent)
-                .with_timed_transformation(
-                    gpui::TimedTransformation::new(pulse)
-                        .from(gpui::Transformation::alpha(0.3))
-                        .to(gpui::Transformation::alpha(1.))
-                        .with_easing(gpui::Easing::EaseInOut)
-                        .alternate(),
-                )
-                .id(self.id)
-                .into_any_element(),
-            None => dot(&self.theme).into_any_element(),
-        }
-    }
+    div()
+        .id(id.into())
+        .flex_none()
+        .size(px(SPIN))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Spinner::new().with_size(px(SPIN)).color(t.accent_text))
 }
 
 /// A named tap of the phone's vibration motor, after Android's haptic feedback constants.
@@ -723,6 +688,38 @@ pub fn agent_name(agent: &str) -> String {
     })
 }
 
+/// The name a chat on agent `agent` and `model` shows for its model, such as "Opus 5.5" for
+/// `claude-opus-5-5`, or the agent's name on its default model.
+#[must_use]
+pub fn model_name(agent: &str, model: Option<&str>) -> String {
+    let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) else {
+        return agent_name(agent);
+    };
+    let model = model.rsplit_once('/').map_or(model, |(_, tail)| tail);
+    let Some(rest) = model.strip_prefix("claude-") else {
+        return model.to_owned();
+    };
+    let mut words = Vec::new();
+    let mut version = Vec::new();
+    for part in rest.split('-').filter(|part| !part.is_empty()) {
+        if part.chars().all(|c| c.is_ascii_digit()) {
+            if part.len() <= 2 {
+                version.push(part);
+            }
+        } else {
+            words.push(agent_name(part));
+        }
+    }
+    if !version.is_empty() {
+        words.push(version.join("."));
+    }
+    if words.is_empty() {
+        model.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
 /// `n` with `one` or `many` after it, as in "1 chat" or "12 chats".
 #[must_use]
 pub fn count(n: usize, one: &str, many: &str) -> String {
@@ -753,7 +750,7 @@ mod tests {
     use patchwork_design_theme::icons::IconName;
     use patchwork_design_theme::Theme;
 
-    use super::{agent_name, count, matches, round_button, set_absorb_fling};
+    use super::{agent_name, count, matches, model_name, round_button, set_absorb_fling};
 
     struct ButtonHarness {
         taps: Rc<Cell<usize>>,
@@ -799,6 +796,24 @@ mod tests {
     fn an_agents_id_reads_as_its_name() {
         assert_eq!(agent_name("claude"), "Claude");
         assert_eq!(agent_name(""), "");
+    }
+
+    #[test]
+    fn model_names_read_as_people_say_them() {
+        assert_eq!(model_name("claude", Some("claude-opus-5-5")), "Opus 5.5");
+        assert_eq!(
+            model_name("claude", Some("anthropic/claude-sonnet-4")),
+            "Sonnet 4"
+        );
+        assert_eq!(
+            model_name("claude", Some("claude-opus-4-1-20250805")),
+            "Opus 4.1"
+        );
+        assert_eq!(
+            model_name("claude", Some("claude-3-5-haiku-20241022")),
+            "Haiku 3.5"
+        );
+        assert_eq!(model_name("codex", Some("gpt-5.1-codex")), "gpt-5.1-codex");
     }
 
     #[test]

@@ -31,10 +31,12 @@ use crate::chats::{approval_badge, approval_counts, hold};
 use patchwork_mobile_shared::hold::{Hold, Run, on_hold};
 use patchwork_mobile_shared::overlay;
 use patchwork_mobile_shared::pull::{Pull, on_pull, pull_gap};
+use patchwork_mobile_shared::time::{ago_ms, now_ms};
 use patchwork_mobile_shared::{CONTROL_RADIUS, TOUCH, field_box, live_dot, round_button};
 
 /// The height of one row in the menu.
 const ROW: f32 = 36.;
+const TRAILING: f32 = 36.;
 
 /// What the menu asks the app for. Each also shuts the menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,7 +264,7 @@ fn heading(text: &'static str, t: &Theme) -> impl IntoElement {
         .text_size(px(fs_sm()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
-        .child(text)
+        .child(text.to_uppercase())
 }
 
 fn place(
@@ -276,18 +278,6 @@ fn place(
     let badge = (count > 0).then(|| {
         div()
             .flex_none()
-            .min_w(px(22.))
-            .h(px(22.))
-            .px_1p5()
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(if highlight {
-                t.warning_soft
-            } else {
-                t.bg_hover
-            })
             .text_size(px(fs_sm()))
             .when(highlight, |d| d.font_weight(FontWeight::SEMIBOLD))
             .text_color(if highlight { t.warning } else { t.text_muted })
@@ -332,29 +322,22 @@ impl DrawerScreen {
             RowKind::Found => "found",
         };
         let key = ElementId::from(SharedString::from(format!("drawer.{section}:{id}")));
-        let provider = patchwork_mobile_shared::agent_mark(&chat.agent, chat.model.as_deref(), 16.)
-            .map(|mark| {
-                div()
-                    .flex_none()
-                    .size(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(t.text_muted)
-                    .child(mark)
-            });
-        let hash = (kind != RowKind::Found).then(|| {
+        let provider = div()
+            .flex_none()
+            .size(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(fs_md()))
+            .text_color(t.text_muted)
+            .child("#");
+        let when = (!live && pending_approvals == 0).then(|| {
             div()
                 .flex_none()
-                .text_size(px(fs_md()))
-                .text_color(t.text_muted)
-                .child("#")
+                .text_size(px(fs_sm()))
+                .text_color(t.text_subtle)
+                .child(ago_ms(chat.updated_at, now_ms()))
         });
-        let (lead, trail) = if hash.is_some() {
-            (hash, provider)
-        } else {
-            (provider, None)
-        };
         let item = ListItem::new(key.clone())
             .h(px(ROW))
             .px_3()
@@ -371,8 +354,7 @@ impl DrawerScreen {
                         RowKind::Thread | RowKind::Chat => row.gap_1p5(),
                         RowKind::Found => row.gap_3(),
                     })
-                    .when(kind == RowKind::Thread, gpui::Styled::pl_6)
-                    .children(lead)
+                    .child(provider)
                     .child(
                         div()
                             .flex_1()
@@ -382,9 +364,18 @@ impl DrawerScreen {
                             .text_color(t.text)
                             .child(title_of(chat)),
                     )
-                    .children((pending_approvals > 0).then(|| approval_badge(pending_approvals, t)))
-                    .children((pending_approvals == 0 && live).then(|| live_dot(key, t)))
-                    .children(trail),
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .w(px(TRAILING))
+                            .justify_end()
+                            .children(
+                                (pending_approvals > 0)
+                                    .then(|| approval_badge(pending_approvals, t)),
+                            )
+                            .children((pending_approvals == 0 && live).then(|| live_dot(key, t)))
+                            .children(when),
+                    ),
             )
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(DrawerEvent::OpenChat(id.clone()));
@@ -412,7 +403,7 @@ impl DrawerScreen {
         } else {
             IconName::CaretDown
         };
-        icon(glyph, 14.).text_color(t.text_muted)
+        icon(glyph, 12.).text_color(t.text_muted)
     }
 
     /// A row for a project named `name`; a long press opens its menu beside it, lit meanwhile.
@@ -437,8 +428,22 @@ impl DrawerScreen {
             .px_3()
             .rounded(px(CONTROL_RADIUS))
             .when(lit, |item| item.bg(patchwork_mobile_shared::lit(t)))
-            .child(
-                h_flex()
+            .child(match folded {
+                Some(folded) => h_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(Self::fold_caret(folded, t))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(fs_sm()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_muted)
+                            .child(name.to_uppercase()),
+                    ),
+                None => h_flex()
                     .w_full()
                     .gap_3()
                     .child(icon(IconName::FolderSimple, 20.).text_color(t.text_muted))
@@ -450,9 +455,8 @@ impl DrawerScreen {
                             .text_size(px(fs_md()))
                             .text_color(t.text)
                             .child(name.to_string()),
-                    )
-                    .children(folded.map(|folded| Self::fold_caret(folded, t))),
-            )
+                    ),
+            })
             .on_click({
                 let project = project.clone();
                 cx.listener(move |this, _, _, cx| {
@@ -510,6 +514,8 @@ impl DrawerScreen {
         });
         field_box(focused, t)
             .id("drawer.search")
+            .bg(t.bg_editor)
+            .when(!focused, |d| d.border_color(t.bg_editor))
             .rounded_full()
             .gap_2()
             .pr_0()
@@ -578,15 +584,6 @@ impl Render for DrawerScreen {
         if query.is_empty() {
             let places = [
                 place(
-                    "drawer.projects",
-                    IconName::FolderSimple,
-                    "Projects",
-                    0,
-                    false,
-                    &t,
-                )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowProjects))),
-                place(
                     "drawer.approvals",
                     IconName::Bell,
                     "Approvals",
@@ -621,7 +618,26 @@ impl Render for DrawerScreen {
                 }
             }
             if !parts.projects.is_empty() {
-                body.push(heading("Projects", &t).into_any_element());
+                body.push(
+                    h_flex()
+                        .id("drawer.projects")
+                        .items_center()
+                        .justify_between()
+                        .pr_3()
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.75))
+                        .child(heading("Projects", &t))
+                        .child(
+                            div()
+                                .pt_3()
+                                .pb_1()
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text_muted)
+                                .child("See all"),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowProjects)))
+                        .into_any_element(),
+                );
                 for group in &parts.projects {
                     let folded = self.folded.contains(&group.key);
                     let GroupKey::Project(id) = &group.key;

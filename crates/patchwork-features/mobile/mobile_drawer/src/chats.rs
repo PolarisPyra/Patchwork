@@ -28,10 +28,9 @@ use patchwork_mobile_shared::overlay;
 use patchwork_mobile_shared::hold::{Hold, on_hold};
 use patchwork_mobile_shared::pull::{Pull, on_pull, pull_gap};
 use crate::search::Search;
-use patchwork_mobile_shared::time::{now_ms, short_ms};
+use patchwork_mobile_shared::time::{ago_ms, now_ms};
 use patchwork_mobile_shared::{
-    MARK, agent_name, empty_state, lead_button, list_head, list_row, mark, round_button,
-    search_button,
+    MARK, empty_state, lead_button, list_head, list_row, mark, round_button, search_button,
 };
 
 /// How many chats at the top of a project's list fetch their messages when the list opens.
@@ -243,7 +242,8 @@ fn preview(chat: &Chat, pending_approvals: usize, t: &Theme) -> AnyElement {
             .text_color(t.danger)
             .child("Failed")
             .into_any_element(),
-        ChatStatus::Idle => agent_name(&chat.agent).into_any_element(),
+        ChatStatus::Idle => patchwork_mobile_shared::model_name(&chat.agent, chat.model.as_deref())
+            .into_any_element(),
     }
 }
 
@@ -375,7 +375,7 @@ pub(crate) fn chat_row(chat: &Chat, pending_approvals: usize, now: u64, t: &Them
     let time = if live {
         "Now".to_string()
     } else {
-        short_ms(chat.updated_at, now)
+        ago_ms(chat.updated_at, now)
     };
     let glyph = if chat.pinned {
         IconName::PushPin
