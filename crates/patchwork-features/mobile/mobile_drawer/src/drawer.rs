@@ -85,7 +85,8 @@ pub struct Groups<'a> {
     pub projects: Vec<Group<'a>>,
 }
 
-/// Sorts `chats` into the menu's groups; archived chats are in none.
+/// Sorts `chats` into the menu's groups. Archived chats are in none, and neither are chats in no
+/// listed project, which the desktop's sidebar leaves to search as well.
 #[must_use]
 pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
     let mut out = Groups::default();
@@ -97,11 +98,6 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
             chats: Vec::new(),
         })
         .collect();
-    let mut loose = Group {
-        key: GroupKey::Project(None),
-        name: "Other chats".into(),
-        chats: Vec::new(),
-    };
     for chat in chats.iter().filter(|c| c.archived_at.is_none()) {
         if let Some(agent) = &chat.run_of {
             let at = out
@@ -124,13 +120,14 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
                 .iter_mut()
                 .find(|group| matches!(&group.key, GroupKey::Project(Some(known)) if known == id))
         });
-        own.unwrap_or(&mut loose).chats.push(chat);
+        if let Some(own) = own {
+            own.chats.push(chat);
+        }
     }
     out.agents.sort_by_key(|group| group.name.to_lowercase());
     for group in &mut out.agents {
         group.chats.sort_by_key(|c| std::cmp::Reverse(c.created_at));
     }
-    listed.push(loose);
     listed.retain(|group| !group.chats.is_empty());
     for group in &mut listed {
         group
@@ -851,7 +848,7 @@ impl Render for DrawerScreen {
                             .track_scroll(self.pull.scroll())
                             .overflow_y_scroll()
                             .restrict_scroll_to_axis()
-                            .child(v_flex().w_full().min_h_full().children(body)),
+                            .child(v_flex().w_full().min_h_full().gap_0p5().children(body)),
                     )
                     .vertical_scrollbar(self.pull.scroll()),
             )
@@ -1052,10 +1049,9 @@ mod tests {
                     "Patchwork",
                     vec!["pinned".to_string(), "new".to_string(), "old".to_string()]
                 ),
-                ("Other chats", vec!["loose".to_string()]),
             ]
         );
-        assert_eq!(parts.projects[2].key, GroupKey::Project(None));
+        assert_eq!(parts.projects[1].key, GroupKey::Project(Some("p".into())));
         assert_eq!(parts.agents[1].key, GroupKey::Agent("velvet gecko".into()));
     }
 
