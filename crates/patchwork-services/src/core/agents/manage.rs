@@ -6,6 +6,7 @@ use super::types::{BlockedTools, Agent};
 use crate::core::Core;
 use crate::core::backgrounds::ChatBackground;
 use crate::core::Error;
+use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::gateway::Platform;
 use crate::core::system::{new_id, now_ms};
 use crate::core::chats::AccessMode;
@@ -295,22 +296,30 @@ impl Core {
         names
     }
 
-    /// Deletes agent `id` and the files it knows. Its runs stay, as plain chats.
+    /// Deletes agent `id` and the files it knows. Its runs go to the archive, as plain chats.
     ///
     /// # Errors
     ///
-    /// Returns an error when the agent cannot be deleted or its runs cannot be unlinked.
+    /// Returns an error when the agent cannot be deleted or its runs cannot be archived and
+    /// unlinked.
     pub fn remove_agent(&self, id: &str) -> Result<(), Error> {
         self.store.remove_agent(id)?;
-        let runs: Vec<String> = self.store.with_chats(|chats| {
+        let runs: Vec<(String, bool)> = self.store.with_chats(|chats| {
             chats
                 .iter()
                 .filter(|t| t.agent_id.as_deref() == Some(id))
-                .map(|t| t.id.clone())
+                .map(|t| (t.id.clone(), t.archived_at.is_some()))
                 .collect()
         });
-        for run in runs {
+        for (run, archived) in runs {
+            if !archived {
+                self.set_chat_archived(&run, true)?;
+            }
             self.store.update_chat(&run, |t| t.agent_id = None)?;
+            self.emit(ChatEventEnvelope {
+                chat_id: run,
+                event: ChatEvent::OptionsChanged,
+            });
         }
         if let Some(dir) = self.agent_dir(id)
             && let Err(e) = std::fs::remove_dir_all(&dir)

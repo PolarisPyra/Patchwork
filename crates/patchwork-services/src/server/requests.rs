@@ -15,12 +15,12 @@ use patchwork_protocol::app::{
     AgentInfo, AgentParams, ModelInfo, ProjectInfo, ProjectParams, ServerInfo, Settings,
 };
 use patchwork_protocol::chats::{
-    self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
+    self as client, ArchiveParams, ChatParams, NewChatParams, RunAgentParams, UpdateChatParams,
 };
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUsage,
-    ListAgents, ListChats, ListModels, ListMessages, ListProjects, ListProviders, RemoveProject,
-    SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DeleteRunAgent, GetServerInfo,
+    GetSettings, GetUsage, ListAgents, ListChats, ListModels, ListMessages, ListProjects,
+    ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
@@ -94,6 +94,13 @@ impl Handler for Core {
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
                 core.chats().delete(&chat_id)
             }),
+            DeleteRunAgent::NAME => {
+                answer::<DeleteRunAgent>(params, |RunAgentParams { agent_id }| {
+                    core.remove_agent(&agent_id)?;
+                    core.reload_window_settings();
+                    Ok(())
+                })
+            }
             RemoveProject::NAME => {
                 answer::<RemoveProject>(params, |ProjectParams { project_id }| {
                     core.remove_project(&project_id)?;

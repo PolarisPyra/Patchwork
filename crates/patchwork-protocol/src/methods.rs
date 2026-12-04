@@ -7,7 +7,7 @@
 
 use crate::{Method, NoParams};
 use crate::app::{AgentInfo, AgentParams, ModelInfo, ProjectInfo, ProjectParams, ServerInfo, Settings};
-use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
+use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, RunAgentParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::Message;
 use crate::turns::{AnswerParams, QueuedParams, SendParams, Sent};
@@ -59,6 +59,10 @@ method!(
 method!(
     /// `chats.delete`: deletes a chat for good, with its subagents' chats.
     DeleteChat, "chats.delete", ChatParams, ()
+);
+method!(
+    /// `runs.agent.delete`: deletes the agent chats are runs of; its runs go to the archive.
+    DeleteRunAgent, "runs.agent.delete", RunAgentParams, ()
 );
 method!(
     /// `projects.remove`: removes a project and its chats from Patchwork; its folder stays.
