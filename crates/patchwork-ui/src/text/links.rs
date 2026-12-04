@@ -1,5 +1,7 @@
-//! Where a click on a link in the chat's text goes: a web or mail address to the browser or mail
-//! client, and a file a reply names to the window, which shows it in its file panel.
+//! Where a click on a link in the chat's text goes.
+//!
+//! A web or mail address goes to the browser or mail client, a file a reply names to the window,
+//! which shows it in its file panel, and a chat a message names to the window, which opens it.
 
 // Rust guideline compliant 2026-11-28
 
@@ -15,9 +17,28 @@ struct FileOpener(OpenFile);
 
 impl Global for FileOpener {}
 
+/// What opens a chat a link names, given its id. The window that shows chats sets it.
+struct ChatOpener(OpenFile);
+
+impl Global for ChatOpener {}
+
+/// The scheme of a link to a chat, followed by its id.
+pub const CHAT_SCHEME: &str = "patchwork-chat:";
+
 /// Sets what opens a file a link in the chat's text names, given its path without a line.
 pub fn on_file_link(cx: &mut App, open: impl Fn(String, &mut Window, &mut App) + 'static) {
     cx.set_global(FileOpener(Rc::new(open)));
+}
+
+/// Sets what opens a chat a link in the chat's text names, given its id.
+pub fn on_chat_link(cx: &mut App, open: impl Fn(String, &mut Window, &mut App) + 'static) {
+    cx.set_global(ChatOpener(Rc::new(open)));
+}
+
+/// The id of the chat a link names, or `None` for any other address.
+#[must_use]
+pub fn chat_link(url: &str) -> Option<&str> {
+    url.strip_prefix(CHAT_SCHEME).filter(|id| !id.is_empty())
 }
 
 /// Whether `url` is a web or mail address, which the browser or mail client opens.
@@ -63,17 +84,21 @@ fn strip_line(path: &str) -> &str {
     path
 }
 
-/// Whether a click on `url` can open something: a web or mail address, or a file.
+/// Whether a click on `url` can open something: a web or mail address, a file or a chat.
 #[must_use]
 pub fn clickable(url: &str) -> bool {
-    is_web(url) || file_link(url).is_some()
+    is_web(url) || file_link(url).is_some() || chat_link(url).is_some()
 }
 
 /// Opens `url`: a web or mail address in the browser or mail client, a file in the window's file
-/// panel. Does nothing for any other kind of address.
+/// panel, a chat in the window. Does nothing for any other kind of address.
 pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if is_web(url) {
         cx.open_url(url);
+    } else if let Some(id) = chat_link(url)
+        && let Some(open) = cx.try_global::<ChatOpener>().map(|o| Rc::clone(&o.0))
+    {
+        open(id.to_owned(), window, cx);
     } else if let Some(path) = file_link(url)
         && let Some(open) = cx.try_global::<FileOpener>().map(|o| Rc::clone(&o.0))
     {
@@ -83,7 +108,7 @@ pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clickable, file_link, is_web};
+    use super::{chat_link, clickable, file_link, is_web};
 
     #[test]
     fn web_and_mail_addresses_are_web() {
@@ -129,5 +154,13 @@ mod tests {
         assert!(clickable("https://example.com"));
         assert!(clickable("README.md"));
         assert!(!clickable("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn chat_links_name_a_chat() {
+        assert_eq!(chat_link("patchwork-chat:abc-1"), Some("abc-1"));
+        assert_eq!(chat_link("patchwork-chat:"), None);
+        assert_eq!(file_link("patchwork-chat:abc-1"), None);
+        assert!(clickable("patchwork-chat:abc-1"));
     }
 }

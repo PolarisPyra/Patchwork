@@ -274,6 +274,13 @@ pub fn run() -> i32 {
                     });
                 });
             });
+            patchwork_design_theme::text::links::on_chat_link(cx, move |id, _, cx| {
+                cx.defer(move |cx| {
+                    let _ = with_workspace(window, cx, |workspace, _, cx| {
+                        workspace.open_chat(&id, cx);
+                    });
+                });
+            });
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

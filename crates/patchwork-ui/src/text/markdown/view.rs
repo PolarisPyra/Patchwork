@@ -6,8 +6,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::base::text::{
-    CodeBlock, Link, MarkdownExtensions, MarkdownNode, MarkdownParseContext, SelectionFormat,
-    TextView, TextViewStyle, markdown_ast,
+    CodeBlock, InlineElement, InlineRenderContext, Link, MarkdownExtensions, MarkdownNode,
+    MarkdownParseContext, MarkdownPlugin, SelectionFormat, TextView, TextViewStyle, markdown_ast,
 };
 use gpui::component::clipboard::Clipboard;
 use gpui::{
@@ -18,7 +18,7 @@ use crate::{Theme, font_mono, fs_lg, fs_md, fs_sm, fs_xs, radius, radius_sm, the
 
 use super::store::state_for;
 use super::tree::{self, TreeBlock};
-use crate::text::links::{clickable, open_link};
+use crate::text::links::{chat_link, clickable, open_link};
 use crate::text::selection::{Owner, claim};
 
 /// Markdown drawn by the kit's text view: selectable, its code highlighted, its links opening
@@ -47,8 +47,9 @@ pub fn markdown(source: impl Into<SharedString>, key: impl Into<SharedString>) -
     }
 }
 
-/// A user message as Markdown: its `/goal`, `$skill`, `&agent` and `@path` chips are drawn in
-/// the inline-code style.
+/// A user message as Markdown, its source made by
+/// [`plain_with_chips`](super::plain_with_chips): its inline code, which is only its chips, is
+/// drawn as chips in the text's own font, each colored by its sigil.
 #[must_use]
 pub fn user_markdown(source: impl Into<SharedString>, key: impl Into<SharedString>) -> Markdown {
     Markdown {
@@ -82,7 +83,7 @@ impl RenderOnce for Markdown {
         let state = state_for(&self.key, &self.source, self.chips, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
-        let extensions = extensions(cx);
+        let extensions = extensions(self.chips, cx);
         let mut root = div().w_full().min_w_0().when(self.after_cut, Styled::pt_2);
         root.style().refine(&self.style);
         root
@@ -172,16 +173,25 @@ pub fn code_label(lang: Option<&str>) -> SharedString {
 }
 
 /// The blocks Patchwork draws itself: an `svg` block as its drawing, a tree such as a folder
-/// layout as gpui-kit's tree, a `choices` block as nothing (the choices show above the composer). Made once, so a text is not parsed again every frame.
-struct Extensions(MarkdownExtensions);
+/// layout as gpui-kit's tree, a `choices` block as nothing (the choices show above the composer),
+/// and in a user message each chip as a [`Chip`]. Made once, so a text is not parsed again every
+/// frame.
+struct Extensions {
+    plain: MarkdownExtensions,
+    chips: MarkdownExtensions,
+}
 
 impl Global for Extensions {}
 
-fn extensions(cx: &mut App) -> MarkdownExtensions {
+fn extensions(chips: bool, cx: &mut App) -> MarkdownExtensions {
     if let Some(extensions) = cx.try_global::<Extensions>() {
-        return extensions.0.clone();
+        return if chips {
+            extensions.chips.clone()
+        } else {
+            extensions.plain.clone()
+        };
     }
-    let extensions = MarkdownExtensions::default()
+    let plain = MarkdownExtensions::default()
         .block_parser(parse_block)
         .block_renderer("svg", draw_svg)
         .block_renderer("tree", |node, window, cx| match node.data::<TreeBlock>() {
@@ -189,8 +199,93 @@ fn extensions(cx: &mut App) -> MarkdownExtensions {
             None => gpui::Empty.into_any_element(),
         })
         .block_renderer("choices", |_, _, _| gpui::Empty);
-    cx.set_global(Extensions(extensions.clone()));
-    extensions
+    let extensions = Extensions {
+        chips: plain.clone().plugin(Chips),
+        plain,
+    };
+    let chosen = if chips {
+        extensions.chips.clone()
+    } else {
+        extensions.plain.clone()
+    };
+    cx.set_global(extensions);
+    chosen
+}
+
+/// A user message's chip: its text, the sigil it starts with, and the chat link it opens, if any.
+struct Chip {
+    text: SharedString,
+    sigil: char,
+    link: Option<SharedString>,
+}
+
+/// Draws a user message's inline code, which is only its chips, as chips colored by their sigil.
+struct Chips;
+
+impl MarkdownPlugin for Chips {
+    fn name(&self) -> &'static str {
+        "chip"
+    }
+
+    fn parse(
+        &self,
+        node: &markdown_ast::Node,
+        cx: &MarkdownParseContext<'_>,
+    ) -> Option<MarkdownNode> {
+        let (text, link) = match node {
+            markdown_ast::Node::InlineCode(code) => (code.value.clone(), None),
+            markdown_ast::Node::Link(link) if chat_link(&link.url).is_some() => {
+                let [markdown_ast::Node::InlineCode(code)] = link.children.as_slice() else {
+                    return None;
+                };
+                (
+                    code.value.clone(),
+                    Some(SharedString::from(link.url.clone())),
+                )
+            }
+            _ => return None,
+        };
+        let sigil = text.chars().next()?;
+        let source = cx.node_source(node).unwrap_or_default().to_owned();
+        let chip = Chip {
+            text: SharedString::from(text.clone()),
+            sigil,
+            link,
+        };
+        Some(MarkdownNode::new("chip", chip).text(text).markdown(source))
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let chip = node.data::<Chip>()?;
+        let (ink, background) = theme(cx).chip(chip.sigil);
+        let font = context.text_style().font();
+        let (size, height) = (context.font_size(), context.line_height());
+        let text_system = window.text_system();
+        let baseline = text_system.baseline_offset(text_system.resolve_font(&font), size, height);
+        let id = ElementId::from(("chip", hash_of(node.as_markdown())));
+        let element = div()
+            .id(id)
+            .h(height)
+            .px_0p5()
+            .rounded(px(radius_sm()))
+            .bg(background)
+            .text_color(ink)
+            .font(font)
+            .text_size(size)
+            .line_height(height)
+            .child(chip.text.clone())
+            .when_some(chip.link.clone(), |el, url| {
+                el.cursor_pointer()
+                    .on_click(move |_, window, cx| open_link(&url, window, cx))
+            });
+        Some(InlineElement::new(element).with_baseline(baseline))
+    }
 }
 
 /// An `svg` block's drawing, and its source to show if it cannot be drawn.

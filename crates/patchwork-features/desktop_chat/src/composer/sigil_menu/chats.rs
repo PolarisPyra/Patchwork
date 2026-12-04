@@ -122,6 +122,7 @@ impl Composer {
         cx: &mut App,
     ) -> Vec<Attachment> {
         let picked = std::mem::take(&mut self.sigil.picked_chats);
+        self.editor.update(cx, |e, _| e.set_mentions(Vec::new()));
         let ids = patchwork_design_theme::chat::sigils::referenced_chats(text, &picked);
         if ids.is_empty() {
             return Vec::new();

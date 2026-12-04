@@ -10,6 +10,7 @@ use std::rc::Rc;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::field::TextArea;
+use crate::text::markdown::chip_spans;
 
 pub(crate) const BOLD: u8 = 1;
 pub(crate) const ITALIC: u8 = 1 << 1;
@@ -17,9 +18,86 @@ pub(crate) const CODE: u8 = 1 << 2;
 pub(crate) const STRIKE: u8 = 1 << 3;
 /// A mark that makes the style, such as `**` or `#`, drawn dimmed.
 pub(crate) const MARK: u8 = 1 << 4;
+/// A chip: a chat named with `#`, or with `chips` a `/goal`, `$skill`, `&agent` or `@path`.
+/// Its sigil is kept in the [`KIND`] bits, by its place in [`SIGILS`].
+pub(crate) const MENTION: u8 = 1 << 5;
+/// The bits of a chip's flags that name its sigil.
+pub(crate) const KIND: u8 = 0b111;
+/// The sigils a chip starts with, by kind.
+pub(crate) const SIGILS: [char; 5] = ['#', '/', '$', '&', '@'];
 
-/// The style of each byte of `text`, as a set of the flags above.
-pub(crate) fn styles(text: &str) -> Vec<u8> {
+/// The kind of a chip that starts with `sigil`.
+fn kind_of(sigil: char) -> u8 {
+    match sigil {
+        '/' => 1,
+        '$' => 2,
+        '&' => 3,
+        '@' => 4,
+        _ => 0,
+    }
+}
+
+/// Where each of `mentions` stands in `text` as a word of its own.
+fn mention_spans(text: &str, mentions: &[String]) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for mention in mentions.iter().filter(|m| !m.is_empty()) {
+        for (start, _) in text.match_indices(mention.as_str()) {
+            let end = start + mention.len();
+            let before = text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            let after = text[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
+            if before && after && spans.iter().all(|s| s.end <= start || s.start >= end) {
+                spans.push(start..end);
+            }
+        }
+    }
+    spans
+}
+
+/// The style of each byte of `text`, as a set of the flags above: its Markdown when `markdown`,
+/// and each of `mentions` drawn as a chip, not as the heading its `#` would start. With
+/// `chips`, `/goal`, `$skill`, `&agent` and `@path` are chips too.
+pub(crate) fn styles(text: &str, mentions: &[String], markdown: bool, chips: bool) -> Vec<u8> {
+    let mut spans: Vec<(Range<usize>, u8)> = mention_spans(text, mentions)
+        .into_iter()
+        .map(|span| (span, 0))
+        .collect();
+    if chips {
+        let mut at = 0;
+        for (n, line) in text.split_inclusive('\n').enumerate() {
+            for (range, sigil) in chip_spans(line, n == 0) {
+                let range = at + range.start..at + range.end;
+                if spans
+                    .iter()
+                    .all(|(s, _)| s.end <= range.start || s.start >= range.end)
+                {
+                    spans.push((range, kind_of(sigil)));
+                }
+            }
+            at += line.len();
+        }
+    }
+    let masked;
+    let parsed = if spans.is_empty() {
+        text
+    } else {
+        let mut bytes = text.as_bytes().to_vec();
+        for (span, _) in &spans {
+            for b in &mut bytes[span.clone()] {
+                if b.is_ascii_punctuation() {
+                    *b = b'm';
+                }
+            }
+        }
+        masked = String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned());
+        masked.as_str()
+    };
+    let text = parsed;
     let mut flags = vec![0_u8; text.len()];
     let mut set = |range: Range<usize>, flag: u8| {
         let range = range.start.min(text.len())..range.end.min(text.len());
@@ -28,7 +106,10 @@ pub(crate) fn styles(text: &str) -> Vec<u8> {
         }
     };
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    let events = Parser::new_ext(text, options)
+        .into_offset_iter()
+        .take_while(|_| markdown);
+    for (event, range) in events {
         let source = &text[range.clone()];
         match event {
             Event::Start(Tag::Strong) => {
@@ -69,6 +150,11 @@ pub(crate) fn styles(text: &str) -> Vec<u8> {
             _ => {}
         }
     }
+    for (span, kind) in spans {
+        for f in &mut flags[span] {
+            *f = MENTION | kind;
+        }
+    }
     flags
 }
 
@@ -99,25 +185,38 @@ fn item_marker(source: &str) -> usize {
 impl TextArea {
     /// The style of each byte, when the field styles Markdown and has text to style.
     pub(crate) fn styles(&self) -> Option<Rc<[u8]>> {
-        if !self.markdown || self.masked || self.content.is_empty() {
+        if self.masked || self.content.is_empty() || !(self.markdown || self.chips) {
             return None;
         }
         let mut styled = self.styled.borrow_mut();
         if styled.0 != self.content {
             styled.0.clone_from(&self.content);
-            styled.1 = Rc::from(styles(&self.content));
+            styled.1 = Rc::from(styles(
+                &self.content,
+                &self.mentions,
+                self.markdown,
+                self.chips,
+            ));
         }
         Some(Rc::clone(&styled.1))
+    }
+
+    /// Sets the chats named in the text, each as `# Title`, which are drawn as chips.
+    pub fn set_mentions(&mut self, mentions: Vec<String>) {
+        if self.mentions != mentions {
+            self.mentions = mentions;
+            self.styled.borrow_mut().0.clear();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BOLD, CODE, ITALIC, MARK, STRIKE, item_marker, styles};
+    use super::{BOLD, CODE, ITALIC, MARK, MENTION, SIGILS, STRIKE, item_marker, styles};
 
     #[test]
     fn bold_text_keeps_its_marks_dimmed() {
-        let flags = styles("a **b** c");
+        let flags = styles("a **b** c", &[], true, false);
 
         assert_eq!(flags[0], 0);
         assert_eq!(flags[2], BOLD | MARK);
@@ -129,15 +228,15 @@ mod tests {
 
     #[test]
     fn italic_code_and_strike_take_their_flags() {
-        assert_eq!(styles("_i_")[1], ITALIC);
-        assert_eq!(styles("`c`")[1], CODE);
-        assert_eq!(styles("`c`")[0], CODE | MARK);
-        assert_eq!(styles("~~s~~")[2], STRIKE);
+        assert_eq!(styles("_i_", &[], true, false)[1], ITALIC);
+        assert_eq!(styles("`c`", &[], true, false)[1], CODE);
+        assert_eq!(styles("`c`", &[], true, false)[0], CODE | MARK);
+        assert_eq!(styles("~~s~~", &[], true, false)[2], STRIKE);
     }
 
     #[test]
     fn headings_dim_their_hashes() {
-        let flags = styles("## Title");
+        let flags = styles("## Title", &[], true, false);
 
         assert_eq!(flags[0], BOLD | MARK);
         assert_eq!(flags[1], BOLD | MARK);
@@ -145,11 +244,62 @@ mod tests {
     }
 
     #[test]
+    fn a_named_chat_is_a_chip_not_a_heading() {
+        let mentions = vec!["# Greeting, no task".to_string()];
+        let text = "# Greeting, no task what **was** said";
+        let flags = styles(text, &mentions, true, false);
+
+        assert!(flags[..19].iter().all(|f| *f == MENTION));
+        assert_eq!(flags[20], 0);
+        assert_eq!(flags[27], BOLD);
+    }
+
+    #[test]
+    fn a_named_chat_inside_a_word_is_not_a_chip() {
+        let mentions = vec!["# A".to_string()];
+
+        assert_eq!(styles("x# A", &mentions, true, false)[1], 0);
+        assert_eq!(styles("# Ab", &mentions, true, false)[0], BOLD | MARK);
+    }
+
+    #[test]
+    fn without_markdown_only_named_chats_are_styled() {
+        let mentions = vec!["# A".to_string()];
+        let flags = styles("# A **b**\n# Title", &mentions, false, false);
+
+        assert_eq!(flags[0], MENTION);
+        assert!(flags[3..].iter().all(|f| *f == 0));
+    }
+
+    #[test]
+    fn with_chips_sigils_are_chips_too() {
+        let flags = styles("/goal use $review on @a.rs", &[], false, true);
+
+        assert!(flags[..5].iter().all(|f| *f == MENTION | 1));
+        assert_eq!(flags[6], 0);
+        assert_eq!(flags[10], MENTION | 2);
+        assert_eq!(flags[22], MENTION | 4);
+    }
+
+    #[test]
+    fn each_chip_keeps_its_sigil() {
+        let mentions = vec!["# A".to_string()];
+        let text = "/goal # A $s &a @a.rs";
+        let flags = styles(text, &mentions, false, true);
+
+        for (at, sigil) in [(0, '/'), (6, '#'), (10, '$'), (13, '&'), (16, '@')] {
+            let kind = usize::from(flags[at] & super::KIND);
+            assert_eq!(flags[at] & MENTION, MENTION);
+            assert_eq!(SIGILS[kind], sigil, "at {at} in {text:?}");
+        }
+    }
+
+    #[test]
     fn list_and_quote_markers_are_dimmed() {
-        assert_eq!(styles("- item")[0], MARK);
-        assert_eq!(styles("- item")[2], 0);
-        assert_eq!(styles("> quoted")[0], MARK);
-        assert_eq!(styles("> quoted")[2], 0);
+        assert_eq!(styles("- item", &[], true, false)[0], MARK);
+        assert_eq!(styles("- item", &[], true, false)[2], 0);
+        assert_eq!(styles("> quoted", &[], true, false)[0], MARK);
+        assert_eq!(styles("> quoted", &[], true, false)[2], 0);
     }
 
     #[gpui::test]

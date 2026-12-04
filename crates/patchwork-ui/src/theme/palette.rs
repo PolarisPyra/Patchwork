@@ -315,6 +315,20 @@ impl Theme {
         self.text_selection().opacity(0.5)
     }
 
+    /// A chip's text and background, by the sigil it starts with: a chat's `#` in the accent,
+    /// `/goal`, `$skill`, `&agent` and `@path` each in a hue of its own.
+    #[must_use]
+    pub fn chip(&self, sigil: char) -> (Hsla, Hsla) {
+        let ink = match sigil {
+            '/' => self.hues[2],
+            '$' => self.hues[1],
+            '&' => self.hues[3],
+            '@' => self.hues[6],
+            _ => return (self.accent_text, self.bg_accent_soft),
+        };
+        (ink, ink.opacity(0.16))
+    }
+
     /// Behind every match of a find that is not the current one.
     #[must_use]
     pub fn find_match(&self) -> Hsla {

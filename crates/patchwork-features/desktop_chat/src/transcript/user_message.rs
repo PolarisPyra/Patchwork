@@ -13,12 +13,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Div, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img, prelude::*, px,
-    relative,
+    AnyElement, App, Div, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img, prelude::*,
+    px, relative,
 };
 use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
 
-use patchwork_design_theme::text::markdown::user_markdown;
+use patchwork_design_theme::text::display_title;
+use patchwork_design_theme::text::markdown::{plain_with_chips, user_markdown};
+use crate::composer::sigil_menu::chats::context_name;
 use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::{fs_md, fs_xs, radius, radius_sm, Theme};
 use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
@@ -240,9 +242,40 @@ pub trait UserMessageExt: ChatWindow {
 
 impl<W: ChatWindow> UserMessageExt for W {}
 
-/// The text a user message shows: all of it, or the first lines of a long one not expanded. Find
-/// in chat searches the same text.
-pub(crate) fn shown_text(m: &Message, expanded: bool) -> String {
+/// The text a user message shows, as it was typed: all of it, or the first lines of a long one
+/// not expanded, with its chips and the chats it names as links to them. Find in chat searches
+/// the same text.
+pub(crate) fn shown_text(m: &Message, expanded: bool, cx: &App) -> String {
+    plain_with_chips(&cut_text(m, expanded), &named_chats(m, cx))
+}
+
+/// The chats a user message brought in, each as its `# Title` and its id while it is kept.
+fn named_chats(m: &Message, cx: &App) -> Vec<(String, Option<String>)> {
+    let attached: Vec<&str> = m
+        .attachments
+        .iter()
+        .map(|a| a.name.as_str())
+        .filter(|name| name.ends_with(" chat.md"))
+        .collect();
+    if attached.is_empty() {
+        return Vec::new();
+    }
+    let chats = &AppState::get(cx).chats;
+    attached
+        .into_iter()
+        .map(
+            |name| match chats.iter().find(|c| context_name(c) == name) {
+                Some(chat) => (
+                    format!("# {}", display_title(chat.title.trim())),
+                    Some(chat.id.clone()),
+                ),
+                None => (format!("# {}", name.trim_end_matches(" chat.md")), None),
+            },
+        )
+        .collect()
+}
+
+fn cut_text(m: &Message, expanded: bool) -> String {
     let full = without_image_markdown(&m.text);
     if full.len() <= LONG_MESSAGE_CHARS || expanded {
         return full;
@@ -311,7 +344,7 @@ pub fn user_message<W: ChatWindow>(w: &W, m: &Message, t: &Theme, cx: &mut Conte
     let full_len = without_image_markdown(&m.text).len();
     let long = full_len > LONG_MESSAGE_CHARS;
     let expanded = w.transcript.user.expanded.contains(&m.id);
-    let text = shown_text(m, expanded);
+    let text = shown_text(m, expanded, cx);
     let working = w.chat.as_ref().is_some_and(is_working);
     let action = |id: String, label: SharedString, glyph: Option<IconName>| {
         patchwork_design_theme::button(SharedString::from(id))

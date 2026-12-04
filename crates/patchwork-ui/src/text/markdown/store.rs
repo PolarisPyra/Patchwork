@@ -12,7 +12,6 @@ use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use crate::theme;
 
-use super::chips::with_chips;
 use super::find::{Found, find_in, highlights};
 
 /// Past this many texts the least recently used are let go, down to [`KEPT_TEXTS`]. A text let go
@@ -24,7 +23,7 @@ const KEPT_TEXTS: usize = 3072;
 struct Slot {
     state: Entity<TextViewState>,
     used: u64,
-    /// The source the state was last given, before its chips, and whether it had them.
+    /// The source the state was last given, and whether it is a user message's.
     source: (String, bool),
     /// The needle last searched for, the text it was searched in, and where it was found.
     searched: Option<(String, RenderedText, Vec<Range<usize>>)>,
@@ -46,15 +45,6 @@ struct Texts {
 }
 
 impl Global for Texts {}
-
-/// The source a text's state holds: a user message's with its chips in the inline-code style.
-fn source_of(source: &str, chips: bool) -> String {
-    if chips {
-        with_chips(source)
-    } else {
-        source.to_owned()
-    }
-}
 
 /// The state of the text `key`, holding `source`, made the first time it is asked for.
 pub(super) fn state_for(
@@ -78,14 +68,12 @@ pub(super) fn state_for(
     });
     if let Some((state, same)) = existing {
         if !same {
-            let source = source_of(raw, chips);
-            state.update(cx, |s, cx| s.set_text(&source, cx));
+            state.update(cx, |s, cx| s.set_text(raw, cx));
         }
         mark_all(key, cx);
         return state;
     }
-    let source = source_of(raw, chips);
-    let state = cx.new(|cx| TextViewState::markdown(&source, cx));
+    let state = cx.new(|cx| TextViewState::markdown(raw, cx));
     let texts = cx.default_global::<Texts>();
     texts.slots.insert(
         key.clone(),
