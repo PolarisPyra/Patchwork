@@ -10,16 +10,16 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Compatibility, Method, NoParams};
-use patchwork_protocol::app::{AgentParams, ServerInfo};
+use patchwork_protocol::{Capabilities, Compatibility, Features, Method, NoParams};
+use patchwork_protocol::app::{AgentParams, DesktopUpdate, ServerInfo};
 use patchwork_protocol::app::ProjectParams;
 use patchwork_protocol::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DescribeDevice, GetServerInfo,
-    GetSettings, GetUsage, ListAgents, ListChats, ListDevices, ListModels, ListMessages,
-    ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn, StopTurn, UnqueueTurn,
-    UpdateChat,
+    GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListChats, ListDevices,
+    ListModels, ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn,
+    StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::pushes::{Appended, Push};
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Upload};
@@ -33,6 +33,7 @@ use crate::transport::{Arrival, ClientError, Ended, RemoteTransport, Transport};
 
 /// How long the session waits before its second try to open a lost socket again. The first try
 /// is made at once, and each wait after is twice the one before.
+const DESKTOP_UPDATE_POLL: Duration = Duration::from_secs(1);
 const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 /// The longest it waits between tries.
 const RECONNECT_MOST: Duration = Duration::from_secs(5);
@@ -63,6 +64,11 @@ pub struct Session {
     pub agents: AgentsStore,
     /// The Patchwork's version and platform, loaded on each connect.
     pub server: Option<ServerInfo>,
+    /// Where updating Patchwork on the computer stands, once loaded.
+    pub desktop_update: Option<DesktopUpdate>,
+    /// Why the last ask to update the computer failed.
+    pub desktop_update_error: Option<String>,
+    polling_desktop_update: bool,
     /// What this device is: its model, system and app version, which it tells the Patchwork
     /// on pairing and on each connect so its list of devices shows more than a name.
     pub about: DeviceAbout,
@@ -376,6 +382,72 @@ impl Session {
             Self::load_messages(open, cx);
         }
         Self::load_agents(cx);
+        Self::load_desktop_update(cx);
+    }
+
+    /// Loads where updating Patchwork on the computer stands, and asks again while it checks or
+    /// downloads. A Patchwork that can't update from here leaves it empty.
+    pub fn load_desktop_update(cx: &mut App) {
+        let unsupported = Self::get(cx)
+            .server
+            .as_ref()
+            .is_some_and(|s| !s.has_feature(Features::UPDATES));
+        if !unsupported {
+            Self::ask_desktop_update::<GetUpdate>(cx);
+        }
+    }
+
+    /// Asks the computer to download the newest Patchwork and restart into it.
+    pub fn install_desktop_update(cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| session.desktop_update_error = None);
+        Self::ask_desktop_update::<InstallUpdate>(cx);
+    }
+
+    fn ask_desktop_update<M: Method<Params = NoParams, Output = DesktopUpdate>>(cx: &mut App) {
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            return;
+        };
+        let source = Arc::downgrade(&transport);
+        let task = cx.background_spawn(async move { transport.call::<M>(&NoParams {}) });
+        cx.spawn(async move |cx| {
+            let answer = task.await;
+            let poll = cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return false;
+                }
+                cx.update_global::<Self, _>(|session, _| {
+                    match answer {
+                        Ok(update) => {
+                            session.desktop_update_error = None;
+                            session.desktop_update = Some(update);
+                        }
+                        Err(e) if M::NAME == InstallUpdate::NAME => {
+                            session.desktop_update_error = Some(e.to_string());
+                        }
+                        Err(_) => session.desktop_update = None,
+                    }
+                    let poll = !session.polling_desktop_update
+                        && session
+                            .desktop_update
+                            .as_ref()
+                            .is_some_and(DesktopUpdate::is_busy);
+                    session.polling_desktop_update |= poll;
+                    poll
+                })
+            });
+            if poll {
+                cx.background_executor().timer(DESKTOP_UPDATE_POLL).await;
+                cx.update(|cx| {
+                    cx.update_global::<Self, _>(|session, _| {
+                        session.polling_desktop_update = false;
+                    });
+                    if Self::get(cx).connection.is_through(&source) {
+                        Self::load_desktop_update(cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// Loads the agents and the default one. A Patchwork without them leaves the pickers empty.

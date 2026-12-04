@@ -119,3 +119,67 @@ pub struct ModelInfo {
     #[serde(default)]
     pub legacy: bool,
 }
+
+/// Where updating Patchwork on the computer stands, as `update.status` answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdate {
+    /// Whether this copy of Patchwork can install updates itself.
+    pub can_install: bool,
+    pub state: DesktopUpdateState,
+}
+
+impl DesktopUpdate {
+    /// The newest release the computer knows of, once a check found one.
+    #[must_use]
+    pub fn latest(&self) -> Option<&str> {
+        match &self.state {
+            DesktopUpdateState::Available { version }
+            | DesktopUpdateState::Downloading { version, .. }
+            | DesktopUpdateState::Ready { version } => Some(version),
+            DesktopUpdateState::Idle
+            | DesktopUpdateState::Checking
+            | DesktopUpdateState::UpToDate
+            | DesktopUpdateState::Failed { .. } => None,
+        }
+    }
+
+    /// Whether a check or a download is under way, so it is worth asking again soon.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.state,
+            DesktopUpdateState::Idle
+                | DesktopUpdateState::Checking
+                | DesktopUpdateState::Downloading { .. }
+        )
+    }
+}
+
+/// How the computer's update check and download stand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DesktopUpdateState {
+    /// Nothing was checked yet.
+    Idle,
+    Checking,
+    UpToDate,
+    /// A newer release, not downloaded yet.
+    Available {
+        version: String,
+    },
+    Downloading {
+        version: String,
+        downloaded: u64,
+        /// The download's size, when the server says it.
+        #[serde(default)]
+        total: Option<u64>,
+    },
+    /// Installed; it runs once Patchwork restarts.
+    Ready {
+        version: String,
+    },
+    Failed {
+        message: String,
+    },
+}

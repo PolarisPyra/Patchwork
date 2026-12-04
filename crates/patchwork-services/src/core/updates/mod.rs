@@ -3,17 +3,25 @@
 // Rust guideline compliant 2026-10-09
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub use crate::lifecycle::updates::{
     RELEASES_URL, ReleaseNotes, RestartResult, UpdateSettings, UpdateState, UpdateStatus, Updates,
     notes, release_helper, restart_path,
 };
 
+use crate::core::events::WindowCommand;
 use crate::core::settings::ResumeAtLaunch;
 use crate::core::{Core, Error};
 
 /// The saved version whose update card the user closed.
 const DISMISSED_KEY: &str = "update-dismissed";
+
+/// How long a paired device's update waits for a check or download someone else started.
+const INSTALL_WAIT: Duration = Duration::from_secs(30 * 60);
+
+/// How long the restart waits so the device that asked hears the answer first.
+const ANSWER_SENT: Duration = Duration::from_secs(2);
 
 impl Core {
     /// Where updating stands.
@@ -34,6 +42,50 @@ impl Core {
         let resumes = self.store.settings().resume_at_launch != ResumeAtLaunch::Never;
         self.updates
             .restart_readiness(self.running_turns(), force, resumes)
+    }
+
+    /// Downloads and installs the newest release, then restarts into it, on a thread of its own,
+    /// because a paired device asked. `update_status` shows its progress and its errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when this copy cannot install updates itself, when an installed update
+    /// is held back by replies that are running, or when the thread cannot start.
+    pub fn install_update_and_restart(self: &Arc<Self>) -> Result<(), Error> {
+        if !self.updates.status().can_install {
+            return Err(
+                "This copy of Patchwork can't update itself. Update it on your computer".into(),
+            );
+        }
+        if self.updates.is_ready()
+            && matches!(self.restart_to_update(false), RestartResult::Busy { .. })
+        {
+            return Err(
+                "Replies are still running on your computer. Try again once they finish".into(),
+            );
+        }
+        let core = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("update-install".into())
+            .spawn(move || {
+                if !core.updates.is_ready() {
+                    core.updates.check(true);
+                    let until = Instant::now() + INSTALL_WAIT;
+                    while matches!(
+                        core.updates.status().state,
+                        UpdateState::Checking | UpdateState::Downloading { .. }
+                    ) && Instant::now() < until
+                    {
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+                if matches!(core.restart_to_update(false), RestartResult::Restart) {
+                    std::thread::sleep(ANSWER_SENT);
+                    core.command(WindowCommand::RestartToUpdate);
+                }
+            })
+            .map_err(|e| format!("Patchwork could not start the update: {e}"))?;
+        Ok(())
     }
 
     /// Starts the background checks, for the life of the app. A dev build runs its checkout's
