@@ -38,7 +38,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="patchwork_android" />
             <!-- Holds the launch splash until the first frame is drawn; see the platform's frames.rs. -->
