@@ -3,6 +3,19 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.12] - 2026-12-04
+
+## What's Changed
+* fix(mobile): drop the Other chats group and space the menu's rows by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/485
+* fix(client): place a late message by its time, not last by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/487
+* fix(mobile): bring the composer placeholder closer to the provider icon by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/486
+* fix(mobile): list every chat of a project or agent in the menu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/489
+* fix(android): keep the keyboard down until a field is tapped by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/488
+* feat(mobile): hold an agent to delete it, and archive its conversations by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/490
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.11...26.12.12
+
 ## [26.12.11] - 2026-12-04
 
 ## What's Changed
