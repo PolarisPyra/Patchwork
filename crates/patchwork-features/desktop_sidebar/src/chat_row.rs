@@ -17,11 +17,8 @@ use patchwork_services::platform::now_ms;
 use patchwork_design_theme::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_theme::text::{display_title, format_relative};
-use patchwork_design_theme::logos::{agent_label, agent_logo};
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_sm, radius_sm, tabular_figures, theme};
-
-use patchwork_design_theme::actions::DeleteChat;
+use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, tabular_figures, theme};
 
 use crate::{Row, Sidebar};
 
@@ -133,10 +130,10 @@ pub(crate) fn chat_row(
     });
     let busy = th.is_busy();
     let title = display_title(&th.title);
-    let (ml, mr) = match depth {
-        0 => (-2., -4.),
-        1 => (22., 4.),
-        _ => (30., 4.),
+    let (ml, mr, pl, pr) = match depth {
+        0 => (-2., -4., 8., 8.),
+        1 => (4., -6., 6., 18.),
+        _ => (8., -6., 10., 18.),
     };
     let group = SharedString::from(format!("row:{}", th.id));
     let id = th.id.clone();
@@ -151,15 +148,14 @@ pub(crate) fn chat_row(
         (gpui::transparent_black(), t.tree_hover)
     };
     let provider = div()
-        .id("agent")
-        .role(Role::Image)
         .size_4()
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .aria_label(agent_label(th.agent))
-        .child(agent_logo(th.agent, th.model.as_deref(), 14.));
+        .text_size(px(fs_md()))
+        .text_color(t.text_muted)
+        .child("#");
     let mark: Option<AnyElement> = if th.favorite {
         Some(
             icon(IconName::StarFill, 13.)
@@ -170,14 +166,6 @@ pub(crate) fn chat_row(
         Some(
             icon(IconName::PushPinFill, 13.)
                 .text_color(t.text_muted)
-                .into_any_element(),
-        )
-    } else if depth > 0 {
-        Some(
-            div()
-                .flex_none()
-                .text_color(t.text_muted)
-                .child("#")
                 .into_any_element(),
         )
     } else {
@@ -254,8 +242,8 @@ pub(crate) fn chat_row(
         .ml(px(ml))
         .mr(px(mr))
         .mb_0p5()
-        .pl_2()
-        .pr_2()
+        .pl(px(pl))
+        .pr(px(pr))
         .rounded(px(radius_sm()))
         .text_color(t.text)
         .bg(fill)
@@ -294,7 +282,14 @@ pub(crate) fn chat_row(
                 cx.notify();
             }
         }))
+        .child(provider)
         .children(mark)
+        .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
+        .children(chat_app_mark(
+            AppState::get(cx).chat_apps.get(&th.id),
+            &t,
+            cx,
+        ))
         .child(name)
         .child(
             // The time, spinner and archive button share one centre, so they line up down the
@@ -307,7 +302,7 @@ pub(crate) fn chat_row(
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
+                .justify_end()
                 .when(!hovered, |s| {
                     s.child(div().flex().items_center().child(state))
                 })
@@ -326,7 +321,7 @@ pub(crate) fn chat_row(
                             )))
                             .ghost()
                             .accessibility_label(format!("Archive {title}"))
-                            .tooltip_with_action("Archive", &DeleteChat, None)
+                            .tooltip("Archive")
                             .flex_none()
                             .size_5()
                             .p_0()
@@ -345,7 +340,6 @@ pub(crate) fn chat_row(
                         ),
                 ),
         )
-        .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
         // Dragged onto a pane, the task opens there as a tab, or in a new pane at its edge.
         .when_some(drag, |row, drag| {
             row.on_drag(drag, |drag, _, _, cx| {
@@ -353,12 +347,6 @@ pub(crate) fn chat_row(
                 cx.new(|_| ChatGhost(title))
             })
         })
-        .children(chat_app_mark(
-            AppState::get(cx).chat_apps.get(&th.id),
-            &t,
-            cx,
-        ))
-        .child(provider)
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {
             let now = over.then(|| hover_id.clone());
             if *over || this.hovered_row.as_ref() == Some(&hover_id) {

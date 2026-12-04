@@ -14,7 +14,7 @@ use gpui::component::Sizable as _;
 use patchwork_design_theme::text::display_title;
 use patchwork_design_theme::logos::{agent_label, agent_logo};
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{fs_md, fs_sm, radius_sm, theme};
+use patchwork_design_theme::{fs_md, radius_sm, theme};
 
 use crate::chat_row::{TREE_GUTTER, indent_guide, tree_row};
 use crate::frame::{empty_row, twistie};
@@ -54,13 +54,12 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .when(!empty, |s| {
             s.child(
                 patchwork_design_theme::button("archived-collapse-all")
-                    .text()
+                    .ghost()
                     .small()
+                    .icon(IconName::ArrowsInLineVertical)
                     .accessibility_label("Collapse all")
-                    .font_weight(FontWeight::NORMAL)
+                    .tooltip("Collapse all")
                     .text_color(muted)
-                    .child(icon(IconName::ArrowsInLineVertical, 15.))
-                    .child(div().text_size(px(fs_sm())).child("Collapse all"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let projects = AppState::get(cx)
                             .settings
