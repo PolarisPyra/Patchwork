@@ -85,7 +85,7 @@ pub(super) fn foot<W: ChatWindow>(
             });
         out.push(error_callout(&m.id, error, retry, t).into_any_element());
     }
-    if let Some(row) = interrupted_reply::resume_row(&w.core, chat, m, t, cx) {
+    if let Some(row) = interrupted_reply::resume_row(&w.core, &w.composer, chat, m, t, cx) {
         out.push(row.into_any_element());
     }
     if actions && !m.cut_off && !m.text.trim().is_empty() {
