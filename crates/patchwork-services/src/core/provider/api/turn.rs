@@ -171,10 +171,12 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
         Some("api.reasoning") => vec![thinking(message_id, text("delta"))],
         Some("api.tool") => {
             let name = crate::core::harness::tools::display_name(text("name"));
-            vec![tool_started(
-                message_id,
-                ToolStart::new(text("id"), name, text("summary").into()),
-            )]
+            let parent = v["parent"].as_str();
+            let mut start = ToolStart::new(text("id"), name, text("summary").into());
+            start.parent = parent;
+            let mut out = vec![tool_started(message_id, start)];
+            out.extend(parent.map(|parent| Parsed::Decided(parent.into())));
+            out
         }
         Some("api.tool_done") => {
             let mut out = vec![tool_finished(
@@ -307,5 +309,20 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
         Some("api.steered") => vec![Parsed::Steered],
         Some("api.error") => vec![Parsed::Error(text("message").into())],
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scripts_calls_are_one_decision() {
+        let event =
+            json!({"type": "api.tool", "id": "c-1", "name": "grep", "summary": "x", "parent": "c"});
+        let out = parse(&event, "m");
+        assert!(matches!(out.as_slice(), [Parsed::Event(_), Parsed::Decided(id)] if id == "c"));
+        let top = json!({"type": "api.tool", "id": "c", "name": "code", "summary": "x"});
+        assert_eq!(parse(&top, "m").len(), 1);
     }
 }

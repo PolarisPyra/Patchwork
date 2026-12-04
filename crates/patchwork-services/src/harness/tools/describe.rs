@@ -210,6 +210,7 @@ pub fn display_name(name: &str) -> &str {
         "fetch_url" => "WebFetch",
         "ask_user" => "AskUserQuestion",
         "update_plan" => "TodoWrite",
+        crate::harness::code::TOOL => "Code",
         "computer_screenshot" => "Screenshot",
         "computer_move" => "MoveMouse",
         "computer_click" => "Click",
@@ -231,6 +232,7 @@ pub fn summary(name: &str, args: &Value, root: &Path) -> String {
         "fetch_url" => field("url"),
         crate::harness::own_tools::sub_agent::TOOL => field("description"),
         "glob" | "grep" => field("pattern"),
+        crate::harness::code::TOOL => crate::harness::code::summary(args),
         "ask_user" => args["questions"][0]["question"]
             .as_str()
             .unwrap_or_default()

@@ -45,6 +45,8 @@ thiserror = { workspace = true, default-features = true }
 # A discarded file git never had goes to the Trash, where it can be got back.
 trash = { workspace = true, features = ["coinit_apartmentthreaded", "freedesktop", "jiff"] }
 ureq = { workspace = true, default-features = true, features = ["json"] }
+# The sandbox code mode runs the model's scripts in.
+rquickjs = { workspace = true }
 uuid = { workspace = true, default-features = true, features = ["v4"] }
 dirs = { workspace = true, optional = true }
 # File URIs for Antigravity attachments on every platform, and for Linux screenshots.

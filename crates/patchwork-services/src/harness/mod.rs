@@ -15,6 +15,7 @@
 // Rust guideline compliant 2026-11-27
 
 pub(crate) mod agent;
+pub mod code;
 pub mod computer;
 pub mod hooks;
 pub mod images;

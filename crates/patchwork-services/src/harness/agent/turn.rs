@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::harness::code::catalog::Catalog;
 use crate::harness::hooks::AgentHook;
 use patchwork_model::provider::AgentKind;
 use patchwork_model::chats::AccessMode;
@@ -205,6 +206,10 @@ pub fn run() -> i32 {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate state of the turn"
+)]
 pub(super) struct Agent {
     pub(super) request: Request,
     pub(super) root: PathBuf,
@@ -243,6 +248,12 @@ pub(super) struct Agent {
     pub(super) prefetched: HashMap<String, Result<String, Error>>,
     pub(super) http: ureq::Agent,
     pub(super) tools: Value,
+    /// The tools a `code` script can call, by namespace and method.
+    pub(super) catalog: Catalog,
+    /// The `code` call whose script is making the call being run.
+    pub(super) code_parent: Option<String>,
+    /// The user denied the last call that asked.
+    pub(super) denied: bool,
     /// Built once per turn, so every request starts the same and the provider's prompt cache
     /// keeps matching, even if the project's instructions file changes during the turn.
     pub(super) system: String,
@@ -286,6 +297,12 @@ impl Agent {
                 json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}})
             }));
         }
+        let catalog = script_catalog(&tools, &request.mcp_tools);
+        if !request.dispatcher
+            && let Some(list) = tools.as_array_mut()
+        {
+            list.push(crate::harness::code::definition(&catalog));
+        }
         let system = system_prompt(&request, &root);
         Agent {
             request,
@@ -307,6 +324,9 @@ impl Agent {
             prefetched: HashMap::new(),
             http,
             tools,
+            catalog,
+            code_parent: None,
+            denied: false,
             system,
         }
     }
@@ -595,4 +615,24 @@ pub(super) fn emit(v: &Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{v}");
     let _ = out.flush();
+}
+
+/// The tools of `tools` as a `code` script calls them: Patchwork's own in `tools`, and each MCP
+/// server's in a namespace of its own, by the tool's name on the server.
+fn script_catalog(tools: &Value, mcp: &[McpTool]) -> Catalog {
+    Catalog::new(tools.as_array().into_iter().flatten().map(|t| {
+        let function = &t["function"];
+        let name = function["name"].as_str().unwrap_or_default();
+        let own = mcp.iter().find(|m| m.name == name);
+        let server = own
+            .map(|m| m.server.as_str())
+            .filter(|server| *server != crate::harness::mcp_proxy::OWN_SERVER);
+        (
+            name,
+            server,
+            own.map_or(name, |m| m.tool.as_str()),
+            function["description"].as_str().unwrap_or_default(),
+            &function["parameters"],
+        )
+    }))
 }
