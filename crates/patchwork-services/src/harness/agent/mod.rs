@@ -10,6 +10,7 @@
 // Rust guideline compliant 2026-10-09
 
 mod calls;
+mod code;
 mod context;
 mod prompt;
 pub(super) mod request;

@@ -19,6 +19,12 @@ const PLAN_SHOWN: &str = "The plan is shown to the user. Call update_plan again 
 impl Agent {
     /// Runs one tool call and returns its result for the model.
     pub(super) fn call(&mut self, call: &Call) -> String {
+        self.call_outcome(call).0
+    }
+
+    /// Runs one tool call and returns its result and whether it failed. A call a `code` script
+    /// makes gets its whole result, which the user and the record see cut to fit.
+    pub(super) fn call_outcome(&mut self, call: &Call) -> (String, bool) {
         let args: Value = match serde_json::from_str(if call.arguments.trim().is_empty() {
             "{}"
         } else {
@@ -33,25 +39,25 @@ impl Agent {
                 } else {
                     format!("The arguments were not valid JSON ({e}); call the tool again")
                 };
-                emit(&json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": ""}));
+                self.started(call, "");
                 emit(
                     &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": message}),
                 );
-                return message;
+                return (message, true);
             }
         };
         let summary = crate::harness::tools::summary(&call.name, &args, &self.root);
-        emit(&json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": summary}));
+        self.started(call, &summary);
         // A call to a tool this turn does not offer, such as one copied from earlier history, is
         // refused before it can run.
         if !self.offers(&call.name) {
             let reason = format!("{} is not available in this turn", call.name);
             emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
-            return reason;
+            return (reason, true);
         }
         if let Some(reason) = self.run_hooks(&call.name, &args) {
             emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
-            return reason;
+            return (reason, true);
         }
         let mcp = self
             .request
@@ -75,6 +81,7 @@ impl Agent {
                     Ok(PLAN_SHOWN.to_string())
                 }
                 "ask_user" => self.ask(&call.id, &args),
+                crate::harness::code::TOOL => self.run_code(&call.id, &args),
                 crate::harness::own_tools::secret::TOOL => self.request_secret(&call.id, &args),
                 // The commands Patchwork holds for this agent, which reading or stopping asks no one.
                 "job_output" | "job_kill" | "job_list" => {
@@ -112,17 +119,25 @@ impl Agent {
                         }
                         result
                     } else {
+                        self.denied = true;
                         Err(DENIED.into())
                     }
                 }
             }
         };
         let error = result.is_err();
-        let mut text = match result {
-            Ok(text) => self.fit(&call.id, text),
-            Err(e) => self.fit(&call.id, e.to_string()),
+        let whole = match result {
+            Ok(text) => text,
+            Err(e) => e.to_string(),
         };
-        if let Some(nudge) = self.repeated(&call.name, &args) {
+        let nested = self.code_parent.is_some();
+        let (shown, whole) = if nested {
+            (whole.clone(), whole)
+        } else {
+            (whole, String::new())
+        };
+        let mut text = self.fit(&call.id, shown);
+        if !nested && let Some(nudge) = self.repeated(&call.name, &args) {
             let _ = write!(text, "\n\n{nudge}");
         }
         let mut done =
@@ -137,7 +152,17 @@ impl Agent {
             ));
         }
         emit(&done);
-        text
+        (if nested { whole } else { text }, error)
+    }
+
+    /// Tells Patchwork a call started, inside the `code` call whose script made it, if any.
+    fn started(&self, call: &Call, summary: &str) {
+        let mut event =
+            json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": summary});
+        if let Some(parent) = &self.code_parent {
+            event["parent"] = json!(parent);
+        }
+        emit(&event);
     }
 
     /// Runs the hooks before a tool call that match the tool, with the call as Claude Code gives
@@ -333,6 +358,7 @@ impl Agent {
             Target::new(PermissionKind::Mcp, [format!("{server}/{name}")]),
             asks,
         ) {
+            self.denied = true;
             return Err(DENIED.into());
         }
         emit(

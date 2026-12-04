@@ -151,6 +151,7 @@ tungstenite = { version = "0.30", default-features = false }
 two-face = { version = "0.4", default-features = false }
 unicode-segmentation = { version = "1", default-features = false }
 ureq = { version = "3", default-features = false }
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
