@@ -9,7 +9,9 @@
 //!   replacement that turns GPUI's field into that text.
 //! - Changes the app makes, such as clearing the composer after sending, go back to the view each
 //!   frame. Each carries a generation number, and an edit the keyboard made before it saw the
-//!   latest one is dropped instead of undoing the app's change.
+//!   latest new text is dropped instead of undoing the app's change. A change to the selection
+//!   alone drops nothing, and the view skips it while it has edits this has not taken yet, so
+//!   typing quickly never loses a keystroke.
 
 // Rust guideline compliant 2026-10-09
 
@@ -31,12 +33,13 @@ use crate::edit;
 /// What the keyboard did, waiting for the main thread.
 pub(crate) enum Message {
     /// The keyboard changed the field to `text`, with the selection from `start` to `end`,
-    /// working on the state of `generation`.
+    /// working on the state of `generation`. `number` counts the keyboard's edits.
     Edit {
         text: String,
         start: usize,
         end: usize,
         generation: i32,
+        number: i32,
     },
     /// The keyboard's action key, such as Send or Done, was pressed.
     Action,
@@ -61,7 +64,7 @@ pub(crate) fn register() {
             &[
                 NativeMethod {
                     name: "nativeEdit".into(),
-                    sig: "(Ljava/lang/String;III)V".into(),
+                    sig: "(Ljava/lang/String;IIII)V".into(),
                     fn_ptr: native_edit as *mut c_void,
                 },
                 NativeMethod {
@@ -110,6 +113,7 @@ extern "system" fn native_edit(
     start: jint,
     end: jint,
     generation: jint,
+    number: jint,
 ) {
     let text: String = match env.get_string(&text) {
         Ok(text) => text.into(),
@@ -123,6 +127,7 @@ extern "system" fn native_edit(
         start: usize::try_from(start).unwrap_or(0),
         end: usize::try_from(end).unwrap_or(0),
         generation,
+        number,
     });
 }
 
@@ -207,6 +212,10 @@ pub(crate) struct Keyboard {
     known: RefCell<Option<Field>>,
     /// The number of the last state sent to the keyboard.
     generation: Cell<i32>,
+    /// The number of the last state sent to the keyboard that gave it new text.
+    replaced: Cell<i32>,
+    /// The number of the keyboard's last edit this took.
+    seen: Cell<i32>,
     bounds: Cell<Option<(i32, i32, i32, i32)>>,
 }
 
@@ -219,6 +228,8 @@ impl Default for Keyboard {
             focus: Cell::new(None),
             known: RefCell::new(None),
             generation: Cell::new(0),
+            replaced: Cell::new(0),
+            seen: Cell::new(0),
             bounds: Cell::new(None),
         }
     }
@@ -252,16 +263,21 @@ impl Keyboard {
         }
     }
 
-    /// Applies an edit from the keyboard to `handler`'s field, unless the app changed the field
-    /// since the keyboard last saw it.
+    /// Applies the keyboard's edit `number` to `handler`'s field, unless the app changed the
+    /// field's text since the keyboard last saw it.
     pub(crate) fn edit(
         &self,
         handler: &mut PlatformInputHandler,
         text: String,
         (start, end): (usize, usize),
-        generation: i32,
+        (generation, number): (i32, i32),
     ) {
-        if !self.active.get() || generation != self.generation.get() {
+        self.seen.set(number);
+        if !self.active.get() {
+            return;
+        }
+        if generation.wrapping_sub(self.replaced.get()) < 0 {
+            self.known.replace(None);
             return;
         }
         let Some(field) = read(handler) else {
@@ -333,11 +349,16 @@ impl Keyboard {
         self.sync_bounds(handler, range, scale);
         let focus = handler.focus_id();
         let restart = self.restart.replace(false) | (self.focus.replace(focus) != focus);
-        if !restart && self.known.borrow().as_ref() == Some(&field) {
-            return false;
-        }
+        let replace = match self.known.borrow().as_ref() {
+            Some(known) if !restart && *known == field => return false,
+            Some(known) => restart || known.text != field.text,
+            None => true,
+        };
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
+        if replace {
+            self.replaced.set(generation);
+        }
         let (start, end) = (int(field.start), int(field.end));
         let shown = if restart {
             let (input_type, ime_options) = self.kind.get();
@@ -361,12 +382,14 @@ impl Keyboard {
         } else {
             call(
                 "keyboardUpdate",
-                "(Ljava/lang/String;III)V",
+                "(Ljava/lang/String;IIIIZ)V",
                 &[
                     Argument::Text(&field.text),
                     Argument::Int(start),
                     Argument::Int(end),
                     Argument::Int(generation),
+                    Argument::Int(self.seen.get()),
+                    Argument::Bool(replace),
                 ],
             );
             false

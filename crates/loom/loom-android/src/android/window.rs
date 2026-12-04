@@ -544,9 +544,11 @@ impl WindowState {
                     start,
                     end,
                     generation,
+                    number,
                 } => {
                     self.input_handler.with(|handler| {
-                        self.keyboard.edit(handler, text, (start, end), generation);
+                        self.keyboard
+                            .edit(handler, text, (start, end), (generation, number));
                     });
                 }
                 Message::Action => self.press_enter(),

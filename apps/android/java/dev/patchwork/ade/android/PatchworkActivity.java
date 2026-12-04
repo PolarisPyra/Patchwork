@@ -614,8 +614,9 @@ public final class PatchworkActivity extends NativeActivity {
     }
 
     /** Tells the keyboard the app changed the field's text or selection. */
-    public void keyboardUpdate(String text, int selStart, int selEnd, int generation) {
-        runOnUiThread(() -> field.update(text, selStart, selEnd, generation));
+    public void keyboardUpdate(
+            String text, int selStart, int selEnd, int generation, int seen, boolean replace) {
+        runOnUiThread(() -> field.update(text, selStart, selEnd, generation, seen, replace));
     }
 
     public void keyboardBounds(int left, int top, int right, int bottom) {
@@ -1137,7 +1138,8 @@ public final class PatchworkActivity extends NativeActivity {
     static native void nativeInstall(int kind, String text, float value);
 
     /** The keyboard edited the field: its whole text and selection, after Rust's `generation`. */
-    static native void nativeEdit(String text, int selStart, int selEnd, int generation);
+    static native void nativeEdit(
+            String text, int selStart, int selEnd, int generation, int number);
 
     /** The keyboard's action key (Send, Done, Search...) was pressed. */
     static native void nativeAction();
@@ -1186,6 +1188,8 @@ public final class PatchworkActivity extends NativeActivity {
         private int imeOptions = EditorInfo.IME_ACTION_DONE;
         /** The last state Rust sent; edits name it so Rust can drop those made before it. */
         private int generation;
+        /** How many edits went to Rust; its updates say how many it took. */
+        private int edits;
         private boolean hasCursorBounds;
         private boolean monitorCursor;
 
@@ -1292,8 +1296,12 @@ public final class PatchworkActivity extends NativeActivity {
             }
         }
 
-        void update(String value, int selStart, int selEnd, int generation) {
+        void update(
+                String value, int selStart, int selEnd, int generation, int seen, boolean replace) {
             this.generation = generation;
+            if (!replace && seen != edits) {
+                return;
+            }
             if (text.toString().equals(value)) {
                 Selection.setSelection(text, clamp(selStart), clamp(selEnd));
                 tell();
@@ -1389,7 +1397,9 @@ public final class PatchworkActivity extends NativeActivity {
                         text.toString(),
                         Selection.getSelectionStart(text),
                         Selection.getSelectionEnd(text),
-                        generation);
+                        generation,
+                        edits + 1);
+                edits++;
             } catch (UnsatisfiedLinkError notYet) {
                 // Rust registers the natives as it starts; an edit before then has no field.
             }
@@ -1497,14 +1507,27 @@ public final class PatchworkActivity extends NativeActivity {
         }
 
         /**
-         * Deletes here what the keyboard's delete keys would, as a TextView does, so the keyboard
-         * keeps its place. Other keys, such as Enter, go on to the app.
+         * Types and deletes here what the keyboard's keys would, as a TextView does, so the
+         * keyboard keeps its place. Other keys, such as Enter, go on to the app.
          */
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
             int code = event.getKeyCode();
             if (code != KeyEvent.KEYCODE_DEL && code != KeyEvent.KEYCODE_FORWARD_DEL) {
-                return super.sendKeyEvent(event);
+                int typed = event.getUnicodeChar();
+                boolean shortcut =
+                        (event.getMetaState()
+                                        & (KeyEvent.META_CTRL_MASK
+                                                | KeyEvent.META_ALT_MASK
+                                                | KeyEvent.META_META_MASK))
+                                != 0;
+                if (typed == 0 || Character.isISOControl(typed) || shortcut) {
+                    return super.sendKeyEvent(event);
+                }
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    commitText(new String(Character.toChars(typed)), 1);
+                }
+                return true;
             }
             if (event.getAction() != KeyEvent.ACTION_DOWN) {
                 return true;
