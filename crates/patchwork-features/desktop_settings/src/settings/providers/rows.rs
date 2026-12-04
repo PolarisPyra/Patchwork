@@ -380,11 +380,8 @@ impl SettingsDialog {
                             s.on_click(cx.listener(move |d, _, _, cx| {
                                 d.update(
                                     |s| {
-                                        if s.agents.contains(&kind) {
-                                            s.agents.retain(|k| *k != kind);
-                                        } else {
-                                            s.agents.push(kind);
-                                        }
+                                        let on = !s.agents.contains(&kind);
+                                        s.set_agent_connected(kind, on);
                                     },
                                     cx,
                                 );

@@ -235,6 +235,7 @@ impl Core {
         core.share_with_clis();
         std::thread::spawn(vault::take_old);
         core.lock_when_idle();
+        core.connect_ready_agents();
         Ok(core)
     }
 
