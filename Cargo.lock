@@ -4682,14 +4682,14 @@ dependencies = [
 
 [[package]]
 name = "loom-accessibility"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-android"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -4707,11 +4707,11 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "26.12.12"
+version = "26.12.13"
 
 [[package]]
 name = "loom-elements"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
  "loom-layout",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "loom-gpui"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "gpui-kit",
  "loom-core",
@@ -4729,7 +4729,7 @@ dependencies = [
 
 [[package]]
 name = "loom-input"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
  "loom-motion",
@@ -4737,7 +4737,7 @@ dependencies = [
 
 [[package]]
 name = "loom-ios"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
  "loom-platform",
@@ -4746,36 +4746,36 @@ dependencies = [
 
 [[package]]
 name = "loom-layout"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-motion"
-version = "26.12.12"
+version = "26.12.13"
 
 [[package]]
 name = "loom-navigation"
-version = "26.12.12"
+version = "26.12.13"
 
 [[package]]
 name = "loom-platform"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-style"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-testing"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
  "loom-platform",
@@ -4783,7 +4783,7 @@ dependencies = [
 
 [[package]]
 name = "loom-web"
-version = "26.12.12"
+version = "26.12.13"
 dependencies = [
  "loom-core",
  "loom-platform",

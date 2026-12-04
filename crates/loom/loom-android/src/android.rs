@@ -37,6 +37,7 @@ pub use device::{
 };
 pub use display::refresh_rate;
 pub use frames::{Patchwork_onCreate, presented};
+pub use insets::keyboard_hiding;
 pub use platform::AndroidPlatform;
 pub use window::{absorb_fling, finger, set_gesture_exclusion, take_finger_samples};
 

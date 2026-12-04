@@ -429,10 +429,12 @@ public final class PatchworkActivity extends NativeActivity {
                         imeSawFrame = false;
                         fullImeBottom = bounds.getUpperBound().bottom;
                         if (animation.getDurationMillis() < 0 || heldImeBottom >= 0) {
+                            reportImeHiding(false);
                             return bounds;
                         }
                         WindowInsets current = root.getRootWindowInsets();
                         if (current == null) {
+                            reportImeHiding(false);
                             return bounds;
                         }
                         int end = current.getInsets(WindowInsets.Type.ime()).bottom;
@@ -443,6 +445,7 @@ public final class PatchworkActivity extends NativeActivity {
                             hasEndImeBottom = true;
                             fullImeBottom = Math.max(end, startImeBottom);
                         }
+                        reportImeHiding(hasEndImeBottom && endImeBottom == 0);
                         return bounds;
                     }
 
@@ -564,6 +567,14 @@ public final class PatchworkActivity extends NativeActivity {
             sentImeB = ime.bottom;
             sentImeProgress = progress;
             sentImeAnimating = animating;
+        } catch (UnsatisfiedLinkError notYet) {
+            return;
+        }
+    }
+
+    private void reportImeHiding(boolean hiding) {
+        try {
+            nativeImeHiding(hiding);
         } catch (UnsatisfiedLinkError notYet) {
             return;
         }
@@ -1144,6 +1155,8 @@ public final class PatchworkActivity extends NativeActivity {
             boolean imeAnimating);
 
     static native void nativeImeSettled(int imeBottom);
+
+    static native void nativeImeHiding(boolean hiding);
 
     static native void nativeBack(int phase, float progress, float touchX, float touchY);
 
