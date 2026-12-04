@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.11] - 2026-12-04
+
+## What's Changed
+* refactor: restructure the codebase, improve sync and regroup the sidebars by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/484
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.10...26.12.11
+
 ## [26.12.10] - 2026-12-02
 
 ## What's Changed
