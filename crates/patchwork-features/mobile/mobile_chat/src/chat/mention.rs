@@ -18,7 +18,8 @@ use patchwork_protocol::messages::{Message, Part, Role};
 
 use super::ChatScreen;
 
-const SHOWN: usize = 6;
+const SHOWN: usize = 30;
+const ROWS_IN_VIEW: f32 = 4.5;
 const CONTEXT_LIMIT: usize = 60_000;
 
 struct Offered {
@@ -86,7 +87,7 @@ impl ChatScreen {
                         .truncate()
                         .text_size(px(fs_md()))
                         .text_color(t.text)
-                        .child(format!("{sigil} {title}")),
+                        .child(format!("{sigil}{title}")),
                 )
                 .child(
                     div()
@@ -104,8 +105,11 @@ impl ChatScreen {
         });
         Some(
             v_flex()
+                .id("composer.chats")
                 .mb_2()
                 .p_1()
+                .max_h(px(TOUCH * ROWS_IN_VIEW))
+                .overflow_y_scroll()
                 .rounded(px(14.))
                 .bg(t.bg_tint())
                 .children(rows),
@@ -122,7 +126,7 @@ impl ChatScreen {
     ) {
         let text = self.draft.read(cx).value().to_string();
         let before = text.get(..start).unwrap_or(&text);
-        let name = format!("# {title}");
+        let name = format!("#{title}");
         let next = format!("{before}{name} ");
         self.draft
             .update(cx, |draft, cx| draft.set_value(next, window, cx));
@@ -150,7 +154,7 @@ impl ChatScreen {
     }
 }
 
-fn context_name(chat: &Chat) -> String {
+pub(super) fn context_name(chat: &Chat) -> String {
     let title = display_title(chat.title.trim()).replace(['/', '\\'], "-");
     format!(
         "{} chat.md",
