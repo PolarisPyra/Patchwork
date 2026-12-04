@@ -14,7 +14,6 @@ categories.workspace = true
 patchwork-design-theme.workspace = true
 patchwork-services.workspace = true
 patchwork-desktop-dialogs.workspace = true
-patchwork-desktop-agents.workspace = true
 patchwork-desktop-canvas.workspace = true
 patchwork-desktop-orchestrator.workspace = true
 patchwork-desktop-source-control.workspace = true

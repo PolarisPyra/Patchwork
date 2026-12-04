@@ -1,6 +1,6 @@
 //! The desktop's extension of the client store, over a `Core` in the same process.
 //!
-//! It holds the settings, the chats as the task list reads them, the projects, the agents, the
+//! It holds the settings, the chats as the task list reads them, the projects, the
 //! chat apps and the open project's git. Built only with the `local` feature, so the
 //! phone never links the core.
 //!
@@ -9,7 +9,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-mod agents;
 mod chat_apps;
 mod chats;
 mod errors;
@@ -23,7 +22,6 @@ use gpui::{App, BorrowAppContext as _, Global};
 use patchwork_services::core::Core;
 use patchwork_model::chats::Chat;
 
-pub use agents::AgentsStore;
 pub use chat_apps::ChatAppsStore;
 pub use git::{GitModel, ReplyFiles};
 pub use projects::ProjectsStore;
@@ -60,8 +58,6 @@ pub struct AppState {
     pub chats: Arc<Vec<Arc<Chat>>>,
     /// The projects' folders.
     pub projects: ProjectsStore,
-    /// Every agent, oldest first.
-    pub agents: AgentsStore,
     /// The chat apps on each chat, and where each connection stands.
     pub chat_apps: ChatAppsStore,
     /// The last error an action hit, shown above the status bar until dismissed.
@@ -77,7 +73,6 @@ impl std::fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("chats", &self.chats.len())
             .field("folders", &self.projects.len())
-            .field("agents", &self.agents.len())
             .field("error", &self.error)
             .finish_non_exhaustive()
     }
@@ -91,7 +86,6 @@ impl AppState {
             settings: SettingsStore::read(&core),
             chats: Arc::new(core.list_chats()),
             projects: ProjectsStore::read(&core),
-            agents: AgentsStore::read(&core),
             chat_apps: ChatAppsStore::read(&core),
             error: None,
             clis: 0,

@@ -1,5 +1,4 @@
-//! Opening a place in the window: a chat, a chat looked in on, the orchestrator or an agent's
-//! page.
+//! Opening a place in the window: a chat, a chat looked in on or the orchestrator.
 
 // Rust guideline compliant 2026-10-09
 
@@ -48,14 +47,13 @@ impl Workspace {
                     || AppState::get(cx).settings.tasks_in_new_tab;
                 let shown = self.show_chat(id, cx);
                 if shown {
-                    self.keep_tab(beside.as_deref(), new, cx);
+                    self.keep_tab(beside.as_deref(), new);
                     if let Some(kept) = kept {
                         self.restore_view(kept);
                     }
                 }
                 shown
             }
-            Place::Agent(id) => self.show_agent(id, cx),
             Place::Peek(id) => {
                 let shown = self.show_chat(id, cx);
                 self.peeking |= shown;

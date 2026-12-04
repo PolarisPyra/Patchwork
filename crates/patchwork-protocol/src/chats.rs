@@ -59,15 +59,6 @@ fn default_chat_status() -> ChatStatus {
     ChatStatus::Idle
 }
 
-/// The agent a chat is a run of, as a client names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunOf {
-    /// The agent's id, which its runs share.
-    pub id: String,
-    pub name: String,
-}
-
 /// A chat, as the web client's `Chat` type has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,16 +96,6 @@ pub struct Chat {
     pub branch: Option<String>,
     #[serde(default)]
     pub checkpoint_ref: Option<String>,
-    /// The agent the chat is a run of; None for a chat started in a project or in none.
-    #[serde(default)]
-    pub run_of: Option<RunOf>,
-}
-
-/// Params naming one agent chats are runs of, by the id [`RunOf`] has.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunAgentParams {
-    pub agent_id: String,
 }
 
 /// Params naming one chat.

@@ -10,7 +10,6 @@ use patchwork_protocol::messages::{self as wire, ApprovalState, PlanStepStatus, 
 use serde_json::Value;
 
 use crate::core::Core;
-use crate::core::agents::Agent;
 use crate::core::chats::{ApprovalStatus, Chat, Message, MessageStatus, Part, StepStatus, TaskStatus};
 use crate::core::provider::AgentKind;
 
@@ -47,26 +46,7 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
         worktree_path: None,
         branch: None,
         checkpoint_ref: None,
-        run_of: None,
     }
-}
-
-/// When a chat left the list of chats: when it was archived, or when the agent it is a run of
-/// was. An archived agent's runs are out of the sidebar, so a client has them as archived too.
-pub(super) fn archived_at(own: Option<u64>, agent: Option<&Agent>) -> Option<u64> {
-    own.or_else(|| u64::try_from(agent?.archived_at?).ok())
-}
-
-/// Has `chat` say which agent it is a run of, archived when that agent is.
-pub(super) fn run_of(chat: &mut client::Chat, agent: Option<&Agent>) {
-    let Some(agent) = agent else {
-        return;
-    };
-    chat.archived_at = archived_at(chat.archived_at, Some(agent));
-    chat.run_of = Some(client::RunOf {
-        id: agent.id.clone(),
-        name: agent.name.clone(),
-    });
 }
 
 /// A message as the web client's `Message` type has it, with the outputs of its newest tool
@@ -270,12 +250,7 @@ mod tests {
 
     use patchwork_protocol::messages::Part;
 
-    use super::{
-        LIST_OUTPUTS, MESSAGE_OUTPUTS, OUTPUT_MAX, archived_at, client_messages, clip_output,
-        run_of,
-    };
-    use patchwork_protocol::chats::Chat;
-    use crate::core::agents::Agent;
+    use super::{LIST_OUTPUTS, MESSAGE_OUTPUTS, OUTPUT_MAX, client_messages, clip_output};
     use crate::core::chats::MessageExt as _;
     use crate::core::chats::{Message, MessageStatus, Role};
 
@@ -305,49 +280,6 @@ mod tests {
                 _ => None,
             })
             .collect()
-    }
-
-    fn agent(archived_at: Option<i64>) -> Agent {
-        let mut agent: Agent = serde_json::from_value(serde_json::json!({
-            "id": "a",
-            "name": "Silver Panda",
-            "instructions": "",
-            "agent": "claude",
-            "model": null,
-            "effort": null,
-            "accessMode": "supervised",
-            "projects": [],
-            "createdAt": 1,
-        }))
-        .expect("an agent from its fields");
-        agent.archived_at = archived_at;
-        agent
-    }
-
-    #[test]
-    fn a_run_of_an_archived_agent_is_archived_when_its_agent_was() {
-        assert_eq!(archived_at(None, Some(&agent(Some(7)))), Some(7));
-        assert_eq!(archived_at(Some(3), Some(&agent(Some(7)))), Some(3));
-        assert_eq!(archived_at(None, Some(&agent(None))), None);
-        assert_eq!(archived_at(None, None), None);
-    }
-
-    #[test]
-    fn a_run_names_its_agent_and_a_chat_names_none() {
-        let mut listed: Chat = serde_json::from_value(
-            serde_json::json!({ "id": "c", "title": "A run", "agent": "claude" }),
-        )
-        .expect("a chat from its fields");
-        run_of(&mut listed, None);
-        assert_eq!(listed.run_of, None);
-
-        run_of(&mut listed, Some(&agent(Some(7))));
-        let named = listed.run_of.as_ref().expect("the run names its agent");
-        assert_eq!(
-            (named.id.as_str(), named.name.as_str()),
-            ("a", "Silver Panda")
-        );
-        assert_eq!(listed.archived_at, Some(7));
     }
 
     #[test]

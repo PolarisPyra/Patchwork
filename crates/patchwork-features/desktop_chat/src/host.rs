@@ -79,9 +79,6 @@ pub trait ChatHost {
     /// The project's folder is gone, so nothing can run.
     fn folder_missing(&self, cx: &App) -> bool;
 
-    /// An agent's page is shown, where a message starts a run of the agent.
-    fn agent_shown(&self, cx: &App) -> bool;
-
     /// Messages wait for the running turn.
     fn has_queued(&self, cx: &App) -> bool;
 
@@ -99,15 +96,6 @@ pub trait ChatHost {
 
     /// Answers the agent's question with `answer`.
     fn answer(&self, answer: String, cx: &mut App);
-
-    /// Starts a run of the shown agent; false when it could not start.
-    fn send_to_agent(
-        &self,
-        text: String,
-        attachments: Vec<Attachment>,
-        new: NewChat,
-        cx: &mut App,
-    ) -> bool;
 
     /// Sends `message`, first asking what a new granular chat runs with when its project asks.
     fn send(&self, message: Outgoing, window: &mut Window, cx: &mut App);

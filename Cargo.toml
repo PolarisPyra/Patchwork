@@ -24,7 +24,6 @@ members = [
   "crates/patchwork-features/desktop_search",
   "crates/patchwork-features/desktop_onboarding",
   "crates/patchwork-features/desktop_dialogs",
-  "crates/patchwork-features/desktop_agents",
   "crates/patchwork-features/desktop_canvas",
   "crates/patchwork-features/desktop_orchestrator",
   "crates/patchwork-features/desktop_source_control",
@@ -81,7 +80,6 @@ patchwork-ios = { path = "apps/ios" }
 patchwork-web = { path = "apps/web" }
 patchwork-model = { package = "patchwork-domain", path = "crates/patchwork-domain" }
 patchwork-desktop-dialogs = { path = "crates/patchwork-features/desktop_dialogs" }
-patchwork-desktop-agents = { path = "crates/patchwork-features/desktop_agents" }
 patchwork-desktop-canvas = { path = "crates/patchwork-features/desktop_canvas" }
 patchwork-desktop-orchestrator = { path = "crates/patchwork-features/desktop_orchestrator" }
 patchwork-desktop-source-control = { path = "crates/patchwork-features/desktop_source_control" }

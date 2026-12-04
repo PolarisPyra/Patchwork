@@ -7,8 +7,6 @@
 //! button, gives a chat a tab of its own beside the open one. A tab dragged out of its strip goes
 //! to another pane, or splits one (see `panes/`). Each tab keeps one size, open or not, busy or
 //! not.
-//!
-//! An agent's chat takes no tab: it shows alone, over the pane that had the focus, with no strip.
 
 // Rust guideline compliant 2026-11-27
 
@@ -64,16 +62,11 @@ pub trait TabsExt: ChatWindow {
 
     /// Gives the open chat a tab in the focused pane when it has none. It takes over `replace`'s
     /// tab when that pane has it, or goes right after it when `new`, and else goes last.
-    fn keep_tab(&mut self, replace: Option<&str>, new: bool, cx: &gpui::App) {
+    fn keep_tab(&mut self, replace: Option<&str>, new: bool) {
         let Some(open) = self.chat.as_ref() else {
             return;
         };
-        if open.agent_id.is_some() {
-            return;
-        }
         let (id, project) = (open.id.clone(), open.project_id.clone());
-        // Leaving an agent's chat, which had no tab, the tab it was shown over is the open one.
-        let from_agent = replace.is_some_and(|r| self.is_agent_chat(r, cx));
         let replace = replace.map(str::to_owned);
         let layout = self.layout_mut(project.as_deref());
         if let Some(pane) = layout.pane_of(&id).and_then(|p| layout.pane_mut(p)) {
@@ -81,11 +74,6 @@ pub trait TabsExt: ChatWindow {
             return;
         }
         let pane = layout.focused_pane();
-        let replace = if from_agent {
-            pane.shown.clone()
-        } else {
-            replace
-        };
         let slot = replace.and_then(|r| pane.tabs.iter().position(|t| *t == r));
         match slot {
             Some(at) if new => pane.tabs.insert(at + 1, id.clone()),
@@ -176,14 +164,6 @@ pub trait TabsExt: ChatWindow {
             .any(|c| c.id == id && c.archived_at.is_none())
     }
 
-    /// Whether chat `id` is an agent's, which takes no tab.
-    fn is_agent_chat(&self, id: &str, cx: &gpui::App) -> bool {
-        AppState::get(cx)
-            .chats
-            .iter()
-            .any(|c| c.id == id && c.agent_id.is_some())
-    }
-
     /// The project whose tabs show: the open chat's, or else the one picked for a new task.
     fn tabs_project(&self, cx: &gpui::App) -> Option<String> {
         match &self.chat {
@@ -201,7 +181,7 @@ pub trait TabsExt: ChatWindow {
         tabs.iter()
             .filter_map(|id| chats.iter().find(|c| c.id == *id))
             .map(AsRef::as_ref)
-            .filter(|c| c.archived_at.is_none() && c.agent_id.is_none())
+            .filter(|c| c.archived_at.is_none())
     }
 
     /// The tasks of `project` in the task list that have no tab, in its order.
@@ -213,7 +193,6 @@ pub trait TabsExt: ChatWindow {
             .filter(|c| {
                 c.archived_at.is_none()
                     && c.parent.is_none()
-                    && c.agent_id.is_none()
                     && c.project_id.as_deref() == project
                     && !self.has_tab(&c.id)
             })
@@ -233,9 +212,6 @@ pub fn tab_strip<W: ChatWindow>(
     t: &Theme,
     cx: &mut Context<W>,
 ) -> Option<AnyElement> {
-    if w.chat.as_ref().is_some_and(|c| c.agent_id.is_some()) {
-        return None;
-    }
     let project = w.tabs_project(cx);
     let layout = w.layouts.get(&project)?;
     let (focused, alone) = (layout.focused == pane, layout.panes.len() == 1);

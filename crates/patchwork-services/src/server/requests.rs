@@ -15,12 +15,12 @@ use patchwork_protocol::app::{
     AgentInfo, AgentParams, ModelInfo, ProjectInfo, ProjectParams, ServerInfo, Settings,
 };
 use patchwork_protocol::chats::{
-    self as client, ArchiveParams, ChatParams, NewChatParams, RunAgentParams, UpdateChatParams,
+    self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
 };
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DeleteRunAgent, GetServerInfo,
-    GetSettings, GetUsage, ListAgents, ListChats, ListModels, ListMessages, ListProjects,
-    ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUsage,
+    ListAgents, ListChats, ListModels, ListMessages, ListProjects, ListProviders, RemoveProject,
+    SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
@@ -28,7 +28,7 @@ use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWin
 use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
-use super::wire::{agent_id, client_chat, client_messages, run_of};
+use super::wire::{agent_id, client_chat, client_messages};
 use super::{Handler, PairingStore, Touched, events};
 use crate::core::chats::{AccessMode, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
@@ -54,20 +54,11 @@ impl Handler for Core {
             }),
             ListProjects::NAME => answer::<ListProjects>(params, |_| Ok(projects(core))),
             ListChats::NAME => answer::<ListChats>(params, |_| {
-                let agents = core.agents();
                 Ok(core
                     .list_chats()
                     .iter()
                     .filter(|c| c.parent.is_none())
-                    .map(|c| {
-                        let agent = c
-                            .agent_id
-                            .as_ref()
-                            .and_then(|id| agents.iter().find(|agent| agent.id == *id));
-                        let mut chat = client_chat(core, c);
-                        run_of(&mut chat, agent);
-                        chat
-                    })
+                    .map(|c| client_chat(core, c))
                     .collect())
             }),
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
@@ -94,13 +85,6 @@ impl Handler for Core {
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
                 core.chats().delete(&chat_id)
             }),
-            DeleteRunAgent::NAME => {
-                answer::<DeleteRunAgent>(params, |RunAgentParams { agent_id }| {
-                    core.remove_agent(&agent_id)?;
-                    core.reload_window_settings();
-                    Ok(())
-                })
-            }
             RemoveProject::NAME => {
                 answer::<RemoveProject>(params, |ProjectParams { project_id }| {
                     core.remove_project(&project_id)?;

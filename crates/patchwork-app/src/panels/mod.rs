@@ -1,5 +1,5 @@
 //! The window's frame and the panels in it: the toolbar, the activity bar and the sidebar, then
-//! `panels.home` (the orchestrator page), or an agent's page, or
+//! `panels.home` (the orchestrator page), or
 //! `panels.chat` with `panels.details` beside the chat and `panels.dock` under it, and the status
 //! bar, the error notification and the dialogs over them all.
 
@@ -40,7 +40,7 @@ impl Workspace {
             return self.onboarding_view(window, cx);
         }
         self.follow_project_look(window, cx);
-        self.sync_title(window, cx);
+        self.sync_title(window);
         self.queue_update_notice(window, cx);
         self.remember_place(cx);
         let t = *theme(cx);
@@ -57,14 +57,7 @@ impl Workspace {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element()
         });
-        let agent_page = if chats {
-            self.agent_page_view(window, cx)
-        } else {
-            None
-        };
-        // The chat's dock area, with its details and dock, shows only while no agent's page
-        // takes the chat's place.
-        let chat_shown = chats && self.agent_shown.is_none() && agent_page.is_none();
+        let chat_shown = chats;
         if chat_shown {
             self.sync_details(window, cx);
             self.sync_dock_area(window, cx);
@@ -72,7 +65,6 @@ impl Workspace {
         let page: Vec<AnyElement> = orchestrating
             .then(|| self.home_panel(cx).into_any_element())
             .into_iter()
-            .chain(agent_page)
             .chain(chat_shown.then(|| self.chat_panel().into_any_element()))
             .collect();
         let root = div()
@@ -119,33 +111,23 @@ impl Workspace {
     }
 
     /// Sets the window's title to what fills it. The orchestrator page belongs to no chat, so
-    /// the open one stays out of its title, and an agent's page takes the place of the chat, so
-    /// its name does too.
-    fn sync_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let agent = self
-            .agent_shown
-            .as_ref()
-            .and_then(|id| AppState::get(cx).agents.iter().find(|b| &b.id == id));
-        let title = match (&self.chat, agent) {
+    /// the open one stays out of its title.
+    fn sync_title(&mut self, window: &mut Window) {
+        let title = match &self.chat {
             _ if self.page == Page::Orchestrator => {
                 format!(
                     "{} - Orchestrator mode",
                     patchwork_design_theme::actions::APP_TITLE
                 )
             }
-            (_, Some(agent)) => format!(
-                "{} - {}",
-                patchwork_design_theme::actions::APP_TITLE,
-                agent.name
-            ),
-            (Some(chat), None) => {
+            Some(chat) => {
                 format!(
                     "{} - {}",
                     patchwork_design_theme::actions::APP_TITLE,
                     display_title(&chat.title)
                 )
             }
-            (None, None) => patchwork_design_theme::actions::APP_TITLE.into(),
+            None => patchwork_design_theme::actions::APP_TITLE.into(),
         };
         if title != self.title {
             window.set_window_title(&title);

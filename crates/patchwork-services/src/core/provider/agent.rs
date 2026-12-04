@@ -14,7 +14,6 @@ use super::cli_info::{CliPage, CliReading, InfoCommand};
 use super::line_reader::{LineReader, Plain};
 use super::{AgentKind, AgentStatus, ModelOption, Parsed, Prompt, TurnSpec};
 use crate::core::accounts::ClaudeAccount;
-use crate::core::Core;
 use crate::core::chats::{AccessMode, BackgroundTask, ResumePoint, ToolCall};
 use crate::core::extensions::agents::Agent;
 use crate::core::extensions::hooks::AgentHook;
@@ -30,8 +29,6 @@ pub use crate::providers::core::{
 /// What a turn's launch knows beyond its spec, for providers that take more at launch.
 #[derive(Debug, Clone, Copy)]
 pub struct TurnLaunch<'a> {
-    pub(crate) core: &'a Core,
-    pub(crate) chat_id: &'a str,
     pub(crate) settings: &'a Settings,
     pub(crate) hooks: &'a [AgentHook],
     pub(crate) agents: &'a [Agent],

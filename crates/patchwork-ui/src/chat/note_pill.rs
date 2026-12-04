@@ -1,5 +1,5 @@
-//! The pill a chat app agent's chat shows for each Patchwork tool it ran, centred in the
-//! transcript so the agent's history reads at a glance.
+//! The pill a chat app's chat shows for each Patchwork tool it ran, centred in the
+//! transcript so its history reads at a glance.
 
 // Rust guideline compliant 2026-10-09
 

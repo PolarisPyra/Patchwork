@@ -1,11 +1,11 @@
-//! The chats a chat app runs: opening one for an agent, and how its agent is told to talk.
+//! The chats a chat app runs: opening one, and how its agent is told to talk.
 
 // Rust guideline compliant 2026-10-09
 
 use std::sync::Arc;
 
+use super::platform::Platform;
 use super::types::Place;
-use crate::core::agents::Agent;
 use crate::core::chats::{Chat, NewChat, Part, Role};
 use crate::core::provider::AgentKind;
 use crate::core::{Core, Error};
@@ -70,8 +70,8 @@ impl Core {
         )
     }
 
-    /// Starts a run of chat app agent `profile` in `chosen`, the place picked by `/new`, as its chat when
-    /// `main`.
+    /// Starts a chat for chat app `platform` in `chosen`, the place picked by `/new`, as the
+    /// platform's chat when `main`.
     ///
     /// Without a place, the run is a dispatcher: it has no project and its agent drives
     /// Patchwork's chats without reaching the computer. Only Claude and Patchwork's own agent
@@ -83,18 +83,19 @@ impl Core {
     /// Returns an error when the run's chat cannot be made.
     pub fn open_chat_app_run(
         self: &Arc<Self>,
-        profile: &Agent,
+        platform: Platform,
         chosen: Option<Place>,
         main: bool,
     ) -> Result<Chat, Error> {
         let settings = self.store.settings();
+        let preferred = settings.default_agent();
         let dispatcher = if chosen.is_some() {
             None
         } else {
-            [profile.agent, AgentKind::Claude, AgentKind::Api]
+            [preferred, AgentKind::Claude, AgentKind::Api]
                 .into_iter()
                 .filter(|agent| matches!(agent, AgentKind::Claude | AgentKind::Api))
-                .find(|agent| *agent == profile.agent || settings.agents.contains(agent))
+                .find(|agent| *agent == preferred || settings.agents.contains(agent))
         };
         let project_id = match chosen {
             Some(Place::Conversation) => None,
@@ -103,34 +104,23 @@ impl Core {
             None => settings.gateway.project_id.clone(),
         }
         .filter(|id| settings.projects.iter().any(|p| &p.id == id));
-        let agent = dispatcher.unwrap_or(profile.agent);
-        let model = if agent == profile.agent {
-            profile.model.clone()
-        } else {
-            settings.tokens.default_models.get(&agent).cloned()
-        };
+        let agent = dispatcher.unwrap_or(preferred);
         let new = NewChat {
             id: None,
             project_id,
             agent,
-            model,
+            model: settings.tokens.default_models.get(&agent).cloned(),
             access_mode: settings.gateway.access,
-            effort: (agent == profile.agent)
-                .then(|| profile.effort.clone())
-                .flatten(),
+            effort: None,
             compact_window: None,
         };
-        // Linked before the first turn, which reads it for the agent's instructions, and
-        // recorded before it is announced, so it is never listed as a run.
         self.chats().create_linked(new, |chat| {
             let id = &chat.id;
-            self.store
-                .update_chat(id, |t| t.agent_id = Some(profile.id.clone()))?;
             if dispatcher.is_some() {
                 self.mark_dispatcher(id)?;
             }
             if main {
-                self.set_agent_chat(&profile.id, id)?;
+                self.set_chat_app_chat(platform, id)?;
             }
             Ok(())
         })

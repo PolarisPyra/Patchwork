@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, Entity, FocusHandle, ScrollHandle, Window};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::agents::Agent;
 use patchwork_client::local::core::chats::{Chat, Message, Part};
 use patchwork_client::local::core::permissions::{PermissionKind, PermissionScope};
 use patchwork_client::local::core::projects::Project;
@@ -67,10 +66,6 @@ pub enum MenuTarget {
 )]
 pub struct ChatUi {
     pub core: Arc<Core>,
-    /// The agent whose page shows in place of the chat.
-    pub agent_shown: Option<String>,
-    /// The agent's details are shown beside an agent's chat.
-    pub agent_details: bool,
     /// The open chat, in full.
     pub chat: Option<Chat>,
     /// Each project's panes and their tabs, by project; `None` for chats without one.
@@ -163,8 +158,6 @@ impl ChatUi {
     ) -> Self {
         Self {
             core,
-            agent_shown: None,
-            agent_details: false,
             chat: None,
             layouts: HashMap::new(),
             pane_seq: 0,
@@ -300,9 +293,6 @@ pub trait ChatWindow: Sized + 'static + DerefMut<Target = ChatUi> {
     /// Whether there is a place to go back to.
     fn can_go_back(&self) -> bool;
 
-    /// The custom agent the open chat runs as.
-    fn chat_agent<'a>(&'a self, cx: &'a App) -> Option<&'a Agent>;
-
     /// Goes back to the place shown before.
     fn go_back(&mut self, cx: &mut Context<Self>);
 
@@ -333,9 +323,6 @@ pub trait ChatWindow: Sized + 'static + DerefMut<Target = ChatUi> {
     /// Reads git again, waiting for it when `sync`.
     fn read_git(&mut self, sync: bool, cx: &mut Context<Self>);
 
-    /// Reads the custom agents again.
-    fn reload_agents(&mut self, cx: &mut Context<Self>);
-
     /// Makes project `id` the active one.
     fn remember_project(&mut self, id: Option<String>, cx: &mut App);
 
@@ -348,14 +335,11 @@ pub trait ChatWindow: Sized + 'static + DerefMut<Target = ChatUi> {
     /// Runs `launch` in a terminal named `name`.
     fn show_in_terminal(&mut self, launch: Launch, name: String, cx: &mut Context<Self>);
 
-    /// Whether the agent's notes show beside the chat.
+    /// Whether the open chat is a chat app's dispatcher, which shows each Patchwork tool as a note.
     fn shows_notes(&self, cx: &App) -> bool;
 
     /// Shows or hides the panel under the chat as the settings say.
     fn sync_panel(&mut self, cx: &mut Context<Self>);
-
-    /// Shows or hides the agent's details.
-    fn toggle_agent_details(&mut self, cx: &mut Context<Self>);
 
     /// Whether the chat has its composer: not on a subagent's transcript, nor on a chat looked in
     /// on from the orchestrator page.

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use patchwork_protocol::pushes::{ChatGone, MessageGone, Push};
 
 use super::Touched;
-use super::wire::{client_chat_as, client_message, run_of};
+use super::wire::{client_chat_as, client_message};
 use crate::core::Core;
 use crate::core::events::ChatEvent;
 
@@ -33,20 +33,14 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
             .filter(|m| touched.messages.contains(&m.id))
             .map(Arc::clone)
             .collect();
-        Some((
-            client_chat_as(chat, running),
-            chat.agent_id.clone(),
-            changed,
-        ))
+        Some((client_chat_as(chat, running), changed))
     });
     let Some(listed) = found else {
         return deleted();
     };
-    let Some((mut chat, agent_id, changed)) = listed else {
+    let Some((chat, changed)) = listed else {
         return Vec::new();
     };
-    let agent = agent_id.and_then(|id| core.agent(&id));
-    run_of(&mut chat, agent.as_ref());
     let mut pushes = Vec::with_capacity(1 + changed.len() + touched.removed.len());
     pushes.extend(
         changed

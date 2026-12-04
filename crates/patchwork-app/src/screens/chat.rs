@@ -6,7 +6,7 @@ use patchwork_desktop_chat::prelude::*;
 use std::rc::Rc;
 
 use gpui::{App, Entity, FocusHandle, WeakEntity, Window, prelude::*};
-use patchwork_services::core::chats::{Attachment, Chat, NewChat};
+use patchwork_services::core::chats::Chat;
 use patchwork_services::core::projects::Project;
 use patchwork_desktop_chat::{ChatEvent, ChatHost, Composer, Outgoing, WorktreeParts};
 use patchwork_design_theme::Theme;
@@ -36,12 +36,6 @@ impl ChatHost for Host {
         self.0
             .upgrade()
             .is_some_and(|w| w.read(cx).folder_missing(cx))
-    }
-
-    fn agent_shown(&self, cx: &App) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|w| w.read(cx).agent_shown.is_some())
     }
 
     fn has_queued(&self, cx: &App) -> bool {
@@ -88,18 +82,6 @@ impl ChatHost for Host {
 
     fn answer(&self, answer: String, cx: &mut App) {
         let _ = self.0.update(cx, |w, cx| w.answer_question(answer, cx));
-    }
-
-    fn send_to_agent(
-        &self,
-        text: String,
-        attachments: Vec<Attachment>,
-        new: NewChat,
-        cx: &mut App,
-    ) -> bool {
-        self.0
-            .update(cx, |w, cx| w.send_to_agent(text, attachments, new, cx))
-            .unwrap_or(false)
     }
 
     fn send(&self, message: Outgoing, window: &mut Window, cx: &mut App) {

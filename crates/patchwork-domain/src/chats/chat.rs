@@ -149,9 +149,6 @@ pub struct Chat {
     /// pinned.
     #[serde(default)]
     pub pinned: bool,
-    /// The agent this chat is a run of; None for a chat or task started by hand.
-    #[serde(default)]
-    pub agent_id: Option<String>,
 }
 
 /// Where a subagent's chat came from.
@@ -264,7 +261,6 @@ impl Chat {
             role_pending: self.role_pending,
             favorite: self.favorite,
             pinned: self.pinned,
-            agent_id: self.agent_id.clone(),
         }
     }
 
@@ -370,8 +366,6 @@ pub enum LastPlace {
     Orchestrator,
     /// A chat, by its id.
     Chat(String),
-    /// An agent's page, by the agent's id.
-    Agent(String),
 }
 
 #[cfg(test)]

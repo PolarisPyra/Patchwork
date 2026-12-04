@@ -50,7 +50,6 @@ pub trait SessionExt: ChatWindow {
             // A chat opened from the orchestrator page is shown in place of the page.
             self.show_chats_page();
             self.peeking = false;
-            self.agent_shown = None;
             let changed_project =
                 self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);
             // Leaving a chat with its options still open counts as putting them away.
@@ -372,11 +371,7 @@ pub trait SessionExt: ChatWindow {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let mut agents_changed = false;
-        AppState::update(cx, |state| agents_changed = state.reload_chats());
-        if agents_changed {
-            self.reload_agents(cx);
-        }
+        AppState::update(cx, AppState::reload_chats);
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
             // While the chat's tool outputs are read in, it is taken as it is held, so the
             // read stays off the UI thread.
@@ -456,11 +451,7 @@ pub trait SessionExt: ChatWindow {
                     self.transcript.expect_new_chat = Some(id.clone());
                     self.chat = Some(chat);
                     let left = self.left_tab.take();
-                    self.keep_tab(
-                        left.as_deref(),
-                        AppState::get(cx).settings.tasks_in_new_tab,
-                        cx,
-                    );
+                    self.keep_tab(left.as_deref(), AppState::get(cx).settings.tasks_in_new_tab);
                     id
                 }
                 Err(e) => {

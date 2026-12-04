@@ -1,5 +1,5 @@
 //! What floats over the top right of a chat's transcript: search, "Continue in
-//! terminal", "Open in editor" and an agent's details, with the subagents card under them.
+//! terminal" and "Open in editor", with the subagents card under them.
 
 // Rust guideline compliant 2026-11-28
 
@@ -114,45 +114,6 @@ pub fn header<W: ChatWindow>(
                 .detach();
             }))
         });
-    // An agent's chat without a project opens the agent's own folder.
-    let agent = w.chat_agent(cx).map(|b| b.id.clone());
-    let open = open.or_else(|| {
-        let id = agent.clone()?;
-        let project = w.chat.as_ref().and_then(|t| t.project_id.clone());
-        Some(
-            open_in_editor_button(t, cx).on_click(cx.listener(move |w, _, _, cx| {
-                let (core, id, project) =
-                    (std::sync::Arc::clone(&w.core), id.clone(), project.clone());
-                cx.spawn(async move |_, cx| {
-                    let opened = cx
-                        .background_spawn(async move {
-                            core.open_agent_in_editor(&id, project.as_deref())
-                        })
-                        .await;
-                    if let Err(e) = opened {
-                        log::warn!(error:% = e; "could not open the editor: {{error}}");
-                        cx.update(|cx| {
-                            AppState::set_error(cx, Some(format!("Couldn't open the editor. {e}")));
-                        });
-                    }
-                })
-                .detach();
-            })),
-        )
-    });
-    let details = agent.map(|_| {
-        let shown = w.agent_details;
-        header_icon_button(
-            "agent-details-toggle",
-            "Agent details",
-            IconName::GearSix,
-            t.text,
-            t,
-            cx,
-        )
-        .aria_expanded(shown)
-        .on_click(cx.listener(|w, _, _, cx| w.toggle_agent_details(cx)))
-    });
     let terminal = w.can_continue_in_cli().then(|| {
         header_icon_button(
             "continue-in-cli",
@@ -171,8 +132,7 @@ pub fn header<W: ChatWindow>(
         .gap_2()
         .child(find_bar::find_field(v, t, cx))
         .children(terminal)
-        .children(open)
-        .children(details);
+        .children(open);
     div()
         .absolute()
         .top_0()

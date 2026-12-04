@@ -13,15 +13,13 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
 use patchwork_protocol::{Capabilities, Compatibility, Method, NoParams};
 use patchwork_protocol::app::{AgentParams, ServerInfo};
 use patchwork_protocol::app::ProjectParams;
-use patchwork_protocol::chats::{
-    ArchiveParams, Chat, ChatParams, NewChatParams, RunAgentParams, UpdateChatParams,
-};
+use patchwork_protocol::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DeleteRunAgent, DescribeDevice,
-    GetServerInfo, GetSettings, GetUsage, ListAgents, ListChats, ListDevices, ListModels,
-    ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn, StopTurn,
-    UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DescribeDevice, GetServerInfo,
+    GetSettings, GetUsage, ListAgents, ListChats, ListDevices, ListModels, ListMessages,
+    ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn, StopTurn, UnqueueTurn,
+    UpdateChat,
 };
 use patchwork_protocol::pushes::{Appended, Push};
 use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Upload};
@@ -657,32 +655,6 @@ impl Session {
             }
         });
         Self::change::<DeleteChat>(ChatParams { chat_id }, cx);
-    }
-
-    /// Deletes the agent `agent_id` that chats are runs of. Its runs go to the archive at once,
-    /// as plain chats; a failure loads the list again, which brings them back.
-    pub fn delete_agent(agent_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| session.agent_deleted(&agent_id, now_ms()));
-        Self::change::<DeleteRunAgent>(RunAgentParams { agent_id }, cx);
-    }
-
-    /// Has the runs of agent `agent_id` as plain chats, archived at `now` unless they already
-    /// were, and shuts the open chat when it is one of them.
-    fn agent_deleted(&mut self, agent_id: &str, now: u64) {
-        let mut runs = Vec::new();
-        for chat in &mut self.chats.list {
-            if chat.run_of.as_ref().is_some_and(|of| of.id == agent_id) {
-                chat.run_of = None;
-                chat.archived_at.get_or_insert(now);
-                runs.push(chat.id.clone());
-            }
-        }
-        for run in runs {
-            self.messages.forget(&run);
-            if self.chats.close(&run) {
-                self.messages.clear();
-            }
-        }
     }
 
     /// Removes project `project_id` and its chats from the Patchwork; the folder stays on the
@@ -1392,7 +1364,6 @@ mod tests {
             worktree_path: None,
             branch: None,
             checkpoint_ref: None,
-            run_of: None,
         }
     }
 
@@ -1413,34 +1384,6 @@ mod tests {
         assert!(session.connection.token.is_none());
         assert!(session.chats.open.is_none());
         assert_eq!(session.about.model.as_deref(), Some("Galaxy S24"));
-    }
-
-    #[test]
-    fn deleting_an_agent_archives_its_runs_and_shuts_the_open_one() {
-        let run = |id: &str, agent: &str, archived_at| Chat {
-            run_of: Some(patchwork_protocol::chats::RunOf {
-                id: agent.into(),
-                name: agent.into(),
-            }),
-            archived_at,
-            ..chat(id, ChatStatus::Idle)
-        };
-        let mut session = open_on("a");
-        session.chats.list = vec![
-            run("a", "bot", None),
-            run("b", "bot", Some(3)),
-            run("c", "other", None),
-        ];
-        session.messages.list = vec![reply("Hello")];
-        session.agent_deleted("bot", 9);
-        let chats = &session.chats.list;
-        assert_eq!(chats[0].archived_at, Some(9));
-        assert_eq!(chats[1].archived_at, Some(3));
-        assert!(chats[0].run_of.is_none() && chats[1].run_of.is_none());
-        assert_eq!(chats[2].archived_at, None);
-        assert!(chats[2].run_of.is_some());
-        assert!(session.chats.open.is_none());
-        assert!(session.messages.list.is_empty());
     }
 
     #[test]

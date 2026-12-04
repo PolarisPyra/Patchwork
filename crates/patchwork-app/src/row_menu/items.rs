@@ -39,7 +39,7 @@ impl Workspace {
         let restore = || item("Restore", IconName::ArrowCounterClockwise, Act::Restore);
         let state = AppState::get(cx);
         match target {
-            Target::Archived(_) | Target::ArchivedAgents(_) => vec![delete()],
+            Target::Archived(_) => vec![delete()],
             Target::Many(targets) => self.many_items(targets, cx),
             Target::Tabs(project) => self.tab_items(project.as_deref(), cx),
             Target::Layouts => {
@@ -64,26 +64,7 @@ impl Workspace {
             {
                 grouped([vec![restore()], vec![delete()]])
             }
-            Target::Agent(id)
-                if state
-                    .agents
-                    .iter()
-                    .any(|b| &b.id == id && b.archived_at.is_some()) =>
-            {
-                grouped([vec![restore()], vec![delete()]])
-            }
             Target::Chat(id) => self.chat_items(id, cx),
-            Target::Agent(_) => grouped([
-                vec![
-                    item("Rename", IconName::PencilSimple, Act::Rename),
-                    item("Details", IconName::Robot, Act::Details),
-                    item("Background…", IconName::Image, Act::Background),
-                ],
-                vec![
-                    item("Archive", IconName::Archive, Act::Archive),
-                    item("Delete", IconName::Trash, Act::Remove).danger(),
-                ],
-            ]),
             Target::Project(id) => {
                 // A project on an SSH host has no folder here to show.
                 let remote =
@@ -189,13 +170,11 @@ impl Workspace {
             } else {
                 item("Add to favorites", IconName::Star, Act::Favorite(true))
             });
-            if chat.project_id.is_some() {
-                listed.push(if chat.pinned {
-                    item("Unpin", IconName::PushPinSlash, Act::Pin(false))
-                } else {
-                    item("Pin", IconName::PushPin, Act::Pin(true))
-                });
-            }
+            listed.push(if chat.pinned {
+                item("Unpin", IconName::PushPinSlash, Act::Pin(false))
+            } else {
+                item("Pin", IconName::PushPin, Act::Pin(true))
+            });
         }
         let mut more = Vec::new();
         if state.settings.granular_chats {
@@ -268,13 +247,11 @@ impl Workspace {
                     Act::Favorite(false),
                 )
             });
-            if chats.iter().all(|t| t.project_id.is_some()) {
-                listed.push(if chats.iter().any(|t| !t.pinned) {
-                    item("Pin", IconName::PushPin, Act::Pin(true))
-                } else {
-                    item("Unpin", IconName::PushPinSlash, Act::Pin(false))
-                });
-            }
+            listed.push(if chats.iter().any(|t| !t.pinned) {
+                item("Pin", IconName::PushPin, Act::Pin(true))
+            } else {
+                item("Unpin", IconName::PushPinSlash, Act::Pin(false))
+            });
         }
         let n = targets.len();
         let remove = if archiving {
@@ -601,12 +578,6 @@ impl Workspace {
                 return self.confirm_delete(ids.clone(), window, cx);
             }
             (Target::Chat(id), Act::Remove) => return self.archive(id, cx),
-            (Target::Agent(id), Act::Details) => return self.open_agent_details(id, cx),
-            (Target::Agent(id), Act::Restore) => return self.set_agent_archived(id, false, cx),
-            (Target::Agent(id), Act::Archive) => return self.set_agent_archived(id, true, cx),
-            (Target::Agent(id), Act::Background) => {
-                return self.open_agent_background_dialog(id, window, cx);
-            }
             (Target::Chat(id), Act::Granular) => {
                 let scope = GranularScope::Chat(id.clone());
                 return self.open_granular_dialog(scope, None, window, cx);
@@ -662,12 +633,6 @@ impl Workspace {
             }
             (Target::Project(_) | Target::Folder(_), Act::Remove) => {
                 return self.remove_targets(&[target], window, cx);
-            }
-            (Target::Agent(id), Act::Remove) => {
-                return self.delete_agents(vec![id.clone()], window, cx);
-            }
-            (Target::ArchivedAgents(ids), Act::Remove) => {
-                return self.delete_agents(ids.clone(), window, cx);
             }
             (Target::Many(targets), Act::Remove) => {
                 return self.remove_targets(targets, window, cx);

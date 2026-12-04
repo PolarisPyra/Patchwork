@@ -8,7 +8,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-mod agents;
 mod costs;
 mod devices;
 mod folders;

@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use chrono::{Local, TimeZone};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
-use patchwork_client::local::core::agents::Agent;
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::scheduled::{RunOutcome, Schedule, Run, Task, Trigger, Weekday};
 use patchwork_services::platform::now_ms;
@@ -72,8 +71,6 @@ const PREFIX: &str = "sched-";
 #[derive(Default)]
 pub struct ScheduledState {
     pub(super) tasks: Option<Vec<Task>>,
-    /// Every agent, for naming the one a routine runs as.
-    pub(super) agents: Vec<Agent>,
     pub(super) asked: bool,
     /// The list is being read again, so Refresh shows it is busy.
     pub(super) refreshing: bool,
@@ -176,7 +173,6 @@ pub(super) fn blank(agent: AgentKind) -> Task {
         next_run_at: None,
         created_at: now_ms() as i64,
         recent_runs: Vec::new(),
-        agent_id: None,
         trigger: Trigger::Schedule,
     }
 }
@@ -204,11 +200,10 @@ impl SettingsDialog {
         self.scheduled.refreshing = true;
         cx.notify();
         self.run(
-            move || (core.scheduled_tasks(), core.agents(), core.webhook_url("")),
-            |d, (tasks, agents, base), _| {
+            move || (core.scheduled_tasks(), core.webhook_url("")),
+            |d, (tasks, base), _| {
                 d.scheduled.refreshing = false;
                 d.scheduled.tasks = Some(tasks);
-                d.scheduled.agents = agents;
                 d.scheduled.webhook_base = base;
             },
             cx,
@@ -232,19 +227,6 @@ impl SettingsDialog {
             },
             cx,
         );
-    }
-
-    /// Opens a new routine for `agent`: a task that runs as the agent, in its first linked project.
-    pub fn add_routine(&mut self, agent: &Agent, cx: &mut Context<Self>) {
-        let task = Task {
-            name: agent.name.clone(),
-            project_id: agent.projects.first().cloned(),
-            model: agent.model.clone(),
-            access_mode: agent.access_mode,
-            agent_id: Some(agent.id.clone()),
-            ..blank(agent.agent)
-        };
-        self.edit_task(task, cx);
     }
 
     pub(super) fn edit_task(&mut self, task: Task, cx: &mut Context<Self>) {

@@ -3,6 +3,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::collections::HashSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,6 +20,8 @@ pub struct ChatAppsStore {
     pub by_chat: Arc<HashMap<String, ChatApps>>,
     /// Where each chat app's connection stands; one that is not listed is off.
     pub status: Arc<Vec<(Platform, Status)>>,
+    /// The chats that are a chat app's dispatcher, by id.
+    pub dispatchers: Arc<HashSet<String>>,
 }
 
 impl ChatAppsStore {
@@ -26,6 +29,7 @@ impl ChatAppsStore {
         Self {
             by_chat: Arc::new(core.chat_chat_apps()),
             status: Arc::new(core.gateway_status()),
+            dispatchers: Arc::new(core.dispatchers().into_iter().collect()),
         }
     }
 

@@ -10,13 +10,12 @@ use patchwork_client::AppState;
 
 use crate::Sidebar;
 
-/// Whether `c` sits in its project's reorderable list: listed, unpinned, and not a favorite, a
-/// subagent's chat or an agent's run.
+/// Whether `c` sits in its project's reorderable list: listed, unpinned, and not a favorite or a
+/// subagent's chat.
 fn movable(c: &Chat) -> bool {
     c.project_id.is_some()
         && c.archived_at.is_none()
         && c.parent.is_none()
-        && c.agent_id.is_none()
         && !c.pinned
         && !c.favorite
 }

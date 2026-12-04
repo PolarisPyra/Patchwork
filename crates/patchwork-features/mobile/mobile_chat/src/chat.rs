@@ -4800,7 +4800,6 @@ mod tests {
             worktree_path: None,
             branch: None,
             checkpoint_ref: None,
-            run_of: None,
         };
         assert_eq!(header_subtitle(Some(&chat)), Some("claude-sonnet-4".into()));
         chat.status = ChatStatus::Running;

@@ -29,24 +29,8 @@ pub(super) fn editor(
 ) -> Option<Div> {
     let t = *theme(cx);
     let draft = d.scheduled.editing.clone()?;
-    // A routine runs as its agent, which works only in the projects linked to it.
-    let runs_as = draft
-        .agent_id
-        .as_ref()
-        .and_then(|id| d.scheduled.agents.iter().find(|b| &b.id == id))
-        .cloned();
-    let projects: Vec<_> = d
-        .settings
-        .projects
-        .iter()
-        .filter(|p| runs_as.as_ref().is_none_or(|b| b.projects.contains(&p.id)))
-        .cloned()
-        .collect();
-    let own = if runs_as.is_some() {
-        "The agent's own folder"
-    } else {
-        "A chat in a scratch folder"
-    };
+    let projects = d.settings.projects.clone();
+    let own = "A chat in a scratch folder";
 
     let name = d.field(
         "sched-name",
@@ -419,21 +403,8 @@ pub(super) fn editor(
                         .min_w(px(200.))
                         .flex_1(),
                     )
-                    .map(|row| match &runs_as {
-                        Some(agent) => row.child(labelled(
-                            "Agent",
-                            div()
-                                .h_7()
-                                .flex()
-                                .items_center()
-                                .text_size(px(fs_sm()))
-                                .child(agent.name.clone()),
-                            &t,
-                        )),
-                        None => row
-                            .child(labelled("Agent", agent_select, &t))
-                            .child(labelled("Access", mode_select, &t)),
-                    }),
+                    .child(labelled("Agent", agent_select, &t))
+                    .child(labelled("Access", mode_select, &t)),
             )
             .children(path.map(|path| {
                 div()

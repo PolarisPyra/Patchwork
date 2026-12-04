@@ -17,26 +17,21 @@ use patchwork_design_theme::chat::chat_drag::ChatDrag;
 use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{fs_md, fs_sm, theme};
 
-use crate::agents_section::agents_section;
+use crate::chats_section::chats_section;
 use crate::chat_row::{TREE_GUTTER, chat_row, reveal_button, tree_row};
 use crate::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::{Row, Sidebar};
 
-/// The Tasks view: the favorites, the agents, and the projects with their folders and tasks.
+/// The Tasks view: the favorites, the chats, and the projects with their folders and tasks.
 pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl IntoElement {
     let t = *theme(cx);
-    // An agent's runs are listed under the agent, not with the chats and projects.
-    let (agent_runs, live): (Vec<Arc<Chat>>, Vec<Arc<Chat>>) = AppState::get(cx)
+    let live: Vec<Arc<Chat>> = AppState::get(cx)
         .chats
         .iter()
         .filter(|th| th.archived_at.is_none() && th.parent.is_none())
         .cloned()
-        .partition(|th| th.agent_id.is_some());
-    // An agent's page takes the chat's place, so no chat shows as picked under it.
-    let selected = w
-        .host
-        .open_chat(cx)
-        .filter(|_| w.host.agent_shown(cx).is_none());
+        .collect();
+    let selected = w.host.open_chat(cx);
     // The list shows only what is on the machine picked in the toolbar.
     let host = w.host.machine(cx);
     let here: Vec<Project> = AppState::get(cx)
@@ -80,12 +75,16 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             tree = tree.child(chat_row(w, th, 0, selected.as_deref(), cx));
         }
     }
-    // Chats outside a project are reached from search and the Archived page.
     if host.is_none() {
-        let runs: Vec<&Chat> = agent_runs.iter().map(Arc::as_ref).collect();
-        tree = tree.children(agents_section(
+        let mut chats: Vec<&Chat> = live
+            .iter()
+            .map(Arc::as_ref)
+            .filter(|th| th.project_id.is_none() && !th.favorite)
+            .collect();
+        chats.sort_by_key(|th| !th.pinned);
+        tree = tree.children(chats_section(
             w,
-            &runs,
+            &chats,
             favorites.is_empty(),
             &mut rows,
             selected.as_deref(),

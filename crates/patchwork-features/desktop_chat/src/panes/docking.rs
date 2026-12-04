@@ -68,9 +68,8 @@ pub trait DockingExt: ChatWindow {
     /// at an edge. The chat moved shows and has the focus; a pane left with no tabs closes.
     fn dock_tab(&mut self, id: &str, target: PaneId, zone: Zone, cx: &mut Context<Self>) {
         let project = self.project_of(id, cx);
-        // A task of another project, dragged from the sidebar, opens among its own panes, and an
-        // agent's chat, which takes no tab, opens alone.
-        if self.tabs_project(cx) != project || self.is_agent_chat(id, cx) {
+        // A task of another project, dragged from the sidebar, opens among its own panes.
+        if self.tabs_project(cx) != project {
             self.open_chat(id, cx);
             return;
         }

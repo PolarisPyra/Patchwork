@@ -7,7 +7,7 @@
 //!   [`MessagesStore`] and an [`ApprovalsStore`], kept current through a [`Transport`] in
 //!   `patchwork-protocol`'s types. The phone reaches its Patchwork with a [`RemoteTransport`].
 //! - With the `local` feature, [`local::AppState`] extends it for the desktop, over a `Core` in
-//!   the same process: a `SettingsStore`, a `ProjectsStore`, an `AgentsStore`, a
+//!   the same process: a `SettingsStore`, a `ProjectsStore`, a
 //!   `ChatAppsStore` and a `GitModel`, with [`local::core`] as the screens' only way to the
 //!   core.
 
@@ -32,9 +32,7 @@ pub use stores::{
 pub use transport::{ClientError, RemoteTransport, Transport};
 
 #[cfg(feature = "local")]
-pub use local::{
-    AgentsStore, AppState, ChatAppsStore, GitModel, ProjectsStore, ReplyFiles, SettingsStore,
-};
+pub use local::{AppState, ChatAppsStore, GitModel, ProjectsStore, ReplyFiles, SettingsStore};
 
 /// Sets up the desktop's store over `core`; call once at startup, before any window opens.
 #[cfg(feature = "local")]

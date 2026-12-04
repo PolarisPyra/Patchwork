@@ -225,7 +225,6 @@ impl Runner {
             text
         };
         let text = core.chat_app_voice(&chat_id, text, session_id.is_none(), agent);
-        let text = core.agent_brief(&chat_id, text, session_id.is_none());
         let text = core.worktree_brief(&chat_id, text, session_id.is_none());
         let text = core.room_brief(&chat_id, text, session_id.is_none(), resumes);
         let text = core.chat_app_context(&chat_id, text);
@@ -247,7 +246,7 @@ impl Runner {
             .and_then(|cli| crate::core::extensions::skills::sync(&settings, cli))
             .map(|cli| cli.join("skills").to_string_lossy().into_owned());
         // A dispatcher runs none of the user's hooks or custom agents, which could run commands.
-        let (mut guarded, hooks) = if dispatcher {
+        let (guarded, hooks) = if dispatcher {
             (Vec::new(), Vec::new())
         } else {
             (
@@ -261,43 +260,6 @@ impl Runner {
         } else {
             Vec::new()
         };
-        // The tools an agent blocks. Every agent but `opencode run` asks Patchwork at each call;
-        // that one is told at launch, and can't be told about servers.
-        let blocked = core
-            .run_agent_id(&chat_id)
-            .and_then(|id| core.agent(&id))
-            .map(|agent| agent.blocked)
-            .unwrap_or_default();
-        if !blocked.is_empty() {
-            let opencode_run = agent.capabilities().blocks_at_launch;
-            if opencode_run && !blocked.servers.is_empty() {
-                return Err(
-                    "This agent blocks MCP servers, which this version of OpenCode can't \
-                            enforce. Update OpenCode, or unblock the servers"
-                        .into(),
-                );
-            }
-            if opencode_run {
-                for &kind in &blocked.kinds {
-                    guarded.retain(|g| g.kind != kind);
-                    guarded.push(crate::core::permissions::Guarded {
-                        kind,
-                        deny: Vec::new(),
-                        ask: Vec::new(),
-                        denied: true,
-                    });
-                }
-            }
-            if agent.capabilities().relays_permissions
-                && crate::core::ipc::relay_endpoint().is_none()
-            {
-                return Err(
-                    "Patchwork's permission relay is not running, so this agent's blocked \
-                            tools would not be refused. Restart Patchwork and try again"
-                        .into(),
-                );
-            }
-        }
         let vision_model = settings.vision.clone();
         let unlimited_steps = settings.unlimited_steps;
         let token_limit = settings.turn_token_limit;
@@ -344,8 +306,6 @@ impl Runner {
         }
         let mut args = provider::turn_args(agent, &spec);
         args.extend(agent.provider().launch_args(&provider::TurnLaunch {
-            core,
-            chat_id: &chat_id,
             settings: &settings,
             hooks: &hooks,
             agents: &agents,

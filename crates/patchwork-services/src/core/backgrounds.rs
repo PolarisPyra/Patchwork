@@ -73,9 +73,6 @@ pub struct RemovedBackground {
     /// and dark ones'.
     #[serde(default)]
     pub page: [bool; 3],
-    /// The agents that showed it as their own background.
-    #[serde(default)]
-    pub agents: Vec<String>,
 }
 
 /// The longest side a picture is kept at. A background is mostly covered by the window color, so
@@ -354,14 +351,6 @@ impl Core {
         for id in &chats {
             self.store.update_chat(id, |t| t.background = None)?;
         }
-        let mut agents = Vec::new();
-        for mut agent in self.store.agents() {
-            if agent.background.as_ref() == Some(&picture) {
-                agent.background = None;
-                self.store.save_agent(&agent)?;
-                agents.push(agent.id);
-            }
-        }
         let settings = self.store.settings();
         let shared = settings.chat_background == picture;
         let mut page = [false; 3];
@@ -376,7 +365,6 @@ impl Core {
             chats,
             shared,
             page,
-            agents,
         })
     }
 
@@ -406,12 +394,6 @@ impl Core {
                     t.background = Some(picture.clone());
                 }
             })?;
-        }
-        for mut agent in self.store.agents() {
-            if agent.background.is_none() && removed.agents.contains(&agent.id) {
-                agent.background = Some(picture.clone());
-                self.store.save_agent(&agent)?;
-            }
         }
         self.update_settings(|s| {
             if removed.shared && s.chat_background == ChatBackground::None {

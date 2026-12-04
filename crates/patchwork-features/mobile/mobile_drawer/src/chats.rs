@@ -165,7 +165,6 @@ impl ChatsScreen {
             .iter()
             .filter(|c| {
                 c.archived_at.is_none()
-                    && c.run_of.is_none()
                     && belongs_to_project(
                         c.project_id.as_deref(),
                         self.project.as_deref(),
@@ -276,7 +275,6 @@ impl Render for ChatsScreen {
             .iter()
             .filter(|c| {
                 c.archived_at.is_none()
-                    && c.run_of.is_none()
                     && belongs_to_project(c.project_id.as_deref(), project, &projects)
             })
             .filter(|c| title_matches(&c.title, &query))
