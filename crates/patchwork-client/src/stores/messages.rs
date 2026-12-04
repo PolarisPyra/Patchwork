@@ -23,7 +23,7 @@ pub struct MessagesStore {
 }
 
 impl MessagesStore {
-    /// Keeps `message` in place of the one with its id, or last when it is new.
+    /// Keeps `message` in place of the one with its id, or where its time puts it when it is new.
     pub fn upsert(&mut self, message: Message) {
         upsert(&mut self.list, message);
     }
@@ -107,12 +107,18 @@ impl MessagesStore {
     }
 }
 
-/// Keeps `message` in `list` in place of the one with its id, or last when it is new.
+/// Keeps `message` in `list` in place of the one with its id. A new one goes after every
+/// message made no later than it, so one that comes late still lands before its reply.
 fn upsert(list: &mut Vec<Message>, message: Message) {
-    match list.iter_mut().find(|m| m.id == message.id) {
-        Some(kept) => *kept = message,
-        None => list.push(message),
+    if let Some(kept) = list.iter_mut().find(|m| m.id == message.id) {
+        *kept = message;
+        return;
     }
+    let at = list
+        .iter()
+        .rposition(|m| m.created_at <= message.created_at)
+        .map_or(0, |last| last + 1);
+    list.insert(at, message);
 }
 
 #[cfg(test)]
@@ -164,6 +170,33 @@ mod tests {
         store.keep("a", Vec::new());
         store.forget("a");
         assert!(!store.has_kept("a"));
+    }
+
+    #[test]
+    fn a_question_that_comes_after_its_reply_lands_before_it() {
+        let made = |id: &str, created_at| Message {
+            created_at,
+            ..message(id, "a")
+        };
+        let mut store = MessagesStore {
+            list: vec![made("1", 10)],
+            ..MessagesStore::default()
+        };
+        store.upsert(made("reply", 30));
+        store.upsert(made("question", 20));
+        store.upsert(made("tie", 30));
+        store.upsert(made("reply", 30));
+        let ids: Vec<_> = store.list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["1", "question", "reply", "tie"]);
+
+        store.keep("b", vec![made("reply", 30)]);
+        store.upsert_kept(Message {
+            chat_id: "b".into(),
+            ..made("question", 20)
+        });
+        store.switch(None, Some("b"));
+        let ids: Vec<_> = store.list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["question", "reply"]);
     }
 
     #[test]
