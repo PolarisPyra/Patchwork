@@ -13,8 +13,6 @@ for people using it.
 | [CI and deploys](ci.md) | The workflows, what starts each, their caches and secrets, and how long they take |
 | [Git sync](git-sync.md) | Syncing local `main` after PRs merge and releases land |
 | [Releasing](release.md) | Versions, the changelog, the release workflow, and the GitHub releases |
-| [GPUI Kit design guides](gpui-kit/design-guides.md) | The UI rules: look, layout, interaction, cursors and copy |
-| [GPUI Kit coding guides](gpui-kit/coding-guides.md) | The UI coding rules: state, tokens, focus, scrolling and tests |
 
 ## Adding a guide
 
@@ -26,5 +24,5 @@ Keep a guide to one topic. If a page needs to explain how a feature works and ho
 split it into two pages and link them.
 
 When a guide describes a command, file, or path, check that it still exists before you commit.
-Link to code with repo-relative paths, such as `crates/patchwork_core/src/orchestration/output/ingest/read.rs`, so the links keep
+Link to code with repo-relative paths, such as `crates/patchwork-services/src/core/orchestration/output/ingest/read.rs`, so the links keep
 working in the GitHub viewer.

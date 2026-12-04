@@ -3,29 +3,36 @@
 Patchwork's apps are built in layers, after the layering of Discord's Rust client. Each layer
 depends only on the ones above it in this list.
 
-1. **Model and protocol** (`crates/patchwork_model`, `crates/patchwork_protocol`): plain domain
+1. **Model and protocol** (`crates/patchwork-domain`, `crates/patchwork-protocol`): plain domain
    types (chats, messages, agents, providers, settings values) and the typed methods, pushes and
    frames a client and the server exchange. Plain serde types, no GPUI, no I/O.
-2. **Engine** (`crates/patchwork_core` and the crates beside it): chats, agents, providers and
-   storage, with no UI. `patchwork_harness` (Patchwork's own agent and its hooks and relays) and
-   `patchwork_sidecars` (Android, the browser, the terminal, the computer) sit under the core;
-   `patchwork_server` (the sockets phones and browsers use) and `patchwork_gateway` (the chat apps)
-   sit over it.
-3. **Client** (`crates/patchwork_client`): the state screens read, with no drawing.
+2. **Engine** (`crates/patchwork-services`, one crate, `patchwork_services` in code): chats,
+   agents, providers and storage, with no UI, one module per part. `platform` (the machine),
+   `providers` (the agent CLIs and API providers), `harness` (Patchwork's own agent and its hooks
+   and relays), `sidecars` (the terminal, the computer), `lifecycle` (updates, restarts, crashes),
+   `vault` and `git` sit under `core`; `server` (the sockets phones and browsers use) and
+   `gateway` (the chat apps) sit over it. The `engine` feature, on by default, holds everything
+   but `platform`, `harness` and the providers the harness runs, so the SSH helper
+   (`patchwork-remote`, the crate's binary) builds without it.
+3. **Client** (`crates/patchwork-client`): the state screens read, with no drawing.
    - `Session` is a GPUI global kept from protocol pushes: pairing, the chat list, the open chat,
      pending approvals. A `Transport` feeds it; the phone uses `RemoteTransport` over a websocket.
    - With the `local` feature, `AppState` and `GitModel` hold the desktop's richer view of an
      in-process `Core`, and `local::core` re-exports the core for the screens. The phone builds
      without `local` and never links the engine.
 4. **Design and views**: drawing that knows nothing of a window.
-   - **Design** (`crates/design/*`, `patchwork-design-*`): icons, theme, tasks, components, text,
-     editor and backgrounds. Domain-free: no design crate depends on `patchwork-model` or below.
-   - **Views** (`crates/views/*`, `patchwork-views-*`): logos, chat and actions, drawn from
-     Patchwork's data. A view crate may depend on `patchwork-model` and the design crates, never on
-     the client or the core.
-5. **Features** (`crates/features/*`): one crate per screen area. Desktop areas are
-   `desktop_<area>` (`patchwork-desktop-<area>`); the phone's screens share one crate, `mobile`
-   (`patchwork-mobile`). A feature is a view entity that holds its own UI state and reads the
+   One crate, `crates/patchwork-ui` (`patchwork-ui`, named `patchwork_design_theme` in code), with
+   one module per part. It depends on `patchwork-domain`, never on the client or the core.
+   - **Design modules** (the theme, components, `icons`, `tasks`, `text`, `editor` and
+     `backgrounds`): domain-free. None of them reads `patchwork-domain`.
+   - **View modules** (`logos`, `chat` and `actions`): drawn from Patchwork's data. A view module
+     may read `patchwork-domain` and the design modules.
+5. **Features** (`crates/patchwork-features/*`): one crate per screen area. Desktop areas are
+   `desktop_<area>` (`patchwork-desktop-<area>`) and phone areas `mobile/mobile_<area>`
+   (`patchwork-mobile-<area>`): `mobile_chat`, `mobile_drawer`, `mobile_settings` and
+   `mobile_pairing`. The phone's features build on `mobile_shared` (`patchwork-mobile-shared`),
+   which holds what they share and is not a feature itself: the controls and list rows, the overlay
+   over every screen, row menus, preferences, and the globals the app sets. A feature is a view entity that holds its own UI state and reads the
    client. A feature never depends on another feature, nor on the core directly: it reaches the
    core through `patchwork_client::local::core`.
 6. **Shell** (`apps/<app>/src`): the window or activity, its navigation, the panels the features
@@ -59,7 +66,7 @@ depends only on the ones above it in this list.
   frame and its panels (`panels.home`, `panels.chat`, `panels.details`, `panels.dock`); `screens/`
   one file per feature crate.
 - Android: `app.rs` loads the fonts and theme from the design crates; `nav.rs` switches between the
-  `mobile` crate's `chats`, `chat`, `approvals` and `pairing` screens.
+  screens of the `mobile_*` feature crates and draws `mobile_shared`'s overlay over them.
 
 ## Element ids
 

@@ -23,9 +23,9 @@ rebuild only what changed.
 ## GPUI and icons
 
 - **GPUI** is `gpui-kit` from crates.io (`gpui = { package = "gpui-kit" }` in `Cargo.toml`). Its
-  components draw in Patchwork's theme, which `crates/design/theme/src/component_theme.rs` copies
+  components draw in Patchwork's theme, which `crates/patchwork-ui/src/theme/component_theme.rs` copies
   into gpui-component's on every theme change.
-- **Icons** live as SVGs under `assets/icons/`. `crates/design/icons` (`patchwork-design-icons`)
+- **Icons** live as SVGs under `assets/icons/`. `crates/patchwork-ui/build.rs`
   packs and compresses them at build time into `icons.pack` and generates the typed `IconName` enum;
   in debug builds, icons are read from disk, so an edited icon shows on the next launch. `IconName`
   implements gpui-component's `IconNamed`, so a kit button takes one as `.icon(IconName::X)`.
@@ -37,7 +37,7 @@ scripts/build.sh
 ```
 
 It writes `target/release/Patchwork_amd64.AppImage`; see [Releasing](release.md). The AppImage
-carries the helpers (`apps/remote`, `patchwork-remote`) Patchwork copies to SSH hosts, which the
+carries the helpers (`crates/patchwork-services/src/bin/patchwork-remote`, `patchwork-remote`) Patchwork copies to SSH hosts, which the
 script cross-compiles, so it needs `zig` and `cargo-zigbuild` on `PATH`, and these targets in
 rustup:
 

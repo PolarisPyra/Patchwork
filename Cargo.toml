@@ -2,54 +2,49 @@
 resolver = "3"
 members = [
   "apps/desktop",
-  "crates/design/icons",
-  "crates/design/theme",
-  "crates/design/tasks",
-  "crates/design/text",
-  "crates/design/editor",
-  "crates/design/backgrounds",
-  "crates/views/logos",
-  "crates/views/chat",
-  "crates/views/actions",
-  "crates/features/desktop_browser",
-  "crates/features/desktop_emulator",
-  "crates/features/desktop_settings",
-  "crates/features/desktop_search",
-  "crates/features/desktop_onboarding",
-  "crates/features/desktop_quilts",
-  "crates/features/desktop_dialogs",
-  "crates/features/desktop_agents",
-  "crates/features/desktop_canvas",
-  "crates/features/desktop_orchestrator",
-  "crates/features/desktop_source_control",
-  "crates/features/desktop_usage",
-  "crates/features/mobile",
-  "crates/features/desktop_dock",
-  "crates/features/desktop_sidebar",
-  "crates/features/desktop_chat",
-  "apps/remote",
+  "crates/patchwork-app",
+  "crates/loom/loom-gpui",
+  "crates/loom/loom-motion",
+  "crates/loom/loom-input",
+  "crates/loom/loom-navigation",
+  "crates/loom/loom-core",
+  "crates/loom/loom-elements",
+  "crates/loom/loom-layout",
+  "crates/loom/loom-style",
+  "crates/loom/loom-accessibility",
+  "crates/loom/loom-platform",
+  "crates/loom/loom-ios",
+  "crates/loom/loom-web",
+  "crates/loom/loom-testing",
+  "apps/ios",
+  "apps/web",
+  "tests",
+  "crates/patchwork-ui",
+  "crates/patchwork-features/desktop_settings",
+  "crates/patchwork-features/desktop_search",
+  "crates/patchwork-features/desktop_onboarding",
+  "crates/patchwork-features/desktop_dialogs",
+  "crates/patchwork-features/desktop_agents",
+  "crates/patchwork-features/desktop_canvas",
+  "crates/patchwork-features/desktop_orchestrator",
+  "crates/patchwork-features/desktop_source_control",
+  "crates/patchwork-features/desktop_usage",
+  "crates/patchwork-features/mobile/mobile_shared",
+  "crates/patchwork-features/mobile/mobile_chat",
+  "crates/patchwork-features/mobile/mobile_drawer",
+  "crates/patchwork-features/mobile/mobile_settings",
+  "crates/patchwork-features/mobile/mobile_pairing",
+  "crates/patchwork-features/desktop_dock",
+  "crates/patchwork-features/desktop_sidebar",
+  "crates/patchwork-features/desktop_chat",
   "apps/android",
-  "crates/patchwork_android_platform",
-  "crates/patchwork_model",
-  "crates/patchwork_harness",
-  "crates/patchwork_platform",
-  "crates/patchwork_lifecycle",
-  "crates/patchwork_themes",
-  "crates/patchwork_vault",
-  "crates/patchwork_git",
-  "crates/provider_core",
-  "crates/provider_acp",
-  "crates/provider_api",
-  "crates/provider_claude",
-  "crates/provider_codex",
-  "crates/provider_antigravity",
-  "crates/provider_opencode",
-  "crates/patchwork_sidecars",
-  "crates/patchwork_core",
-  "crates/patchwork_server",
-  "crates/patchwork_gateway",
-  "crates/patchwork_protocol",
-  "crates/patchwork_client",
+  "crates/loom/loom-android",
+  "crates/patchwork-domain",
+  "crates/patchwork-services",
+  "crates/patchwork-protocol",
+  "crates/patchwork-client",
+  "crates/patchwork-socket",
+  "crates/patchwork-storage",
 ]
 # A bare `cargo run` or `cargo build` is for the app.
 default-members = ["apps/desktop"]
@@ -68,58 +63,52 @@ categories = ["development-tools"]
 # Every crate the workspace uses, so all members resolve to the same version. Features are turned
 # on by the member that needs them.
 [workspace.dependencies]
-patchwork-core = { path = "crates/patchwork_core" }
-patchwork-server = { path = "crates/patchwork_server" }
-patchwork-gateway = { path = "crates/patchwork_gateway" }
-patchwork-harness = { path = "crates/patchwork_harness" }
-patchwork-model = { path = "crates/patchwork_model" }
-patchwork-lifecycle = { path = "crates/patchwork_lifecycle" }
-patchwork-desktop-emulator = { path = "crates/features/desktop_emulator" }
-patchwork-desktop-browser = { path = "crates/features/desktop_browser" }
-patchwork-desktop-dialogs = { path = "crates/features/desktop_dialogs" }
-patchwork-desktop-agents = { path = "crates/features/desktop_agents" }
-patchwork-desktop-canvas = { path = "crates/features/desktop_canvas" }
-patchwork-desktop-orchestrator = { path = "crates/features/desktop_orchestrator" }
-patchwork-desktop-source-control = { path = "crates/features/desktop_source_control" }
-patchwork-desktop-usage = { path = "crates/features/desktop_usage" }
-patchwork-desktop-dock = { path = "crates/features/desktop_dock" }
-patchwork-desktop-sidebar = { path = "crates/features/desktop_sidebar" }
-patchwork-desktop-chat = { path = "crates/features/desktop_chat" }
-patchwork-desktop-onboarding = { path = "crates/features/desktop_onboarding" }
-patchwork-desktop-quilts = { path = "crates/features/desktop_quilts" }
-patchwork-desktop-search = { path = "crates/features/desktop_search" }
-patchwork-desktop-settings = { path = "crates/features/desktop_settings" }
-patchwork-provider-acp = { path = "crates/provider_acp" }
-patchwork-provider-antigravity = { path = "crates/provider_antigravity" }
-patchwork-provider-api = { path = "crates/provider_api" }
-patchwork-provider-claude = { path = "crates/provider_claude" }
-patchwork-provider-codex = { path = "crates/provider_codex" }
-patchwork-provider-core = { path = "crates/provider_core" }
-patchwork-provider-opencode = { path = "crates/provider_opencode" }
-patchwork-git = { path = "crates/patchwork_git" }
-patchwork-platform = { path = "crates/patchwork_platform" }
-patchwork-sidecars = { path = "crates/patchwork_sidecars" }
-patchwork-client = { path = "crates/patchwork_client" }
-patchwork-mobile = { path = "crates/features/mobile" }
-patchwork-protocol = { path = "crates/patchwork_protocol" }
-patchwork-themes = { path = "crates/patchwork_themes" }
-patchwork-design-icons = { path = "crates/design/icons" }
-patchwork-design-theme = { path = "crates/design/theme" }
-patchwork-design-tasks = { path = "crates/design/tasks" }
-patchwork-design-text = { path = "crates/design/text" }
-patchwork-design-editor = { path = "crates/design/editor" }
-patchwork-design-backgrounds = { path = "crates/design/backgrounds" }
-patchwork-views-logos = { path = "crates/views/logos" }
-patchwork-views-chat = { path = "crates/views/chat" }
-patchwork-views-actions = { path = "crates/views/actions" }
-patchwork-vault = { path = "crates/patchwork_vault" }
-patchwork-android-platform = { path = "crates/patchwork_android_platform" }
+patchwork-app = { path = "crates/patchwork-app" }
+loom-gpui = { path = "crates/loom/loom-gpui" }
+loom-motion = { path = "crates/loom/loom-motion" }
+loom-input = { path = "crates/loom/loom-input" }
+loom-navigation = { path = "crates/loom/loom-navigation" }
+loom-core = { path = "crates/loom/loom-core" }
+loom-elements = { path = "crates/loom/loom-elements" }
+loom-layout = { path = "crates/loom/loom-layout" }
+loom-style = { path = "crates/loom/loom-style" }
+loom-accessibility = { path = "crates/loom/loom-accessibility" }
+loom-platform = { path = "crates/loom/loom-platform" }
+loom-ios = { path = "crates/loom/loom-ios" }
+loom-web = { path = "crates/loom/loom-web" }
+loom-testing = { path = "crates/loom/loom-testing" }
+patchwork-ios = { path = "apps/ios" }
+patchwork-web = { path = "apps/web" }
+patchwork-model = { package = "patchwork-domain", path = "crates/patchwork-domain" }
+patchwork-desktop-dialogs = { path = "crates/patchwork-features/desktop_dialogs" }
+patchwork-desktop-agents = { path = "crates/patchwork-features/desktop_agents" }
+patchwork-desktop-canvas = { path = "crates/patchwork-features/desktop_canvas" }
+patchwork-desktop-orchestrator = { path = "crates/patchwork-features/desktop_orchestrator" }
+patchwork-desktop-source-control = { path = "crates/patchwork-features/desktop_source_control" }
+patchwork-desktop-usage = { path = "crates/patchwork-features/desktop_usage" }
+patchwork-desktop-dock = { path = "crates/patchwork-features/desktop_dock" }
+patchwork-desktop-sidebar = { path = "crates/patchwork-features/desktop_sidebar" }
+patchwork-desktop-chat = { path = "crates/patchwork-features/desktop_chat" }
+patchwork-desktop-onboarding = { path = "crates/patchwork-features/desktop_onboarding" }
+patchwork-desktop-search = { path = "crates/patchwork-features/desktop_search" }
+patchwork-desktop-settings = { path = "crates/patchwork-features/desktop_settings" }
+patchwork-client = { path = "crates/patchwork-client" }
+patchwork-services = { path = "crates/patchwork-services" }
+patchwork-storage = { path = "crates/patchwork-storage" }
+patchwork-mobile-shared = { path = "crates/patchwork-features/mobile/mobile_shared" }
+patchwork-mobile-chat = { path = "crates/patchwork-features/mobile/mobile_chat" }
+patchwork-mobile-drawer = { path = "crates/patchwork-features/mobile/mobile_drawer" }
+patchwork-mobile-settings = { path = "crates/patchwork-features/mobile/mobile_settings" }
+patchwork-mobile-pairing = { path = "crates/patchwork-features/mobile/mobile_pairing" }
+patchwork-protocol = { path = "crates/patchwork-protocol" }
+patchwork-socket = { path = "crates/patchwork-socket" }
+patchwork-design-theme = { package = "patchwork-ui", path = "crates/patchwork-ui" }
+patchwork-android-platform = { package = "loom-android", path = "crates/loom/loom-android" }
 
 anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
 base64 = { version = "0.22", default-features = false }
-bytes = { version = "1", default-features = false }
 chacha20poly1305 = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false }
 dirs = { version = "6", default-features = false }
@@ -127,9 +116,6 @@ embed-resource = { version = "3", default-features = false }
 enigo = { version = "0.6", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
-# The emulator's gRPC calls, made over HTTP/2 directly.
-h2 = { version = "0.4", default-features = false }
-http = { version = "1", default-features = false }
 # GPUI through Longbridge's gpui-kit: GPUI itself (`gpui-pre`) plus its base and component layers.
 # `use gpui::...` resolves to gpui-kit, which re-exports GPUI.
 # `syntect` turns on the kit's own syntax highlighting: diffs, code blocks and code editors are
@@ -146,8 +132,9 @@ minisign-verify = { version = "0.3", default-features = false }
 # The Secret Service client GPUI builds on Linux, at the same release so it is built once.
 oo7 = { version = "0.6", default-features = false }
 notify = { version = "8", default-features = false }
+# One wait for a socket and a wake from another thread, at the release GPUI's executor builds.
+polling = { version = "3", default-features = false }
 portable-pty = { version = "0.9", default-features = false }
-prost = { version = "0.14", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 qrcodegen = { version = "1.8", default-features = false }
 regex = { version = "1", default-features = false }
@@ -159,7 +146,6 @@ serde_json = { version = "1.0", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
 thiserror = { version = "2", default-features = false }
-tokio = { version = "1", default-features = false }
 toml = { version = "1.1", default-features = false }
 trash = { version = "5.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
@@ -177,7 +163,6 @@ xcap = { version = "0.9", default-features = false }
 zbus = { version = "5", default-features = false }
 zeroize = { version = "1", default-features = false }
 zip = { version = "9", default-features = false }
-zune-jpeg = { version = "0.5", default-features = false }
 
 # Debug builds optimize the dependencies: unoptimized, GPUI takes about 50ms to lay out a frame,
 # so resizing and scrolling stutter. The workspace crates stay unoptimized: at opt-level 3 an edit

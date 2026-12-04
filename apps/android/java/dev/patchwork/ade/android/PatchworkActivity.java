@@ -20,7 +20,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -72,15 +74,16 @@ import java.util.List;
  * and offers no suggestions or spell checking. Here an invisible view takes the keyboard instead
  * and keeps a copy of the focused field's text, which the keyboard reads and edits as it would a
  * TextView's. Each edit goes to Rust whole, as the new text and selection; Rust sends its own
- * changes back. The Rust side is crates/patchwork_android_platform/src/android/keyboard.rs.
+ * changes back. The Rust side is crates/loom/loom-android/src/android/keyboard.rs.
  *
  * <p>It also runs what only Java can: speech recognition, which fills the composer as the person
  * talks, the system file picker, whose files are sent with a message, and installing an update of
  * the app. Those report through nativeSpeech, nativeFile and nativeInstall, to
- * crates/patchwork_android_platform/src/android/device.rs.
+ * crates/loom/loom-android/src/android/device.rs.
  */
 public final class PatchworkActivity extends NativeActivity {
     private static final long REFRESH_HOLD_MS = 300L;
+    private static final long REFRESH_HOLD_MAX_MS = 2000L;
     private static final int BARS_MASK =
             WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
     private static final int BACK_STARTED = 0;
@@ -90,16 +93,29 @@ public final class PatchworkActivity extends NativeActivity {
 
     private Field field;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable releaseRefreshRate = () -> setPreferredRefreshRate(0f);
+    private final Runnable releaseRefreshRate = this::releaseRefreshRateWhenIdle;
     private float peakRefreshRate;
     private boolean refreshBoosted;
+    private boolean drawing;
+    private long refreshBoostStart;
+    private long refreshLastInput;
     private Object backCallback;
     private boolean backCallbackRegistered;
+
+    private static final int IME_MOVING = 0;
+    private static final int IME_CUT = 1;
+    private static final int IME_RESTS = 2;
+    private static final float IME_MIN_TRAVEL_DP = 0.5f;
 
     private int imeAnimations;
     private int startImeBottom;
     private int endImeBottom;
     private boolean hasEndImeBottom;
+    private int fullImeBottom;
+    private int heldImeBottom = -1;
+    private boolean imeSawFrame;
+    private int settledImeBottom = -1;
+    private float sentImeProgress = -1f;
     private int sentBarL = -1;
     private int sentBarT = -1;
     private int sentBarR = -1;
@@ -147,6 +163,23 @@ public final class PatchworkActivity extends NativeActivity {
 
     public void setHighRefreshRate(boolean active) {
         runOnUiThread(() -> boostRefreshRate(active));
+    }
+
+    public void setDrawing(boolean active) {
+        runOnUiThread(
+                () -> {
+                    drawing = active;
+                    if (peakRefreshRate <= 0f) {
+                        return;
+                    }
+                    mainHandler.removeCallbacks(releaseRefreshRate);
+                    if (!active) {
+                        mainHandler.postDelayed(releaseRefreshRate, REFRESH_HOLD_MS);
+                    } else if (!refreshBoosted) {
+                        refreshBoostStart = SystemClock.uptimeMillis();
+                        setPreferredRefreshRate(peakRefreshRate);
+                    }
+                });
     }
 
     public void setBackEnabled(boolean enabled) {
@@ -296,13 +329,34 @@ public final class PatchworkActivity extends NativeActivity {
             return;
         }
         mainHandler.removeCallbacks(releaseRefreshRate);
+        long now = SystemClock.uptimeMillis();
+        refreshLastInput = now;
         if (active) {
             if (!refreshBoosted) {
+                refreshBoostStart = now;
                 setPreferredRefreshRate(peakRefreshRate);
             }
         } else {
             mainHandler.postDelayed(releaseRefreshRate, REFRESH_HOLD_MS);
         }
+    }
+
+    private long refreshReleaseAt() {
+        return Math.max(
+                refreshLastInput + REFRESH_HOLD_MS,
+                Math.min(refreshBoostStart + REFRESH_HOLD_MS, refreshLastInput + REFRESH_HOLD_MAX_MS));
+    }
+
+    private void releaseRefreshRateWhenIdle() {
+        if (drawing) {
+            return;
+        }
+        long wait = refreshReleaseAt() - SystemClock.uptimeMillis();
+        if (wait > 0) {
+            mainHandler.postDelayed(releaseRefreshRate, wait);
+            return;
+        }
+        setPreferredRefreshRate(0f);
     }
 
     private void setPreferredRefreshRate(float rate) {
@@ -333,11 +387,15 @@ public final class PatchworkActivity extends NativeActivity {
                     Insets bars = insets.getInsets(BARS_MASK);
                     if (imeAnimations == 0) {
                         Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                        reportInsets(bars, ime, false);
+                        reportInsets(bars, ime, ime.bottom > 0 ? 1f : 0f, false);
+                        if (ime.bottom != settledImeBottom) {
+                            reportImeSettled(ime.bottom);
+                        }
                     } else if (sentImeL >= 0) {
                         reportInsets(
                                 bars,
                                 Insets.of(sentImeL, sentImeT, sentImeR, sentImeB),
+                                sentImeProgress,
                                 true);
                     }
                     return view.onApplyWindowInsets(insets);
@@ -353,6 +411,11 @@ public final class PatchworkActivity extends NativeActivity {
                         imeAnimations++;
                         startImeBottom = Math.max(0, sentImeB);
                         hasEndImeBottom = false;
+                        if (animation.getDurationMillis() < 0
+                                && sentImeB > 0
+                                && heldImeBottom < 0) {
+                            heldImeBottom = sentImeB;
+                        }
                         boostRefreshRate(true);
                     }
 
@@ -360,13 +423,25 @@ public final class PatchworkActivity extends NativeActivity {
                     public WindowInsetsAnimation.Bounds onStart(
                             WindowInsetsAnimation animation,
                             WindowInsetsAnimation.Bounds bounds) {
-                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0
-                                && animation.getDurationMillis() >= 0) {
-                            WindowInsets current = root.getRootWindowInsets();
-                            if (current != null) {
-                                endImeBottom = current.getInsets(WindowInsets.Type.ime()).bottom;
-                                hasEndImeBottom = true;
-                            }
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
+                            return bounds;
+                        }
+                        imeSawFrame = false;
+                        fullImeBottom = bounds.getUpperBound().bottom;
+                        if (animation.getDurationMillis() < 0 || heldImeBottom >= 0) {
+                            return bounds;
+                        }
+                        WindowInsets current = root.getRootWindowInsets();
+                        if (current == null) {
+                            return bounds;
+                        }
+                        int end = current.getInsets(WindowInsets.Type.ime()).bottom;
+                        float minTravel =
+                                IME_MIN_TRAVEL_DP * getResources().getDisplayMetrics().density;
+                        if (Math.abs(end - startImeBottom) >= minTravel) {
+                            endImeBottom = end;
+                            hasEndImeBottom = true;
+                            fullImeBottom = Math.max(end, startImeBottom);
                         }
                         return bounds;
                     }
@@ -382,23 +457,33 @@ public final class PatchworkActivity extends NativeActivity {
                                 break;
                             }
                         }
-                        if (imeAnim == null) {
+                        if (imeAnim == null || imeAnimations == 0) {
                             return insets;
+                        }
+                        float fraction = imeAnim.getInterpolatedFraction();
+                        if (fraction < 1f) {
+                            imeSawFrame = true;
                         }
                         Insets bars = insets.getInsets(BARS_MASK);
                         Insets rawIme = insets.getInsets(WindowInsets.Type.ime());
                         int bottom = rawIme.bottom;
-                        if (hasEndImeBottom) {
-                            float fraction =
-                                    Math.max(0f, Math.min(1f, imeAnim.getInterpolatedFraction()));
+                        if (heldImeBottom >= 0) {
+                            bottom = heldImeBottom;
+                        } else if (hasEndImeBottom) {
+                            float clamped = Math.max(0f, Math.min(1f, fraction));
                             bottom =
                                     Math.round(
                                             startImeBottom
-                                                    + (endImeBottom - startImeBottom) * fraction);
+                                                    + (endImeBottom - startImeBottom) * clamped);
                         }
+                        float progress =
+                                fullImeBottom > 0
+                                        ? Math.max(0f, Math.min(1f, bottom / (float) fullImeBottom))
+                                        : 0f;
                         reportInsets(
                                 bars,
                                 Insets.of(rawIme.left, rawIme.top, rawIme.right, bottom),
+                                progress,
                                 true);
                         return insets;
                     }
@@ -411,24 +496,40 @@ public final class PatchworkActivity extends NativeActivity {
                         if (imeAnimations > 0) {
                             imeAnimations--;
                         }
-                        if (imeAnimations == 0) {
-                            hasEndImeBottom = false;
-                            WindowInsets current = root.getRootWindowInsets();
-                            if (current != null) {
-                                reportInsets(
-                                        current.getInsets(BARS_MASK),
-                                        current.getInsets(WindowInsets.Type.ime()),
-                                        false);
-                            }
-                            boostRefreshRate(false);
-                            root.requestApplyInsets();
+                        int end = imeEndState(imeAnimations, imeSawFrame);
+                        if (end == IME_MOVING) {
+                            return;
                         }
+                        boolean released = heldImeBottom >= 0;
+                        heldImeBottom = -1;
+                        hasEndImeBottom = false;
+                        WindowInsets current = root.getRootWindowInsets();
+                        if (current != null) {
+                            Insets ime = current.getInsets(WindowInsets.Type.ime());
+                            reportInsets(
+                                    current.getInsets(BARS_MASK),
+                                    ime,
+                                    ime.bottom > 0 ? 1f : 0f,
+                                    false);
+                            if (end == IME_RESTS && !released) {
+                                reportImeSettled(ime.bottom);
+                            }
+                        }
+                        boostRefreshRate(false);
+                        root.requestApplyInsets();
                     }
                 });
         root.requestApplyInsets();
     }
 
-    private void reportInsets(Insets bars, Insets ime, boolean animating) {
+    private static int imeEndState(int running, boolean sawFrame) {
+        if (running > 0) {
+            return IME_MOVING;
+        }
+        return sawFrame ? IME_RESTS : IME_CUT;
+    }
+
+    private void reportInsets(Insets bars, Insets ime, float progress, boolean animating) {
         if (bars.left == sentBarL
                 && bars.top == sentBarT
                 && bars.right == sentBarR
@@ -437,6 +538,7 @@ public final class PatchworkActivity extends NativeActivity {
                 && ime.top == sentImeT
                 && ime.right == sentImeR
                 && ime.bottom == sentImeB
+                && progress == sentImeProgress
                 && animating == sentImeAnimating) {
             return;
         }
@@ -450,6 +552,7 @@ public final class PatchworkActivity extends NativeActivity {
                     ime.top,
                     ime.right,
                     ime.bottom,
+                    progress,
                     animating);
             sentBarL = bars.left;
             sentBarT = bars.top;
@@ -459,7 +562,17 @@ public final class PatchworkActivity extends NativeActivity {
             sentImeT = ime.top;
             sentImeR = ime.right;
             sentImeB = ime.bottom;
+            sentImeProgress = progress;
             sentImeAnimating = animating;
+        } catch (UnsatisfiedLinkError notYet) {
+            return;
+        }
+    }
+
+    private void reportImeSettled(int bottom) {
+        try {
+            nativeImeSettled(bottom);
+            settledImeBottom = bottom;
         } catch (UnsatisfiedLinkError notYet) {
             return;
         }
@@ -509,7 +622,7 @@ public final class PatchworkActivity extends NativeActivity {
             vc.getScaledMinimumFlingVelocity(),
             vc.getScaledMaximumFlingVelocity(),
             ViewConfiguration.getScrollFriction(),
-            metrics.ydpi
+            metrics.density * 160f
         };
     }
 
@@ -540,9 +653,97 @@ public final class PatchworkActivity extends NativeActivity {
                 });
     }
 
-    /** Taps the vibration motor once, the click a pressed button gives. */
-    public void haptic() {
-        runOnUiThread(() -> field.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY));
+    /** Plays the haptic numbered `kind`, in the order of the app's haptic kinds. */
+    public void haptic(int kind) {
+        int constant = hapticConstant(kind);
+        runOnUiThread(() -> field.performHapticFeedback(constant));
+    }
+
+    /** The haptic feedback constant for the app's haptic `kind`, or a near one on older phones. */
+    private static int hapticConstant(int kind) {
+        boolean modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+        switch (kind) {
+            case 0:
+            case 5:
+            case 28:
+                return HapticFeedbackConstants.CLOCK_TICK;
+            case 1:
+            case 29:
+                return HapticFeedbackConstants.VIRTUAL_KEY;
+            case 2:
+            case 9:
+            case 32:
+                return HapticFeedbackConstants.LONG_PRESS;
+            case 3:
+            case 11:
+                return HapticFeedbackConstants.KEYBOARD_TAP;
+            case 4:
+            case 10:
+                return HapticFeedbackConstants.CONTEXT_CLICK;
+            case 6:
+            case 19:
+            case 30:
+                return HapticFeedbackConstants.CONFIRM;
+            case 7:
+            case 8:
+            case 20:
+                return HapticFeedbackConstants.REJECT;
+            case 12:
+                return HapticFeedbackConstants.KEYBOARD_PRESS;
+            case 13:
+                return HapticFeedbackConstants.KEYBOARD_RELEASE;
+            case 14:
+                return HapticFeedbackConstants.VIRTUAL_KEY;
+            case 15:
+                return HapticFeedbackConstants.VIRTUAL_KEY_RELEASE;
+            case 16:
+                return HapticFeedbackConstants.TEXT_HANDLE_MOVE;
+            case 17:
+                return modern
+                        ? HapticFeedbackConstants.TOGGLE_ON
+                        : HapticFeedbackConstants.VIRTUAL_KEY;
+            case 18:
+                return modern
+                        ? HapticFeedbackConstants.TOGGLE_OFF
+                        : HapticFeedbackConstants.VIRTUAL_KEY_RELEASE;
+            case 21:
+                return HapticFeedbackConstants.GESTURE_START;
+            case 22:
+                return HapticFeedbackConstants.GESTURE_END;
+            case 23:
+                return modern
+                        ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                        : HapticFeedbackConstants.CONTEXT_CLICK;
+            case 24:
+                return modern
+                        ? HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 25:
+                return modern
+                        ? HapticFeedbackConstants.DRAG_START
+                        : HapticFeedbackConstants.LONG_PRESS;
+            case 26:
+                return modern
+                        ? HapticFeedbackConstants.SEGMENT_TICK
+                        : HapticFeedbackConstants.CLOCK_TICK;
+            case 27:
+                return modern
+                        ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                        : HapticFeedbackConstants.TEXT_HANDLE_MOVE;
+            case 31:
+                return HapticFeedbackConstants.CLOCK_TICK;
+            default:
+                return HapticFeedbackConstants.VIRTUAL_KEY;
+        }
+    }
+
+    /** The system's animator duration scale and transition animation scale. */
+    public float[] animationScales() {
+        ContentResolver resolver = getContentResolver();
+        return new float[] {
+            Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f),
+            Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        };
     }
 
     // Speech and files.
@@ -939,7 +1140,10 @@ public final class PatchworkActivity extends NativeActivity {
             int imeTop,
             int imeRight,
             int imeBottom,
+            float imeProgress,
             boolean imeAnimating);
+
+    static native void nativeImeSettled(int imeBottom);
 
     static native void nativeBack(int phase, float progress, float touchX, float touchY);
 

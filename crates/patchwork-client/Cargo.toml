@@ -1,0 +1,40 @@
+[package]
+name = "patchwork-client"
+description = "What Patchwork's screens read and the operations they call, on the desktop and the phone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+patchwork-services = { workspace = true, optional = true }
+patchwork-model.workspace = true
+patchwork-protocol.workspace = true
+patchwork-socket.workspace = true
+
+gpui.workspace = true
+# Files a phone sends with a message travel as base64.
+base64 = { workspace = true, default-features = true }
+futures = { workspace = true, default-features = true }
+log = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+# Answers and pushes stay as the text they came in until their own type reads them.
+serde_json = { workspace = true, default-features = true, features = ["raw_value"] }
+thiserror = { workspace = true, default-features = true }
+# The socket a remote Patchwork answers on, plain or over TLS.
+tungstenite = { workspace = true, features = ["handshake", "rustls-tls-webpki-roots"] }
+# Claiming a pairing code, which is the one call made before there is a token for the socket.
+ureq = { workspace = true, default-features = true }
+url = { workspace = true, default-features = true }
+
+[features]
+# The store the desktop reads, over a `Core` in the same process. The phone builds without it and
+# never links the backend.
+local = ["dep:patchwork-services"]
+
+[lints]
+workspace = true

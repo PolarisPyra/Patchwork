@@ -1,0 +1,17 @@
+#[cfg(feature = "engine")]
+pub mod core;
+#[cfg(feature = "engine")]
+pub mod gateway;
+#[cfg(feature = "engine")]
+pub mod git;
+pub mod harness;
+#[cfg(feature = "engine")]
+pub mod lifecycle;
+pub mod platform;
+pub mod providers;
+#[cfg(feature = "engine")]
+pub mod server;
+#[cfg(feature = "engine")]
+pub mod sidecars;
+#[cfg(feature = "engine")]
+pub mod vault;

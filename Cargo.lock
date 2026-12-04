@@ -4681,6 +4681,116 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-accessibility"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
+name = "loom-android"
+version = "26.12.10"
+dependencies = [
+ "android-activity",
+ "anyhow",
+ "futures",
+ "gpui-pre",
+ "gpui-pre-wgpu",
+ "jni 0.21.1",
+ "log",
+ "loom-platform",
+ "ndk",
+ "ndk-sys",
+ "raw-window-handle",
+ "uuid",
+]
+
+[[package]]
+name = "loom-core"
+version = "26.12.10"
+
+[[package]]
+name = "loom-elements"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-layout",
+ "loom-navigation",
+]
+
+[[package]]
+name = "loom-gpui"
+version = "26.12.10"
+dependencies = [
+ "gpui-kit",
+ "loom-core",
+ "loom-platform",
+]
+
+[[package]]
+name = "loom-input"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-motion",
+]
+
+[[package]]
+name = "loom-ios"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-platform",
+ "loom-testing",
+]
+
+[[package]]
+name = "loom-layout"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
+name = "loom-motion"
+version = "26.12.10"
+
+[[package]]
+name = "loom-navigation"
+version = "26.12.10"
+
+[[package]]
+name = "loom-platform"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
+name = "loom-style"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
+name = "loom-testing"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-platform",
+]
+
+[[package]]
+name = "loom-web"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-platform",
+ "loom-testing",
+]
+
+[[package]]
 name = "loop9"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5931,44 +6041,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 name = "patchwork"
 version = "26.12.10"
 dependencies = [
- "chrono",
- "dirs 6.0.0",
  "embed-resource",
- "futures",
- "gpui-kit",
- "log",
  "mimalloc",
- "patchwork-client",
- "patchwork-core",
- "patchwork-design-editor",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-desktop-agents",
- "patchwork-desktop-browser",
- "patchwork-desktop-canvas",
- "patchwork-desktop-chat",
- "patchwork-desktop-dialogs",
- "patchwork-desktop-dock",
- "patchwork-desktop-emulator",
- "patchwork-desktop-onboarding",
- "patchwork-desktop-orchestrator",
- "patchwork-desktop-quilts",
- "patchwork-desktop-search",
- "patchwork-desktop-settings",
- "patchwork-desktop-sidebar",
- "patchwork-desktop-source-control",
- "patchwork-desktop-usage",
- "patchwork-gateway",
- "patchwork-lifecycle",
- "patchwork-platform",
- "patchwork-server",
- "patchwork-themes",
- "patchwork-views-actions",
- "patchwork-views-chat",
- "patchwork-views-logos",
- "serde_json",
+ "patchwork-app",
 ]
 
 [[package]]
@@ -5979,31 +6054,49 @@ dependencies = [
  "gpui-kit",
  "jni 0.21.1",
  "log",
+ "loom-android",
+ "loom-input",
+ "loom-motion",
+ "loom-navigation",
  "ndk-context",
  "ndk-sys",
- "patchwork-android-platform",
  "patchwork-client",
- "patchwork-design-theme",
- "patchwork-mobile",
- "patchwork-themes",
+ "patchwork-mobile-chat",
+ "patchwork-mobile-drawer",
+ "patchwork-mobile-pairing",
+ "patchwork-mobile-settings",
+ "patchwork-mobile-shared",
+ "patchwork-ui",
  "rust-embed",
 ]
 
 [[package]]
-name = "patchwork-android-platform"
+name = "patchwork-app"
 version = "26.12.10"
 dependencies = [
- "android-activity",
- "anyhow",
+ "chrono",
+ "dirs 6.0.0",
  "futures",
- "gpui-pre",
- "gpui-pre-wgpu",
- "jni 0.21.1",
+ "gpui-kit",
  "log",
- "ndk",
- "ndk-sys",
- "raw-window-handle",
- "uuid",
+ "mimalloc",
+ "patchwork-client",
+ "patchwork-desktop-agents",
+ "patchwork-desktop-canvas",
+ "patchwork-desktop-chat",
+ "patchwork-desktop-dialogs",
+ "patchwork-desktop-dock",
+ "patchwork-desktop-onboarding",
+ "patchwork-desktop-orchestrator",
+ "patchwork-desktop-search",
+ "patchwork-desktop-settings",
+ "patchwork-desktop-sidebar",
+ "patchwork-desktop-source-control",
+ "patchwork-desktop-usage",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -6014,124 +6107,16 @@ dependencies = [
  "futures",
  "gpui-kit",
  "log",
- "patchwork-core",
- "patchwork-gateway",
- "patchwork-model",
+ "patchwork-domain",
  "patchwork-protocol",
- "patchwork-server",
+ "patchwork-services",
+ "patchwork-socket",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tungstenite",
  "ureq",
  "url",
-]
-
-[[package]]
-name = "patchwork-core"
-version = "26.12.10"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "dirs 6.0.0",
- "ignore",
- "image",
- "libc",
- "log",
- "notify",
- "patchwork-git",
- "patchwork-harness",
- "patchwork-lifecycle",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-provider-acp",
- "patchwork-provider-antigravity",
- "patchwork-provider-api",
- "patchwork-provider-claude",
- "patchwork-provider-codex",
- "patchwork-provider-core",
- "patchwork-provider-opencode",
- "patchwork-sidecars",
- "patchwork-themes",
- "patchwork-vault",
- "portable-pty",
- "pulldown-cmark",
- "regex",
- "resvg 0.46.0",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml 1.1.8+spec-1.1.0",
- "ureq",
- "url",
- "uuid",
- "windows-sys 0.60.2",
- "winreg 0.56.0",
- "zbus",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "patchwork-design-backgrounds"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "log",
- "patchwork-design-theme",
- "patchwork-themes",
-]
-
-[[package]]
-name = "patchwork-design-editor"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "log",
- "patchwork-design-icons",
- "patchwork-design-text",
- "patchwork-design-theme",
- "pulldown-cmark",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "patchwork-design-icons"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "log",
- "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "patchwork-design-tasks"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
-]
-
-[[package]]
-name = "patchwork-design-text"
-version = "26.12.10"
-dependencies = [
- "chrono",
- "gpui-kit",
- "patchwork-design-icons",
- "patchwork-design-theme",
- "pulldown-cmark",
- "syntect",
- "two-face",
-]
-
-[[package]]
-name = "patchwork-design-theme"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "patchwork-design-icons",
- "patchwork-themes",
- "rust-embed",
 ]
 
 [[package]]
@@ -6141,24 +6126,8 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-editor",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-themes",
-]
-
-[[package]]
-name = "patchwork-desktop-browser"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "image",
- "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-theme",
+ "patchwork-domain",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6167,12 +6136,9 @@ version = "26.12.10"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6184,18 +6150,9 @@ dependencies = [
  "image",
  "log",
  "patchwork-client",
- "patchwork-design-backgrounds",
- "patchwork-design-editor",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-themes",
- "patchwork-views-actions",
- "patchwork-views-chat",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
  "serde",
  "serde_json",
 ]
@@ -6206,13 +6163,9 @@ version = "26.12.10"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6223,29 +6176,11 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
  "serde_json",
  "vt100",
-]
-
-[[package]]
-name = "patchwork-desktop-emulator"
-version = "26.12.10"
-dependencies = [
- "futures",
- "gpui-kit",
- "image",
- "log",
- "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-theme",
 ]
 
 [[package]]
@@ -6255,12 +6190,9 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6270,27 +6202,9 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-backgrounds",
- "patchwork-design-icons",
- "patchwork-design-text",
- "patchwork-design-theme",
  "patchwork-desktop-chat",
- "patchwork-model",
- "patchwork-themes",
-]
-
-[[package]]
-name = "patchwork-desktop-quilts"
-version = "26.12.10"
-dependencies = [
- "gpui-kit",
- "log",
- "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-platform",
+ "patchwork-domain",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6298,7 +6212,7 @@ name = "patchwork-desktop-search"
 version = "26.12.10"
 dependencies = [
  "gpui-kit",
- "patchwork-design-theme",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6313,18 +6227,9 @@ dependencies = [
  "image",
  "log",
  "patchwork-client",
- "patchwork-design-backgrounds",
- "patchwork-design-editor",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-themes",
- "patchwork-views-actions",
- "patchwork-views-chat",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
  "serde_json",
  "zeroize",
 ]
@@ -6336,15 +6241,9 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-actions",
- "patchwork-views-chat",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6354,13 +6253,9 @@ dependencies = [
  "gpui-kit",
  "log",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
@@ -6369,331 +6264,216 @@ version = "26.12.10"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-tasks",
- "patchwork-design-theme",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-views-logos",
+ "patchwork-domain",
+ "patchwork-services",
+ "patchwork-ui",
 ]
 
 [[package]]
-name = "patchwork-gateway"
+name = "patchwork-domain"
 version = "26.12.10"
 dependencies = [
- "base64 0.22.1",
- "image",
- "log",
- "patchwork-core",
- "patchwork-model",
- "patchwork-platform",
- "serde",
- "serde_json",
- "tungstenite",
- "ureq",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "patchwork-git"
-version = "26.12.10"
-dependencies = [
- "log",
- "patchwork-platform",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "patchwork-harness"
+name = "patchwork-ios"
 version = "26.12.10"
 dependencies = [
- "base64 0.22.1",
- "chrono",
- "globset",
- "ignore",
- "log",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-provider-claude",
- "patchwork-provider-core",
- "patchwork-provider-opencode",
- "regex",
- "serde",
- "serde_json",
- "ureq",
- "uuid",
+ "loom-core",
+ "loom-elements",
+ "loom-ios",
+ "loom-navigation",
+ "loom-platform",
+ "loom-style",
+ "loom-testing",
 ]
 
 [[package]]
-name = "patchwork-lifecycle"
+name = "patchwork-mobile-chat"
 version = "26.12.10"
 dependencies = [
- "chrono",
- "log",
- "minisign-verify",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-provider-core",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "ureq",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "patchwork-mobile"
-version = "26.12.10"
-dependencies = [
- "chrono",
  "gpui-kit",
  "image",
  "patchwork-client",
- "patchwork-design-icons",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
+ "patchwork-domain",
+ "patchwork-mobile-shared",
  "patchwork-protocol",
- "patchwork-themes",
- "patchwork-views-chat",
- "patchwork-views-logos",
+ "patchwork-ui",
+]
+
+[[package]]
+name = "patchwork-mobile-drawer"
+version = "26.12.10"
+dependencies = [
+ "gpui-kit",
+ "patchwork-client",
+ "patchwork-mobile-shared",
+ "patchwork-protocol",
+ "patchwork-ui",
+]
+
+[[package]]
+name = "patchwork-mobile-pairing"
+version = "26.12.10"
+dependencies = [
+ "gpui-kit",
+ "image",
+ "patchwork-client",
+ "patchwork-mobile-shared",
+ "patchwork-ui",
  "qrcodegen",
  "rqrr",
 ]
 
 [[package]]
-name = "patchwork-model"
+name = "patchwork-mobile-settings"
 version = "26.12.10"
 dependencies = [
- "serde",
- "serde_json",
+ "gpui-kit",
+ "patchwork-client",
+ "patchwork-domain",
+ "patchwork-mobile-shared",
+ "patchwork-protocol",
+ "patchwork-ui",
 ]
 
 [[package]]
-name = "patchwork-platform"
+name = "patchwork-mobile-shared"
 version = "26.12.10"
 dependencies = [
- "async-io",
- "base64 0.22.1",
  "chrono",
- "keyring",
- "libc",
- "log",
- "oo7",
- "resvg 0.46.0",
- "serde",
+ "gpui-kit",
+ "loom-motion",
+ "patchwork-client",
+ "patchwork-domain",
+ "patchwork-protocol",
+ "patchwork-ui",
  "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "trash",
- "uuid",
- "windows-sys 0.60.2",
- "winreg 0.56.0",
 ]
 
 [[package]]
 name = "patchwork-protocol"
 version = "26.12.10"
 dependencies = [
- "patchwork-model",
+ "patchwork-domain",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "patchwork-provider-acp"
+name = "patchwork-scenarios"
 version = "26.12.10"
 dependencies = [
- "patchwork-platform",
- "patchwork-provider-core",
- "serde_json",
+ "loom-core",
+ "loom-elements",
+ "loom-ios",
+ "loom-platform",
+ "loom-testing",
+ "loom-web",
+ "patchwork-ios",
+ "patchwork-web",
 ]
 
 [[package]]
-name = "patchwork-provider-antigravity"
-version = "26.12.10"
-dependencies = [
- "patchwork-platform",
- "patchwork-provider-core",
- "serde_json",
-]
-
-[[package]]
-name = "patchwork-provider-api"
-version = "26.12.10"
-dependencies = [
- "log",
- "patchwork-model",
- "patchwork-platform",
- "patchwork-provider-core",
- "patchwork-vault",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "patchwork-provider-claude"
-version = "26.12.10"
-dependencies = [
- "patchwork-platform",
- "patchwork-provider-core",
- "serde_json",
-]
-
-[[package]]
-name = "patchwork-provider-codex"
-version = "26.12.10"
-dependencies = [
- "patchwork-platform",
- "patchwork-provider-core",
- "serde_json",
- "toml 1.1.8+spec-1.1.0",
-]
-
-[[package]]
-name = "patchwork-provider-core"
-version = "26.12.10"
-dependencies = [
- "log",
- "patchwork-model",
- "patchwork-platform",
- "serde_json",
-]
-
-[[package]]
-name = "patchwork-provider-opencode"
-version = "26.12.10"
-dependencies = [
- "base64 0.22.1",
- "patchwork-platform",
- "patchwork-provider-core",
- "rusqlite",
- "serde",
- "serde_json",
- "ureq",
- "uuid",
-]
-
-[[package]]
-name = "patchwork-remote"
-version = "26.12.10"
-dependencies = [
- "base64 0.22.1",
- "libc",
- "patchwork-harness",
- "patchwork-platform",
- "serde",
- "serde_json",
- "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "patchwork-server"
-version = "26.12.10"
-dependencies = [
- "base64 0.22.1",
- "chacha20poly1305",
- "log",
- "patchwork-core",
- "patchwork-platform",
- "patchwork-protocol",
- "qrcodegen",
- "rqrr",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tungstenite",
- "url",
-]
-
-[[package]]
-name = "patchwork-sidecars"
-version = "26.12.10"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "enigo",
- "futures",
- "h2",
- "http",
- "image",
- "libc",
- "log",
- "patchwork-harness",
- "patchwork-model",
- "patchwork-platform",
- "portable-pty",
- "prost",
- "serde",
- "serde_json",
- "tokio",
- "tungstenite",
- "url",
- "uuid",
- "vt100",
- "x11rb",
- "xcap",
- "zbus",
- "zune-jpeg 0.5.15",
-]
-
-[[package]]
-name = "patchwork-themes"
-version = "26.12.10"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "patchwork-vault"
+name = "patchwork-services"
 version = "26.12.10"
 dependencies = [
  "argon2",
+ "async-io",
  "base64 0.22.1",
  "chacha20poly1305",
+ "chrono",
+ "dirs 6.0.0",
+ "enigo",
+ "globset",
+ "ignore",
+ "image",
+ "keyring",
+ "libc",
  "log",
- "patchwork-platform",
+ "minisign-verify",
+ "notify",
+ "oo7",
+ "patchwork-domain",
+ "patchwork-protocol",
+ "patchwork-socket",
+ "patchwork-storage",
+ "portable-pty",
+ "qrcodegen",
+ "regex",
+ "resvg 0.46.0",
+ "rqrr",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml 1.1.8+spec-1.1.0",
+ "trash",
+ "tungstenite",
+ "ureq",
+ "url",
+ "uuid",
+ "vt100",
+ "windows-sys 0.60.2",
+ "winreg 0.56.0",
+ "x11rb",
+ "xcap",
+ "zbus",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
-name = "patchwork-views-actions"
+name = "patchwork-socket"
 version = "26.12.10"
 dependencies = [
- "gpui-kit",
+ "log",
+ "polling",
+ "tungstenite",
 ]
 
 [[package]]
-name = "patchwork-views-chat"
+name = "patchwork-storage"
 version = "26.12.10"
 dependencies = [
- "chrono",
- "gpui-kit",
- "patchwork-design-icons",
- "patchwork-design-text",
- "patchwork-design-theme",
- "patchwork-model",
+ "patchwork-domain",
+ "rusqlite",
  "serde_json",
 ]
 
 [[package]]
-name = "patchwork-views-logos"
+name = "patchwork-ui"
 version = "26.12.10"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "gpui-kit",
- "patchwork-design-icons",
- "patchwork-design-theme",
- "patchwork-model",
+ "log",
+ "loom-gpui",
+ "miniz_oxide 0.8.9",
+ "patchwork-domain",
+ "pulldown-cmark",
+ "rust-embed",
+ "serde_json",
+ "syntect",
+ "two-face",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "patchwork-web"
+version = "26.12.10"
+dependencies = [
+ "loom-core",
+ "loom-elements",
+ "loom-navigation",
+ "loom-platform",
+ "loom-style",
+ "loom-testing",
+ "loom-web",
 ]
 
 [[package]]
@@ -7191,29 +6971,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prost"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9f016da56b311cff4659f5e7335c4d5fda5ca86cae4f48b8ce1cf3335246a7d"
-dependencies = [
- "bytes",
- "prost-derive",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9a367f131d93b3395fc6207c11e67098493ab040def4ce3085adbf186687f7e"
-dependencies = [
- "anyhow",
- "itertools 0.14.0",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7221,15 +6978,8 @@ checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
 dependencies = [
  "bitflags 2.13.2",
  "memchr",
- "pulldown-cmark-escape",
  "unicase",
 ]
-
-[[package]]
-name = "pulldown-cmark-escape"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pxfm"

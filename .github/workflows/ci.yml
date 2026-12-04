@@ -108,8 +108,9 @@ jobs:
           export CXX_aarch64_linux_android=$bin/aarch64-linux-android30-clang++
           export AR_aarch64_linux_android=$bin/llvm-ar
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
-          cargo clippy -p patchwork-android -p patchwork-android-platform -p patchwork-mobile \
-            --target aarch64-linux-android --all-targets -- -D warnings
+          cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile-shared \
+            -p patchwork-mobile-chat -p patchwork-mobile-drawer -p patchwork-mobile-settings \
+            -p patchwork-mobile-pairing --target aarch64-linux-android --all-targets -- -D warnings
 
   audit:
     runs-on: ubuntu-24.04

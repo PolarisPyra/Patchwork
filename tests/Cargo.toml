@@ -1,0 +1,25 @@
+[package]
+name = "patchwork-scenarios"
+description = "Cross-platform scenarios run against the iOS and web Loom hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+loom-core.workspace = true
+loom-elements.workspace = true
+loom-platform.workspace = true
+loom-testing.workspace = true
+loom-ios.workspace = true
+loom-web.workspace = true
+patchwork-ios.workspace = true
+patchwork-web.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "patchwork-desktop-sidebar"
+description = "Patchwork's sidebar: the task tree, the Archived view, and their rows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+patchwork-design-theme.workspace = true
+patchwork-client = { workspace = true, features = ["local"] }
+patchwork-model.workspace = true
+patchwork-services.workspace = true
+
+gpui = { workspace = true, default-features = true }
+log = { workspace = true, default-features = true }
+
+[dev-dependencies]
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
+[lints]
+workspace = true

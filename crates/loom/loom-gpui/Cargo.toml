@@ -1,0 +1,22 @@
+[package]
+name = "loom-gpui"
+description = "GPUI primitives for Loom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+gpui = { workspace = true, default-features = true }
+loom-core.workspace = true
+loom-platform.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, default-features = true, features = ["test-support"] }
+
+[lints]
+workspace = true

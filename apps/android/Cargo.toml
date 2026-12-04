@@ -16,11 +16,17 @@ name = "patchwork_android"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+loom-motion.workspace = true
+loom-input.workspace = true
+loom-navigation.workspace = true
 patchwork-design-theme.workspace = true
 gpui.workspace = true
 patchwork-client.workspace = true
-patchwork-mobile.workspace = true
-patchwork-themes.workspace = true
+patchwork-mobile-chat.workspace = true
+patchwork-mobile-drawer.workspace = true
+patchwork-mobile-pairing.workspace = true
+patchwork-mobile-settings.workspace = true
+patchwork-mobile-shared.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
