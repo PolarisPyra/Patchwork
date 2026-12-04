@@ -370,15 +370,8 @@ impl Composer {
     }
 }
 
-/// The agents the model picker offers: any connected one before the chat's first message,
-/// and only its own after.
-pub(super) fn offered(host: &dyn ChatHost, agent: AgentKind, cx: &App) -> Vec<AgentKind> {
-    let started = host
-        .chat(cx)
-        .is_some_and(|t| !t.messages.is_empty() && !t.context_pending);
-    if started {
-        return vec![agent];
-    }
+/// The agents the model picker offers: every connected one, with the chat's own.
+pub(super) fn offered(agent: AgentKind, cx: &App) -> Vec<AgentKind> {
     let mut agents = AppState::get(cx).settings.agents.clone();
     if !agents.contains(&agent) {
         agents.push(agent);

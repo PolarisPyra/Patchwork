@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::core::{Error, Core};
-use crate::core::chats::{AccessMode, Attachment, Chat, NewChat, Message};
+use crate::core::chats::{AccessMode, Attachment, Chat, NewChat, Message, MessageStatus};
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::provider::AgentKind;
 use crate::core::permissions::RuleRef;
@@ -153,20 +153,28 @@ impl Chats<'_> {
         Ok(())
     }
 
-    /// Moves a chat to `agent` and `model`; the agent only changes before the first turn.
+    /// Moves a chat to `agent` and `model`. A reply that failed, such as on the old agent's
+    /// usage limit, is resumed with the new agent, which is told the conversation so far.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, its agent can no longer change, or the change
-    /// cannot be saved.
+    /// Returns an error when the chat is unknown, its agent cannot change while a reply runs,
+    /// the change cannot be saved, or the failed reply cannot be resumed.
     pub fn set_model(
         self,
         chat_id: &str,
         agent: AgentKind,
         model: Option<String>,
     ) -> Result<(), Error> {
+        let before = self.core.chat(chat_id)?;
         self.core.set_chat_model(chat_id, agent, model)?;
         self.announce(chat_id, ChatEvent::OptionsChanged);
+        let failed = before
+            .resumable_reply()
+            .is_some_and(|m| m.status == MessageStatus::Error);
+        if before.agent != agent && failed {
+            self.core.resume_turn(chat_id)?;
+        }
         Ok(())
     }
 

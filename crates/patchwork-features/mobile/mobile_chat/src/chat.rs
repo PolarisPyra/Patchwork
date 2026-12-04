@@ -1195,14 +1195,14 @@ impl Render for ChatScreen {
         let running = chat.is_some_and(|c| c.status == ChatStatus::Running);
         let choice = model_choice(cx);
         let subtitle = header_subtitle(chat).or_else(|| {
-            let (_, agent, model, _) = choice.as_ref()?;
+            let (_, agent, model) = choice.as_ref()?;
             Some(patchwork_mobile_shared::model_name(agent, model.as_deref()))
         });
         let pick = choice.map(|choice| {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let (target, agent, model, locked) = choice.clone();
+                let (target, agent, model) = choice.clone();
                 haptic(Haptic::VirtualKey, cx);
-                overlay::models(target, agent, model, locked, window, cx);
+                overlay::models(target, agent, model, window, cx);
             }
         });
         let safe_top = window.insets().effective().top;
@@ -1467,14 +1467,13 @@ fn greeting(t: &Theme) -> impl IntoElement {
 
 /// The chat the model sheet picks for, its agent and model now, and whether only its own agent
 /// can be picked, as once its first turn ran. None with no chat open or drafted.
-fn model_choice(cx: &App) -> Option<(ModelTarget, String, Option<String>, bool)> {
+fn model_choice(cx: &App) -> Option<(ModelTarget, String, Option<String>)> {
     let session = Session::get(cx);
     if let Some(chat) = session.chats.open_chat() {
         return Some((
             ModelTarget::Chat(chat.id.clone()),
             chat.agent.clone(),
             chat.model.clone(),
-            !session.messages.list.is_empty(),
         ));
     }
     let draft = session.chats.draft.as_ref()?;
@@ -1482,7 +1481,7 @@ fn model_choice(cx: &App) -> Option<(ModelTarget, String, Option<String>, bool)>
         .agent
         .clone()
         .or_else(|| session.agents.fallback().map(str::to_owned))?;
-    Some((ModelTarget::Draft, agent, draft.model.clone(), false))
+    Some((ModelTarget::Draft, agent, draft.model.clone()))
 }
 
 fn header_subtitle(chat: Option<&Chat>) -> Option<String> {
@@ -1800,7 +1799,7 @@ impl ChatScreen {
         });
         let model = model_choice(cx)
             .filter(|_| !pill)
-            .map(|(target, agent, model, locked)| {
+            .map(|(target, agent, model)| {
                 let mark =
                     patchwork_mobile_shared::agent_mark(&agent, model.as_deref(), QUIET_GLYPH);
                 let name = patchwork_mobile_shared::model_name(&agent, model.as_deref());
@@ -1822,14 +1821,7 @@ impl ChatScreen {
                     .accessibility_label("Choose model")
                     .on_click(move |_, window, cx| {
                         haptic(Haptic::VirtualKey, cx);
-                        overlay::models(
-                            target.clone(),
-                            agent.clone(),
-                            model.clone(),
-                            locked,
-                            window,
-                            cx,
-                        );
+                        overlay::models(target.clone(), agent.clone(), model.clone(), window, cx);
                     })
             });
         let something = !self.draft.read(cx).value().trim().is_empty()

@@ -10,14 +10,12 @@
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::Anchor;
-use patchwork_client::local::core::chats::NewChat;
 use patchwork_client::local::core::provider::AgentKind;
 use patchwork_design_theme::Choice;
 use patchwork_design_theme::fill_menu;
 use patchwork_design_theme::logos::agent_label;
 use crate::composer::Composer;
 use patchwork_design_theme::icons::IconName;
-use crate::composer::sigil_menu::chats::{context, context_name};
 use gpui::Entity;
 use crate::prelude::*;
 use patchwork_client::AppState;
@@ -71,65 +69,28 @@ pub trait InterruptedReplyExt: ChatWindow {
     }
 
     fn hand_off(&mut self, agent: AgentKind, model: Option<String>, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.clone() else {
+        let Some(chat) = self.chat.as_ref().filter(|t| !is_working(t)) else {
             return;
         };
-        let settings = &AppState::get(cx).settings;
-        let project = chat
-            .project_id
-            .as_ref()
-            .and_then(|p| settings.projects.iter().find(|q| &q.id == p))
-            .map(|p| p.name.clone());
-        let new = NewChat {
-            id: None,
-            project_id: chat.project_id.clone(),
-            agent,
-            model: model.or_else(|| settings.tokens.default_models.get(&agent).cloned()),
-            access_mode: chat.access_mode,
-            effort: None,
-            compact_window: chat.compact_window,
-        };
-        let attachment = match self.core.attach_upload(
-            &context_name(&chat),
-            context(&chat, project.as_deref()).as_bytes(),
-        ) {
-            Ok(attachment) => attachment,
-            Err(e) => {
-                AppState::set_error(cx, Some(e.to_string()));
-                return cx.notify();
-            }
-        };
-        let next = match self.core.chats().create(new) {
-            Ok(next) => next,
-            Err(e) => {
-                AppState::set_error(cx, Some(e.to_string()));
-                return cx.notify();
-            }
-        };
-        let title = patchwork_design_theme::text::display_title(chat.title.trim());
-        if let Err(e) = self.core.chats().rename(&next.id, &title) {
-            log::warn!(error:% = e; "could not name the chat: {{error}}");
-        }
-        self.reload(cx);
-        self.reveal_chat(&next.id, cx);
-        let core = Arc::clone(&self.core);
-        let id = next.id;
-        let text = format!(
-            "Continue the work from the attached chat. {} stopped there when its usage limit ran out.",
-            agent_label(chat.agent)
-        );
-        let task = cx
-            .background_spawn(async move { core.chats().send(&id, text, vec![attachment], false) });
-        cx.spawn(async move |this, cx| {
-            let sent = task.await;
-            this.update(cx, |this, cx| {
-                if let Err(e) = sent {
+        let model = model.or_else(|| {
+            AppState::get(cx)
+                .settings
+                .tokens
+                .default_models
+                .get(&agent)
+                .cloned()
+        });
+        let (core, id) = (Arc::clone(&self.core), chat.id.clone());
+        patchwork_design_theme::tasks::off_thread(
+            cx,
+            move || core.chats().set_model(&id, agent, model),
+            move |this, result, cx| {
+                if let Err(e) = result {
                     AppState::set_error(cx, Some(e.to_string()));
                 }
                 this.reload(cx);
-            })
-        })
-        .detach();
+            },
+        );
     }
 }
 
@@ -200,8 +161,8 @@ pub fn resume_row<W: ChatWindow>(
             })
             .collect();
         patchwork_design_theme::action_button("hand-off")
-            .accessibility_label("Continue this work in a new task with another agent")
-            .child("Hand off")
+            .accessibility_label("Continue this reply with another agent")
+            .child("Continue with")
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
                 fill_menu(m.min_w(px(160.)), &items, window, cx)
             })

@@ -59,7 +59,7 @@ impl Composer {
         match menu {
             Menu::Model => {
                 let picks = self.picks(cx);
-                let agents = offered(self.host.as_ref(), picks.agent, cx);
+                let agents = offered(picks.agent, cx);
                 self.reload_bare_models(&picker_agents(&agents, picks.agent), cx);
             }
             Menu::Agent => self.load_roles(cx),
@@ -87,7 +87,7 @@ impl Composer {
     ) -> Vec<Choice> {
         match menu {
             Menu::Model => {
-                let agents = offered(self.host.as_ref(), picks.agent, cx);
+                let agents = offered(picks.agent, cx);
                 let current = (picks.agent, picks.model.as_deref(), picks.effort.as_deref());
                 self.model_items(&agents, current, cx)
             }
