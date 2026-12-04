@@ -370,18 +370,9 @@ impl Composer {
                     cx.stop_propagation();
                 }
             }))
-            // Files, folders or pictures held over the chat box light it up; dropped, they are
-            // attached to the message.
-            .drag_over::<ExternalPaths>({
-                let (accent, glow) = (t.accent, t.bg_hover);
-                move |style, _, _, _| style.border_color(accent).bg(glow)
-            })
+            // Files, folders or pictures dropped on the chat box are attached to the message.
             .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
-                // A drop is the start of a message: the usage popover goes, as a press outside
-                // it would close it, and the keys go to the chat box.
-                cx.emit(ChatEvent::DismissUsage);
-                this.attach_paths(files.paths(), cx);
-                this.focus(window, cx);
+                this.drop_paths(files.paths(), window, cx);
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
