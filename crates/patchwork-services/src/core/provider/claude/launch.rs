@@ -16,15 +16,13 @@ use crate::core::chats::ResumePoint;
 ///
 /// Arguments that append the checklist and shell instructions to Claude's system prompt, and load
 /// Patchwork's skills and the user's hooks from the `claude` folder as a plugin. Claude records
-/// a conversation's system prompt on its first request and resumes with that record, so a prompt
-/// edited in Settings would never reach a chat already started; with the record off the prompt
-/// is built on each request, and the cache still holds it while it stays the same.
+/// a conversation's system prompt on its first request and resumes with that record, so each
+/// turn's process reuses the prompt cache instead of sending the whole conversation again. A
+/// prompt edited in Settings reaches a chat already started once it next compacts.
 /// `instructions` is what is appended: Patchwork's instructions for Claude.
 #[must_use]
 pub fn launch_args(settings: &Settings, hooks: &[AgentHook], instructions: String) -> Vec<String> {
     let mut args = vec![
-        "--system-prompt-snapshot".to_string(),
-        "off".to_string(),
         "--append-system-prompt".to_string(),
         instructions,
         "--disallowedTools".to_string(),
