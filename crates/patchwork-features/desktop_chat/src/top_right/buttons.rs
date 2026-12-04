@@ -1,5 +1,5 @@
-//! What floats over the top right of a chat's transcript: search, "Continue in
-//! terminal" and "Open in editor", with the subagents card under them.
+//! What floats over the top right of a chat's transcript: search and "Open in editor", with
+//! the subagents card under them.
 
 // Rust guideline compliant 2026-11-28
 
@@ -59,22 +59,6 @@ fn open_in_editor_button(t: &Theme, cx: &App) -> Button {
         )
 }
 
-/// A square header button that shows only `name`.
-fn header_icon_button(
-    id: &'static str,
-    label: &'static str,
-    name: IconName,
-    rest: Hsla,
-    t: &Theme,
-    cx: &App,
-) -> Button {
-    header_button(id, label, rest, t, cx)
-        .size_7()
-        .tooltip(label)
-        .px_0()
-        .child(icon(name, 14.))
-}
-
 /// Search and "Open in editor" at the right, with the subagents card under them,
 /// floating over the transcript, which scrolls under them.
 ///
@@ -114,24 +98,12 @@ pub fn header<W: ChatWindow>(
                 .detach();
             }))
         });
-    let terminal = w.can_continue_in_cli().then(|| {
-        header_icon_button(
-            "continue-in-cli",
-            "Continue in terminal",
-            IconName::Terminal,
-            t.text_muted,
-            t,
-            cx,
-        )
-        .on_click(cx.listener(|w, _, _, cx| w.continue_in_cli(cx)))
-    });
     let bar = div()
         .block_mouse_except_scroll()
         .flex()
         .items_center()
         .gap_2()
         .child(find_bar::find_field(v, t, cx))
-        .children(terminal)
         .children(open);
     div()
         .absolute()
