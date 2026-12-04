@@ -33,8 +33,6 @@ use patchwork_mobile_shared::overlay;
 use patchwork_mobile_shared::pull::{Pull, on_pull, pull_gap};
 use patchwork_mobile_shared::{CONTROL_RADIUS, TOUCH, field_box, live_dot, round_button};
 
-/// How many chats a project or an agent lists before the rest wait behind a row.
-const SHOWN: usize = 5;
 /// The height of one row in the menu.
 const ROW: f32 = 36.;
 
@@ -179,8 +177,6 @@ pub struct DrawerScreen {
     search: Entity<InputState>,
     /// The menu list's scroll position and pull to refresh.
     pull: Pull,
-    /// The groups that list every chat they have, not only the first [`SHOWN`].
-    expanded: HashSet<GroupKey>,
     /// The groups a tap on their row folded away, which stay so while the app runs.
     folded: HashSet<GroupKey>,
     session: DrawerSession,
@@ -239,7 +235,6 @@ impl DrawerScreen {
         Self {
             search,
             pull: Pull::default(),
-            expanded: HashSet::new(),
             folded: HashSet::new(),
             session,
             _subscriptions: [
@@ -257,7 +252,6 @@ impl DrawerScreen {
     /// shuts.
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.pull.cancel();
-        self.expanded.clear();
         self.search
             .update(cx, |field, cx| field.set_value("", window, cx));
         if self.search.focus_handle(cx).is_focused(window) {
@@ -467,43 +461,6 @@ impl DrawerScreen {
                     .child(Self::fold_caret(folded, t)),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.fold(&key, cx)))
-            .into_any_element()
-    }
-
-    /// The row that stands for the `more` chats of group `key` past the first [`SHOWN`]; a tap
-    /// lists them.
-    fn more_row(key: &GroupKey, more: usize, t: &Theme, cx: &Context<'_, Self>) -> AnyElement {
-        let id = match key {
-            GroupKey::Agent(id) => format!("drawer.more.agent:{id}"),
-            GroupKey::Project(id) => {
-                format!("drawer.more.project:{}", id.as_deref().unwrap_or_default())
-            }
-        };
-        let key = key.clone();
-        ListItem::new(SharedString::from(id))
-            .h(px(ROW))
-            .px_3()
-            .rounded(px(CONTROL_RADIUS))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .pl_6()
-                    .child(div().flex_none().size(px(20.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_md()))
-                            .text_color(t.text_muted)
-                            .child(format!("{more} more")),
-                    ),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.expanded.insert(key.clone());
-                cx.notify();
-            }))
             .into_any_element()
     }
 
@@ -724,22 +681,9 @@ impl Render for DrawerScreen {
                     if folded {
                         continue;
                     }
-                    let shown = if self.expanded.contains(&group.key) {
-                        group.chats.len()
-                    } else {
-                        SHOWN.min(group.chats.len())
-                    };
-                    for chat in &group.chats[..shown] {
+                    for chat in &group.chats {
                         let count = pending.get(&chat.id).copied().unwrap_or(0);
                         body.push(Self::chat_row(kind, chat, open.as_deref(), count, &t, cx));
-                    }
-                    if shown < group.chats.len() {
-                        body.push(Self::more_row(
-                            &group.key,
-                            group.chats.len() - shown,
-                            &t,
-                            cx,
-                        ));
                     }
                 }
             }
