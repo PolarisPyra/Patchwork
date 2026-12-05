@@ -1,0 +1,630 @@
+package dev.patchwork.ade.android
+
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.view.WindowInsetsController
+import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.regex.Pattern
+
+/**
+ * The app's activity. The Rust guest builds the screen out of Android views through Loom; this
+ * holds them, passes back presses and the app's comings and goings to it, and runs what only Kotlin
+ * can: haptics, links, the clipboard, speech recognition, the file picker, the camera permission
+ * and installing an update of the app.
+ */
+class PatchworkActivity : Activity() {
+    private var backCallback: OnBackInvokedCallback? = null
+    private var waitingScanner: Scanner? = null
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.setDecorFitsSystemWindows(false)
+        setContentView(Loom.attach(this))
+        Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
+    }
+
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        Loom.send(0, Loom.APPEARANCE, null, if (dark(config)) 1f else 0f, 0f)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Loom.send(0, Loom.RESUME, null, 0f, 0f)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Loom.send(0, Loom.PAUSE, null, 0f, 0f)
+    }
+
+    /** Runs what the guest asked for, on the UI thread. */
+    fun call(method: String, arg: String?) {
+        when (method) {
+            "haptic" -> haptic(parse(arg))
+            "open_url" ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(arg)))
+                } catch (failed: RuntimeException) {
+                    Log.w("Patchwork", "the link did not open", failed)
+                }
+            "copy" -> {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Patchwork", arg))
+            }
+            "speech_start" -> speechStart()
+            "speech_stop" -> speechStop()
+            "speech_cancel" -> speechCancel()
+            "pick_files" -> pickFiles()
+            "install_update" -> installUpdate(arg)
+            "keyboard_hide" -> {
+                val focus = currentFocus
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
+                if (focus != null && imm != null) {
+                    imm.hideSoftInputFromWindow(focus.windowToken, 0)
+                    focus.clearFocus()
+                }
+            }
+            "back_enabled" -> setBackEnabled("1" == arg)
+            "bars" -> bars(arg)
+            "camera_settings" ->
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    )
+                )
+            else -> Log.w("Patchwork", "unknown call $method")
+        }
+    }
+
+    /** Colors the status and navigation bars: "color,dark" with the color as ARGB. */
+    private fun bars(arg: String?) {
+        val parts = Pattern.compile(",").split(arg)
+        if (parts.size < 2) {
+            return
+        }
+        val color: Int
+        try {
+            color = java.lang.Long.parseLong(parts[0]).toInt()
+        } catch (bad: NumberFormatException) {
+            return
+        }
+        val darkBars = "1" == parts[1]
+        val window = this.window
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        window.decorView.setBackgroundColor(color)
+        val controller = window.insetsController
+        if (controller != null) {
+            val light =
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            controller.setSystemBarsAppearance(if (darkBars) 0 else light, light)
+        }
+    }
+
+    /** Sends the back gesture to the guest while it has somewhere to go back to. */
+    fun setBackEnabled(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            backWanted = enabled
+            return
+        }
+        val dispatcher = onBackInvokedDispatcher
+        val current = backCallback
+        if (enabled && current == null) {
+            val callback = OnBackInvokedCallback { Loom.send(0, Loom.BACK, null, 0f, 0f) }
+            backCallback = callback
+            dispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                callback,
+            )
+        } else if (!enabled && current != null) {
+            dispatcher.unregisterOnBackInvokedCallback(current)
+            backCallback = null
+        }
+    }
+
+    private var backWanted = false
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() {
+        if (backWanted) {
+            Loom.send(0, Loom.BACK, null, 0f, 0f)
+            return
+        }
+        super.onBackPressed()
+    }
+
+    /** Asks for the camera for the scanner, which starts once it is allowed. */
+    fun askCamera(scanner: Scanner?) {
+        waitingScanner = scanner
+        requestPermissions(arrayOf(Manifest.permission.CAMERA), ASK_CAMERA)
+    }
+
+    /** Plays the haptic numbered `kind`, in the order of the app's haptic kinds. */
+    fun haptic(kind: Int) {
+        val constant = hapticConstant(kind)
+        runOnUiThread { window.decorView.performHapticFeedback(constant) }
+    }
+
+    /** The system's animator duration scale and transition animation scale. */
+    fun animationScales(): FloatArray {
+        val resolver = contentResolver
+        return floatArrayOf(
+            Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f),
+            Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f),
+        )
+    }
+
+    // Speech and files.
+
+    private var recognizer: SpeechRecognizer? = null
+    /** Whether to listen once the person allows the microphone. */
+    private var listenWhenAllowed = false
+
+    /** Opens the system's file picker for any number of files of any kind. */
+    fun pickFiles() {
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("*/*")
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            startActivityForResult(intent, PICK_FILES)
+        }
+    }
+
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request != PICK_FILES || result != RESULT_OK || data == null) {
+            return
+        }
+        val picked = ArrayList<Uri>()
+        val clip = data.clipData
+        val single = data.data
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                picked.add(clip.getItemAt(i).uri)
+            }
+        } else if (single != null) {
+            picked.add(single)
+        }
+        val resolver = contentResolver
+        // Reading a large file takes a while, so it happens off the UI thread.
+        Thread(
+                reader@{
+                    for (uri in picked) {
+                        val name = nameOf(resolver, uri)
+                        val bytes = read(resolver, uri)
+                        try {
+                            nativeFile(name, bytes)
+                        } catch (notYet: UnsatisfiedLinkError) {
+                            return@reader
+                        }
+                    }
+                },
+                "Patchwork file reader",
+            )
+            .start()
+    }
+
+    // Updates.
+
+    /**
+     * Downloads the APK at `url` and hands it to Android's installer, which asks the person to
+     * allow it and replaces this app with it. Android takes it only when the same key signed it.
+     */
+    fun installUpdate(url: String?) {
+        Thread({ download(url) }, "Patchwork updater").start()
+    }
+
+    /** installUpdate's work, off the UI thread. */
+    private fun download(url: String?) {
+        val installer = packageManager.packageInstaller
+        var session: PackageInstaller.Session? = null
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            val status = connection.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw IOException("The download failed (HTTP $status).")
+            }
+            val length = connection.contentLengthLong
+
+            val params =
+                PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(packageName)
+            if (length > 0) {
+                params.setSize(length)
+            }
+            val id = installer.createSession(params)
+            session = installer.openSession(id)
+
+            connection.inputStream.use { input ->
+                session.openWrite("patchwork.apk", 0, length).use { out ->
+                    val chunk = ByteArray(64 * 1024)
+                    var done = 0L
+                    var shown = -1
+                    var n: Int
+                    while (input.read(chunk).also { n = it } != -1) {
+                        out.write(chunk, 0, n)
+                        done += n
+                        // One report a percent, not one a chunk.
+                        val percent = if (length > 0) (done * 100 / length).toInt() else -1
+                        if (percent != shown) {
+                            shown = percent
+                            reportInstall(
+                                INSTALL_DOWNLOADING,
+                                null,
+                                if (length > 0) percent / 100f else -1f,
+                            )
+                        }
+                    }
+                    session.fsync(out)
+                }
+            }
+
+            reportInstall(INSTALL_INSTALLING, null, 0f)
+            val answer = Intent(this, PatchworkActivity::class.java).setAction(INSTALLED)
+            val pending =
+                PendingIntent.getActivity(
+                    this,
+                    id,
+                    answer,
+                    PendingIntent.FLAG_UPDATE_CURRENT or MUTABLE,
+                )
+            session.commit(pending.intentSender)
+            session.close()
+            session = null
+        } catch (failure: Exception) {
+            session?.abandon()
+            val why = failure.message
+            reportInstall(
+                INSTALL_FAILED,
+                if (why != null && why.isNotEmpty()) why else "The update could not be downloaded.",
+                0f,
+            )
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /** The installer's answer: it needs the person to allow the install, or it is done. */
+    @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33; min is 30.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (INSTALLED != intent.action) {
+            return
+        }
+        val status =
+            intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirm != null) {
+                    startActivity(confirm)
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                // Android replaces the app, which ends this process.
+            }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> reportInstall(INSTALL_CANCELLED, null, 0f)
+            else -> {
+                val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                reportInstall(
+                    INSTALL_FAILED,
+                    if (why != null && why.isNotEmpty()) why else "Android did not install the update.",
+                    0f,
+                )
+            }
+        }
+    }
+
+    /** Listens for one phrase, asking for the microphone first if the app may not use it yet. */
+    fun speechStart() {
+        runOnUiThread {
+            if (
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                listenWhenAllowed = true
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MICROPHONE)
+                return@runOnUiThread
+            }
+            listen()
+        }
+    }
+
+    /** Stops listening; the phrase so far arrives as the final one. */
+    fun speechStop() {
+        runOnUiThread {
+            listenWhenAllowed = false
+            recognizer?.stopListening()
+        }
+    }
+
+    /** Stops listening and drops what was heard. */
+    fun speechCancel() {
+        runOnUiThread {
+            listenWhenAllowed = false
+            recognizer?.cancel()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        request: Int,
+        permissions: Array<String>,
+        results: IntArray,
+    ) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request == ASK_CAMERA) {
+            val scanner = waitingScanner
+            waitingScanner = null
+            val granted = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
+            if (scanner != null && granted) {
+                scanner.start()
+            } else if (scanner != null) {
+                scanner.refuse()
+            }
+            return
+        }
+        if (request != ASK_MICROPHONE) {
+            return
+        }
+        val allowed = results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED
+        if (!listenWhenAllowed) {
+            return
+        }
+        listenWhenAllowed = false
+        if (allowed) {
+            listen()
+        } else {
+            speech(SPEECH_ERROR, null, REFUSED.toFloat())
+        }
+    }
+
+    private fun listen() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
+            return
+        }
+        var current = recognizer
+        if (current == null) {
+            current = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = current
+            current.setRecognitionListener(Listener())
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        intent.putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+        )
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        current.startListening(intent)
+    }
+
+    override fun onDestroy() {
+        setBackEnabled(false)
+        recognizer?.let {
+            it.destroy()
+            recognizer = null
+        }
+        super.onDestroy()
+    }
+
+    /** Hands what the recognizer hears to Rust. */
+    private inner class Listener : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            speech(SPEECH_READY, null, 0f)
+        }
+
+        override fun onBeginningOfSpeech() {}
+
+        override fun onRmsChanged(rmsdB: Float) {
+            speech(SPEECH_LEVEL, null, rmsdB)
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {}
+
+        override fun onError(error: Int) {
+            speech(SPEECH_ERROR, null, error.toFloat())
+        }
+
+        override fun onResults(results: Bundle?) {
+            speech(SPEECH_FINAL, best(results), 0f)
+        }
+
+        override fun onPartialResults(results: Bundle?) {
+            speech(SPEECH_PARTIAL, best(results), 0f)
+        }
+
+        override fun onEvent(type: Int, params: Bundle?) {}
+    }
+
+    companion object {
+        private const val ASK_CAMERA = 3
+
+        /** The request code of the file picker. */
+        private const val PICK_FILES = 1
+        /** The request code of the microphone permission. */
+        private const val ASK_MICROPHONE = 2
+        /** The largest file the picker reads, as the Patchwork takes about 16 MB a message. */
+        private const val MOST_BYTES = 10 * 1024 * 1024
+
+        // What nativeSpeech's `kind` says.
+        private const val SPEECH_READY = 0
+        private const val SPEECH_PARTIAL = 1
+        private const val SPEECH_FINAL = 2
+        private const val SPEECH_ERROR = 3
+        private const val SPEECH_LEVEL = 4
+        /** The error sent when the phone has no speech recognizer. */
+        private const val NO_RECOGNIZER = -1
+        /** The error sent when the person refuses the microphone. */
+        private const val REFUSED = -2
+
+        /** The action of the intent the installer answers with, through onNewIntent. */
+        private const val INSTALLED = "dev.patchwork.ade.android.INSTALLED"
+        /** PendingIntent.FLAG_MUTABLE, from API 31: the installer adds its status to the intent. */
+        private const val MUTABLE = 0x02000000
+
+        // What nativeInstall's `kind` says.
+        private const val INSTALL_DOWNLOADING = 0
+        private const val INSTALL_INSTALLING = 1
+        private const val INSTALL_CANCELLED = 2
+        private const val INSTALL_FAILED = 3
+
+        private fun dark(config: Configuration): Boolean =
+            (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+        private fun parse(arg: String?): Int =
+            try {
+                Integer.parseInt(arg)
+            } catch (bad: NumberFormatException) {
+                0
+            }
+
+        /** The haptic feedback constant for the app's haptic `kind`, or a near one on older phones. */
+        private fun hapticConstant(kind: Int): Int {
+            val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            return when (kind) {
+                0, 5, 28 -> HapticFeedbackConstants.CLOCK_TICK
+                1, 29 -> HapticFeedbackConstants.VIRTUAL_KEY
+                2, 9, 32 -> HapticFeedbackConstants.LONG_PRESS
+                3, 11 -> HapticFeedbackConstants.KEYBOARD_TAP
+                4, 10 -> HapticFeedbackConstants.CONTEXT_CLICK
+                6, 19, 30 -> HapticFeedbackConstants.CONFIRM
+                7, 8, 20 -> HapticFeedbackConstants.REJECT
+                12 -> HapticFeedbackConstants.KEYBOARD_PRESS
+                13 -> HapticFeedbackConstants.KEYBOARD_RELEASE
+                14 -> HapticFeedbackConstants.VIRTUAL_KEY
+                15 -> HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
+                16 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                17 ->
+                    if (modern) HapticFeedbackConstants.TOGGLE_ON
+                    else HapticFeedbackConstants.VIRTUAL_KEY
+                18 ->
+                    if (modern) HapticFeedbackConstants.TOGGLE_OFF
+                    else HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
+                21 -> HapticFeedbackConstants.GESTURE_START
+                22 -> HapticFeedbackConstants.GESTURE_END
+                23 ->
+                    if (modern) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                    else HapticFeedbackConstants.CONTEXT_CLICK
+                24 ->
+                    if (modern) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+                    else HapticFeedbackConstants.CLOCK_TICK
+                25 ->
+                    if (modern) HapticFeedbackConstants.DRAG_START
+                    else HapticFeedbackConstants.LONG_PRESS
+                26 ->
+                    if (modern) HapticFeedbackConstants.SEGMENT_TICK
+                    else HapticFeedbackConstants.CLOCK_TICK
+                27 ->
+                    if (modern) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                    else HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                31 -> HapticFeedbackConstants.CLOCK_TICK
+                else -> HapticFeedbackConstants.VIRTUAL_KEY
+            }
+        }
+
+        /** The name the picker shows for `uri`, or "file". */
+        private fun nameOf(resolver: ContentResolver, uri: Uri): String {
+            try {
+                resolver
+                    .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    .use { cursor ->
+                        if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                            return cursor.getString(0)
+                        }
+                    }
+            } catch (unreadable: RuntimeException) {
+                // Falls back to a plain name below.
+            }
+            return "file"
+        }
+
+        /** What `uri` holds, or null when it cannot be read or is over MOST_BYTES. */
+        private fun read(resolver: ContentResolver, uri: Uri): ByteArray? {
+            try {
+                resolver.openInputStream(uri).use { input ->
+                    if (input == null) {
+                        return null
+                    }
+                    val out = ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    var n: Int
+                    while (input.read(chunk).also { n = it } != -1) {
+                        if (out.size() + n > MOST_BYTES) {
+                            return null
+                        }
+                        out.write(chunk, 0, n)
+                    }
+                    return out.toByteArray()
+                }
+            } catch (unreadable: Exception) {
+                return null
+            }
+        }
+
+        /** Sends nativeInstall, unless Rust has not registered it yet. */
+        private fun reportInstall(kind: Int, text: String?, value: Float) {
+            try {
+                nativeInstall(kind, text, value)
+            } catch (notYet: UnsatisfiedLinkError) {
+                // Nothing is listening for it yet.
+            }
+        }
+
+        private fun speech(kind: Int, text: String?, value: Float) {
+            try {
+                nativeSpeech(kind, text, value)
+            } catch (notYet: UnsatisfiedLinkError) {
+                // Rust registers the natives as it starts; nothing listens before then.
+            }
+        }
+
+        /** The first of the phrases in `results`, or "". */
+        private fun best(results: Bundle?): String {
+            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            return if (heard == null || heard.isEmpty()) "" else heard[0]
+        }
+
+        /** Speech recognition moved on: 0 ready, 1 partial words, 2 the final phrase, 3 an error, 4 a level. */
+        @JvmStatic external fun nativeSpeech(kind: Int, text: String?, value: Float)
+
+        /** A picked file, its bytes null when it could not be read whole. */
+        @JvmStatic external fun nativeFile(name: String?, data: ByteArray?)
+
+        /** An update moved on: 0 downloading, 1 installing, 2 cancelled, 3 failed. */
+        @JvmStatic external fun nativeInstall(kind: Int, text: String?, value: Float)
+    }
+}

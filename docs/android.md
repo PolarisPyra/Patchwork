@@ -2,12 +2,12 @@
 
 How the phone app is split between Rust and Android, what each side promises the other, and what
 must hold before a change to it ships. [Layers](layers.md) covers the crates; this page covers the
-boundary between the Rust guest and the Java host.
+boundary between the Rust guest and the Kotlin host.
 
 ## The split
 
 ```text
-Android views (apps/android/host)          the Java host: views, input, insets, accessibility,
+Android views (apps/android/host)          the Kotlin host: views, input, insets, accessibility,
         ▲              │                    permissions, lifecycle
   frames (binary)   events (JNI)
         │              ▼
@@ -28,26 +28,26 @@ The phone is a client of the desktop. It runs no agents and keeps no chat histor
 | --- | --- | --- |
 | Chats, messages, approvals, settings | The desktop | A copy, replaced on reload |
 | Which chat is open, the draft, what is folded | The guest (`apps/android/guest/screens`) | Nothing |
-| Scroll position, focus, the keyboard, text selection | The Java host | What Java reports in events |
+| Scroll position, focus, the keyboard, text selection | The Kotlin host | What the host reports in events |
 | Pairing address and token | The guest's files folder (`storage/pairing.rs`) | Nothing |
 
-Java never decides what a screen shows; it shows what the frames say and reports what the person
+The host never decides what a screen shows; it shows what the frames say and reports what the person
 did. Rust never touches a view; it describes elements and reads events.
 
 ## The frame contract
 
-`crates/loom/loom-android/src/frame.rs` writes frames and `Frames.java` reads them.
+`crates/loom/loom-android/src/frame.rs` writes frames and `Frames.kt` reads them.
 
 - A frame is `LOOM`, a version byte, an operation count, then the operations. Numbers are
   little-endian; lengths and ids are 64-bit; strings are length-prefixed UTF-8.
-- Java decodes the whole frame before it applies any of it. A frame that is not whole, has
+- The host decodes the whole frame before it applies any of it. A frame that is not whole, has
   another version, an unknown tag, a count past its end or bytes after its last operation is
   turned down whole and logged, so the views never hold half a frame.
 - Element kinds are numbered by their place in `ElementKind::ALL`. Adding a kind appends it;
   reordering them changes the format.
 - Any change to the bytes bumps `VERSION` on both sides. The golden frame in
   `crates/loom/loom-android/tests/fixtures` pins the format: `cargo test -p loom-android frame`
-  fails when Rust writes other bytes, and `scripts/android-contract-test` fails when Java reads
+  fails when Rust writes other bytes, and `scripts/android-contract-test` fails when Kotlin reads
   them differently. After a deliberate change, `LOOM_BLESS=1 cargo test -p loom-android golden`
   writes the fixture again. CI runs both halves.
 
@@ -72,7 +72,7 @@ did. Rust never touches a view; it describes elements and reads events.
 ## Long chats
 
 The chat builds only its newest 40 messages (`PAGE` in `screens/chat/mod.rs`). Scrolling near
-the top loads 40 more. Java keeps the message at the top of the screen where it was while rows are
+the top loads 40 more. The host keeps the message at the top of the screen where it was while rows are
 added above it, so loading never moves what the person is reading. A jump from the turns sheet
 shows from that turn to the newest.
 

@@ -1,0 +1,1202 @@
+package dev.patchwork.ade.android
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Builds the app's screen out of Android views. The Rust guest describes the screen as a tree of
+ * Loom elements and sends each change as a frame of operations; this inserts, moves, updates and
+ * removes the views those operations name, and sends what the person does back as events.
+ */
+object Loom {
+    const val ACTIVATE = 0
+    const val TEXT = 1
+    const val FOCUS = 2
+    const val BLUR = 3
+    const val SUBMIT = 4
+    const val LONG = 5
+    const val SCROLL = 6
+    const val BACK = 7
+    const val RESUME = 8
+    const val PAUSE = 9
+    const val APPEARANCE = 10
+    const val DRAWER = 11
+    const val DISMISS = 12
+    private const val MORPH_MS = 330L
+
+    private const val L_ACTIVATE = 1
+    private const val L_TEXT = 2
+    private const val L_FOCUS = 4
+    private const val L_KEY = 8
+    private const val L_SCROLL = 16
+
+    private const val K_TEXT = 3
+    private const val K_IMAGE = 4
+    private const val K_INPUT = 5
+    private const val K_CANVAS = 6
+    private const val K_SCROLL = 7
+    private const val K_OVERLAY = 10
+    private const val K_MEDIA = 11
+
+    private const val NEAR_TOP_DP = 240
+    private const val AT_BOTTOM_DP = 48
+
+    private const val TAG = "Patchwork"
+    private val UI = Handler(Looper.getMainLooper())
+    private val VIEWS = HashMap<Long, View>()
+    private val IMAGES = HashMap<String, Bitmap>()
+    private val ICONS = HashMap<String, Bitmap>()
+
+    private var activity: PatchworkActivity? = null
+    private var root: Flex? = null
+    private var frame: Drawer? = null
+    private var density = 1f
+
+    init {
+        System.loadLibrary("patchwork_android")
+    }
+
+    @JvmStatic external fun nativeStart(activity: PatchworkActivity, filesDir: String, dark: Boolean)
+
+    @JvmStatic external fun nativeEvent(id: Long, kind: Int, text: String?, x: Float, y: Float)
+
+    @JvmStatic external fun nativeSvg(path: String, px: Int): IntArray?
+
+    @JvmStatic external fun nativeCamera(luma: ByteArray?, width: Int, height: Int)
+
+    /** Makes the view the screen is built in, for a new activity. */
+    @JvmStatic
+    fun attach(owner: PatchworkActivity): View {
+        activity = owner
+        density = owner.resources.displayMetrics.density
+        VIEWS.clear()
+        val root = Flex(owner)
+        this.root = root
+        root.axis = Flex.DEPTH
+        root.justify = Flex.STRETCH
+        val frame = Drawer(owner)
+        this.frame = frame
+        frame.addView(
+            root,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        return frame
+    }
+
+    @JvmStatic
+    fun send(id: Long, kind: Int, text: String?, x: Float, y: Float) {
+        try {
+            nativeEvent(id, kind, text, x, y)
+        } catch (notYet: UnsatisfiedLinkError) {
+            Log.w(TAG, "the guest is not running")
+        }
+    }
+
+    @JvmStatic
+    fun frame(data: ByteArray) {
+        UI.post { apply(data) }
+    }
+
+    @JvmStatic
+    fun image(key: String, data: ByteArray) {
+        val bitmap: Bitmap? = BitmapFactory.decodeByteArray(data, 0, data.size)
+        UI.post {
+            if (bitmap == null) {
+                IMAGES.remove(key)
+            } else {
+                IMAGES[key] = bitmap
+            }
+            for (view in VIEWS.values) {
+                val n = node(view)
+                if (n != null && ("data:" + key) == n.src) {
+                    n.dirtyImage = true
+                    finish(view, n)
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun call(method: String, arg: String?) {
+        UI.post {
+            activity?.call(method, arg)
+        }
+    }
+
+    class N {
+        var id = 0L
+        var kind = 0
+        var listen = 0
+        val lp = Flex.LP()
+        var inner: Flex? = null
+        var pad = intArrayOf(-1, -1, -1, -1, -1, -1, -1)
+        var background: Int? = null
+        var borderColor: Int? = null
+        var press: Int? = null
+        var radius = 0f
+        var borderWidth = 0f
+        var clip = false
+        var morph: Any? = null
+        var text: String? = ""
+        var runs: String? = null
+        var links: String? = null
+        var linkColor: Int? = null
+        var codeBackground: Int? = null
+        var src: String? = null
+        var tint: Int? = null
+        var value: String? = null
+        var valueSeq = Long.MIN_VALUE
+        var focused = false
+        var applying = false
+        var stick = false
+        var scrollEnd = Long.MIN_VALUE
+        var atBottom = true
+        var nearTop = false
+        var anchor: View? = null
+        var anchorOffset = 0
+        var dirtyBox = false
+        var dirtyText = false
+        var dirtyPad = false
+        var dirtyImage = false
+        var dirtyListen = false
+        var dirtyInput = false
+        var inputKind = "text"
+        var multiline = false
+        var maxLines = 0
+    }
+
+    private fun node(view: View): N? {
+        return view.tag as? N
+    }
+
+    private fun apply(data: ByteArray) {
+        if (activity == null) {
+            return
+        }
+        val ops: List<Frames.Op>
+        try {
+            ops = Frames.decode(data)
+        } catch (broken: Frames.Malformed) {
+            Log.e(TAG, "a frame was turned down: " + broken.message)
+            return
+        }
+        try {
+            for (op in ops) {
+                when (op.tag) {
+                    Frames.INSERT -> insert(op.parent, op.index, op.id, op.kind, op.props)
+                    Frames.REMOVE -> remove(op.id)
+                    Frames.MOVE -> move(op.parent, op.id, op.index)
+                    else -> update(op.id, op.props, op.gone)
+                }
+            }
+        } catch (broken: RuntimeException) {
+            Log.e(TAG, "a frame did not apply", broken)
+        }
+    }
+
+    private fun container(parent: Long): ViewGroup? {
+        if (parent == 0L) {
+            return root
+        }
+        val view = VIEWS[parent] ?: return null
+        val n = node(view)
+        val inner = n?.inner
+        if (inner != null) {
+            return inner
+        }
+        return view as? ViewGroup
+    }
+
+    private fun insert(parent: Long, index: Long, id: Long, kind: Int, props: List<Any?>) {
+        val cx: Context = activity!!
+        val n = N()
+        n.id = id
+        n.kind = kind
+        val view: View
+        when (kind) {
+            K_TEXT -> {
+                val text = TextView(cx)
+                text.includeFontPadding = false
+                view = text
+            }
+            K_IMAGE -> {
+                val image = ImageView(cx)
+                image.scaleType = ImageView.ScaleType.FIT_CENTER
+                view = image
+            }
+            K_INPUT -> view = input(cx, n)
+            K_CANVAS -> view = View(cx)
+            K_SCROLL -> view = scroll(cx, n, "horizontal" == find(props, "axis"))
+            K_MEDIA -> view = if ("camera" == find(props, "src")) Scanner(cx) else View(cx)
+            else -> {
+                val flex = Flex(cx)
+                if (kind == K_OVERLAY) {
+                    flex.axis = Flex.DEPTH
+                }
+                view = flex
+            }
+        }
+        view.tag = n
+        view.layoutParams = n.lp
+        VIEWS[id] = view
+        for (i in 0 until props.size step 2) {
+            prop(view, n, props[i] as String, props[i + 1])
+        }
+        finish(view, n)
+        val into = container(parent)
+        if (into != null) {
+            into.addView(view, Math.min(index, into.childCount.toLong()).toInt())
+        }
+    }
+
+    private fun find(props: List<Any?>, name: String): Any? {
+        for (i in 0 until props.size step 2) {
+            if (name == props[i]) {
+                return props[i + 1]
+            }
+        }
+        return null
+    }
+
+    private fun remove(id: Long) {
+        val view = VIEWS[id] ?: return
+        val parent = view.parent
+        if (parent is ViewGroup) {
+            parent.removeView(view)
+        }
+        forget(view)
+    }
+
+    private fun forget(view: View) {
+        frame?.drop(view)
+        val n = node(view)
+        if (n != null) {
+            VIEWS.remove(n.id)
+        }
+        if (view is Scanner) {
+            view.stop()
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                forget(view.getChildAt(i))
+            }
+        }
+    }
+
+    private fun move(parent: Long, id: Long, index: Long) {
+        val view = VIEWS[id]
+        val into = container(parent)
+        if (view == null || into == null) {
+            return
+        }
+        val from = view.parent
+        if (from is ViewGroup) {
+            from.removeView(view)
+        }
+        into.addView(view, Math.min(index, into.childCount.toLong()).toInt())
+    }
+
+    private fun update(id: Long, set: List<Any?>, gone: List<String>) {
+        val view = VIEWS[id] ?: return
+        val n = node(view) ?: return
+        for (i in 0 until set.size step 2) {
+            prop(view, n, set[i] as String, set[i + 1])
+        }
+        for (name in gone) {
+            prop(view, n, name, null)
+        }
+        finish(view, n)
+        view.requestLayout()
+    }
+
+    private fun num(value: Any?, fallback: Float): Float {
+        if (value is Float) {
+            return value
+        }
+        if (value is Long) {
+            return value.toFloat()
+        }
+        return fallback
+    }
+
+    private fun px(dp: Float): Int {
+        return Math.round(dp * density)
+    }
+
+    private fun size(value: Any?, fallback: Int): Int {
+        if (value == null) {
+            return fallback
+        }
+        val dp = num(value, -2f)
+        if (dp < 0) {
+            return if (dp > -1.5f) Flex.LP.FILL else Flex.LP.WRAP
+        }
+        return px(dp)
+    }
+
+    private fun edge(value: Any?): Int {
+        return if (value == null) Flex.LP.NONE else px(num(value, 0f))
+    }
+
+    private fun alignment(value: Any?, fallback: Int): Int {
+        if (value !is String) {
+            return fallback
+        }
+        return when (value) {
+            "center" -> Flex.CENTER
+            "end" -> Flex.END
+            "stretch" -> Flex.STRETCH
+            "space-between" -> Flex.BETWEEN
+            else -> Flex.START
+        }
+    }
+
+    private fun flex(view: View, n: N): Flex? {
+        val inner = n.inner
+        if (inner != null) {
+            return inner
+        }
+        return view as? Flex
+    }
+
+    private fun prop(view: View, n: N, name: String, value: Any?) {
+        val lp = n.lp
+        when (name) {
+            "listen" -> {
+                n.listen = if (value == null) 0 else num(value, 0f).toInt()
+                n.dirtyListen = true
+                n.dirtyBox = true
+                return
+            }
+            "width" -> {
+                lp.width = size(value, Flex.LP.WRAP)
+                return
+            }
+            "height" -> {
+                lp.height = size(value, Flex.LP.WRAP)
+                return
+            }
+            "min_width" -> {
+                lp.minWidth = if (value == null) 0 else px(num(value, 0f))
+                return
+            }
+            "min_height" -> {
+                lp.minHeight = if (value == null) 0 else px(num(value, 0f))
+                return
+            }
+            "max_width" -> {
+                lp.maxWidth = if (value == null) Int.MAX_VALUE else px(num(value, 0f))
+                return
+            }
+            "max_height" -> {
+                lp.maxHeight = if (value == null) Int.MAX_VALUE else px(num(value, 0f))
+                return
+            }
+            "grow" -> {
+                lp.grow = num(value, 0f)
+                return
+            }
+            "align_self" -> {
+                lp.alignSelf = alignment(value, Flex.UNSET)
+                return
+            }
+            "absolute" -> {
+                lp.absolute = true == value
+                return
+            }
+            "top" -> {
+                lp.top = edge(value)
+                return
+            }
+            "left" -> {
+                lp.left = edge(value)
+                return
+            }
+            "right" -> {
+                lp.right = edge(value)
+                return
+            }
+            "bottom" -> {
+                lp.bottom = edge(value)
+                return
+            }
+            "axis" -> {
+                val f = flex(view, n)
+                if (f != null && n.kind != K_OVERLAY) {
+                    f.axis =
+                        if ("horizontal" == value) {
+                            Flex.HORIZONTAL
+                        } else if ("depth" == value) {
+                            Flex.DEPTH
+                        } else {
+                            Flex.VERTICAL
+                        }
+                }
+                return
+            }
+            "gap" -> {
+                val g = flex(view, n)
+                if (g != null) {
+                    g.gap = if (value == null) 0 else px(num(value, 0f))
+                }
+                return
+            }
+            "align" -> {
+                val a = flex(view, n)
+                if (a != null) {
+                    a.align = alignment(value, Flex.STRETCH)
+                }
+                if (view is TextView) {
+                    n.dirtyText = true
+                }
+                return
+            }
+            "justify" -> {
+                val j = flex(view, n)
+                if (j != null) {
+                    j.justify = alignment(value, Flex.START)
+                }
+                return
+            }
+            "padding" -> {
+                n.pad[0] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_h" -> {
+                n.pad[1] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_v" -> {
+                n.pad[2] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_left" -> {
+                n.pad[3] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_top" -> {
+                n.pad[4] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_right" -> {
+                n.pad[5] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "padding_bottom" -> {
+                n.pad[6] = if (value == null) -1 else px(num(value, 0f))
+                n.dirtyPad = true
+                return
+            }
+            "background" -> {
+                n.background = value as? Int
+                n.dirtyBox = true
+                return
+            }
+            "radius" -> {
+                n.radius = if (value == null) 0f else px(num(value, 0f)).toFloat()
+                n.dirtyBox = true
+                return
+            }
+            "border_width" -> {
+                n.borderWidth = if (value == null) 0f else px(num(value, 0f)).toFloat()
+                n.dirtyBox = true
+                return
+            }
+            "border_color" -> {
+                n.borderColor = value as? Int
+                n.dirtyBox = true
+                return
+            }
+            "press" -> {
+                n.press = value as? Int
+                n.dirtyBox = true
+                return
+            }
+            "clip" -> {
+                n.clip = true == value
+                n.dirtyBox = true
+                return
+            }
+            "opacity" -> {
+                view.alpha = if (value == null) 1f else num(value, 1f)
+                return
+            }
+            "hidden" -> {
+                view.visibility = if (true == value) View.GONE else View.VISIBLE
+                return
+            }
+            "morph" -> {
+                val morph = n.morph
+                if (morph != null && morph != value && view is Flex) {
+                    view.morph(MORPH_MS)
+                }
+                n.morph = value
+                return
+            }
+            "sheet" -> {
+                if (view is Flex && view.sheet == null) {
+                    view.sheet = Sheet(view, n.id)
+                }
+                return
+            }
+            "drawer" -> {
+                frame?.layer(view, num(value, 0f) > 0.5f)
+                return
+            }
+            "translate_y" -> {
+                view.translationY = if (value == null) 0f else px(num(value, 0f)).toFloat()
+                return
+            }
+            "label" -> {
+                view.contentDescription = value as? String
+                return
+            }
+            else -> {}
+        }
+        if (view is TextView) {
+            textProp(view, n, name, value)
+        } else if (view is ImageView) {
+            imageProp(n, name, value)
+        } else if (n.inner != null) {
+            scrollProp(view, n, name, value)
+        }
+    }
+
+    private fun textProp(view: TextView, n: N, name: String, value: Any?) {
+        when (name) {
+            "text" -> {
+                n.text = value as? String ?: ""
+                n.dirtyText = true
+            }
+            "runs" -> {
+                n.runs = value as? String
+                n.dirtyText = true
+            }
+            "links" -> {
+                n.links = value as? String
+                n.dirtyText = true
+            }
+            "link_color" -> {
+                n.linkColor = value as? Int
+                n.dirtyText = true
+            }
+            "code_background" -> {
+                n.codeBackground = value as? Int
+                n.dirtyText = true
+            }
+            "foreground" -> {
+                view.setTextColor(if (value is Int) value else Color.BLACK)
+                if (view is EditText && value is Int) {
+                    val caret = GradientDrawable()
+                    caret.setColor(0xFF000000.toInt() or value)
+                    caret.setSize(px(2f), 0)
+                    view.setTextCursorDrawable(caret)
+                }
+            }
+            "placeholder" -> view.hint = value as? String
+            "placeholder_color" -> {
+                if (value is Int) {
+                    view.setHintTextColor(value)
+                }
+            }
+            "font_size" -> view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, num(value, 14f))
+            "font_weight" -> {
+                val bold = num(value, 400f) >= 600f
+                view.setTypeface(view.typeface, if (bold) Typeface.BOLD else Typeface.NORMAL)
+                if (!bold) {
+                    view.typeface = Typeface.create(view.typeface, Typeface.NORMAL)
+                }
+            }
+            "font_family" -> view.typeface = if ("mono" == value) Typeface.MONOSPACE else Typeface.DEFAULT
+            "max_lines" -> {
+                n.maxLines = if (value == null) 0 else num(value, 0f).toInt()
+                if (view is EditText) {
+                    n.dirtyInput = true
+                } else if (n.maxLines > 0) {
+                    view.maxLines = n.maxLines
+                    view.ellipsize = TextUtils.TruncateAt.END
+                } else {
+                    view.maxLines = Int.MAX_VALUE
+                    view.ellipsize = null
+                }
+            }
+            "line_height" -> {
+                if (value != null) {
+                    view.setLineHeight(px(num(value, 0f)))
+                }
+            }
+            "text_align" ->
+                view.gravity =
+                    if ("center" == value) {
+                        Gravity.CENTER_HORIZONTAL
+                    } else if ("end" == value) {
+                        Gravity.END
+                    } else {
+                        Gravity.START
+                    }
+            "selectable" -> view.setTextIsSelectable(true == value)
+            "value" -> {
+                n.value = value as? String ?: ""
+                n.dirtyInput = true
+            }
+            "value_seq" -> {
+                val seq = num(value, 0f).toLong()
+                if (seq != n.valueSeq) {
+                    n.valueSeq = seq
+                    n.applying = true
+                }
+                n.dirtyInput = true
+            }
+            "multiline" -> {
+                n.multiline = true == value
+                n.dirtyInput = true
+            }
+            "input" -> {
+                n.inputKind = value as? String ?: "text"
+                n.dirtyInput = true
+            }
+            "action" -> view.imeOptions = action(value)
+            "focused" -> {
+                val want = true == value
+                if (want != n.focused) {
+                    n.focused = want
+                    focus(view, want)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun action(value: Any?): Int {
+        if (value !is String) {
+            return EditorInfo.IME_ACTION_UNSPECIFIED
+        }
+        return when (value) {
+            "send" -> EditorInfo.IME_ACTION_SEND
+            "go" -> EditorInfo.IME_ACTION_GO
+            "search" -> EditorInfo.IME_ACTION_SEARCH
+            "next" -> EditorInfo.IME_ACTION_NEXT
+            else -> EditorInfo.IME_ACTION_DONE
+        }
+    }
+
+    private fun focus(view: View, want: Boolean) {
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
+        if (want) {
+            view.post {
+                view.requestFocus()
+                imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            view.clearFocus()
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+    }
+
+    private fun imageProp(n: N, name: String, value: Any?) {
+        when (name) {
+            "src" -> {
+                n.src = value as? String
+                n.dirtyImage = true
+            }
+            "tint" -> {
+                n.tint = value as? Int
+                n.dirtyImage = true
+            }
+            "fit" -> n.dirtyImage = true
+            else -> {}
+        }
+    }
+
+    private fun scrollProp(view: View, n: N, name: String, value: Any?) {
+        when (name) {
+            "stick_bottom" -> n.stick = true == value
+            "scroll_end" -> {
+                val token = num(value, 0f).toLong()
+                if (token != n.scrollEnd) {
+                    val first = n.scrollEnd == Long.MIN_VALUE
+                    n.scrollEnd = token
+                    if (!first || n.stick) {
+                        n.atBottom = true
+                        view.post { toBottom(view, n, !first) }
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun finish(view: View, n: N) {
+        if (n.dirtyPad) {
+            n.dirtyPad = false
+            val all = Math.max(0, n.pad[0])
+            val h = if (n.pad[1] >= 0) n.pad[1] else all
+            val v = if (n.pad[2] >= 0) n.pad[2] else all
+            val target: View = n.inner ?: view
+            target.setPadding(
+                if (n.pad[3] >= 0) n.pad[3] else h,
+                if (n.pad[4] >= 0) n.pad[4] else v,
+                if (n.pad[5] >= 0) n.pad[5] else h,
+                if (n.pad[6] >= 0) n.pad[6] else v
+            )
+        }
+        if (n.dirtyListen) {
+            n.dirtyListen = false
+            listen(view, n)
+        }
+        if (n.dirtyBox) {
+            n.dirtyBox = false
+            box(view, n)
+        }
+        if (n.dirtyInput && view is EditText) {
+            n.dirtyInput = false
+            inputState(view, n)
+        }
+        if (n.dirtyText && view is TextView && view !is EditText) {
+            n.dirtyText = false
+            spans(view, n)
+        }
+        if (n.dirtyImage && view is ImageView) {
+            n.dirtyImage = false
+            picture(view, n)
+        }
+    }
+
+    private fun listen(view: View, n: N) {
+        val id = n.id
+        if ((n.listen and L_ACTIVATE) != 0) {
+            view.setOnClickListener { send(id, ACTIVATE, null, 0f, 0f) }
+        } else if (view !is EditText) {
+            view.setOnClickListener(null)
+            view.isClickable = false
+        }
+        if ((n.listen and L_KEY) != 0 && view !is EditText) {
+            view.setOnLongClickListener {
+                send(id, LONG, null, 0f, 0f)
+                true
+            }
+        } else if (view !is EditText) {
+            view.setOnLongClickListener(null)
+            view.isLongClickable = false
+        }
+        if (view is TextView && view !is EditText) {
+            n.dirtyText = true
+        }
+    }
+
+    private fun box(view: View, n: N) {
+        val pressable = (n.listen and L_ACTIVATE) != 0 || (n.listen and L_KEY) != 0
+        var content: Drawable? = null
+        if (n.background != null || n.borderColor != null) {
+            val shape = GradientDrawable()
+            shape.setColor(n.background ?: Color.TRANSPARENT)
+            shape.cornerRadius = n.radius
+            val borderColor = n.borderColor
+            if (borderColor != null && n.borderWidth > 0) {
+                shape.setStroke(Math.round(n.borderWidth), borderColor)
+            }
+            content = shape
+        }
+        val press = n.press
+        if (pressable && press != null && view !is EditText) {
+            val mask = GradientDrawable()
+            mask.setColor(Color.WHITE)
+            mask.cornerRadius = n.radius
+            view.background = RippleDrawable(ColorStateList.valueOf(press), content, mask)
+        } else if (content != null) {
+            view.background = content
+        } else {
+            view.background = if (view is EditText) null else ColorDrawable(0)
+        }
+        if (n.clip && n.radius > 0) {
+            view.clipToOutline = true
+        } else {
+            view.clipToOutline = false
+        }
+    }
+
+    private fun spans(view: TextView, n: N) {
+        val text = n.text ?: ""
+        val runs = n.runs
+        if (runs == null || runs.isEmpty()) {
+            view.text = text
+            view.movementMethod = null
+            return
+        }
+        val spannable = SpannableString(text)
+        val links: List<String> = n.links?.split("\n") ?: emptyList()
+        var link = 0
+        var clickable = false
+        val len = text.length
+        for (run in runs.split(";")) {
+            val parts = run.split(",")
+            if (parts.size < 3) {
+                continue
+            }
+            val start: Int
+            val end: Int
+            val style: Int
+            try {
+                start = Math.max(0, Math.min(len, parts[0].toInt()))
+                end = Math.max(start, Math.min(len, parts[1].toInt()))
+                style = parts[2].toInt()
+            } catch (bad: NumberFormatException) {
+                continue
+            }
+            val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            if ((style and 1) != 0) {
+                spannable.setSpan(StyleSpan(Typeface.BOLD), start, end, flags)
+            }
+            if ((style and 2) != 0) {
+                spannable.setSpan(StyleSpan(Typeface.ITALIC), start, end, flags)
+            }
+            if ((style and 4) != 0) {
+                spannable.setSpan(TypefaceSpan("monospace"), start, end, flags)
+                val codeBackground = n.codeBackground
+                if (codeBackground != null) {
+                    spannable.setSpan(BackgroundColorSpan(codeBackground), start, end, flags)
+                }
+            }
+            if ((style and 16) != 0) {
+                spannable.setSpan(StrikethroughSpan(), start, end, flags)
+            }
+            if ((style and 8) != 0) {
+                val url = if (link < links.size) links[link] else ""
+                link++
+                val color = n.linkColor
+                val id = n.id
+                val report = (n.listen and L_TEXT) != 0
+                spannable.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            if (report) {
+                                send(id, TEXT, url, 0f, 0f)
+                            } else {
+                                activity?.call("open_url", url)
+                            }
+                        }
+
+                        override fun updateDrawState(paint: TextPaint) {
+                            if (color != null) {
+                                paint.color = color
+                            }
+                            paint.isUnderlineText = false
+                        }
+                    },
+                    start,
+                    end,
+                    flags
+                )
+                if (color != null) {
+                    spannable.setSpan(ForegroundColorSpan(color), start, end, flags)
+                }
+                clickable = true
+            }
+        }
+        view.text = spannable
+        view.movementMethod = if (clickable) LinkMovementMethod.getInstance() else null
+        if (clickable && (n.listen and L_ACTIVATE) == 0) {
+            view.isClickable = false
+            view.isLongClickable = false
+        }
+    }
+
+    private fun input(cx: Context, n: N): EditText {
+        val edit = EditText(cx)
+        edit.background = null
+        edit.includeFontPadding = false
+        edit.setPadding(0, 0, 0, 0)
+        val id = n.id
+        edit.addTextChangedListener(
+            object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+
+                override fun afterTextChanged(s: Editable?) {
+                    if (n.applying || (n.listen and L_TEXT) == 0) {
+                        return
+                    }
+                    n.value = s.toString()
+                    send(id, TEXT, n.value, 0f, 0f)
+                }
+            }
+        )
+        edit.setOnFocusChangeListener { _, has ->
+            n.focused = has
+            if ((n.listen and L_FOCUS) != 0) {
+                send(id, if (has) FOCUS else BLUR, null, 0f, 0f)
+            }
+        }
+        edit.setOnEditorActionListener { _, _, _ ->
+            if ((n.listen and L_KEY) == 0) {
+                return@setOnEditorActionListener false
+            }
+            send(id, SUBMIT, null, 0f, 0f)
+            true
+        }
+        return edit
+    }
+
+    private fun inputState(edit: EditText, n: N) {
+        var type =
+            when (n.inputKind) {
+                "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                "number" -> InputType.TYPE_CLASS_NUMBER
+                "uri" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                "code" ->
+                    InputType.TYPE_CLASS_TEXT or
+                        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            }
+        if (n.multiline) {
+            type = type or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        if (edit.inputType != type) {
+            edit.inputType = type
+        }
+        if (n.multiline) {
+            edit.minLines = 1
+            edit.maxLines = if (n.maxLines > 0) n.maxLines else 6
+            edit.setHorizontallyScrolling(false)
+        } else {
+            edit.setSingleLine(true)
+        }
+        val want = n.value ?: ""
+        if (n.applying || !edit.hasFocus()) {
+            if (want != edit.text.toString()) {
+                val was = n.applying
+                n.applying = true
+                edit.setText(want)
+                edit.setSelection(want.length)
+                n.applying = was
+            }
+        }
+        n.applying = false
+    }
+
+    private fun scroll(cx: Context, n: N, horizontal: Boolean): ScrollView {
+        val inner = Flex(cx)
+        n.inner = inner
+        val fill =
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        if (horizontal) {
+            inner.axis = Flex.HORIZONTAL
+            val h = HorizontalScrollView(cx)
+            h.isHorizontalScrollBarEnabled = false
+            h.isFillViewport = true
+            h.addView(
+                inner,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            val holder = Holder(cx, h)
+            return holder
+        }
+        val view = ScrollView(cx)
+        view.isFillViewport = true
+        view.isVerticalScrollBarEnabled = false
+        view.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        view.addView(inner, fill)
+        view.setOnScrollChangeListener { _, _, _, _, _ -> scrolled(view, n) }
+        inner.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            if (b - t == ob - ot) {
+                return@addOnLayoutChangeListener
+            }
+            if (n.stick && n.atBottom) {
+                view.post { toBottom(view, n, false) }
+            } else {
+                view.post { keepAnchor(view, n) }
+            }
+        }
+        view.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            if (n.stick && n.atBottom && b - t != ob - ot) {
+                view.post { toBottom(view, n, false) }
+            }
+        }
+        return view
+    }
+
+    /** A sideways scroller, wrapped so it can be handled as the vertical one is. */
+    private class Holder(cx: Context, inside: HorizontalScrollView) : ScrollView(cx) {
+        init {
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            addView(
+                inside,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+    }
+
+    private fun toBottom(view: View, n: N, smooth: Boolean) {
+        val inner = n.inner
+        if (view !is ScrollView || inner == null) {
+            return
+        }
+        val y = Math.max(0, inner.height - view.height)
+        if (smooth) {
+            view.smoothScrollTo(0, y)
+        } else {
+            view.scrollTo(0, y)
+        }
+    }
+
+    private fun rows(n: N): ViewGroup {
+        val inner = n.inner!!
+        val first = inner.getChildAt(0)
+        if (inner.childCount == 1 && first is ViewGroup) {
+            return first
+        }
+        return inner
+    }
+
+    private fun markAnchor(view: ScrollView, n: N) {
+        val rows = rows(n)
+        val y = view.scrollY
+        n.anchor = null
+        for (i in 0 until rows.childCount) {
+            val child = rows.getChildAt(i)
+            val top = rows.top + child.top
+            if (rows.top + child.bottom > y) {
+                n.anchor = child
+                n.anchorOffset = top - y
+                return
+            }
+        }
+    }
+
+    private fun keepAnchor(view: ScrollView, n: N) {
+        if (n.inner == null) {
+            return
+        }
+        val rows = rows(n)
+        val anchor = n.anchor
+        if (anchor != null && anchor.parent === rows) {
+            val top = rows.top + anchor.top
+            view.scrollTo(0, Math.max(0, top - n.anchorOffset))
+        }
+        scrolled(view, n, n.nearTop)
+    }
+
+    private fun scrolled(view: ScrollView, n: N) {
+        scrolled(view, n, false)
+    }
+
+    private fun scrolled(view: ScrollView, n: N, again: Boolean) {
+        val inner = n.inner ?: return
+        markAnchor(view, n)
+        val fromTop = view.scrollY
+        val fromBottom = inner.height - (fromTop + view.height)
+        val bottom = fromBottom <= px(AT_BOTTOM_DP.toFloat())
+        val top = fromTop <= px(NEAR_TOP_DP.toFloat())
+        if (bottom != n.atBottom || top != n.nearTop || (again && top)) {
+            n.atBottom = bottom
+            n.nearTop = top
+            if ((n.listen and L_SCROLL) != 0) {
+                send(n.id, SCROLL, null, fromTop / density, Math.max(0, fromBottom) / density)
+            }
+        }
+    }
+
+    private fun picture(view: ImageView, n: N) {
+        val src = n.src
+        var bitmap: Bitmap? = null
+        var tintable = false
+        if (src != null && src.startsWith("icon:")) {
+            bitmap = svg("icons/" + src.substring(5) + ".svg", n)
+            tintable = true
+        } else if (src != null && src.startsWith("svg:")) {
+            bitmap = svg(src.substring(4), n)
+        } else if (src != null && src.startsWith("data:")) {
+            bitmap = IMAGES[src.substring(5)]
+        }
+        view.setImageBitmap(bitmap)
+        val tint = n.tint
+        if (tintable && tint != null) {
+            view.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        } else if (tint != null) {
+            view.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        } else {
+            view.clearColorFilter()
+        }
+    }
+
+    private fun svg(path: String, n: N): Bitmap? {
+        var side = Math.max(n.lp.width, n.lp.height)
+        if (side <= 0) {
+            side = px(20f)
+        }
+        val key = path + "@" + side
+        val cached = ICONS[key]
+        if (cached != null) {
+            return cached
+        }
+        val pixels: IntArray?
+        try {
+            pixels = nativeSvg(path, side)
+        } catch (notYet: UnsatisfiedLinkError) {
+            return null
+        }
+        if (pixels == null || pixels.size != side * side) {
+            return null
+        }
+        val bitmap = Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
+        ICONS[key] = bitmap
+        return bitmap
+    }
+}
