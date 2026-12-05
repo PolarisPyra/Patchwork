@@ -38,7 +38,7 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("AndroidManifest.xml")
-            java.directories.add("host")
+            kotlin.directories.add("host")
             res.directories.add("res")
         }
     }

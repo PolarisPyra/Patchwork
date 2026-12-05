@@ -54,7 +54,7 @@ adb shell am start -n dev.patchwork.ade.android.dev/dev.patchwork.ade.android.Pa
 ```
 
 `apps/android` is a Gradle project. Its `cargoBuild` task builds `libpatchwork_android.so` with
-cargo for each ABI and the APK packs it beside the Java host. `assembleDebug` builds "Patchwork
+cargo for each ABI and the APK packs it beside the Kotlin host. `assembleDebug` builds "Patchwork
 Dev" (`dev.patchwork.ade.android.dev`), installed beside the release app with its own settings and
 pairing; `installDebug` also installs it on the device `adb` sees. `assembleRelease` builds the
 release app. The APKs land in `apps/android/build/outputs/apk/`. `-Pabis=x86_64` or
