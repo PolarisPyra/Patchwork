@@ -66,7 +66,8 @@ pub struct Shell {
     pub(crate) prompt: Option<Prompt>,
     pub(crate) toast: Option<Toast>,
     toasts: u64,
-    connected: bool,
+    resuming: bool,
+    paired: bool,
     dirty: bool,
     bars: String,
     back: Option<bool>,
@@ -85,7 +86,8 @@ pub(crate) fn appearance() -> WindowAppearance {
 }
 
 impl Shell {
-    /// Starts on pairing, and follows the session and the preferences.
+    /// Starts on pairing, or on a new chat when a kept pairing is connecting, and follows the
+    /// session and the preferences.
     pub fn new(cx: &mut Cx<'_>) -> Self {
         let mut subscriptions = vec![
             cx.observe_global::<Session>(Self::session_changed),
@@ -95,7 +97,7 @@ impl Shell {
             }),
         ];
         subscriptions.extend(screens::subscribe(cx));
-        Self {
+        let mut shell = Self {
             surface: Surface::new(),
             nav: Nav {
                 shown: Screen::Pairing,
@@ -107,13 +109,16 @@ impl Shell {
             prompt: None,
             toast: None,
             toasts: 0,
-            connected: false,
+            resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
+            paired: false,
             dirty: true,
             bars: String::new(),
             back: None,
             frames: FrameTimes::default(),
             _subscriptions: subscriptions,
-        }
+        };
+        shell.session_changed(cx);
+        shell
     }
 
     /// Draws the screen again on the next turn of the loop.
@@ -123,10 +128,14 @@ impl Shell {
     }
 
     fn session_changed(&mut self, cx: &mut Cx<'_>) {
-        let connected = matches!(Session::get(cx).connection.pairing, Pairing::Connected(_));
-        if connected != self.connected {
-            self.connected = connected;
-            if connected {
+        let pairing = &Session::get(cx).connection.pairing;
+        if matches!(pairing, Pairing::Unpaired | Pairing::Connected(_)) {
+            self.resuming = false;
+        }
+        let paired = matches!(pairing, Pairing::Connected(_)) || self.resuming;
+        if paired != self.paired {
+            self.paired = paired;
+            if paired {
                 self.new_chat(None, true, cx);
             } else {
                 self.restart(Screen::Pairing, cx);
