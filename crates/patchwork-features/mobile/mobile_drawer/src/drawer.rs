@@ -322,15 +322,6 @@ impl DrawerScreen {
             RowKind::Found => "found",
         };
         let key = ElementId::from(SharedString::from(format!("drawer.{section}:{id}")));
-        let provider = div()
-            .flex_none()
-            .size(px(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(fs_md()))
-            .text_color(t.text_muted)
-            .child("#");
         let when = (!live && pending_approvals == 0).then(|| {
             div()
                 .flex_none()
@@ -354,7 +345,6 @@ impl DrawerScreen {
                         RowKind::Thread | RowKind::Chat => row.gap_1p5(),
                         RowKind::Found => row.gap_3(),
                     })
-                    .child(provider)
                     .child(
                         div()
                             .flex_1()
