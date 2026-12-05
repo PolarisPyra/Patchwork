@@ -21,6 +21,7 @@ use patchwork_design_theme::text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
 use super::background::Tasks;
+use super::plan::TurnPlan;
 use super::queued::Queued;
 use super::footer::FooterState;
 use super::access_picker::access_of;
@@ -243,10 +244,7 @@ impl Composer {
         let chat = host.chat(cx);
         let goal_pending = chat
             .and_then(|chat| chat.goal.as_ref())
-            .is_some_and(|goal| {
-                use patchwork_client::local::core::chats::GoalStatus;
-                goal.status != GoalStatus::Complete
-            });
+            .is_some_and(|goal| goal_runs(goal.status));
         let agent = picks.agent;
         let model_label = self
             .models_of(agent)
@@ -318,12 +316,14 @@ impl Composer {
                     .collect()
             })
             .unwrap_or_default();
+        let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
+            plan: self.plan_chip(turn_plan, &t, cx),
             queued: self.queued_chip(&queued, working, editing, &t, cx),
         };
         let editor = self.editor.read(cx);
@@ -608,11 +608,31 @@ impl Composer {
     }
 }
 
+/// Whether a goal is running, which the moving border and the Stop button show. A paused,
+/// stalled or blocked goal keeps only its frozen timer.
+fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
+    status == patchwork_client::local::core::chats::GoalStatus::Active
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, point, px, size};
+    use patchwork_client::local::core::chats::GoalStatus;
 
-    use super::{GOAL_RADIUS, goal_edge};
+    use super::{GOAL_RADIUS, goal_edge, goal_runs};
+
+    #[test]
+    fn only_an_active_goal_runs() {
+        assert!(goal_runs(GoalStatus::Active));
+        for status in [
+            GoalStatus::Paused,
+            GoalStatus::Stalled,
+            GoalStatus::Blocked,
+            GoalStatus::Complete,
+        ] {
+            assert!(!goal_runs(status));
+        }
+    }
 
     #[test]
     fn goal_border_follows_inner_composer_corner() {

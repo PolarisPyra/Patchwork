@@ -7,7 +7,7 @@ mod overlays;
 mod routes;
 
 use gpui::{App, Subscription, WindowAppearance};
-use loom_android::{HostEvent, Surface};
+use loom_android::{FrameTimes, HostEvent, Surface};
 use loom_core::Element;
 use patchwork_client::{Pairing, Session};
 use patchwork_design_theme::theme;
@@ -70,6 +70,7 @@ pub struct Shell {
     dirty: bool,
     bars: String,
     back: Option<bool>,
+    pub(crate) frames: FrameTimes,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -110,6 +111,7 @@ impl Shell {
             dirty: true,
             bars: String::new(),
             back: None,
+            frames: FrameTimes::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -169,9 +171,11 @@ impl Shell {
             return;
         }
         self.dirty = false;
+        let started = std::time::Instant::now();
         let root = self.view(cx);
         if let Some(frame) = self.surface.render(&root) {
             loom_android::frame(&frame);
+            self.frames.record(started.elapsed());
         }
         self.sync(cx);
     }

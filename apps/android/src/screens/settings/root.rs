@@ -32,7 +32,11 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
         ),
         group("Appearance", appearance(cx, t), t),
         group("App", vec![haptics_row(cx, t)], t),
-        group("About", vec![desktop_row(cx, t), version_row(cx, t)], t),
+        group(
+            "About",
+            vec![desktop_row(cx, t), version_row(cx, t), diagnostics_row(t)],
+            t,
+        ),
     ]
 }
 
@@ -303,6 +307,36 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
         button.into_iter().collect(),
         t,
     )
+}
+
+/// A tap that copies what helps find a problem: versions, the session, the connection log and
+/// frame times.
+fn diagnostics_row(t: &Theme) -> Element {
+    item(
+        "stethoscope",
+        "Copy diagnostics",
+        Vec::new(),
+        vec![icon("copy", 18.0, t.text_subtle)],
+        t,
+    )
+    .press(t.bg_hover)
+    .tap(|shell, cx| {
+        let text = format!(
+            "{}\n{}{}",
+            version_copy_text(cx),
+            Session::get(cx).diagnostics(now_ms()),
+            shell.frames.summary(),
+        );
+        loom_android::call("copy", &text);
+        haptic(Haptic::Confirm, cx);
+        shell.toast("Diagnostics copied", None, cx);
+    })
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// This app's version, its update, and a tap that copies both sides' versions.

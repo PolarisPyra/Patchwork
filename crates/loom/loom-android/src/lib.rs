@@ -12,6 +12,7 @@ mod capabilities;
 mod events;
 mod frame;
 mod guest;
+mod perf;
 mod svg;
 mod surface;
 
@@ -24,5 +25,6 @@ pub use capabilities::{DeviceFeatures, capabilities};
 pub use frame::{FrameError, MAGIC, VERSION, decode_frame, encode_frame, replay};
 pub use events::{HostEvent, Install, Picture, Speech, is_dark, post, take_events};
 pub use guest::{GuestPlatform, on_wake, wake};
+pub use perf::FrameTimes;
 pub use surface::Surface;
 pub use svg::rasterize;
