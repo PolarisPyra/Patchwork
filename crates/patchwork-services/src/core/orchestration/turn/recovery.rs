@@ -31,7 +31,7 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
         if let Some(finished) = chat
             .goal
             .as_ref()
-            .filter(|goal| matches!(goal.status, GoalStatus::Complete | GoalStatus::Blocked))
+            .filter(|goal| goal.status == GoalStatus::Complete)
         {
             store.dismiss_goal(&chat.id, &goal::signature(finished))?;
             chat.goal = None;

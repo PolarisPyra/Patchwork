@@ -634,8 +634,10 @@ pub trait SessionExt: ChatWindow {
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = &self.chat {
-            self.core.chats().stop(&chat.id);
+        if let Some(chat) = &self.chat
+            && let Err(e) = self.core.chats().stop_with_goal(&chat.id)
+        {
+            AppState::set_error(cx, Some(e.to_string()));
         }
         cx.notify();
     }

@@ -17,7 +17,7 @@ use crate::core::provider::AgentKind;
 use crate::core::settings::LogLevel;
 use crate::core::chats::{
     Role, MessageStatus, StepStatus, Attachment, Message, GoalStatus, BackgroundTask, Chat,
-    Approval, ApprovalStatus,
+    Approval, ApprovalStatus, Goal,
 };
 use crate::core::extensions::skills;
 use crate::core::{orchestration, provider};
@@ -52,6 +52,23 @@ fn answer_open_questions(chat: &mut Chat) -> Vec<(String, String)> {
     answered
 }
 
+fn answer_questions_and_resume(
+    chat: &mut Chat,
+    question_goal: Option<&Goal>,
+) -> (Vec<(String, String)>, Option<Goal>) {
+    let answered = answer_open_questions(chat);
+    let resumed = question_goal
+        .filter(|goal| !answered.is_empty() && chat.goal.as_ref() == Some(*goal))
+        .map(|goal| {
+            goal.clone()
+                .with_status(GoalStatus::Active, crate::core::system::now_ms())
+        });
+    if let Some(goal) = &resumed {
+        chat.goal = Some(goal.clone());
+    }
+    (answered, resumed)
+}
+
 impl Core {
     fn record_goal_message(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
         let msg = user_message(text, Vec::new());
@@ -65,6 +82,20 @@ impl Core {
             },
         });
         Ok(msg)
+    }
+
+    fn record_goal_status(&self, chat_id: &str) -> Result<(), Error> {
+        let chat = self.store.chat(chat_id).ok_or("Chat not found")?;
+        let text = orchestration::goal::status_text(chat.goal.as_ref());
+        let message = Message::new(Role::Assistant, text, MessageStatus::Complete);
+        self.store.update_chat(chat_id, |chat| {
+            chat.messages.push(Arc::new(message.clone()));
+        })?;
+        self.emit(ChatEventEnvelope {
+            chat_id: chat_id.into(),
+            event: ChatEvent::MessageStarted { message },
+        });
+        Ok(())
     }
 }
 
@@ -247,10 +278,15 @@ impl Core {
         }
         // Patchwork runs the goal itself, the same for every agent: a pause or a clear is
         // answered here, and a new goal or a resume is sent as the goal's brief.
+        if matches!(
+            provider::goal_command(&text),
+            Some(provider::GoalCommand::Show)
+        ) {
+            let message = self.record_goal_message(&chat_id, &text)?;
+            self.record_goal_status(&chat_id)?;
+            return Ok(message);
+        }
         let goal_local = provider::goal_command(&text).and_then(|command| match command {
-            provider::GoalCommand::Show => Some(Err(Error::from(
-                "Name the goal after /goal, or pause, resume or clear it",
-            ))),
             provider::GoalCommand::Clear => Some(self.stop_goal(&chat_id).map(|()| {
                 self.send_goal(&chat_id, provider::GoalRequest::Clear);
             })),
@@ -259,15 +295,21 @@ impl Core {
                 self.send_goal(&chat_id, provider::GoalRequest::Pause);
                 Some(Ok(()))
             }
-            provider::GoalCommand::Set(_) | provider::GoalCommand::Resume => None,
+            provider::GoalCommand::Show
+            | provider::GoalCommand::Set(_)
+            | provider::GoalCommand::Resume => None,
         });
         if let Some(done) = goal_local {
             done?;
+            orchestration::goal::clear_question_pause(&self.store, &chat_id)?;
             return self.record_goal_message(&chat_id, &text);
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
         if let Some(command) = provider::goal_command(&text) {
+            orchestration::goal::clear_question_pause(&self.store, &chat_id)?;
+            orchestration::goal::reset_stall(&self.store, &chat_id)?;
+            orchestration::goal::reset_blocked(&self.store, &chat_id)?;
             let current = self.store.chat(&chat_id).and_then(|t| t.goal);
             let goal = if let provider::GoalCommand::Set(objective) = command {
                 orchestration::goal::new_goal(current.as_ref(), objective)
@@ -288,6 +330,15 @@ impl Core {
             }
             orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
         }
+        if !orchestration::is_goal_continuation(&text)
+            && self
+                .store
+                .chat(&chat_id)
+                .is_some_and(|chat| chat.goal.is_some())
+        {
+            orchestration::goal::reset_stall(&self.store, &chat_id)?;
+            orchestration::goal::reset_blocked(&self.store, &chat_id)?;
+        }
         // Antigravity has no setting for when it compacts, so a chat over its compact window
         // compacts first, and the message waits for it in the queue. A message sent while it
         // compacts waits too: steering would stop the compaction.
@@ -306,30 +357,50 @@ impl Core {
         let mut subagents = Vec::new();
         let mut first_title = None;
         let mut answered = Vec::new();
-        self.store.update_chat(&chat_id, |t| {
-            answered = answer_open_questions(t);
-            // A sub agent's chat is named after what it was asked to do when it is made.
-            if t.messages.is_empty() && t.parent.is_none() {
-                first_title = Some((
-                    t.title.clone(),
-                    t.agent,
-                    t.model.clone(),
-                    t.project_id.clone(),
-                ));
-            }
-            // Subagents of the running turn still working, which a steer must not cut off.
-            subagents = t
-                .messages
-                .iter()
-                .flat_map(|m| &m.tools)
-                .filter(|c| {
-                    c.subagent.is_some() && c.parent.is_none() && c.status == StepStatus::Running
-                })
-                .map(|c| c.id.clone())
-                .collect();
-            t.messages.push(Arc::new(m));
-            session_id.clone_from(&t.session_id);
-        })?;
+        let mut resumed_goal = None;
+        let question_key = orchestration::goal::question_pause_key(&chat_id);
+        self.store
+            .update_chat_with_state(&chat_id, Some(&question_key), |t, marker| {
+                let question_goal = t
+                    .goal
+                    .as_ref()
+                    .filter(|goal| {
+                        goal.status == GoalStatus::Paused
+                            && marker.as_deref()
+                                == Some(orchestration::goal::signature(goal).as_str())
+                    })
+                    .cloned();
+                (answered, resumed_goal) = answer_questions_and_resume(t, question_goal.as_ref());
+                // A sub agent's chat is named after what it was asked to do when it is made.
+                if t.messages.is_empty() && t.parent.is_none() {
+                    first_title = Some((
+                        t.title.clone(),
+                        t.agent,
+                        t.model.clone(),
+                        t.project_id.clone(),
+                    ));
+                }
+                // Subagents of the running turn still working, which a steer must not cut off.
+                subagents = t
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.tools)
+                    .filter(|c| {
+                        c.subagent.is_some()
+                            && c.parent.is_none()
+                            && c.status == StepStatus::Running
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                t.messages.push(Arc::new(m));
+                session_id.clone_from(&t.session_id);
+            })?;
+        if let Some(goal) = resumed_goal {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.clone(),
+                event: ChatEvent::GoalUpdated { goal: Some(goal) },
+            });
+        }
         // The agent takes this message as the answer to the question it ended its reply on, and
         // Antigravity refuses images in an answer. The text still names each image's path.
         if !answered.is_empty() {
@@ -365,11 +436,9 @@ impl Core {
             });
             self.name_chat(&chat_id, subject, placeholder, agent, model);
         }
-        // A goal that has ended is over: the next message starts unrelated work, so its banner
-        // goes. A new /goal replaces it instead.
         if !provider::is_goal_command(&text)
             && let Some(goal) = self.store.chat(&chat_id).and_then(|t| t.goal)
-            && matches!(goal.status, GoalStatus::Complete | GoalStatus::Blocked)
+            && goal.status == GoalStatus::Complete
         {
             self.store
                 .dismiss_goal(&chat_id, &orchestration::goal::signature(&goal))?;
@@ -667,4 +736,51 @@ fn compact_failed(chat: &Chat) -> bool {
         .next()
         .is_some_and(|m| matches!(m.status, MessageStatus::Error | MessageStatus::Interrupted));
     failed && !replies.any(|m| m.usage.as_ref().is_some_and(|u| u.context > 0))
+}
+
+#[cfg(test)]
+mod goal_question_tests {
+    use super::answer_questions_and_resume;
+    use crate::core::chats::{
+        AccessMode, Approval, Chat, ChatExt, GoalStatus, Message, MessageExt, MessageStatus,
+        Question, Role,
+    };
+    use crate::core::provider::AgentKind;
+    use std::sync::Arc;
+
+    #[test]
+    fn answering_question_resumes_only_the_goal_paused_for_it() {
+        let mut chat = Chat::new("test".into(), AgentKind::Codex, AccessMode::FullAccess);
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish")
+            .with_status(GoalStatus::Paused, crate::core::system::now_ms());
+        chat.goal = Some(goal.clone());
+        let mut reply = Message::new(Role::Assistant, String::new(), MessageStatus::Complete);
+        let mut approval: Approval = serde_json::from_value(serde_json::json!({
+            "id": "question", "title": "Choose", "detail": "", "status": "pending", "byMessage": true
+        })).expect("valid approval");
+        approval.questions.push(Question {
+            id: "choice".into(),
+            header: "Choice".into(),
+            question: "Which?".into(),
+            options: vec![],
+            multi_select: false,
+        });
+        reply.approvals.push(approval);
+        chat.messages.push(Arc::new(reply));
+        let mut explicitly_paused = chat.clone();
+        let (answered, resumed) = answer_questions_and_resume(&mut explicitly_paused, None);
+        assert_eq!(answered.len(), 1);
+        assert!(resumed.is_none());
+        assert_eq!(
+            explicitly_paused.goal.as_ref().map(|goal| goal.status),
+            Some(GoalStatus::Paused)
+        );
+        let (answered, resumed) = answer_questions_and_resume(&mut chat, Some(&goal));
+        assert_eq!(answered.len(), 1);
+        assert_eq!(resumed.map(|goal| goal.status), Some(GoalStatus::Active));
+        assert_eq!(
+            chat.goal.as_ref().map(|goal| goal.status),
+            Some(GoalStatus::Active)
+        );
+    }
 }

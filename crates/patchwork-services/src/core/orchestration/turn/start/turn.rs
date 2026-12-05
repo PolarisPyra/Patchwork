@@ -81,6 +81,7 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) text: String,
     pub(in crate::core::orchestration) native_goal_objective: Option<String>,
     pub(in crate::core::orchestration) native_goal_paused: Option<bool>,
+    pub(in crate::core::orchestration) native_goal_question_resume: Option<String>,
     /// See `TurnRequest::resumes`; kept for the turn that reruns this one in a new session.
     pub(in crate::core::orchestration) resumes: bool,
     /// The turn's message carried the conversation so far, for an agent with no session of it.
@@ -215,6 +216,7 @@ impl Turn {
             text: &self.text,
             native_goal_objective: self.native_goal_objective.as_deref(),
             native_goal_paused: self.native_goal_paused,
+            native_goal_question_resume: self.native_goal_question_resume.as_deref(),
             mode: *self.mode.locked(),
             effort: self.effort.as_deref(),
             compact_window: self.compact_window.load(Ordering::SeqCst),

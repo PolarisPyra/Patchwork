@@ -397,6 +397,16 @@ impl Store {
         signature: &str,
         expected: Option<&crate::core::chats::Goal>,
     ) -> Result<bool, Error> {
+        self.dismiss_goal_matching_review(id, signature, expected, None)
+    }
+
+    pub(crate) fn dismiss_goal_matching_review(
+        &self,
+        id: &str,
+        signature: &str,
+        expected: Option<&crate::core::chats::Goal>,
+        last_user: Option<&Option<String>>,
+    ) -> Result<bool, Error> {
         let mut inner = self.lock();
         let index = inner
             .chats
@@ -404,6 +414,11 @@ impl Store {
             .position(|chat| chat.id == id)
             .ok_or(crate::core::chats::NOT_FOUND)?;
         if expected.is_some_and(|goal| inner.chats[index].goal.as_ref() != Some(goal)) {
+            return Ok(false);
+        }
+        if last_user.is_some_and(|last| {
+            crate::core::orchestration::goal::last_user_message(&inner.chats[index]) != *last
+        }) {
             return Ok(false);
         }
         let tx = inner.conn.transaction().map_err(err)?;
@@ -422,12 +437,31 @@ impl Store {
 
     /// Mutate one chat (no-op if missing) and persist what changed.
     pub(crate) fn update_chat(&self, id: &str, f: impl FnOnce(&mut Chat)) -> Result<(), Error> {
+        self.update_chat_with_state(id, None, |chat, _| f(chat))
+    }
+
+    pub(crate) fn update_chat_with_state(
+        &self,
+        id: &str,
+        key: Option<&str>,
+        f: impl FnOnce(&mut Chat, &mut Option<String>),
+    ) -> Result<(), Error> {
         let mut inner = self.lock();
         let Some(index) = inner.hydrated(id).transpose()? else {
             return Ok(());
         };
+        let mut state = match key {
+            Some(key) => inner
+                .conn
+                .query_row("SELECT value FROM app_state WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .map_err(err)?,
+            None => None,
+        };
         let mut next = inner.chats[index].chat.clone();
-        f(&mut next);
+        f(&mut next, &mut state);
         let before = &inner.chats[index];
         // A message `f` left alone is still the one allocation, which is told without reading it.
         let changed: Vec<usize> = (0..next.messages.len())
@@ -448,6 +482,14 @@ impl Store {
             .collect();
         let tx = inner.conn.transaction().map_err(err)?;
         save_chat_row(&tx, &next).map_err(err)?;
+        if let Some(key) = key {
+            if let Some(value) = state {
+                tx.execute("INSERT INTO app_state (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![key, value]).map_err(err)?;
+            } else {
+                tx.execute("DELETE FROM app_state WHERE key = ?1", [key])
+                    .map_err(err)?;
+            }
+        }
         for message_id in removed {
             tx.execute(
                 "DELETE FROM messages WHERE id = ?1 AND chat_id = ?2",
@@ -926,6 +968,51 @@ mod tests {
     }
 
     #[test]
+    fn goal_stalls_after_three_consecutive_idle_turns() {
+        let dir = TempDir::new("goal-stall");
+        let store = Store::open(&dir.0).expect("a new store");
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish");
+        let stalled = |idle| crate::core::orchestration::goal::stalled(&store, "c1", &goal, idle);
+        assert!(!stalled(true));
+        assert!(!stalled(true));
+        assert!(!stalled(false));
+        assert!(!stalled(true));
+        assert!(!stalled(true));
+        assert!(stalled(true));
+        assert!(!stalled(true));
+        crate::core::orchestration::goal::reset_stall(&store, "c1").expect("reset stall");
+        assert!(!stalled(true));
+        assert!(!stalled(true));
+        assert!(stalled(true));
+    }
+
+    #[test]
+    fn goal_block_requires_three_consecutive_reports() {
+        let dir = TempDir::new("goal-block-confirmation");
+        let store = Store::open(&dir.0).expect("a new store");
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish");
+        let blocked =
+            |value| crate::core::orchestration::goal::confirmed_blocked(&store, "c1", &goal, value);
+        assert!(!blocked(true));
+        assert!(!blocked(true));
+        assert!(!blocked(false));
+        assert!(!blocked(true));
+        assert!(!blocked(true));
+        assert!(blocked(true));
+        assert!(!blocked(true));
+        crate::core::orchestration::goal::reset_blocked(&store, "c1").expect("reset blocker");
+        assert!(!blocked(true));
+        assert!(!blocked(true));
+        assert!(blocked(true));
+        let other = crate::core::orchestration::goal::new_goal(None, "different goal");
+        assert!(!blocked(true));
+        assert!(!blocked(true));
+        assert!(!crate::core::orchestration::goal::confirmed_blocked(
+            &store, "c1", &other, true
+        ));
+    }
+
+    #[test]
     fn read_outputs_fills_in_a_stripped_chat() {
         let dir = TempDir::new("read-outputs");
         let store = Store::open(&dir.0).expect("a new store");
@@ -1000,6 +1087,73 @@ mod tests {
     }
 
     #[test]
+    fn goal_and_question_marker_are_observed_together() {
+        let dir = TempDir::new("goal-question-atomic");
+        let store = Arc::new(Store::open(&dir.0).expect("a new store"));
+        let mut chat = chat_with_output("c1");
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish");
+        chat.goal = Some(goal.clone());
+        store.insert_chats(vec![chat]).expect("the chat saved");
+        let (entered, wait) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let writer = Arc::clone(&store);
+        let worker = std::thread::spawn(move || {
+            writer
+                .update_chat_with_state("c1", Some("question"), |chat, marker| {
+                    *marker = Some("question pause".into());
+                    chat.goal = Some(goal.with_status(
+                        crate::core::chats::GoalStatus::Paused,
+                        crate::core::system::now_ms(),
+                    ));
+                    entered.send(()).expect("reader is waiting");
+                    proceed.recv().expect("writer released");
+                })
+                .expect("pause saved");
+        });
+        wait.recv().expect("writer entered transaction");
+        let reader = Arc::clone(&store);
+        let observer = std::thread::spawn(move || {
+            let mut observed = None;
+            reader
+                .update_chat_with_state("c1", Some("question"), |chat, marker| {
+                    observed = Some((chat.goal.as_ref().map(|goal| goal.status), marker.clone()));
+                })
+                .expect("answer checked");
+            observed
+        });
+        release.send(()).expect("writer still waiting");
+        worker.join().expect("writer completed");
+        assert_eq!(
+            observer.join().expect("reader completed"),
+            Some((
+                Some(crate::core::chats::GoalStatus::Paused),
+                Some("question pause".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn recovery_preserves_blocked_goals_for_resumption() {
+        let dir = TempDir::new("blocked-goal-recovery");
+        let store = Store::open(&dir.0).expect("a new store");
+        let mut chat = chat_with_output("blocked");
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish the work");
+        let goal = goal.with_status(
+            crate::core::chats::GoalStatus::Blocked,
+            crate::core::system::now_ms(),
+        );
+        chat.goal = Some(goal.clone());
+        store.insert_chats(vec![chat]).expect("the chat saved");
+        crate::core::orchestration::turn::recovery::recover(&store).expect("recovery succeeds");
+        drop(store);
+        let reopened = Store::open(&dir.0).expect("the store reopened");
+        assert_eq!(
+            reopened.chat("blocked").and_then(|chat| chat.goal),
+            Some(goal)
+        );
+    }
+
+    #[test]
     fn stale_goal_completion_does_not_dismiss_a_replacement() {
         let dir = TempDir::new("stale-goal");
         let store = Store::open(&dir.0).expect("a new store");
@@ -1025,5 +1179,37 @@ mod tests {
         drop(store);
         let reopened = Store::open(&dir.0).expect("the store reopened");
         assert_eq!(reopened.chat("c1").and_then(|chat| chat.goal), None);
+    }
+
+    #[test]
+    fn review_cannot_complete_after_a_new_user_message() {
+        let dir = TempDir::new("stale-goal-review");
+        let store = Store::open(&dir.0).expect("a new store");
+        let mut chat = chat_with_output("c1");
+        let goal = crate::core::orchestration::goal::new_goal(None, "finish");
+        chat.goal = Some(goal.clone());
+        let first = Message::new(
+            crate::core::chats::Role::User,
+            "first".into(),
+            MessageStatus::Complete,
+        );
+        let previous = first.id.clone();
+        chat.messages.push(Arc::new(first));
+        store.insert_chats(vec![chat]).expect("chat saved");
+        store
+            .update_chat("c1", |chat| {
+                chat.messages.push(Arc::new(Message::new(
+                    crate::core::chats::Role::User,
+                    "new instruction".into(),
+                    MessageStatus::Complete,
+                )));
+            })
+            .expect("message saved");
+        assert!(
+            !store
+                .dismiss_goal_matching_review("c1", "goal", Some(&goal), Some(&Some(previous)))
+                .expect("review checked")
+        );
+        assert_eq!(store.chat("c1").and_then(|chat| chat.goal), Some(goal));
     }
 }

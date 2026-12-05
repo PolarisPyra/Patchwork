@@ -198,10 +198,15 @@ pub(super) fn begin(spec: &TurnSpec, chat_id: &str, resolved_model: Option<&str>
     } else {
         turn_start(spec, chat_id, &prompt(spec), resolved_model)
     };
-    match clear {
-        Some(clear) => vec![Parsed::SendInOrder(vec![clear, Parsed::Send(request)])],
-        None => vec![Parsed::Send(request)],
-    }
+    let carried = spec
+        .native_goal_question_resume
+        .filter(|_| spec.session_id.is_none())
+        .map(|objective| Parsed::TemporaryGoalPause(objective.into()));
+    let start = match clear {
+        Some(clear) => Parsed::SendInOrder(vec![clear, Parsed::Send(request)]),
+        None => Parsed::Send(request),
+    };
+    carried.into_iter().chain([start]).collect()
 }
 
 /// The approval policy, reviewer, and sandbox for each access mode.
@@ -355,6 +360,7 @@ mod access_tests {
             text: "hello",
             native_goal_objective: None,
             native_goal_paused: None,
+            native_goal_question_resume: None,
             mode: AccessMode::Supervised,
             effort: None,
             compact_window: 0,
@@ -424,6 +430,7 @@ mod access_tests {
             text,
             native_goal_objective: crate::core::provider::goal_argument(text),
             native_goal_paused: None,
+            native_goal_question_resume: None,
             mode: AccessMode::Supervised,
             effort: None,
             compact_window: 0,
@@ -454,6 +461,30 @@ mod access_tests {
         assert_eq!(request["params"]["status"], "active");
         assert_eq!(request["params"]["origin"], "user");
         assert_eq!(request["id"], super::GOAL_START_REQUEST);
+    }
+
+    #[test]
+    fn new_thread_takes_over_an_active_goal_once_its_turn_starts() {
+        let mut spec = goal_spec("carry on");
+        spec.native_goal_paused = Some(false);
+        spec.native_goal_question_resume = Some("ship it");
+        let events = super::begin(&spec, "thread", None);
+        let [
+            super::Parsed::TemporaryGoalPause(objective),
+            super::Parsed::Send(start),
+        ] = events.as_slice()
+        else {
+            panic!("expected the goal to wait for the turn start");
+        };
+        assert_eq!(objective, "ship it");
+        let start: serde_json::Value = serde_json::from_str(start).expect("valid turn request");
+        assert_eq!(start["method"], "turn/start");
+        spec.session_id = Some("thread");
+        assert!(
+            !super::begin(&spec, "thread", None)
+                .iter()
+                .any(|event| matches!(event, super::Parsed::TemporaryGoalPause(_)))
+        );
     }
 
     #[test]
@@ -511,6 +542,30 @@ mod access_tests {
         let events = super::super::parse(&response, &spec, "message");
         assert!(
             matches!(events.as_slice(), [super::Parsed::NativeGoal {status, ..}, super::Parsed::Send(_)] if status == "usageLimited")
+        );
+    }
+
+    #[test]
+    fn question_answer_resumes_only_the_matching_paused_goal() {
+        let mut spec = goal_spec("answer");
+        spec.session_id = Some("thread");
+        spec.native_goal_paused = Some(false);
+        spec.native_goal_question_resume = Some("ship it");
+        let response = serde_json::json!({"id": super::GOAL_PRE_GET_REQUEST, "result": {"goal": {"status": "paused", "objective": "ship it"}}});
+        let events = super::super::parse(&response, &spec, "message");
+        assert!(
+            matches!(events.as_slice(), [super::Parsed::TemporaryGoalPause(objective), super::Parsed::Send(_)] if objective == "ship it")
+        );
+        spec.native_goal_question_resume = Some("another goal");
+        let events = super::super::parse(&response, &spec, "message");
+        assert!(
+            matches!(events.as_slice(), [super::Parsed::NativeGoal { status, .. }, super::Parsed::Send(_)] if status == "paused")
+        );
+        spec.native_goal_question_resume = Some("ship it");
+        let limited = serde_json::json!({"id": super::GOAL_PRE_GET_REQUEST, "result": {"goal": {"status": "usageLimited", "objective": "ship it"}}});
+        let events = super::super::parse(&limited, &spec, "message");
+        assert!(
+            matches!(events.as_slice(), [super::Parsed::NativeGoal { status, .. }, super::Parsed::Send(_)] if status == "usageLimited")
         );
     }
 

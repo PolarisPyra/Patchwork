@@ -228,6 +228,7 @@ pub(super) struct Agent {
     )]
     pub(super) model_window: Option<Option<u64>>,
     pub(super) input: Receiver<Value>,
+    review_sequence: u64,
     /// Steering messages, and `/compact` requests, that came in while the agent was busy.
     pub(super) steers: Vec<Value>,
     /// Images `read_file` opened this step. A tool result is text only, so they follow the
@@ -314,6 +315,7 @@ impl Agent {
             quiet: false,
             model_window: None,
             input,
+            review_sequence: 0,
             steers: Vec::new(),
             read_images: Vec::new(),
             closed: false,
@@ -414,33 +416,7 @@ impl Agent {
             if !reply.calls.is_empty() {
                 steps += 1;
             }
-            let steered = !self.steers.is_empty();
-            for steer in std::mem::take(&mut self.steers) {
-                if steer["type"] == "compact" {
-                    emit(&json!({"type": "api.steered"}));
-                    emit(&json!({"type": "api.compacting"}));
-                    self.summarize(true)?;
-                    continue;
-                }
-                let images: Vec<ImageIn> = steer["images"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|i| {
-                        Some(ImageIn {
-                            media_type: i["mediaType"].as_str()?.into(),
-                            data: i["data"].as_str()?.into(),
-                        })
-                    })
-                    .collect();
-                let text = steer["text"].as_str().unwrap_or_default();
-                let content = self.user_content(text, &images);
-                self.messages
-                    .push(json!({"role": "user", "content": content}));
-                emit(&json!({"type": "api.steered"}));
-            }
-            if steered {
-                self.save()?;
+            if self.apply_steers()? {
                 steps = 0;
                 spent = 0;
                 continue;
@@ -453,6 +429,11 @@ impl Agent {
                 continue;
             }
             if reply.calls.is_empty() {
+                if self.review_at_idle() && self.apply_steers()? {
+                    steps = 0;
+                    spent = 0;
+                    continue;
+                }
                 return Ok(());
             }
             if !self.request.unlimited_steps && steps >= MAX_STEPS {
@@ -471,6 +452,92 @@ impl Agent {
                 return Ok(());
             }
         }
+    }
+
+    fn apply_steers(&mut self) -> Result<bool, Error> {
+        let steered = !self.steers.is_empty();
+        for steer in std::mem::take(&mut self.steers) {
+            if steer["type"] == "compact" {
+                emit(&json!({"type": "api.steered"}));
+                emit(&json!({"type": "api.compacting"}));
+                self.summarize(true)?;
+                continue;
+            }
+            let images: Vec<ImageIn> = steer["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|image| {
+                    Some(ImageIn {
+                        media_type: image["mediaType"].as_str()?.into(),
+                        data: image["data"].as_str()?.into(),
+                    })
+                })
+                .collect();
+            let text = steer["text"].as_str().unwrap_or_default();
+            let content = self.user_content(text, &images);
+            self.messages
+                .push(json!({"role": "user", "content": content}));
+            emit(&json!({"type": "api.steered"}));
+        }
+        if steered {
+            self.save()?;
+        }
+        Ok(steered)
+    }
+
+    fn review_at_idle(&mut self) -> bool {
+        self.review_sequence = self.review_sequence.saturating_add(1);
+        let review_id = self.review_sequence;
+        emit(&json!({"type": "api.goal_review_requested", "id": review_id}));
+        let objective = loop {
+            match self.input.recv() {
+                Ok(value) if value["type"] == "goal_review" && value["id"] == review_id => {
+                    break value["objective"].as_str().map(String::from);
+                }
+                Ok(value) if value["type"] == "steer" || value["type"] == "compact" => {
+                    self.steers.push(value);
+                    return true;
+                }
+                Ok(value) if value["type"] == "compactWindow" => {
+                    self.request.compact_window = value["window"].as_u64().unwrap_or(0);
+                }
+                Ok(value) if value["type"] == "interrupt" => return false,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        };
+        let Some(objective) = objective else {
+            return false;
+        };
+        let prompt = crate::providers::core::goal_review_prompt(&objective);
+        self.messages
+            .push(json!({"role": "user", "content": prompt}));
+        self.quiet = true;
+        let mut result = None;
+        for _ in 0..2 {
+            match self.complete(false) {
+                Ok(reply) if !reply.cut_off && reply.calls.is_empty() => {
+                    result = crate::providers::core::parse_goal_review(&reply.content);
+                    if result.is_some() {
+                        break;
+                    }
+                }
+                Err(Failure::Interrupted(_)) => break,
+                _ => {}
+            }
+        }
+        self.quiet = false;
+        self.messages.pop();
+        self.take_input();
+        if self.stopped() || self.closed {
+            return false;
+        }
+        if !self.steers.is_empty() {
+            return true;
+        }
+        emit(&json!({"type": "api.goal_review", "result": result}));
+        false
     }
 
     /// Whether the user stopped the turn.
@@ -635,4 +702,106 @@ fn script_catalog(tools: &Value, mcp: &[McpTool]) -> Catalog {
             &function["parameters"],
         )
     }))
+}
+
+#[cfg(test)]
+mod goal_review_tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+    use serde_json::{Value, json};
+
+    use super::{Agent, Request};
+
+    #[test]
+    fn review_uses_full_history_and_yields_to_a_steer() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let addr = listener.local_addr().expect("listener address");
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("model request");
+            let mut reader = BufReader::new(stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).expect("request line");
+            assert!(request.starts_with("POST /v1/chat/completions "));
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("header");
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().expect("content length");
+                }
+            }
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).expect("request body");
+            let body: Value = serde_json::from_slice(&bytes).expect("JSON request");
+            assert_eq!(body["model"], "test-model");
+            assert!(body.get("tools").is_none());
+            let messages = body["messages"].as_array().expect("history");
+            assert!(
+                messages.iter().any(
+                    |message| message["role"] == "tool" && message["content"] == "tests passed"
+                )
+            );
+            assert!(
+                messages
+                    .last()
+                    .and_then(|message| message["content"].as_str())
+                    .expect("review prompt")
+                    .contains("finish the work")
+            );
+            let chunk = json!({"choices": [{"delta": {"content": r#"{"verdict":"done","reason":"Tests pass"}"#}, "finish_reason": "stop"}]}).to_string();
+            let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).expect("response");
+        });
+        let request: Request = serde_json::from_value(json!({
+            "baseUrl": format!("http://{addr}/v1"), "model": "test-model", "provider": "test",
+            "root": "/tmp", "sessionsDir": "/tmp", "text": "work", "imagesOk": true,
+            "mode": "full-access"
+        }))
+        .expect("request");
+        let (sender, input) = mpsc::channel();
+        let mut agent = Agent::new(request, input, Arc::new(AtomicBool::new(false)));
+        agent.messages = vec![
+            json!({"role":"user", "content":"finish the work"}),
+            json!({"role":"assistant", "content":"", "tool_calls":[{"id":"call", "type":"function", "function":{"name":"test", "arguments":"{}"}}]}),
+            json!({"role":"tool", "tool_call_id":"call", "content":"tests passed"}),
+        ];
+        let history = agent.messages.clone();
+        agent.review_sequence = 1;
+        sender
+            .send(json!({"type":"goal_review", "id": 1, "objective":null}))
+            .expect("stale review request");
+        sender
+            .send(json!({"type":"goal_review", "id": 2, "objective":"finish the work"}))
+            .expect("review request");
+        sender
+            .send(json!({"type":"steer", "text":"also check formatting"}))
+            .expect("steer");
+        assert!(agent.review_at_idle());
+        assert_eq!(agent.messages, history);
+        assert_eq!(agent.steers.len(), 1);
+        assert!(!agent.quiet);
+        server.join().expect("server finished");
+    }
+
+    #[test]
+    fn no_goal_does_not_start_a_review() {
+        let request: Request = serde_json::from_value(json!({
+            "baseUrl": "http://127.0.0.1:1/v1", "model": "test", "provider": "test",
+            "root": "/tmp", "sessionsDir": "/tmp", "text": "work", "imagesOk": true,
+            "mode": "full-access"
+        }))
+        .expect("request");
+        let (sender, input) = mpsc::channel();
+        let mut agent = Agent::new(request, input, Arc::new(AtomicBool::new(false)));
+        sender
+            .send(json!({"type":"goal_review", "id": 1, "objective":null}))
+            .expect("no goal");
+        assert!(!agent.review_at_idle());
+        assert!(agent.messages.is_empty());
+    }
 }

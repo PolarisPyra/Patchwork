@@ -106,6 +106,7 @@ enum Msg {
     Input(String),
     Delivered(String),
     Ended,
+    Reviewed(u64, Option<Value>),
     Compaction(bool),
     StreamClosed,
 }
@@ -171,7 +172,8 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
     send(&api, &session_id, request)?;
 
     let mut steers = HashSet::new();
-    let (mut compacting, mut ended) = (false, false);
+    let (mut compacting, mut ended, mut waiting) = (false, false, false);
+    let mut generation = 0_u64;
     loop {
         let msg = if ended && compacting {
             rx.recv_timeout(COMPACTION_WAIT).ok()
@@ -180,27 +182,101 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
         };
         let Some(msg) = msg else { return Ok(()) };
         match msg {
-            Msg::Input(line) => command(&api, &session_id, &line, &mut steers),
+            Msg::Input(line) => {
+                let value = serde_json::from_str::<Value>(&line).unwrap_or_default();
+                if review_reply(&value, generation, waiting) {
+                    let Some(objective) = value["objective"].as_str().map(String::from) else {
+                        return Ok(());
+                    };
+                    let id = generation;
+                    let api = api.clone();
+                    let session_id = session_id.clone();
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let result = review_goal(&api, &session_id, &objective);
+                        let _ = tx.send(Msg::Reviewed(id, result));
+                    });
+                } else if value["type"] != "goal_review" {
+                    if value["type"] == "steer" {
+                        generation = generation.saturating_add(1);
+                        waiting = false;
+                    }
+                    command(&api, &session_id, &line, &mut steers);
+                    if ended && !waiting && steers.is_empty() && !compacting {
+                        waiting = true;
+                        request_review(&mut generation);
+                    }
+                }
+            }
             Msg::Delivered(id) => {
                 if steers.remove(&id) {
                     ended = false;
+                    waiting = false;
                     emit(&json!({"type": "bridge.steered"}));
                 }
             }
             Msg::Compaction(on) => {
                 compacting = on;
-                if !on && ended && steers.is_empty() {
-                    return Ok(());
+                if !on && ended && steers.is_empty() && !waiting {
+                    waiting = true;
+                    request_review(&mut generation);
                 }
             }
-            Msg::Ended if steers.is_empty() && !compacting => return Ok(()),
+            Msg::Ended if steers.is_empty() && !compacting && !waiting => {
+                ended = true;
+                waiting = true;
+                request_review(&mut generation);
+            }
             Msg::Ended => ended = true,
+            Msg::Reviewed(id, result) if waiting && id == generation => {
+                emit(&json!({"type": "bridge.goal_review", "result": result}));
+                return Ok(());
+            }
+            Msg::Reviewed(_, _) => {}
             Msg::StreamClosed => return Err("OpenCode's event stream closed".into()),
         }
     }
 }
 
+fn review_reply(value: &Value, generation: u64, waiting: bool) -> bool {
+    waiting && value["type"] == "goal_review" && value["id"] == generation
+}
+
+fn request_review(generation: &mut u64) {
+    *generation = generation.saturating_add(1);
+    emit(&json!({"type": "bridge.goal_review_requested", "id": *generation}));
+}
+
 const COMPACTION_WAIT: Duration = Duration::from_secs(300);
+
+fn review_goal(api: &Api, session_id: &str, objective: &str) -> Option<Value> {
+    let prompt = crate::providers::core::goal_review_prompt(objective);
+    for _ in 0..2 {
+        let response = api.post(
+            &format!("/api/session/{session_id}/generate"),
+            &json!({"prompt": prompt}),
+        );
+        if response
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.to_string().contains(" (404"))
+        {
+            return Some(json!({"verdict": "unsupported"}));
+        }
+        let Some(text) = response.ok().and_then(|value| {
+            value["data"]["text"]
+                .as_str()
+                .or_else(|| value["text"].as_str())
+                .map(String::from)
+        }) else {
+            continue;
+        };
+        if let Some(value) = crate::providers::core::parse_goal_review(&text) {
+            return Some(value);
+        }
+    }
+    None
+}
 
 fn send(api: &Api, session_id: &str, request: &Request) -> Result<(), Error> {
     let known = match &request.command {
@@ -417,4 +493,65 @@ fn emit(v: &Value) {
 
 pub(crate) fn log_error(message: &str) {
     let _ = writeln!(std::io::stderr(), "opencode bridge: {message}");
+}
+
+#[cfg(test)]
+mod goal_review_tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    use serde_json::json;
+
+    use super::{Api, review_goal, review_reply};
+
+    #[test]
+    fn review_reply_must_match_the_current_request() {
+        let stale = json!({"type":"goal_review", "id": 1});
+        let current = json!({"type":"goal_review", "id": 2});
+        assert!(!review_reply(&stale, 2, true));
+        assert!(!review_reply(&current, 2, false));
+        assert!(review_reply(&current, 2, true));
+    }
+
+    #[test]
+    fn retries_invalid_review_using_session_generate() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let addr = listener.local_addr().expect("local address");
+        let server = std::thread::spawn(move || {
+            for answer in ["not json", r#"{"verdict":"done","reason":"Tests pass"}"#] {
+                let (stream, _) = listener.accept().expect("review request");
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).expect("request line");
+                assert!(request.starts_with("POST /api/session/session-1/generate "));
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).expect("header");
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().expect("content length");
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("request body");
+                let body: serde_json::Value = serde_json::from_slice(&body).expect("JSON body");
+                assert!(
+                    body["prompt"]
+                        .as_str()
+                        .expect("prompt")
+                        .contains("finish the work")
+                );
+                let body = json!({"data": {"text": answer}}).to_string();
+                write!(reader.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).expect("response");
+            }
+        });
+        let api = Api::new(&format!("http://{addr}"), "test");
+        let result = review_goal(&api, "session-1", "finish the work").expect("review");
+        assert_eq!(result["verdict"], "done");
+        assert_eq!(result["reason"], "Tests pass");
+        server.join().expect("server completed");
+    }
 }

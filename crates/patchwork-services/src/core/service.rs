@@ -236,9 +236,27 @@ impl Chats<'_> {
         self.core.steer_queued(chat_id, message_id)
     }
 
-    /// Stops a chat's running turn, as the person's stop button does.
+    /// Stops a chat's running turn, as the person's stop button does. A goal the chat is
+    /// pursuing is paused with it.
     pub fn stop(self, chat_id: &str) {
+        self.core.pause_goal(chat_id);
+        self.core
+            .send_goal(chat_id, crate::core::provider::GoalRequest::Pause);
         self.core.cancel_turn(chat_id);
+    }
+
+    /// Stops a chat's running turn and drops the goal it has open, so nothing pursues it again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the goal's dismissal cannot be saved.
+    pub fn stop_with_goal(self, chat_id: &str) -> Result<(), Error> {
+        let core = self.core;
+        core.pause_goal(chat_id);
+        core.cancel_turn(chat_id);
+        core.stop_goal(chat_id)?;
+        core.send_goal(chat_id, crate::core::provider::GoalRequest::Clear);
+        Ok(())
     }
 
     /// Allows or denies approval `approval_id`, with `answers` to its questions by id, and with

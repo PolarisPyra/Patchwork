@@ -8,6 +8,7 @@ use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::{Theme, fs_xs};
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_theme::icons::icon;
+use patchwork_design_theme::text::full_elapsed;
 
 use super::chips::TRIGGER_H;
 use super::draft::{Composer, Picks};
@@ -20,6 +21,7 @@ pub(super) struct WorkspaceState {
     /// The worktree picker and the worktree's status, which the web's row lacks.
     pub worktree_pick: AnyElement,
     pub worktree: Option<AnyElement>,
+    pub goal_seconds: Option<u64>,
     /// The queued messages button, while messages wait.
     pub queued: Option<AnyElement>,
 }
@@ -77,6 +79,22 @@ impl Composer {
                 // Settings' Devices pane, where the machines are added and picked.
                 cx.emit(crate::host::ChatEvent::OpenSettings("ssh"));
             }));
+        let goal = s.goal_seconds.map(|seconds| {
+            let elapsed = full_elapsed(seconds * 1000);
+            div()
+                .id("goal-time")
+                .role(gpui::Role::Status)
+                .aria_label(format!("Goal time: {elapsed}"))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(fs_xs()))
+                .line_height(px(16.))
+                .text_color(t.text_muted)
+                .child(icon(IconName::Target, 13.).flex_none())
+                .child(div().whitespace_nowrap().child(elapsed))
+        });
         let small = |child: AnyElement| {
             div()
                 .min_w_0()
@@ -110,6 +128,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .children(goal)
                     .children(s.queued)
                     .child(machine),
             )

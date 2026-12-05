@@ -15,7 +15,6 @@ pub use crate::above_composer::plan_steps::PlanStepsExt as _;
 pub use crate::above_composer::secret_request::SecretRequestExt as _;
 pub use crate::above_composer::agent_questions::AgentQuestionsExt as _;
 pub use crate::above_composer::in_terminal::InTerminalExt as _;
-pub use crate::above_composer::goal_bar::GoalBarExt as _;
 pub use crate::above_composer::queued_messages::QueuedMessagesExt as _;
 pub use crate::above_composer::worktree_status::WorktreeStatusExt as _;
 pub use crate::above_composer::missing_folder::MissingFolderExt as _;

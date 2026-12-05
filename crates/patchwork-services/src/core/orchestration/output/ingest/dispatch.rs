@@ -159,6 +159,83 @@ impl Reading {
             Parsed::Steered => self.steered(),
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
             Parsed::SessionId(id) => self.session_started(id),
+            Parsed::GoalReviewRequested(id) => {
+                let chat = self.turn.core.store.chat(&self.turn.chat_id);
+                let mut goal = chat
+                    .as_ref()
+                    .and_then(|chat| chat.goal.clone())
+                    .filter(|goal| {
+                        goal.status == crate::core::chats::GoalStatus::Active
+                            && !self.turn.cancelled.load(Ordering::SeqCst)
+                            && self.stream_error.is_none()
+                            && !chat
+                                .as_ref()
+                                .is_some_and(super::super::super::goal::has_pending_question)
+                    });
+                let last_user = chat
+                    .as_ref()
+                    .and_then(super::super::super::goal::last_user_message);
+                self.goal_review = None;
+                if !self.children.is_empty() {
+                    self.goal_review = goal.take().map(|goal| {
+                        (
+                            goal,
+                            last_user.clone(),
+                            crate::core::chats::GoalStatus::Paused,
+                            Some(
+                                "The goal review was deferred while subagents were still running."
+                                    .into(),
+                            ),
+                        )
+                    });
+                }
+                if self.goal_review.is_none()
+                    && chat
+                        .as_ref()
+                        .is_some_and(|chat| chat.messages.iter().any(|message| message.queued))
+                {
+                    self.goal_review = goal.take().map(|goal| {
+                        (
+                            goal,
+                            last_user.clone(),
+                            crate::core::chats::GoalStatus::Active,
+                            None,
+                        )
+                    });
+                }
+                self.goal_review_pending = goal.clone().map(|goal| (goal, last_user));
+                let line = serde_json::json!({
+                    "type": "goal_review",
+                    "id": id,
+                    "objective": goal.as_ref().map(|goal| goal.objective.as_str()),
+                })
+                .to_string();
+                write_line(&self.turn.stdin, &line);
+            }
+            Parsed::GoalReview(result) => {
+                if let Some((goal, last_user)) = self.goal_review_pending.take() {
+                    if result["verdict"] == "unsupported" {
+                        return;
+                    }
+                    let status = match result["verdict"].as_str() {
+                        Some("done") => crate::core::chats::GoalStatus::Complete,
+                        Some("continue") => crate::core::chats::GoalStatus::Active,
+                        Some("blocked") => crate::core::chats::GoalStatus::Blocked,
+                        _ => crate::core::chats::GoalStatus::Paused,
+                    };
+                    let reason = result["reason"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|reason| !reason.is_empty())
+                        .map(String::from)
+                        .or_else(|| {
+                            result
+                                .is_null()
+                                .then(|| "The goal review could not be completed.".into())
+                        });
+                    self.goal_review = Some((goal, last_user, status, reason));
+                }
+            }
             Parsed::GoalControlAcknowledged => {
                 if self.awaiting_goal_pause {
                     self.awaiting_goal_pause = false;
@@ -187,8 +264,13 @@ impl Reading {
                             session,
                             provider::GoalRequest::Activate(&objective),
                         )
+                        && write_to(&mut stdin, &line)
+                        && let Err(error) = super::super::super::goal::clear_question_pause(
+                            &self.turn.core.store,
+                            &self.turn.chat_id,
+                        )
                     {
-                        write_to(&mut stdin, &line);
+                        log::warn!(error:% = error; "failed to clear goal question pause: {{error}}");
                     }
                 }
             }
