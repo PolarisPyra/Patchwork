@@ -169,4 +169,14 @@ impl Core {
         self.chat(id)?;
         self.store.update_chat(id, |t| t.pinned = pinned)
     }
+
+    /// Marks a chat as having a reply not yet seen, or as seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the chat is unknown or the change cannot be saved.
+    pub fn set_chat_unread(&self, id: &str, unread: bool) -> Result<(), Error> {
+        self.chat(id)?;
+        self.store.update_chat(id, |t| t.unread = unread)
+    }
 }

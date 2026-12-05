@@ -140,7 +140,7 @@ pub(crate) fn section_label(text: &str, first: bool, action: Option<AnyElement>,
         .pt(px(if first { 4. } else { 10. }))
         .pl_0p5()
         .text_size(px(fs_sm()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::BOLD)
         .text_color(t.text_muted)
         .child(div().child(text.to_uppercase()))
         .children(action)

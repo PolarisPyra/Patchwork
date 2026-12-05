@@ -29,7 +29,7 @@ pub(crate) struct Picking {
     /// The rows picked with Ctrl or Shift, in tree order for a Shift range.
     pub(crate) rows: Vec<Row>,
     /// The row last clicked, where a Shift range starts.
-    cursor: Option<Row>,
+    pub(crate) cursor: Option<Row>,
     /// The tree's rows as last drawn, top to bottom, for a Shift range to run along.
     pub(crate) tree: Vec<Row>,
     /// The row last plainly clicked, which the Delete key acts on. Any other press lets it go.
@@ -60,6 +60,7 @@ impl Sidebar {
             cx.notify();
             return true;
         }
+        self.keyboard_cursor = false;
         if !(m.control || m.platform) {
             picking.clicked = Some(row.clone());
             if !picking.rows.is_empty() {

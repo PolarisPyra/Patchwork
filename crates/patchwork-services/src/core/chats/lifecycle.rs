@@ -198,6 +198,7 @@ impl Core {
             role_pending: false,
             favorite: false,
             pinned: false,
+            unread: false,
             ..source
         };
         self.store.insert_chats(vec![chat.clone()])?;

@@ -3,6 +3,7 @@
 // Rust guideline compliant 2026-11-29
 
 use patchwork_desktop_chat::prelude::*;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity, WeakEntity, Window, prelude::*};
@@ -60,13 +61,43 @@ impl SidebarHost for Host {
     }
 }
 
+/// What the sidebar reads from the workspace, so a reply streaming into the open chat, which
+/// redraws the workspace, does not redraw the sidebar too.
+#[derive(PartialEq)]
+struct Shown {
+    view: Option<View>,
+    open_chat: Option<String>,
+    machine: Option<String>,
+    worktree_marks: HashMap<String, WorktreeMark>,
+}
+
+impl Shown {
+    fn read(workspace: &Entity<Workspace>, cx: &App) -> Self {
+        let w = workspace.read(cx);
+        Self {
+            view: w.sidebar_view(),
+            open_chat: w.chat.as_ref().map(|t| t.id.clone()),
+            machine: w.machine_host(cx),
+            worktree_marks: w.worktree_marks.clone(),
+        }
+    }
+}
+
 impl Workspace {
-    /// Makes the sidebar, which draws again whenever the workspace does.
+    /// Makes the sidebar, which draws again when what it shows from the workspace changes.
     pub(crate) fn new_sidebar(window: &mut Window, cx: &mut Context<Self>) -> Entity<Sidebar> {
         let workspace = cx.entity();
         let host = Rc::new(Host(workspace.downgrade()));
+        let mut seen = None;
         let sidebar = cx.new(|cx| {
-            cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+            cx.observe(&workspace, move |_, workspace, cx| {
+                let now = Some(Shown::read(&workspace, cx));
+                if now != seen {
+                    seen = now;
+                    cx.notify();
+                }
+            })
+            .detach();
             Sidebar::new(host, cx)
         });
         cx.subscribe_in(&sidebar, window, Self::on_sidebar).detach();

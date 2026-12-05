@@ -49,7 +49,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .pl_3()
         .pr(px(18.))
         .text_size(px(fs_md()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::BOLD)
         .child("Archived")
         .when(!empty, |s| {
             s.child(

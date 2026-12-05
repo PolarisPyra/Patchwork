@@ -957,6 +957,29 @@ mod tests {
     }
 
     #[test]
+    fn unread_is_kept_across_a_reopen_until_cleared() {
+        let dir = TempDir::new("unread");
+        let store = Store::open(&dir.0).expect("a new store");
+        store
+            .insert_chats(vec![chat_with_output("c1")])
+            .expect("the chat saved");
+        store
+            .update_chat("c1", |t| t.unread = true)
+            .expect("marked unread");
+        drop(store);
+
+        let store = Store::open(&dir.0).expect("the store reopened");
+        assert_eq!(store.with_chat("c1", |t| t.unread), Some(true));
+        store
+            .update_chat("c1", |t| t.unread = false)
+            .expect("marked read");
+        drop(store);
+
+        let store = Store::open(&dir.0).expect("the store reopened again");
+        assert_eq!(store.with_chat("c1", |t| t.unread), Some(false));
+    }
+
+    #[test]
     fn read_outputs_of_an_unknown_chat_does_nothing() {
         let dir = TempDir::new("read-outputs-unknown");
         let store = Store::open(&dir.0).expect("a new store");

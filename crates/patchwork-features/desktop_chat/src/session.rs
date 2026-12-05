@@ -11,7 +11,7 @@ use gpui::{Focusable, Window, prelude::*};
 use patchwork_client::local::core::events::{
     ChatEvent, ChatEventEnvelope, Place as Shown, ToWindow, WindowCommand,
 };
-use patchwork_client::local::core::chats::{Attachment, NewChat, Part};
+use patchwork_client::local::core::chats::{Attachment, MessageStatus, NewChat, Part};
 use crate::window::{ReplyNotice, end_thinking, message_mut};
 
 /// The window's session methods, for any [`ChatWindow`].
@@ -69,7 +69,16 @@ pub trait SessionExt: ChatWindow {
                     && t.open_work.is_empty()
                     && t.open_agents.is_empty());
             }
+            let unread = chat.unread;
             self.chat = Some(chat);
+            if unread {
+                let seen = id.to_owned();
+                self.change(
+                    "mark the chat read",
+                    move |core| core.set_chat_unread(&seen, false),
+                    cx,
+                );
+            }
             self.transcript.open_folds.clear();
             self.transcript.open_steps.clear();
             self.transcript.open_work.clear();
@@ -278,9 +287,13 @@ pub trait SessionExt: ChatWindow {
             }
             // A finished reply adds to what Costs counts, and Source Control shows where its
             // files ended, whether or not the file watcher saw every change.
-            ChatEvent::TurnCompleted { .. } => {
+            ChatEvent::TurnCompleted { status, .. } => {
                 if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
                     self.read_git(false, cx);
+                } else if matches!(status, MessageStatus::Complete | MessageStatus::Error)
+                    && self.pane_chat_mut(&envelope.chat_id).is_none()
+                {
+                    self.mark_unread(&envelope.chat_id, cx);
                 }
                 self.refresh_costs(cx);
             }
@@ -354,6 +367,22 @@ pub trait SessionExt: ChatWindow {
                 }
             }
             _ => self.queue_reload(cx),
+        }
+    }
+
+    /// Marks a chat a person started as having a reply not yet seen.
+    fn mark_unread(&mut self, id: &str, cx: &mut Context<Self>) {
+        let started = AppState::get(cx)
+            .chats
+            .iter()
+            .any(|t| t.id == id && t.parent.is_none() && !t.unread);
+        if started {
+            let id = id.to_owned();
+            self.change(
+                "mark the chat unread",
+                move |core| core.set_chat_unread(&id, true),
+                cx,
+            );
         }
     }
 

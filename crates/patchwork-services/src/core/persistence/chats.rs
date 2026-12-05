@@ -56,6 +56,7 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
     save_state(tx, &background_key(&t.id), t.background.as_ref().map(json))?;
     save_state(tx, &favorite_key(&t.id), t.favorite.then(|| "1".into()))?;
     save_state(tx, &pinned_key(&t.id), t.pinned.then(|| "1".into()))?;
+    save_state(tx, &unread_key(&t.id), t.unread.then(|| "1".into()))?;
     Ok(())
 }
 
@@ -92,8 +93,13 @@ fn pinned_key(chat_id: &str) -> String {
     format!("pinned:{chat_id}")
 }
 
+/// The `app_state` key set while a chat has a reply not yet seen.
+fn unread_key(chat_id: &str) -> String {
+    format!("unread:{chat_id}")
+}
+
 /// The `app_state` keys of a chat's settings, which go when the chat does.
-pub(super) fn chat_state_keys(chat_id: &str) -> [String; 14] {
+pub(super) fn chat_state_keys(chat_id: &str) -> [String; 15] {
     [
         // The replies of it that failed on a usage limit and still warn of it.
         format!("limit-failed:{chat_id}"),
@@ -112,6 +118,7 @@ pub(super) fn chat_state_keys(chat_id: &str) -> [String; 14] {
         background_key(chat_id),
         favorite_key(chat_id),
         pinned_key(chat_id),
+        unread_key(chat_id),
         // What became of its goal, which `orchestration/goal/state.rs` keeps.
         format!("dismissed-goal:{chat_id}"),
         format!("held-goal:{chat_id}"),
@@ -295,13 +302,14 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
                 role_pending: r.get(18)?,
                 favorite: false,
                 pinned: false,
+                unread: false,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(
         "SELECT key, value FROM app_state
          WHERE key LIKE 'compact-window:%' OR key LIKE 'chat-background:%'
-            OR key LIKE 'favorite:%' OR key LIKE 'pinned:%'",
+            OR key LIKE 'favorite:%' OR key LIKE 'pinned:%' OR key LIKE 'unread:%'",
     )?;
     let state: HashMap<String, String> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -315,6 +323,7 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
             .and_then(|b| serde_json::from_str(b).ok());
         t.favorite = state.contains_key(&favorite_key(&t.id));
         t.pinned = state.contains_key(&pinned_key(&t.id));
+        t.unread = state.contains_key(&unread_key(&t.id));
     }
     let mut stmt = conn.prepare(
         "SELECT id, role, text, created_at, status, tools, plan, files, error, approvals,
