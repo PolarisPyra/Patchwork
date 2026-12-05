@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PatchworkActivity (apps/android/java) shows the screens Loom builds from views and loads
+<!-- PatchworkActivity (apps/android/host) shows the screens Loom builds from views and loads
      libpatchwork_android.so, which describes them. scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.patchwork.ade.android">

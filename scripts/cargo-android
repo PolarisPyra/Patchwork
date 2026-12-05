@@ -123,10 +123,10 @@ sed "s|android:label=\"Patchwork\"|android:label=\"$label\"|" apps/android/Andro
   --manifest "$out/AndroidManifest.xml" -R "$out/res.zip" --auto-add-overlay \
   --rename-manifest-package "$package" \
   --version-name "$version" --version-code "$version_code"
-# The activity's Java code in apps/android/java, compiled to dex.
+# The activity's Java code in apps/android/host, compiled to dex.
 rm -rf "$out/classes" "$out/dex"
 mkdir -p "$out/classes" "$out/dex"
-mapfile -t sources < <(find apps/android/java -name '*.java')
+mapfile -t sources < <(find apps/android/host -name '*.java')
 javac --release 11 -classpath "$platform/android.jar" -d "$out/classes" "${sources[@]}"
 mapfile -t classes < <(find "$out/classes" -name '*.class')
 d8_flags=(--debug)

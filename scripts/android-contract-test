@@ -9,6 +9,6 @@ cd "$(dirname "$(readlink -f "$0")")/.."
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-javac --release 11 -d "$out" apps/android/java/dev/patchwork/ade/android/Frames.java \
+javac --release 11 -d "$out" apps/android/host/dev/patchwork/ade/android/Frames.java \
   apps/android/javatest/dev/patchwork/ade/android/FramesTest.java
 java -cp "$out" dev.patchwork.ade.android.FramesTest crates/loom/loom-android/tests/fixtures

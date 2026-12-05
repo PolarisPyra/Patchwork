@@ -2,7 +2,7 @@
 //!
 //! The app's Rust side runs on a guest thread: GPUI's app model on [`GuestPlatform`], which opens
 //! no window, and a Loom tree held by a [`Surface`]. Each render's changes go to Java as one
-//! frame, and Java builds and updates real Android views from it (apps/android/java, Loom.java).
+//! frame, and Java builds and updates real Android views from it (apps/android/host, Loom.java).
 //! What the person does comes back as [`HostEvent`]s, which wake the guest thread.
 
 // Rust guideline compliant 2026-10-09
