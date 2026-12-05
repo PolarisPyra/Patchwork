@@ -266,13 +266,9 @@ pub fn turn_rail<W: ChatWindow>(
     if !has_rail(w, rows) || view == 0. {
         return None;
     }
-    let middle = f32::from(window.viewport_size().height / 2. - bounds.top());
-    let reach = middle.min(view - middle);
-    let (middle, reach) = if 2. * reach - ROOM - 2. * PAD >= MIN_RUN {
-        (middle, reach)
-    } else {
-        (view / 2., view / 2.)
-    };
+    let height = f32::from(window.viewport_size().height);
+    let middle = height / 2. - f32::from(bounds.top());
+    let reach = middle.min(height / 2.);
     let run = ((count - 1) as f32 * SPACING)
         .max(MIN_RUN)
         .min(2. * reach - ROOM - 2. * PAD)
