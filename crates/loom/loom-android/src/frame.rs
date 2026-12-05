@@ -322,9 +322,136 @@ pub fn replay<'a>(frames: impl IntoIterator<Item = &'a [u8]>) -> Result<Scene, F
 
 #[cfg(test)]
 mod tests {
-    use loom_core::{Element, ElementKind, Op, PropValue, Tree};
+    use std::fmt::Write as _;
+
+    use loom_core::{Element, ElementId, ElementKind, Op, PropValue, Properties, PropsPatch, Tree};
 
     use super::{FrameError, VERSION, decode_frame, encode_frame, replay};
+
+    const GOLDEN_FRAME: &[u8] = include_bytes!("../tests/fixtures/frame-v1.bin");
+    const GOLDEN_DUMP: &str = include_str!("../tests/fixtures/frame-v1.txt");
+
+    fn golden_ops() -> Vec<Op> {
+        let mut ops: Vec<Op> = ElementKind::ALL
+            .iter()
+            .enumerate()
+            .map(|(ix, kind)| Op::Insert {
+                parent: (ix > 0).then(|| ElementId::new(1)),
+                index: ix.saturating_sub(1),
+                id: ElementId::new(u64::try_from(ix).unwrap_or(0) + 1),
+                kind: *kind,
+                props: Properties::new(),
+            })
+            .collect();
+        ops.push(Op::Insert {
+            parent: Some(ElementId::new(1)),
+            index: 11,
+            id: ElementId::new(1 << 40),
+            kind: ElementKind::Text,
+            props: [
+                ("hidden".to_string(), PropValue::Bool(true)),
+                ("max_lines".to_string(), PropValue::Int(-3)),
+                ("gap".to_string(), PropValue::Float(4.5)),
+                ("text".to_string(), PropValue::Text("héllo 🧵".into())),
+                ("background".to_string(), PropValue::Color(0x1122_3380)),
+            ]
+            .into_iter()
+            .collect(),
+        });
+        ops.push(Op::Move {
+            parent: ElementId::new(1),
+            id: ElementId::new(3),
+            index: 0,
+        });
+        ops.push(Op::Update {
+            id: ElementId::new(4),
+            patch: PropsPatch {
+                set: vec![("text".into(), PropValue::Text(String::new()))],
+                removed: vec!["gap".into(), "hidden".into()],
+            },
+        });
+        ops.push(Op::Remove {
+            id: ElementId::new(12),
+        });
+        ops
+    }
+
+    fn dump_value(value: &PropValue) -> String {
+        match value {
+            PropValue::Bool(b) => format!("bool:{b}"),
+            PropValue::Int(i) => format!("int:{i}"),
+            PropValue::Float(x) => format!("float:{x:?}"),
+            PropValue::Text(s) => format!("text:{s}"),
+            PropValue::Color(c) => format!("color:{:08x}", c.rotate_right(8)),
+        }
+    }
+
+    fn dump(ops: &[Op]) -> String {
+        let mut out = String::new();
+        for op in ops {
+            let line = match op {
+                Op::Insert {
+                    parent,
+                    index,
+                    id,
+                    kind,
+                    props,
+                } => {
+                    let mut line = format!(
+                        "insert parent={} index={index} id={} kind={}\n",
+                        parent.map_or(0, ElementId::get),
+                        id.get(),
+                        super::kind_tag(*kind)
+                    );
+                    for (name, value) in props.iter() {
+                        let _ = writeln!(line, "  set {name}={}", dump_value(value));
+                    }
+                    line
+                }
+                Op::Remove { id } => format!("remove id={}\n", id.get()),
+                Op::Move { parent, id, index } => {
+                    format!(
+                        "move parent={} id={} index={index}\n",
+                        parent.get(),
+                        id.get()
+                    )
+                }
+                Op::Update { id, patch } => {
+                    let mut line = format!("update id={}\n", id.get());
+                    for (name, value) in &patch.set {
+                        let _ = writeln!(line, "  set {name}={}", dump_value(value));
+                    }
+                    for name in &patch.removed {
+                        let _ = writeln!(line, "  unset {name}");
+                    }
+                    line
+                }
+            };
+            out.push_str(&line);
+        }
+        out
+    }
+
+    #[test]
+    fn the_golden_frame_java_reads_is_what_rust_writes() {
+        let frame = encode_frame(&golden_ops());
+        if std::env::var_os("LOOM_BLESS").is_some() {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+            std::fs::write(format!("{dir}/frame-v1.bin"), &frame)
+                .expect("the frame fixture is written");
+            std::fs::write(format!("{dir}/frame-v1.txt"), dump(&golden_ops()))
+                .expect("the dump fixture is written");
+            return;
+        }
+        assert_eq!(
+            frame, GOLDEN_FRAME,
+            "the frame format changed: bump VERSION"
+        );
+        assert_eq!(
+            decode_frame(GOLDEN_FRAME).map(|ops| dump(&ops)),
+            Ok(GOLDEN_DUMP.to_string())
+        );
+    }
 
     fn ops() -> (Vec<Op>, Vec<Op>) {
         let mut tree = Tree::new();

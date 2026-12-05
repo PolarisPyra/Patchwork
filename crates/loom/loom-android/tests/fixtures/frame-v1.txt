@@ -1,0 +1,24 @@
+insert parent=0 index=0 id=1 kind=0
+insert parent=1 index=0 id=2 kind=1
+insert parent=1 index=1 id=3 kind=2
+insert parent=1 index=2 id=4 kind=3
+insert parent=1 index=3 id=5 kind=4
+insert parent=1 index=4 id=6 kind=5
+insert parent=1 index=5 id=7 kind=6
+insert parent=1 index=6 id=8 kind=7
+insert parent=1 index=7 id=9 kind=8
+insert parent=1 index=8 id=10 kind=9
+insert parent=1 index=9 id=11 kind=10
+insert parent=1 index=10 id=12 kind=11
+insert parent=1 index=11 id=1099511627776 kind=3
+  set background=color:80112233
+  set gap=float:4.5
+  set hidden=bool:true
+  set max_lines=int:-3
+  set text=text:héllo 🧵
+move parent=1 id=3 index=0
+update id=4
+  set text=text:
+  unset gap
+  unset hidden
+remove id=12

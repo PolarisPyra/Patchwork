@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Measures the Android app on the connected device: cold start, frames while scrolling the screen
+# that is open, and memory. Run it the same way before and after a change and compare the numbers.
+#
+# Usage: scripts/android-measure [--dev] [--starts N] [--swipes N] [--no-start]
+#
+# --dev measures "Patchwork Dev". --no-start skips the cold starts, so a chat opened by hand stays
+# open for the scroll. The scroll swipes up and down over the middle of the screen; open the screen
+# to measure, such as a long chat, before running it with --no-start.
+#
+# It needs adb and one connected device or emulator, and the app installed (scripts/cargo-android).
+set -euo pipefail
+
+package=dev.patchwork.ade.android
+starts=5
+swipes=20
+cold=true
+while (($#)); do
+  case $1 in
+    --dev) package=dev.patchwork.ade.android.dev ;;
+    --starts) starts=$2; shift ;;
+    --swipes) swipes=$2; shift ;;
+    --no-start) cold=false ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+activity=$package/dev.patchwork.ade.android.PatchworkActivity
+
+adb get-state >/dev/null 2>&1 || { echo "no device connected" >&2; exit 1; }
+adb shell pm path "$package" >/dev/null 2>&1 || { echo "$package is not installed" >&2; exit 1; }
+echo "device: $(adb shell getprop ro.product.model | tr -d '\r'), Android $(adb shell getprop ro.build.version.release | tr -d '\r')"
+
+if $cold; then
+  times=()
+  for ((i = 0; i < starts; i++)); do
+    adb shell am force-stop "$package"
+    sleep 1
+    t=$(adb shell am start -W -n "$activity" | tr -d '\r' | sed -n 's/^TotalTime: //p')
+    times+=("$t")
+    sleep 2
+  done
+  sorted=$(printf '%s\n' "${times[@]}" | sort -n)
+  echo "cold start ms: $(echo $sorted) (median $(echo "$sorted" | sed -n "$(((starts + 1) / 2))p"))"
+fi
+
+size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: //p' | tail -1)
+width=${size%x*}
+height=${size#*x}
+x=$((width / 2))
+low=$((height * 3 / 4))
+high=$((height / 4))
+adb shell dumpsys gfxinfo "$package" reset >/dev/null
+for ((i = 0; i < swipes; i++)); do
+  if ((i % 2)); then
+    adb shell input swipe "$x" "$high" "$x" "$low" 150
+  else
+    adb shell input swipe "$x" "$low" "$x" "$high" 150
+  fi
+done
+sleep 1
+adb shell dumpsys gfxinfo "$package" | tr -d '\r' \
+  | grep -E '^(Total frames rendered|Janky frames|(50|90|95|99)th percentile):' || true
+adb shell dumpsys meminfo "$package" | tr -d '\r' | awk '$1 == "TOTAL" { print "memory PSS kB: " $2; exit }'

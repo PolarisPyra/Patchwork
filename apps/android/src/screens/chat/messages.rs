@@ -17,7 +17,7 @@ use patchwork_mobile_shared::time::{needs_stamp, now_ms, stamp_ms};
 use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
 
 use super::markdown::{self, Block, Kind, Prose};
-use super::{AWAY, mention, running};
+use super::{AWAY, NEAR_TOP, PAGE, mention, running};
 use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Ui as _, col, color, icon, row, scroll, text};
 
@@ -646,7 +646,15 @@ fn message_row(
     Some(out.with_child(content))
 }
 
+/// The first of `len` messages shown when `older` pages were loaded above the newest page.
+fn first_shown(len: usize, older: usize) -> usize {
+    len.saturating_sub(PAGE.saturating_mul(older.saturating_add(1)))
+}
+
 /// The messages, scrolled to the newest, or from the turn picked in the turns sheet.
+///
+/// Only the newest pages are built, so a long chat keeps few views; scrolling near the top loads
+/// the page before.
 pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
@@ -669,7 +677,9 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
                 }),
         );
     }
-    for ix in from.unwrap_or(0)..messages.len() {
+    let start = from.unwrap_or_else(|| first_shown(messages.len(), state.older));
+    let more = from.is_none() && start > 0;
+    for ix in start..messages.len() {
         if let Some(row) = message_row(shell, messages, ix, now, cx) {
             rows = rows.with_child(row);
         }
@@ -688,9 +698,13 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
             "scroll_end",
             i64::try_from(state.scroll_end).unwrap_or(i64::MAX),
         )
-        .on_scroll(|shell, _, from_bottom, _| {
+        .on_scroll(move |shell, from_top, from_bottom, _| {
             let away = from_bottom > AWAY;
-            if shell.screens.chat.away != away {
+            let load = more && from_top <= NEAR_TOP;
+            if load {
+                shell.screens.chat.older += 1;
+            }
+            if shell.screens.chat.away != away || load {
                 shell.screens.chat.away = away;
                 shell.refresh();
             }
@@ -816,6 +830,15 @@ pub(super) mod tests {
         assert!(is_hidden_compaction_reply(&messages, 2));
         assert!(!is_hidden_compaction_reply(&messages, 0));
         assert_eq!(context_before(&messages, 1), Some(1200));
+    }
+
+    #[test]
+    fn a_long_chat_shows_its_newest_page_and_grows_a_page_at_a_time() {
+        assert_eq!(first_shown(10, 0), 0);
+        assert_eq!(first_shown(PAGE * 3 + 5, 0), PAGE * 2 + 5);
+        assert_eq!(first_shown(PAGE * 3 + 5, 1), PAGE + 5);
+        assert_eq!(first_shown(PAGE * 3 + 5, 9), 0);
+        assert_eq!(first_shown(PAGE, usize::MAX), 0);
     }
 
     #[test]

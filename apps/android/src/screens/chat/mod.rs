@@ -32,6 +32,10 @@ use crate::ui::{Cx, Ui as _, col, depth, icon, icon_button, row, text};
 const TICK: Duration = Duration::from_secs(1);
 /// How far from the bottom of the messages, in dp, the jump to the newest one shows.
 const AWAY: f32 = 240.0;
+/// How near the top of the messages, in dp, older ones load. Java reports crossing it.
+const NEAR_TOP: f32 = 240.0;
+/// How many messages a chat opens with, and how many more each load near the top adds.
+const PAGE: usize = 40;
 /// The speech recognizer heard nothing it could match.
 const NO_MATCH: i32 = 7;
 /// The speech recognizer heard no speech before it gave up.
@@ -97,6 +101,8 @@ pub(crate) struct State {
     pub(crate) scroll_end: u64,
     /// The row of the turn the messages start at, after a jump from the turns sheet.
     pub(crate) from: Option<usize>,
+    /// How many pages of older messages were loaded above the newest page.
+    pub(crate) older: usize,
     /// The draft as it was when dictation began.
     pub(crate) voice_base: Option<String>,
     /// Whether the composer's field has the keyboard.
@@ -116,6 +122,7 @@ impl State {
         self.sheet = None;
         self.away = false;
         self.from = None;
+        self.older = 0;
         self.scroll_end += 1;
         if !keep_draft {
             self.draft.clear();
@@ -129,6 +136,7 @@ impl State {
     /// Shows the newest message.
     pub(crate) fn show_newest(&mut self) {
         self.from = None;
+        self.older = 0;
         self.away = false;
         self.scroll_end += 1;
     }
@@ -572,13 +580,14 @@ mod tests {
             working_open: true,
             sheet: Some(Sheet::Turns),
             from: Some(3),
+            older: 2,
             ..State::default()
         };
         state.open.insert("a:0".into());
         state.follow(Some("b".into()), true);
         assert_eq!(state.draft, "hi");
         assert!(state.open.is_empty() && !state.working_open && state.sheet.is_none());
-        assert_eq!(state.from, None);
+        assert_eq!((state.from, state.older), (None, 0));
         state.follow(Some("c".into()), false);
         assert!(state.draft.is_empty());
         assert_eq!(state.seq, 1);

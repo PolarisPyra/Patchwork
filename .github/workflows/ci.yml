@@ -112,6 +112,13 @@ jobs:
             -p patchwork-mobile-chat -p patchwork-mobile-drawer -p patchwork-mobile-settings \
             -p patchwork-mobile-pairing --target aarch64-linux-android --all-targets -- -D warnings
 
+      # Rust writes the frames the Android host's Java reads; both halves check the same golden frame.
+      - name: Android frame contract
+        if: steps.changed.outputs.rust == 'true'
+        run: |
+          cargo test -p loom-android frame
+          scripts/android-contract-test
+
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

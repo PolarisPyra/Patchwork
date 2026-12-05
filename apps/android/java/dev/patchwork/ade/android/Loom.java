@@ -40,11 +40,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 
 /**
  * Builds the app's screen out of Android views. The Rust guest describes the screen as a tree of
@@ -194,6 +192,8 @@ final class Loom {
         long scrollEnd = Long.MIN_VALUE;
         boolean atBottom = true;
         boolean nearTop;
+        View anchor;
+        int anchorOffset;
         boolean dirtyBox;
         boolean dirtyText;
         boolean dirtyPad;
@@ -210,88 +210,32 @@ final class Loom {
         return tag instanceof N ? (N) tag : null;
     }
 
-    private static final class Reader {
-        final ByteBuffer buf;
-
-        Reader(byte[] data) {
-            buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-        }
-
-        int u8() {
-            return buf.get() & 0xff;
-        }
-
-        long u64() {
-            return buf.getLong();
-        }
-
-        String str() {
-            int len = (int) buf.getLong();
-            byte[] bytes = new byte[len];
-            buf.get(bytes);
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
-
-        Object value() {
-            int tag = u8();
-            switch (tag) {
-                case 0:
-                    return u8() != 0;
-                case 1:
-                    return buf.getLong();
-                case 2:
-                    return Float.intBitsToFloat(buf.getInt());
-                case 3:
-                    return str();
-                case 4:
-                    int rgba = buf.getInt();
-                    return Integer.valueOf((rgba >>> 8) | (rgba << 24));
-                default:
-                    throw new IllegalStateException("unknown value tag " + tag);
-            }
-        }
-
-        ArrayList<Object> props() {
-            long count = u64();
-            ArrayList<Object> out = new ArrayList<>();
-            for (long i = 0; i < count; i++) {
-                out.add(str());
-                out.add(value());
-            }
-            return out;
-        }
-    }
-
     private static void apply(byte[] data) {
         if (activity == null) {
             return;
         }
-        Reader r = new Reader(data);
+        List<Frames.Op> ops;
         try {
-            if (r.u8() != 'L' || r.u8() != 'O' || r.u8() != 'O' || r.u8() != 'M') {
-                Log.e(TAG, "not a Loom frame");
-                return;
-            }
-            r.u8();
-            long count = r.u64();
-            for (long i = 0; i < count; i++) {
-                int tag = r.u8();
-                switch (tag) {
-                    case 1:
-                        insert(r.u64(), r.u64(), r.u64(), r.u8(), r.props());
+            ops = Frames.decode(data);
+        } catch (Frames.Malformed broken) {
+            Log.e(TAG, "a frame was turned down: " + broken.getMessage());
+            return;
+        }
+        try {
+            for (Frames.Op op : ops) {
+                switch (op.tag) {
+                    case Frames.INSERT:
+                        insert(op.parent, op.index, op.id, op.kind, op.props);
                         break;
-                    case 2:
-                        remove(r.u64());
+                    case Frames.REMOVE:
+                        remove(op.id);
                         break;
-                    case 3:
-                        move(r.u64(), r.u64(), r.u64());
-                        break;
-                    case 4:
-                        update(r.u64(), r.props(), r);
+                    case Frames.MOVE:
+                        move(op.parent, op.id, op.index);
                         break;
                     default:
-                        Log.e(TAG, "unknown op " + tag);
-                        return;
+                        update(op.id, op.props, op.gone);
+                        break;
                 }
             }
         } catch (RuntimeException broken) {
@@ -415,12 +359,7 @@ final class Loom {
         into.addView(view, (int) Math.min(index, into.getChildCount()));
     }
 
-    private static void update(long id, ArrayList<Object> set, Reader r) {
-        long removed = r.u64();
-        ArrayList<String> gone = new ArrayList<>();
-        for (long i = 0; i < removed; i++) {
-            gone.add(r.str());
-        }
+    private static void update(long id, ArrayList<Object> set, ArrayList<String> gone) {
         View view = VIEWS.get(id);
         if (view == null) {
             return;
@@ -1142,8 +1081,13 @@ final class Loom {
         view.setOnScrollChangeListener((v, x, y, ox, oy) -> scrolled(view, n));
         inner.addOnLayoutChangeListener(
                 (v, l, t, r, b, ol, ot, or, ob) -> {
-                    if (n.stick && n.atBottom && b - t != ob - ot) {
+                    if (b - t == ob - ot) {
+                        return;
+                    }
+                    if (n.stick && n.atBottom) {
                         view.post(() -> toBottom(view, n, false));
+                    } else {
+                        view.post(() -> keepAnchor(view, n));
                     }
                 });
         view.addOnLayoutChangeListener(
@@ -1182,15 +1126,55 @@ final class Loom {
         }
     }
 
-    private static void scrolled(ScrollView view, N n) {
+    private static ViewGroup rows(N n) {
+        if (n.inner.getChildCount() == 1 && n.inner.getChildAt(0) instanceof ViewGroup) {
+            return (ViewGroup) n.inner.getChildAt(0);
+        }
+        return n.inner;
+    }
+
+    private static void markAnchor(ScrollView view, N n) {
+        ViewGroup rows = rows(n);
+        int y = view.getScrollY();
+        n.anchor = null;
+        for (int i = 0; i < rows.getChildCount(); i++) {
+            View child = rows.getChildAt(i);
+            int top = rows.getTop() + child.getTop();
+            if (rows.getTop() + child.getBottom() > y) {
+                n.anchor = child;
+                n.anchorOffset = top - y;
+                return;
+            }
+        }
+    }
+
+    private static void keepAnchor(ScrollView view, N n) {
         if (n.inner == null) {
             return;
         }
+        ViewGroup rows = rows(n);
+        View anchor = n.anchor;
+        if (anchor != null && anchor.getParent() == rows) {
+            int top = rows.getTop() + anchor.getTop();
+            view.scrollTo(0, Math.max(0, top - n.anchorOffset));
+        }
+        scrolled(view, n, n.nearTop);
+    }
+
+    private static void scrolled(ScrollView view, N n) {
+        scrolled(view, n, false);
+    }
+
+    private static void scrolled(ScrollView view, N n, boolean again) {
+        if (n.inner == null) {
+            return;
+        }
+        markAnchor(view, n);
         int fromTop = view.getScrollY();
         int fromBottom = n.inner.getHeight() - (fromTop + view.getHeight());
         boolean bottom = fromBottom <= px(AT_BOTTOM_DP);
         boolean top = fromTop <= px(NEAR_TOP_DP);
-        if (bottom != n.atBottom || top != n.nearTop) {
+        if (bottom != n.atBottom || top != n.nearTop || (again && top)) {
             n.atBottom = bottom;
             n.nearTop = top;
             if ((n.listen & L_SCROLL) != 0) {
