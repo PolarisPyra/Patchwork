@@ -638,6 +638,52 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_or_restarted_push_number_is_told_as_missed() {
+        use std::sync::mpsc;
+
+        use patchwork_protocol::pushes::{ChatGone, Push};
+
+        use super::{Arrival, RemoteTransport, Transport as _};
+
+        let (address, server) = serving(|mut socket| {
+            let _ = socket.read().expect("a request");
+            for (seq, id) in [(4, "a"), (4, "b"), (1, "c"), (2, "d")] {
+                let push =
+                    format!(r#"{{"push":"chat.deleted","data":{{"id":"{id}"}},"seq":{seq}}}"#);
+                socket.send(tungstenite::Message::text(push)).expect("sent");
+            }
+            socket
+                .send(tungstenite::Message::text(r#"{"id":1,"result":null}"#))
+                .expect("sent");
+            let _ = socket.read();
+        });
+        let transport = RemoteTransport::connect(&address, "tok").expect("a socket");
+        let (arrivals, arrived) = mpsc::channel();
+        transport.subscribe(Box::new(move |arrival| {
+            let _ = arrivals.send(arrival);
+        }));
+        transport.call_json("go", String::new()).expect("an answer");
+        let gone = |at, id: &str| Arrival::Push {
+            at,
+            push: Push::ChatDeleted(ChatGone { id: id.into() }),
+        };
+        let came: Vec<Arrival> = arrived.try_iter().collect();
+        assert_eq!(
+            came,
+            [
+                gone(1, "a"),
+                Arrival::Gap,
+                gone(2, "b"),
+                Arrival::Gap,
+                gone(3, "c"),
+                gone(4, "d")
+            ]
+        );
+        drop(transport);
+        server.join().expect("the server ends with the socket");
+    }
+
+    #[test]
     fn a_refused_token_is_told_apart_from_a_lost_connection() {
         use std::sync::mpsc;
         use std::time::Duration;
