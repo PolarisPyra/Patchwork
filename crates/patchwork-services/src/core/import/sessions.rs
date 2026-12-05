@@ -21,10 +21,12 @@ use std::path::Path;
 use super::{ImportSource, antigravity, claude, codex, opencode, t3};
 
 use crate::core::provider::AgentKind;
-use crate::core::chats::{Role, MessageStatus, AccessMode, Message, Chat};
+use crate::core::chats::{Role, MessageStatus, AccessMode, Message, Chat, StepStatus};
 
 /// The longest transcript sent to an agent as context. The newest messages are kept.
 const MAX_CONTEXT_BYTES: usize = 200_000;
+const MAX_LISTED_CALLS: usize = 30;
+const MAX_CALL_SUMMARY_CHARS: usize = 200;
 
 /// A conversation read from an agent CLI's session files.
 #[derive(Debug, Clone)]
@@ -169,28 +171,179 @@ pub fn to_chat(session: Session, project_id: Option<String>) -> Chat {
     }
 }
 
-/// The imported conversation as text for the agent's first turn: the newest messages that fit
-/// in `MAX_CONTEXT_BYTES`, each labelled with who wrote it.
+/// The conversation as text for the first turn of an agent with no session of it.
+///
+/// The newest messages that fit in `MAX_CONTEXT_BYTES`, each labelled with who wrote it, and
+/// each reply with the tools it called, the files it edited and how it ended.
 #[must_use]
 pub fn transcript(messages: &[Arc<Message>]) -> String {
-    let mut turns = Vec::new();
+    let blocks: Vec<String> = messages.iter().filter_map(|m| block(m)).collect();
+    let mut kept = Vec::new();
     let mut size = 0;
-    for message in messages.iter().rev() {
-        let who = if message.role == Role::User {
-            "User"
-        } else {
-            "Assistant"
-        };
-        let turn = format!("{who}:\n{}", message.text);
-        size += turn.len();
-        if size > MAX_CONTEXT_BYTES {
+    for block in blocks.iter().rev() {
+        if size + block.len() > MAX_CONTEXT_BYTES {
+            if kept.is_empty() {
+                kept.push(format!(
+                    "[earlier part cut]\n{}",
+                    end_of(block, MAX_CONTEXT_BYTES)
+                ));
+            }
             break;
         }
-        turns.push(turn);
+        size += block.len();
+        kept.push(block.clone());
     }
-    turns.reverse();
+    let left_out = blocks.len() - kept.len();
+    kept.reverse();
+    let omitted = match left_out {
+        0 => String::new(),
+        1 => " The message before these is left out.".into(),
+        count => format!(" The {count} messages before these are left out."),
+    };
     format!(
-        "Here is the conversation so far, from an earlier session. Continue it from where it stopped.\n\n{}\n\n---\n\n",
-        turns.join("\n\n")
+        "Here is the conversation so far, from an earlier session. Continue it from where it stopped. \
+         Tool calls are listed without their results, so check the project's current state before \
+         relying on them.{omitted}\n\n{}\n\n---\n\n",
+        kept.join("\n\n")
     )
+}
+
+fn end_of(text: &str, limit: usize) -> &str {
+    let mut start = text.len().saturating_sub(limit);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+fn block(message: &Message) -> Option<String> {
+    if message.queued {
+        return None;
+    }
+    let text = message.text.trim();
+    if message.role == Role::User {
+        return (!text.is_empty() && !crate::core::orchestration::is_goal_continuation(text))
+            .then(|| format!("User:\n{text}"));
+    }
+    let mut lines = Vec::new();
+    if !text.is_empty() {
+        lines.push(text.to_string());
+    }
+    let calls: Vec<_> = message
+        .tools
+        .iter()
+        .filter(|t| t.parent.is_none())
+        .collect();
+    if !calls.is_empty() {
+        lines.push("Tools called:".into());
+        for call in calls.iter().take(MAX_LISTED_CALLS) {
+            let summary: String = call.summary.chars().take(MAX_CALL_SUMMARY_CHARS).collect();
+            let failed = if call.status == StepStatus::Error {
+                " (failed)"
+            } else {
+                ""
+            };
+            lines.push(format!("- {}: {summary}{failed}", call.name));
+        }
+        if calls.len() > MAX_LISTED_CALLS {
+            lines.push(format!("- and {} more", calls.len() - MAX_LISTED_CALLS));
+        }
+    }
+    if !message.files.is_empty() {
+        lines.push(format!("Files edited: {}", message.files.join(", ")));
+    }
+    match message.status {
+        MessageStatus::Interrupted => {
+            lines.push("[This reply was cut off before it finished.]".into());
+        }
+        MessageStatus::Cancelled => lines.push("[The user stopped this reply.]".into()),
+        MessageStatus::Error => lines.push(format!(
+            "[This reply ended with an error: {}]",
+            message.error.as_deref().unwrap_or("unknown")
+        )),
+        MessageStatus::Streaming | MessageStatus::Complete => {}
+    }
+    (!lines.is_empty()).then(|| format!("Assistant:\n{}", lines.join("\n")))
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use std::sync::Arc;
+
+    use super::{MAX_CONTEXT_BYTES, transcript};
+    use crate::core::chats::{Message, MessageStatus, Role, ToolCall};
+
+    fn message(role: Role, text: &str) -> Message {
+        let role = if role == Role::User {
+            "user"
+        } else {
+            "assistant"
+        };
+        serde_json::from_value(serde_json::json!({
+            "id": "m", "role": role, "text": text, "createdAt": 0, "status": "complete",
+        }))
+        .expect("a message")
+    }
+
+    fn call(name: &str, summary: &str, status: &str, parent: Option<&str>) -> ToolCall {
+        serde_json::from_value(serde_json::json!({
+            "id": name, "name": name, "summary": summary, "status": status, "parent": parent,
+        }))
+        .expect("a tool call")
+    }
+
+    fn told(messages: Vec<Message>) -> String {
+        let messages: Vec<_> = messages.into_iter().map(Arc::new).collect();
+        transcript(&messages)
+    }
+
+    #[test]
+    fn reply_lists_its_tools_files_and_how_it_ended() {
+        let mut reply = message(Role::Assistant, "Fixed the parser.");
+        reply.tools = vec![
+            call("Bash", "cargo test", "error", None),
+            call("Read", "inner", "done", Some("agent")),
+        ];
+        reply.files = vec!["src/parse.rs".into()];
+        reply.status = MessageStatus::Error;
+        reply.error = Some("rate limited".into());
+        let text = told(vec![message(Role::User, "fix it"), reply]);
+        assert!(text.contains("User:\nfix it"));
+        assert!(text.contains("- Bash: cargo test (failed)"));
+        assert!(!text.contains("inner"));
+        assert!(text.contains("Files edited: src/parse.rs"));
+        assert!(text.contains("[This reply ended with an error: rate limited]"));
+    }
+
+    #[test]
+    fn empty_queued_and_goal_upkeep_messages_are_left_out() {
+        let mut queued = message(Role::User, "later");
+        queued.queued = true;
+        let carry_on = format!("{}ship it", crate::core::orchestration::goal::CONTINUE);
+        let text = told(vec![
+            message(Role::User, "start"),
+            message(Role::Assistant, "  "),
+            message(Role::User, &carry_on),
+            queued,
+        ]);
+        assert!(text.contains("User:\nstart"));
+        assert!(!text.contains("Assistant:"));
+        assert!(!text.contains("ship it"));
+        assert!(!text.contains("later"));
+        assert!(!text.contains("left out"));
+    }
+
+    #[test]
+    fn oversized_newest_message_keeps_its_end() {
+        let long = format!("{}the end", "é".repeat(MAX_CONTEXT_BYTES));
+        let text = told(vec![
+            message(Role::User, "first"),
+            message(Role::Assistant, &long),
+        ]);
+        assert!(text.contains("[earlier part cut]"));
+        assert!(text.contains("the end"));
+        assert!(!text.contains("User:\nfirst"));
+        assert!(text.contains("The message before these is left out."));
+        assert!(text.len() < MAX_CONTEXT_BYTES + 1_000);
+    }
 }

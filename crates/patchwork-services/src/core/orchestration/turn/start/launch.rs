@@ -225,6 +225,30 @@ impl Runner {
             .then(|| core.store.chat(&chat_id).and_then(|chat| chat.goal))
             .flatten()
             .map(|goal| goal.status != crate::core::chats::GoalStatus::Active);
+        let native_goal_question_resume = core
+            .store
+            .chat(&chat_id)
+            .and_then(|chat| chat.goal)
+            .filter(|goal| {
+                agent.capabilities().native_goals
+                    && goal.status == crate::core::chats::GoalStatus::Active
+                    && (session_id.is_none()
+                        || crate::core::orchestration::goal::question_paused(
+                            &core.store,
+                            &chat_id,
+                            goal,
+                        ))
+            })
+            .map(|goal| goal.objective);
+        let (text, native_goal_objective, native_goal_question_resume) = match native_goal_objective
+        {
+            Some(objective) if context.is_some() => (
+                crate::core::orchestration::goal::handed_over(&objective),
+                None,
+                Some(objective),
+            ),
+            objective => (text, objective, native_goal_question_resume),
+        };
         // A message that names a skill as "$name" anywhere reaches the agent in the form it runs.
         let text = match crate::core::extensions::skills::invoked(&text, &skills) {
             Some((skill, rest)) => crate::core::extensions::skills::invocation(agent, &skill, rest),
@@ -288,6 +312,7 @@ impl Runner {
             text: &text,
             native_goal_objective: native_goal_objective.as_deref(),
             native_goal_paused,
+            native_goal_question_resume: native_goal_question_resume.as_deref(),
             mode,
             effort: effort.as_deref(),
             compact_window,
@@ -532,6 +557,7 @@ impl Runner {
             text,
             native_goal_objective,
             native_goal_paused,
+            native_goal_question_resume,
             resumes,
             sent_context: sends_context,
             mode: Arc::clone(&live_mode),

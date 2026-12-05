@@ -22,7 +22,7 @@ use crate::panes::PaneId;
 use super::transcript::message_list::{sync_transcript, transcript};
 use super::{backdrop, tabs};
 use super::top_right::buttons::header;
-use super::above_composer::{missing_folder, goal_bar, in_terminal, plan_steps, agent_questions};
+use super::above_composer::{missing_folder, in_terminal, plan_steps, agent_questions};
 use patchwork_design_theme::in_scheme;
 use crate::top_right::find_bar::FindState;
 
@@ -135,7 +135,6 @@ pub fn focused_chat<W: ChatWindow>(
             .mx_auto()
     };
     w.settle_queued_edit(cx);
-    let goal = goal_bar::goal_banner(w, &t, cx);
     // The composer shows the worktree's status on the line above it.
     w.load_worktree(cx);
     w.load_worktree_told(cx);
@@ -175,7 +174,6 @@ pub fn focused_chat<W: ChatWindow>(
                         .children(missing)
                         .children(away)
                         .children(prompt)
-                        .children(goal)
                         .child(w.composer.clone()),
                 ),
             )

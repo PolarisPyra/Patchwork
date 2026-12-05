@@ -28,6 +28,7 @@ pub struct TurnSpec<'a> {
     pub text: &'a str,
     pub native_goal_objective: Option<&'a str>,
     pub native_goal_paused: Option<bool>,
+    pub native_goal_question_resume: Option<&'a str>,
     pub mode: AccessMode,
     /// Reasoning effort, e.g. "high"; None leaves the CLI's default.
     pub effort: Option<&'a str>,

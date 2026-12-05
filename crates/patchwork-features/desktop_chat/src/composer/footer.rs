@@ -45,6 +45,7 @@ pub(super) struct FooterState {
     pub access: (&'static str, IconName),
     pub working: bool,
     pub busy: bool,
+    pub goal_open: bool,
     pub editing: bool,
     pub empty: bool,
     pub folder_missing: bool,
@@ -170,14 +171,17 @@ impl Composer {
             window,
             cx,
         );
-        if s.busy && !self.motion.was_busy {
+        let stoppable = s.busy || s.goal_open;
+        if stoppable && !self.motion.was_busy {
             self.motion.stop_seq = self.motion.stop_seq.wrapping_add(1);
         }
-        self.motion.was_busy = s.busy;
-        let stop = s.busy.then(|| {
+        self.motion.was_busy = stoppable;
+        let stop = stoppable.then(|| {
             let (bg, hover) = (t.bg_selected_muted, t.bg_hover);
             let label = if s.working {
                 "Stop the reply"
+            } else if s.goal_open {
+                "Stop the goal"
             } else {
                 "Stop background commands"
             };

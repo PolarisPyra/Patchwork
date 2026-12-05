@@ -24,7 +24,6 @@ use patchwork_client::local::core::worktree::WorktreeMark;
 use crate::ChatView;
 use crate::Composer;
 use crate::above_composer::agent_questions::{Answering, ChoiceForm};
-use crate::above_composer::goal_bar::GoalClear;
 use crate::above_composer::plan_steps::ShownPlan;
 use crate::above_composer::proposed_plan::ProposedPlans;
 use crate::above_composer::queued_messages::{ChatDrafts, QueuedEdit};
@@ -104,8 +103,6 @@ pub struct ChatUi {
     pub plan_last_running: Option<String>,
     pub shown_plan: Option<ShownPlan>,
     pub plan_fold_queued: Option<String>,
-    pub goal_clear: Option<GoalClear>,
-    pub goal_closed: Option<u64>,
     /// The open task's worktree and the strip that offers merging it.
     pub worktree: Option<WorktreeStrip>,
     /// The strips of tasks switched away from while a step ran or had something to say, by task
@@ -176,8 +173,6 @@ impl ChatUi {
             plan_last_running: None,
             shown_plan: None,
             plan_fold_queued: None,
-            goal_clear: None,
-            goal_closed: None,
             worktree: None,
             parked_worktrees: HashMap::new(),
             worktree_told: HashMap::new(),

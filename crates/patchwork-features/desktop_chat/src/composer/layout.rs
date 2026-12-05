@@ -298,6 +298,14 @@ impl Composer {
         // The send menu checks what the button does.
         self.queues = queue_next;
         let can_compact = chat.is_some_and(|t| !t.messages.is_empty()) && !working;
+        let goal = chat.and_then(|chat| chat.goal.as_ref()).filter(|goal| {
+            goal.status != patchwork_client::local::core::chats::GoalStatus::Complete
+        });
+        let goal_active = goal.is_some_and(|goal| {
+            goal.status == patchwork_client::local::core::chats::GoalStatus::Active
+        });
+        let goal_seconds =
+            goal.map(|goal| goal.seconds_used(patchwork_services::platform::now_ms()));
         let queued: Vec<Queued> = chat
             .map(|chat| {
                 chat.messages
@@ -310,10 +318,12 @@ impl Composer {
                     .collect()
             })
             .unwrap_or_default();
+        let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let row = WorkspaceState {
-            project: host.project(cx).map(|p| (p.name.clone(), p.path.clone())),
+            project,
             worktree_pick,
             worktree,
+            goal_seconds,
             queued: self.queued_chip(&queued, working, editing, &t, cx),
         };
         let editor = self.editor.read(cx);
@@ -364,6 +374,7 @@ impl Composer {
             access,
             working,
             busy,
+            goal_open: goal_pending,
             editing,
             empty,
             folder_missing,
@@ -375,6 +386,9 @@ impl Composer {
             .map(|chat| Tasks::of(chat, &host.tasks_listed_elsewhere(cx)))
             .unwrap_or_default();
         let tasks = self.tasks_chip(&tasks, &t, cx);
+        if goal_active {
+            self.tick_each_second(cx);
+        }
         let row = self.workspace_row(row, &footer.picks, &t, window, cx);
         let footer = self.footer(&footer, tasks, &t, window, cx);
         let sigil_menu = self.sigil_menu(agent, &provider_commands, &t, window, cx);

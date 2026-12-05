@@ -57,6 +57,8 @@ pub enum TaskEvent {
 pub enum Parsed {
     Event(ChatEvent),
     SessionId(String),
+    GoalReviewRequested(u64),
+    GoalReview(Value),
     GoalControlAcknowledged,
     TemporaryGoalPause(String),
     ResumeTemporaryGoal,

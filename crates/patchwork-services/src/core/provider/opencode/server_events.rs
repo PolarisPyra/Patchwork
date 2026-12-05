@@ -34,6 +34,12 @@ pub(in crate::core::provider::opencode) fn parse_serve(
             .into_iter()
             .collect(),
         Some("bridge.session_lost") => vec![Parsed::SessionLost],
+        Some("bridge.goal_review_requested") => v["id"]
+            .as_u64()
+            .map(Parsed::GoalReviewRequested)
+            .into_iter()
+            .collect(),
+        Some("bridge.goal_review") => vec![Parsed::GoalReview(v["result"].clone())],
         Some("bridge.commands") => vec![Parsed::SlashCommands(slash_commands(&v["commands"]))],
         Some("bridge.steered") => vec![Parsed::Steered],
         Some("bridge.steer_rejected") => vec![Parsed::SteerRejected(message_of(v))],

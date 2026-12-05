@@ -154,6 +154,12 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
     match v["type"].as_str() {
         Some("api.session") => vec![Parsed::SessionId(text("id").into())],
         Some("api.session_lost") => vec![Parsed::SessionLost],
+        Some("api.goal_review_requested") => v["id"]
+            .as_u64()
+            .map(Parsed::GoalReviewRequested)
+            .into_iter()
+            .collect(),
+        Some("api.goal_review") => vec![Parsed::GoalReview(v["result"].clone())],
         Some("api.commands") => vec![Parsed::SlashCommands(
             v["commands"]
                 .as_array()

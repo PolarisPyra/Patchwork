@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::compaction::Compaction;
 use super::idle::go_idle;
 use super::unprompted::{Lines, Next, Unprompted};
-use crate::core::chats::{Goal, MessageStatus};
+use crate::core::chats::{Goal, GoalStatus, MessageStatus};
 use crate::core::events::ChatEvent;
 use crate::core::logging::{AGENT_LOG, Data, Source};
 use crate::core::orchestration::output::stream::{Unsaved, publish};
@@ -99,6 +99,8 @@ pub(super) struct Reading {
     pub(super) reader: Box<dyn LineReader>,
     pub(super) caps: Capabilities,
     pub(super) goal: Option<Goal>,
+    pub(super) goal_review_pending: Option<(Goal, Option<String>)>,
+    pub(super) goal_review: Option<(Goal, Option<String>, GoalStatus, Option<String>)>,
     pub(super) has_text: bool,
     /// Whether the last event was text, which a streaming agent's next chunk continues.
     pub(super) last_was_text: bool,
@@ -163,6 +165,8 @@ impl Reading {
             turn,
             pid,
             goal,
+            goal_review_pending: None,
+            goal_review: None,
             has_text: false,
             last_was_text: false,
             steer_reply_empty: false,

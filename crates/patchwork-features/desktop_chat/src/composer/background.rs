@@ -302,7 +302,7 @@ impl Composer {
         )
     }
 
-    fn tick_each_second(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn tick_each_second(&mut self, cx: &mut Context<Self>) {
         if self.tasks.ticking {
             return;
         }

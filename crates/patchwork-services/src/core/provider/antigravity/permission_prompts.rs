@@ -295,6 +295,7 @@ mod tests {
             text: "",
             native_goal_objective: None,
             native_goal_paused: None,
+            native_goal_question_resume: None,
             attachments: &[],
             images: &[],
             session_id: None,

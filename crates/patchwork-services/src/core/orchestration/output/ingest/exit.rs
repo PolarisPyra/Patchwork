@@ -12,6 +12,7 @@ use crate::core::events::ChatEvent;
 use crate::core::logging::{AGENT_LOG, Data};
 use crate::core::orchestration::goal;
 use crate::core::orchestration::output::stream::publish;
+use crate::core::orchestration::output::usage::{TURN_OUTPUT, message_usage, record_request};
 use crate::core::orchestration::turn::end::{TurnEnd, finish};
 use crate::core::orchestration::turn::process::{exit_error, last_lines, with_remedy};
 use crate::core::provider::Parsed;
@@ -47,10 +48,12 @@ impl Reading {
             turn,
             pid,
             mut children,
+            mut requests,
             segments,
             completed,
             stream_error,
             session_lost,
+            mut goal_review,
             ..
         } = self;
         let exit = child.wait().ok();
@@ -82,8 +85,8 @@ impl Reading {
             pid,
         );
         let tail = stderr_tail.join().unwrap_or_default();
-        let cancelled = turn.cancelled.load(Ordering::SeqCst);
-        let (status, error) = if cancelled {
+        let mut cancelled = turn.cancelled.load(Ordering::SeqCst);
+        let (mut status, mut error) = if cancelled {
             (turn.core.runner.stopped_status(), None)
         } else if stream_error.is_some() || !exit.is_some_and(|s| s.success()) {
             let error = stream_error
@@ -93,6 +96,28 @@ impl Reading {
         } else {
             (MessageStatus::Complete, None)
         };
+        if goal_review.is_none()
+            && status == MessageStatus::Complete
+            && !cancelled
+            && !turn.idle.load(Ordering::SeqCst)
+            && let Some((review, usage)) = goal::claude_review::review(&turn, !children.is_empty())
+                .or_else(|| goal::transcript_review::review(&turn, !children.is_empty()))
+        {
+            goal_review = Some(review);
+            if let Some(usage) = usage {
+                let id = format!("{TURN_OUTPUT}goal-review-{}", uuid::Uuid::new_v4());
+                let message_id = record_request(&mut requests, id, usage, false, &turn.message_id);
+                turn.publish(ChatEvent::Usage {
+                    usage: message_usage(&requests, &message_id),
+                    message_id,
+                });
+            }
+        }
+        if !cancelled && turn.cancelled.load(Ordering::SeqCst) {
+            cancelled = true;
+            status = turn.core.runner.stopped_status();
+            error = None;
+        }
         // Subagents end with the agent that ran them.
         for (_, child) in children.drain() {
             publish(
@@ -119,8 +144,8 @@ impl Reading {
 
         // An agent that went idle had no active goal, and a turn that replaced it may have set one
         // since.
-        let goal_continues =
-            !turn.idle.load(Ordering::SeqCst) && goal::settle(&turn, status, cancelled, &segments);
+        let goal_continues = !turn.idle.load(Ordering::SeqCst)
+            && goal::settle(&turn, status, cancelled, &segments, goal_review.as_ref());
 
         let session_lost = session_lost && !cancelled;
         finish(

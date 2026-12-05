@@ -195,6 +195,8 @@ pub struct Goal {
     pub started_at: u64,
     /// Replies that ended with the goal still unmet.
     pub checks: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_reason: Option<String>,
     /// Seconds spent pursuing the goal before it was last made active.
     pub time_used_seconds: Option<u64>,
     /// Unix epoch milliseconds when the goal was last made active; the start when unset.

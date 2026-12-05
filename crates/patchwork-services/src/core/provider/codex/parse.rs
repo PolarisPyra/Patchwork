@@ -334,7 +334,15 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                                     )
                                 ) =>
                         {
-                            if (spec.native_goal_paused == Some(false)
+                            let resume_question =
+                                spec.native_goal_question_resume.filter(|objective| {
+                                    goal.is_null()
+                                        || (goal["status"] == "paused"
+                                            && goal["objective"].as_str() == Some(*objective))
+                                });
+                            if let Some(objective) = resume_question {
+                                out.push(Parsed::TemporaryGoalPause(objective.into()));
+                            } else if (spec.native_goal_paused == Some(false)
                                 || goal["status"] == "complete")
                                 && let (Some(objective), Some(status)) =
                                     (goal["objective"].as_str(), goal["status"].as_str())
