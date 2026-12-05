@@ -22,7 +22,7 @@ use crate::panes::PaneId;
 use super::transcript::message_list::{sync_transcript, transcript};
 use super::{backdrop, tabs};
 use super::top_right::buttons::header;
-use super::above_composer::{missing_folder, in_terminal, plan_steps, agent_questions};
+use super::above_composer::{missing_folder, in_terminal, agent_questions};
 use patchwork_design_theme::in_scheme;
 use crate::top_right::find_bar::FindState;
 
@@ -122,8 +122,6 @@ pub fn focused_chat<W: ChatWindow>(
         _ => empty_chat(w, &t, cx).into_any_element(),
     };
     let is_new = w.chat.as_ref().is_none_or(|t| t.messages.is_empty());
-    let steps = w.plan_steps(cx);
-    let plan = (!steps.is_empty()).then(|| plan_steps::plan_panel(w, &steps, &t, cx));
     let banner = w.approval_banner(cx);
     w.shown_choice = None;
     let prompt = agent_questions::panel(w, &t, window, cx);
@@ -169,7 +167,6 @@ pub fn focused_chat<W: ChatWindow>(
             .child(
                 div().w_full().flex_none().px_6().pb_4().child(
                     centred()
-                        .children(plan)
                         .children(banner)
                         .children(missing)
                         .children(away)

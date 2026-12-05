@@ -21,6 +21,7 @@ use patchwork_design_theme::text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
 use super::background::Tasks;
+use super::plan::TurnPlan;
 use super::queued::Queued;
 use super::footer::FooterState;
 use super::access_picker::access_of;
@@ -318,12 +319,14 @@ impl Composer {
                     .collect()
             })
             .unwrap_or_default();
+        let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
+            plan: self.plan_chip(turn_plan, &t, cx),
             queued: self.queued_chip(&queued, working, editing, &t, cx),
         };
         let editor = self.editor.read(cx);

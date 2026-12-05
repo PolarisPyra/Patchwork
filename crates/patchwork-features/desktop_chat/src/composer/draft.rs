@@ -168,6 +168,8 @@ pub struct Composer {
     pub(super) tasks: super::background::ChipState,
     /// The queued messages popover is open.
     pub(super) queue_open: bool,
+    /// The tasks button's state.
+    pub(super) plan: super::plan::PlanState,
     pub(super) motion: ComposerMotion,
 }
 
@@ -272,6 +274,7 @@ impl Composer {
             recalled: None,
             tasks: super::background::ChipState::default(),
             queue_open: false,
+            plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
