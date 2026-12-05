@@ -3,16 +3,19 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::App;
-use patchwork_client::{Pairing, Session};
+use patchwork_client::{Cache, Pairing, Session};
 use patchwork_mobile_shared::prefs::MobilePrefs;
 
 use super::pairing as saved;
 
 /// The file in the app's data folder that keeps mobile appearance and haptic preferences.
 const PREFS_FILE: &str = "prefs";
+
+/// The file in the app's data folder that keeps what was last shown of the paired Patchwork.
+const CACHE_FILE: &str = "cache.sqlite";
 
 /// Loads mobile appearance and haptic preferences kept in `dir`, and writes them back whenever
 /// Settings changes them.
@@ -35,6 +38,18 @@ pub(crate) fn keep_prefs(dir: PathBuf, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Shows the chats, projects and messages kept of the paired Patchwork before it connects, and
+/// keeps them as they change.
+pub(crate) fn keep_cache(dir: &Path, cx: &mut App) {
+    match Cache::open(&dir.join(CACHE_FILE)) {
+        Ok(cache) => {
+            let pairing = saved::load(dir).map(|(address, _)| address);
+            Session::keep_cache(cache, pairing.as_deref(), cx);
+        }
+        Err(error) => log::error!("failed to open the cache: {error:#}"),
+    }
 }
 
 /// Connects with the pairing kept in `dir`, when there is one, and keeps each new pairing there,

@@ -6,6 +6,7 @@
 
 mod agents;
 mod approvals;
+mod cache;
 mod chats;
 mod desktop_update;
 mod devices;
