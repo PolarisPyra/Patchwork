@@ -50,6 +50,7 @@ pub fn run(files: PathBuf) {
         gpui::init(cx);
         Session::init(cx);
         Session::set_about(about, cx);
+        crate::device::crashes::keep(&files, cx);
         crate::device::phone::connect(cx);
         keep_prefs(files.clone(), cx);
         keep_cache(&files, cx);
