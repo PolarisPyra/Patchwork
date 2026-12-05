@@ -10,9 +10,9 @@ use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::component::IconName;
 use crate::prelude::*;
 use patchwork_client::AppState;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Window, div, ease_out_quint,
@@ -95,19 +95,37 @@ const PIECE_ENTER: Duration = Duration::from_millis(200);
 const PIECE_RISE: f32 = 6.;
 const JUMP_ENTER: Duration = Duration::from_millis(180);
 
+fn arrival_is_recent(
+    entered: &HashMap<String, Instant>,
+    id: &str,
+    role: MessageRole,
+    now: Instant,
+) -> bool {
+    let duration = if role == MessageRole::User {
+        BUBBLE_ENTER
+    } else {
+        PIECE_ENTER
+    };
+    entered
+        .get(id)
+        .is_some_and(|at| now.saturating_duration_since(*at) < duration)
+}
+
 fn track_transcript_arrivals(
     seen: &mut HashSet<String>,
-    entered: &mut HashSet<String>,
+    entered: &mut HashMap<String, Instant>,
     primed: &mut bool,
     messages: &[Arc<Message>],
     same_chat: bool,
     expect_new: bool,
+    now: Instant,
 ) {
     if !same_chat {
         seen.clear();
         entered.clear();
         *primed = expect_new;
     }
+    entered.retain(|_, at| now.saturating_duration_since(*at) < BUBBLE_ENTER);
     let visible = messages.iter().filter(|m| !m.queued);
     if !*primed {
         let mut any = false;
@@ -123,7 +141,7 @@ fn track_transcript_arrivals(
     for m in visible {
         if !seen.contains(&m.id) {
             seen.insert(m.id.clone());
-            entered.insert(m.id.clone());
+            entered.insert(m.id.clone(), now);
         }
     }
 }
@@ -153,6 +171,7 @@ pub fn sync_transcript<W: ChatWindow>(w: &mut W, cx: &gpui::App) {
         &chat.messages,
         same_chat,
         expect_new,
+        Instant::now(),
     );
     let mut cut = std::mem::take(&mut w.transcript.pieces);
     if !same_chat && !resumed {
@@ -675,7 +694,12 @@ fn transcript_row<W: ChatWindow>(
     {
         return div().id(row).into_any_element();
     }
-    let entered = w.transcript.entered_messages.contains(&m.id);
+    let entered = arrival_is_recent(
+        &w.transcript.entered_messages,
+        &m.id,
+        m.role,
+        Instant::now(),
+    );
     let body = if m.role == MessageRole::User {
         let el = user_message::user_message(w, m, t, cx).into_any_element();
         if entered {
@@ -731,11 +755,12 @@ fn transcript_row<W: ChatWindow>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    use super::{compaction_state, track_transcript_arrivals};
-    use patchwork_client::local::core::chats::Message;
+    use super::{arrival_is_recent, compaction_state, track_transcript_arrivals};
+    use patchwork_client::local::core::chats::{Message, Role};
     use patchwork_design_theme::chat::turn_contents::Compaction;
 
     fn reply(status: &str, parts: &str) -> Message {
@@ -793,8 +818,9 @@ mod tests {
     #[test]
     fn transcript_arrivals_skip_loaded_history_and_animate_live_additions() {
         let mut seen = HashSet::new();
-        let mut entered = HashSet::new();
+        let mut entered = HashMap::new();
         let mut primed = false;
+        let now = Instant::now();
 
         let m1 = msg("m1", "user", false);
         let m2 = msg("m2", "assistant", false);
@@ -806,6 +832,7 @@ mod tests {
             &[Arc::clone(&m1), Arc::clone(&m2), Arc::clone(&m3_queued)],
             false,
             false,
+            now,
         );
         assert!(primed);
         assert!(entered.is_empty());
@@ -821,14 +848,47 @@ mod tests {
             &[Arc::clone(&m1), m2, m3_sent, m4],
             true,
             false,
+            now,
         );
-        assert!(!entered.contains("m1"));
-        assert!(entered.contains("m3"));
-        assert!(entered.contains("m4"));
+        assert!(!entered.contains_key("m1"));
+        assert!(entered.contains_key("m3"));
+        assert!(entered.contains_key("m4"));
+        assert!(arrival_is_recent(&entered, "m3", Role::User, now));
+        assert!(!arrival_is_recent(
+            &entered,
+            "m3",
+            Role::User,
+            now + Duration::from_secs(1)
+        ));
+        assert!(!arrival_is_recent(
+            &entered,
+            "m4",
+            Role::Assistant,
+            now + Duration::from_secs(1)
+        ));
 
-        track_transcript_arrivals(&mut seen, &mut entered, &mut primed, &[m1], false, true);
+        track_transcript_arrivals(
+            &mut seen,
+            &mut entered,
+            &mut primed,
+            &[Arc::clone(&m1)],
+            true,
+            false,
+            now + Duration::from_secs(1),
+        );
+        assert!(entered.is_empty());
+
+        track_transcript_arrivals(
+            &mut seen,
+            &mut entered,
+            &mut primed,
+            &[m1],
+            false,
+            true,
+            now,
+        );
         assert!(primed);
-        assert!(entered.contains("m1"));
+        assert!(entered.contains_key("m1"));
     }
 }
 
