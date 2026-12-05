@@ -259,15 +259,13 @@ impl MarkdownPlugin for Chips {
         &self,
         node: &MarkdownNode,
         context: &InlineRenderContext,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
         let chip = node.data::<Chip>()?;
         let (ink, background) = theme(cx).chip(chip.sigil);
         let font = context.text_style().font();
         let (size, height) = (context.font_size(), context.line_height());
-        let text_system = window.text_system();
-        let baseline = text_system.baseline_offset(text_system.resolve_font(&font), size, height);
         let id = ElementId::from(("chip", hash_of(node.as_markdown())));
         let element = div()
             .id(id)
@@ -284,7 +282,7 @@ impl MarkdownPlugin for Chips {
                 el.cursor_pointer()
                     .on_click(move |_, window, cx| open_link(&url, window, cx))
             });
-        Some(InlineElement::new(element).with_baseline(baseline))
+        Some(InlineElement::new(element))
     }
 }
 
