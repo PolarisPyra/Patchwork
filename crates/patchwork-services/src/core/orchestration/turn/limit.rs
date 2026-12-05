@@ -1,8 +1,4 @@
-//! A turn the agent's usage limit ended: when that limit resets, and resuming the turn then.
-//!
-//! The reply of such a turn ends with an error while one of the agent's usage windows is used
-//! up. The user can ask for the turn to resume once the window resets; the wait is saved, so it
-//! outlasts a restart, and a reset that passed while the app was closed resumes at launch.
+//! Usage-limit status for interrupted turns.
 
 // Rust guideline compliant 2026-10-09
 
@@ -69,7 +65,7 @@ impl LimitWait {
         Some(Self {
             at: lines.next()?.parse().ok()?,
             message_id: lines.next()?.into(),
-            on: lines.next() != Some("off"),
+            on: false,
         })
     }
 }
@@ -291,35 +287,11 @@ impl Core {
             .map(|wait| wait.at)
     }
 
-    /// Sets the chat's failed turn to resume once its agent's usage limit has reset, and
-    /// returns when.
-    ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, when its last reply did not fail on a usage
-    /// limit that is still to reset, or when the wait cannot be saved.
-    pub fn resume_at_limit_reset(&self, chat_id: &str) -> Result<u64, Error> {
-        let chat = self.chat(chat_id)?;
-        let reset = self
-            .limit_reset(&chat)
-            .ok_or("This reply did not stop on a usage limit that is still to reset")?;
-        let message_id = chat
-            .resumable_reply()
-            .map(|m| m.id.clone())
-            .ok_or("This reply cannot be resumed")?;
-        let at = reset + MARGIN_MS;
-        // Saved and noted under the one lock, so a cancel lands before both or after both.
-        let mut waits = self.runner.limit_waits.lock();
-        let waits = waits.as_mut().unwrap_or_else(|e| e.get_mut());
-        let wait = LimitWait {
-            at,
-            message_id,
-            on: true,
-        };
-        self.store.set_state(&key(chat_id), &wait.saved())?;
-        waits.insert(chat_id.into(), wait);
-        self.drop_reset_notices(chat_id);
-        Ok(at)
+    /// Always returns an error because continuation requires user action.
+    pub fn resume_at_limit_reset(&self, _chat_id: &str) -> Result<u64, Error> {
+        Err("Automatic continuation is disabled; resume the chat manually".into())
     }
 
     /// Stops the chat's turn from resuming when its limit resets. The wait is kept, switched
@@ -338,9 +310,6 @@ impl Core {
         self.store.set_state(&key(chat_id), &wait.saved())
     }
 
-    /// Takes up the waits an earlier session saved, and resumes each turn as its limit resets,
-    /// for the life of the app. A Patchwork running beside another waits on none, as it resumes
-    /// none.
     pub fn start_limit_resumes(self: &Arc<Self>) {
         if !self.store.owns_data() {
             return;
@@ -435,6 +404,20 @@ impl Core {
                     "could not resume {{chat}} after its usage limit reset: {{error}}"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LimitWait;
+
+    #[test]
+    fn saved_waits_never_resume_automatically() {
+        for saved in ["123\nreply", "123\nreply\noff"] {
+            let wait = LimitWait::read(saved).expect("valid saved wait");
+            assert!(!wait.on);
+            assert_eq!(wait.message_id, "reply");
         }
     }
 }

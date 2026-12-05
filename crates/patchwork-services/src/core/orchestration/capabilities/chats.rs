@@ -8,10 +8,9 @@ use serde_json::{Value, json};
 
 use super::types::Ctx;
 use crate::core::Error;
-use crate::core::events::{ChatEvent, ChatEventEnvelope, WindowCommand};
+use crate::core::events::WindowCommand;
 use crate::core::gateway::options;
-use crate::core::notifications::{Notices, resets_in};
-use crate::core::system::now_ms;
+use crate::core::notifications::Notices;
 use crate::core::chats::{Chat, tools};
 
 /// The most chats offered when a name fits several.
@@ -121,14 +120,6 @@ pub(super) fn chat(ctx: &Ctx<'_>, args: &Value) -> Result<Chat, Error> {
     }
 }
 
-/// Tells the window that what the chat runs with, or its place in the list, changed.
-fn changed(ctx: &Ctx<'_>, chat_id: &str) {
-    ctx.core.emit(ChatEventEnvelope {
-        chat_id: chat_id.to_string(),
-        event: ChatEvent::OptionsChanged,
-    });
-}
-
 /// Changes what a chat runs with: its agent, model and access.
 pub(super) fn set_options(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
     let chat = chat(ctx, args)?;
@@ -231,17 +222,4 @@ pub(super) fn notices(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
 pub(super) fn unmute_all(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
     let unmuted = ctx.core.unmute_all()?;
     Ok(json!({"unmuted": unmuted}).to_string())
-}
-
-/// Sets a chat that stopped at its agent's usage limit to continue when the limit resets.
-pub(super) fn resume_at_reset(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
-    let chat = chat(ctx, args)?;
-    let at = ctx.core.resume_at_limit_reset(&chat.id)?;
-    changed(ctx, &chat.id);
-    Ok(json!({
-        "chat": chat.title,
-        "continues_at_epoch_ms": at,
-        "continues": resets_in(at, now_ms()),
-    })
-    .to_string())
 }
