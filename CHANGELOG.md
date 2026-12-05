@@ -3,6 +3,19 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.17] - 2026-12-05
+
+## What's Changed
+* fix(chat): keep the turn rail centered in the window by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/511
+* fix(usage): read Claude limits after the sign-in expires, and stop calling missing limits a failure by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/509
+* feat(android): native Android views on Loom, and remove iOS and web by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/514
+* fix(mobile): space after # in chat names, and "Patchwork for PC" by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/513
+* feat(settings): copy the version info from Settings, Updates by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/510
+* feat(sidebar): mark unread replies, keyboard navigation, and fewer redraws by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/512
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.16...26.12.17
+
 ## [26.12.16] - 2026-12-04
 
 ## What's Changed

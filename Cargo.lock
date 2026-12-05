@@ -5919,7 +5919,7 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "patchwork"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "embed-resource",
  "mimalloc",
@@ -5928,7 +5928,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-android"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "android_logger",
  "gpui-kit",
@@ -5950,7 +5950,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-app"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-client"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -5998,7 +5998,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-canvas"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
@@ -6009,7 +6009,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-chat"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "futures",
  "gpui-kit",
@@ -6025,7 +6025,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-dialogs"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
@@ -6036,7 +6036,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-dock"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "futures",
  "gpui-kit",
@@ -6051,7 +6051,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-onboarding"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "log",
@@ -6063,7 +6063,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-orchestrator"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "log",
@@ -6075,7 +6075,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-search"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-ui",
@@ -6083,7 +6083,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-settings"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6102,7 +6102,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-sidebar"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "log",
@@ -6114,7 +6114,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-source-control"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "log",
@@ -6126,7 +6126,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-desktop-usage"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
@@ -6137,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-domain"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -6145,7 +6145,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-mobile-chat"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "image",
@@ -6158,7 +6158,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-mobile-drawer"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
@@ -6169,7 +6169,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-mobile-pairing"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "image",
@@ -6182,7 +6182,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-mobile-settings"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "gpui-kit",
  "patchwork-client",
@@ -6194,7 +6194,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-mobile-shared"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -6208,7 +6208,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-protocol"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "patchwork-domain",
  "serde",
@@ -6217,7 +6217,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-services"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "argon2",
  "async-io",
@@ -6268,7 +6268,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-socket"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "log",
  "polling",
@@ -6277,7 +6277,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-storage"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "patchwork-domain",
  "rusqlite",
@@ -6286,7 +6286,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-ui"
-version = "26.12.16"
+version = "26.12.17"
 dependencies = [
  "base64 0.22.1",
  "chrono",
