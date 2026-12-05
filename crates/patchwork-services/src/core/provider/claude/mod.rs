@@ -15,7 +15,7 @@ mod todos;
 pub use crate::providers::claude::{
     auth, cli, configured_model, entrypoint, home, models, settings_file,
 };
-pub(crate) use crate::providers::claude::{credentials, mcp_signed_in};
+pub(crate) use crate::providers::claude::{credentials, mcp_signed_in, refresh_sign_in};
 #[doc(inline)]
 pub use input::{
     approval_reply, background_task, interrupt, steer_message, stop_task, turn_args, user_message,

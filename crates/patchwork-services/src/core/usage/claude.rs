@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::core::provider::claude::credentials;
+use crate::core::provider::claude::{credentials, refresh_sign_in};
 use crate::core::system::time::parse_rfc3339_ms;
 use crate::core::system::now_ms;
 use crate::core::usage::{UsageWindow, ProviderUsage};
@@ -33,15 +33,16 @@ const WINDOWS: [(&str, &str); 4] = [
 ];
 
 pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
-    let creds = credentials().ok_or("Not signed in with a Claude subscription")?;
+    let mut creds = credentials().ok_or("Not signed in with a Claude subscription")?;
+    if expired(&creds) {
+        refresh_sign_in();
+        creds = credentials().ok_or("Not signed in with a Claude subscription")?;
+    }
     let oauth = &creds["claudeAiOauth"];
     let token = oauth["accessToken"]
         .as_str()
         .ok_or("Not signed in with a Claude subscription")?;
-    if oauth["expiresAt"]
-        .as_u64()
-        .is_some_and(|exp| exp < now_ms())
-    {
+    if expired(&creds) {
         return Err("Sign-in expired — run `claude` to refresh it".into());
     }
     out.plan = oauth["subscriptionType"].as_str().map(String::from);
@@ -88,6 +89,13 @@ pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
         out.plan = Some(plan);
     }
     Ok(out)
+}
+
+/// Whether the access token in `creds` has expired. Claude Code refreshes it only when it runs.
+fn expired(creds: &Value) -> bool {
+    creds["claudeAiOauth"]["expiresAt"]
+        .as_u64()
+        .is_some_and(|exp| exp < now_ms())
 }
 
 /// The live plan, asked for at most once per `PLAN_FRESH_FOR`, failures included,

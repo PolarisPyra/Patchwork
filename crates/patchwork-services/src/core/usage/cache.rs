@@ -67,19 +67,9 @@ fn fetch(kind: AgentKind) -> Result<ProviderUsage, Failure> {
         AgentKind::Claude => claude::usage(empty(kind)),
         AgentKind::Codex => codex::usage(empty(kind)).map_err(Failure::from),
         AgentKind::Antigravity => antigravity::usage(empty(kind)).map_err(Failure::from),
-        // OpenCode bills through the providers it is signed in to and reports no plan limits.
-        AgentKind::OpenCode => Ok(ProviderUsage {
-            error: Some("OpenCode has no plan limits to show".into()),
-            ..empty(kind)
-        }),
-        AgentKind::Api => Ok(ProviderUsage {
-            error: Some("API providers bill per token and have no plan limits to show".into()),
-            ..empty(kind)
-        }),
-        _ => Ok(ProviderUsage {
-            error: Some("This agent reports no plan limits".into()),
-            ..empty(kind)
-        }),
+        // OpenCode bills through the providers it is signed in to, and API providers per token:
+        // neither has plan limits, which is not a failure to read them.
+        _ => Ok(empty(kind)),
     }
 }
 
@@ -189,6 +179,7 @@ impl UsageCache {
                 blocked_until: None,
             },
             Err(failure) => {
+                log::warn!(agent:? = kind, error:% = failure.message; "could not read {{agent}} usage: {{error}}");
                 // Keep the last good numbers, with the reason they are not current.
                 let mut usage = entries
                     .get(&kind)
