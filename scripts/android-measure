@@ -8,7 +8,7 @@
 # open for the scroll. The scroll swipes up and down over the middle of the screen; open the screen
 # to measure, such as a long chat, before running it with --no-start.
 #
-# It needs adb and one connected device or emulator, and the app installed (scripts/cargo-android).
+# It needs adb and one connected device or emulator, and the app installed (./gradlew installDebug or installRelease in apps/android).
 set -euo pipefail
 
 package=dev.patchwork.ade.android

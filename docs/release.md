@@ -59,7 +59,7 @@ The Release workflow (`.github/workflows/release.yml`) runs these jobs:
    notes at the top of `CHANGELOG.md` as `## [YY.M.N] - YYYY-MM-DD`, for the builds only.
 2. `linux`, `windows`, `macos` and `android` build the four apps and the helpers at that
    version, side by side. `android` builds `Patchwork_android.apk` for arm64 and x86_64 phones with
-   `scripts/cargo-android`, signed with the Android release key (below).
+   Gradle (`apps/android`), signed with the Android release key (below).
 3. `publish` starts once all four are built. It signs every file, pushes the tag with the release
    deploy key, publishes the release with all of them at once, announces it on Discord, and commits
    the version and the notes to `main` as "Release YY.M.N". The tag is pushed with the deploy key

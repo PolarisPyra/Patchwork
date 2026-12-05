@@ -92,9 +92,9 @@ Run on a phone or an emulator, with a chat of a few hundred messages:
 
 ## Not yet decided
 
-- **AndroidX.** The APK is built by `scripts/cargo-android` with `aapt2`, `javac` and `d8`, so
-  the host uses only the platform SDK. `RecyclerView`, Macrobenchmark and instrumented tests need
-  AndroidX, which needs Gradle (or fetching its libraries by hand). The bounded transcript above
+- **AndroidX.** The APK is built by Gradle (`apps/android/build.gradle.kts`), but the host uses
+  only the platform SDK. `RecyclerView`, Macrobenchmark and instrumented tests need AndroidX
+  libraries. The bounded transcript above
   stands in for `RecyclerView` until measurements show it is not enough.
 - **Loom as the UI.** Loom is kept while a Rust-described chat screen meets the checks above. If
   it cannot, the screens move to native Android over the same client, and the frame contract
