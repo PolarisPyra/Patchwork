@@ -10,30 +10,22 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Compatibility, Features, Method, NoParams};
-use patchwork_protocol::app::{AgentParams, DesktopUpdate, ServerInfo};
-use patchwork_protocol::app::ProjectParams;
-use patchwork_protocol::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
+use patchwork_protocol::{Capabilities, Compatibility, Method, NoParams};
+use patchwork_protocol::app::{DesktopUpdate, ServerInfo};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, DescribeDevice, GetServerInfo,
-    GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListChats, ListDevices,
-    ListModels, ListMessages, ListProjects, RemoveProject, RevokeDevice, SendTurn, SteerTurn,
-    StopTurn, UnqueueTurn, UpdateChat,
+    DescribeDevice, GetServerInfo, ListDevices, ListProjects, RevokeDevice,
 };
 use patchwork_protocol::pushes::{Appended, Push};
-use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Upload};
-use patchwork_protocol::usage::UsageParams;
 
 use crate::stores::{
-    AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore,
-    Pairing, PendingApproval, RemoteProjectsStore, UsageStore,
+    AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
+    RemoteProjectsStore, UsageStore,
 };
 use crate::transport::{Arrival, ClientError, Ended, RemoteTransport, Transport};
 
 /// How long the session waits before its second try to open a lost socket again. The first try
 /// is made at once, and each wait after is twice the one before.
-const DESKTOP_UPDATE_POLL: Duration = Duration::from_secs(1);
 const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 /// The longest it waits between tries.
 const RECONNECT_MOST: Duration = Duration::from_secs(5);
@@ -68,19 +60,19 @@ pub struct Session {
     pub desktop_update: Option<DesktopUpdate>,
     /// Why the last ask to update the computer failed.
     pub desktop_update_error: Option<String>,
-    polling_desktop_update: bool,
+    pub(crate) polling_desktop_update: bool,
     /// What this device is: its model, system and app version, which it tells the Patchwork
     /// on pairing and on each connect so its list of devices shows more than a name.
     pub about: DeviceAbout,
     /// What keeps a loaded list and the pushes around it in the order the Patchwork sent them.
-    order: Order,
+    pub(crate) order: Order,
 }
 
 impl Global for Session {}
 
 /// What a loaded list holds, which is what pushes it has to be put in order with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Loaded {
+pub(crate) enum Loaded {
     /// The chats.
     Chats,
     /// One chat's messages.
@@ -108,17 +100,17 @@ impl Loaded {
 /// a push older than its list is skipped, and the pushes taken while a list loads are taken
 /// again after it.
 #[derive(Debug, Default)]
-struct Order {
+pub(crate) struct Order {
     /// How many lists are loading.
-    loading: usize,
+    pub(crate) loading: usize,
     /// The pushes taken while one is, each with when it came.
-    since: Vec<(u64, Push)>,
+    pub(crate) since: Vec<(u64, Push)>,
     /// When the chats last loaded came.
-    chats_at: u64,
+    pub(crate) chats_at: u64,
     /// When each chat's messages last loaded came.
-    messages_at: HashMap<String, u64>,
+    pub(crate) messages_at: HashMap<String, u64>,
     /// The chats whose messages are loading.
-    messages_loading: HashSet<String>,
+    pub(crate) messages_loading: HashSet<String>,
 }
 
 impl Order {
@@ -134,7 +126,7 @@ impl Order {
         }
     }
 
-    fn is_behind_messages(&self, at: u64, chat_id: &str) -> bool {
+    pub(crate) fn is_behind_messages(&self, at: u64, chat_id: &str) -> bool {
         self.messages_at
             .get(chat_id)
             .is_some_and(|loaded| at < *loaded)
@@ -385,139 +377,6 @@ impl Session {
         Self::load_desktop_update(cx);
     }
 
-    /// Loads where updating Patchwork on the computer stands, and asks again while it checks or
-    /// downloads. A Patchwork that can't update from here leaves it empty.
-    pub fn load_desktop_update(cx: &mut App) {
-        let unsupported = Self::get(cx)
-            .server
-            .as_ref()
-            .is_some_and(|s| !s.has_feature(Features::UPDATES));
-        if !unsupported {
-            Self::ask_desktop_update::<GetUpdate>(cx);
-        }
-    }
-
-    /// Asks the computer to download the newest Patchwork and restart into it.
-    pub fn install_desktop_update(cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| session.desktop_update_error = None);
-        Self::ask_desktop_update::<InstallUpdate>(cx);
-    }
-
-    fn ask_desktop_update<M: Method<Params = NoParams, Output = DesktopUpdate>>(cx: &mut App) {
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
-            return;
-        };
-        let source = Arc::downgrade(&transport);
-        let task = cx.background_spawn(async move { transport.call::<M>(&NoParams {}) });
-        cx.spawn(async move |cx| {
-            let answer = task.await;
-            let poll = cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
-                    return false;
-                }
-                cx.update_global::<Self, _>(|session, _| {
-                    match answer {
-                        Ok(update) => {
-                            session.desktop_update_error = None;
-                            session.desktop_update = Some(update);
-                        }
-                        Err(e) if M::NAME == InstallUpdate::NAME => {
-                            session.desktop_update_error = Some(e.to_string());
-                        }
-                        Err(_) => session.desktop_update = None,
-                    }
-                    let poll = !session.polling_desktop_update
-                        && session
-                            .desktop_update
-                            .as_ref()
-                            .is_some_and(DesktopUpdate::is_busy);
-                    session.polling_desktop_update |= poll;
-                    poll
-                })
-            });
-            if poll {
-                cx.background_executor().timer(DESKTOP_UPDATE_POLL).await;
-                cx.update(|cx| {
-                    cx.update_global::<Self, _>(|session, _| {
-                        session.polling_desktop_update = false;
-                    });
-                    if Self::get(cx).connection.is_through(&source) {
-                        Self::load_desktop_update(cx);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Loads the agents and the default one. A Patchwork without them leaves the pickers empty.
-    pub fn load_agents(cx: &mut App) {
-        Self::call_then::<ListAgents>(NoParams {}, cx, |session, answer| {
-            if let Ok(list) = answer {
-                session.agents.list = list;
-            }
-        });
-        Self::call_then::<GetSettings>(NoParams {}, cx, |session, answer| {
-            if let Ok(settings) = answer {
-                session.agents.default_agent = Some(settings.default_agent);
-            }
-        });
-    }
-
-    /// Loads the models agent `agent` offers, unless they are loaded or on their way.
-    pub fn load_models(agent: String, cx: &mut App) {
-        let agents = &Self::get(cx).agents;
-        if agents.models.contains_key(&agent) || agents.loading.contains(&agent) {
-            return;
-        }
-        cx.update_global::<Self, _>(|session, _| {
-            session.agents.loading.insert(agent.clone());
-        });
-        let params = AgentParams {
-            agent: agent.clone(),
-        };
-        Self::call_then::<ListModels>(params, cx, move |session, answer| {
-            session.agents.loading.remove(&agent);
-            match answer {
-                Ok(models) => {
-                    session.agents.unlisted.remove(&agent);
-                    session.agents.models.insert(agent, models);
-                }
-                Err(_) => {
-                    session.agents.unlisted.insert(agent);
-                }
-            }
-        });
-    }
-
-    /// Picks the agent and model the chat being drafted is made on.
-    pub fn pick_draft_model(agent: String, model: Option<String>, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            if let Some(draft) = session.chats.draft.as_mut() {
-                draft.agent = Some(agent);
-                draft.model = model;
-            }
-        });
-    }
-
-    /// Moves chat `chat_id` to `agent` and `model`. The list shows it at once, and a refusal
-    /// loads the chats again.
-    pub fn set_chat_model(chat_id: String, agent: String, model: Option<String>, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.update(&chat_id, |c| {
-                c.agent.clone_from(&agent);
-                c.model.clone_from(&model);
-            });
-        });
-        let params = UpdateChatParams {
-            chat_id,
-            agent: Some(agent),
-            model,
-            ..Default::default()
-        };
-        Self::change::<UpdateChat>(params, cx);
-    }
-
     /// Opens `transport`'s socket again once it closes, while it is the session's transport.
     /// A refused token ends the session: the device has to pair again.
     fn watch(transport: &Arc<dyn Transport>, cx: &mut App) {
@@ -593,470 +452,6 @@ impl Session {
         .detach();
     }
 
-    /// Loads the chat list anew.
-    pub fn reload_chats(cx: &mut App) {
-        Self::load::<ListChats>(
-            NoParams {},
-            Loaded::Chats,
-            cx,
-            |session, answer| match answer {
-                Ok((chats, at)) => {
-                    if at >= session.order.chats_at {
-                        session.order.chats_at = at;
-                        session.chats.list = chats;
-                    }
-                }
-                Err(e) => session.connection.error = Some(e.to_string()),
-            },
-        );
-    }
-
-    /// Opens chat `chat_id` and loads its messages. Messages kept from an earlier visit, or
-    /// fetched ahead, show at once while the Patchwork's answer brings them up to date.
-    pub fn open(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.draft = None;
-            let was = session.chats.open.replace(chat_id.clone());
-            session.messages.switch(was.as_deref(), Some(&chat_id));
-        });
-        Self::load_messages(chat_id, cx);
-    }
-
-    /// Fetches chat `chat_id`'s messages ahead of its opening, unless they are kept already, so
-    /// it opens at once.
-    pub fn prefetch(chat_id: String, cx: &mut App) {
-        let session = Self::get(cx);
-        if session.chats.is_open(&chat_id) || session.messages.has_kept(&chat_id) {
-            return;
-        }
-        Self::load_messages(chat_id, cx);
-    }
-
-    /// Makes a chat in project `project_id`, or in none, on the Patchwork's defaults, and opens
-    /// it once made.
-    pub fn create_chat(project_id: Option<String>, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.draft = None;
-            let was = session.chats.open.take();
-            session.messages.switch(was.as_deref(), None);
-        });
-        let params = NewChatParams {
-            project_id,
-            ..NewChatParams::default()
-        };
-        Self::call::<CreateChat>(params, cx, |session, chat| {
-            session.chats.open = Some(chat.id.clone());
-            session.chats.upsert(chat);
-        });
-    }
-
-    /// Moves chat `chat_id` to the archive on the Patchwork, closing it when it is open. The list
-    /// marks it archived at once; a failure loads the chats again, which brings it back.
-    pub fn archive_chat(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.messages.forget(&chat_id);
-            if session.chats.close(&chat_id) {
-                session.messages.clear();
-            }
-            session
-                .chats
-                .update(&chat_id, |c| c.archived_at = Some(now_ms()));
-        });
-        let params = ArchiveParams {
-            chat_id,
-            archived: true,
-        };
-        Self::change::<ArchiveChat>(params, cx);
-    }
-
-    /// Brings chat `chat_id` back from the archive, as an undo of [`Self::archive_chat`] does.
-    pub fn unarchive_chat(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.update(&chat_id, |c| c.archived_at = None);
-        });
-        let params = ArchiveParams {
-            chat_id,
-            archived: false,
-        };
-        Self::change::<ArchiveChat>(params, cx);
-    }
-
-    /// Renames chat `chat_id` to `title`, trimmed. An empty title changes nothing.
-    pub fn rename_chat(chat_id: String, title: &str, cx: &mut App) {
-        let title = title.trim().to_string();
-        if title.is_empty() {
-            return;
-        }
-        cx.update_global::<Self, _>(|session, _| {
-            session
-                .chats
-                .update(&chat_id, |c| c.title.clone_from(&title));
-        });
-        let params = UpdateChatParams {
-            chat_id,
-            title: Some(title),
-            pinned: None,
-            ..Default::default()
-        };
-        Self::change::<UpdateChat>(params, cx);
-    }
-
-    /// Pins chat `chat_id` to the top of the lists, or unpins it. Only a chat in a project can
-    /// be pinned; the Patchwork refuses the rest, and the list then shows it unpinned again.
-    pub fn pin_chat(chat_id: String, pinned: bool, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.update(&chat_id, |c| c.pinned = pinned);
-        });
-        let params = UpdateChatParams {
-            chat_id,
-            title: None,
-            pinned: Some(pinned),
-            ..Default::default()
-        };
-        Self::change::<UpdateChat>(params, cx);
-    }
-
-    /// Deletes chat `chat_id` for good on the Patchwork. The list drops it at once; a failure
-    /// loads the chats again, which brings it back.
-    pub fn delete_chat(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.approvals.forget_chat(&chat_id);
-            session.messages.forget(&chat_id);
-            if session.chats.remove(&chat_id) {
-                session.messages.clear();
-            }
-        });
-        Self::change::<DeleteChat>(ChatParams { chat_id }, cx);
-    }
-
-    /// Removes project `project_id` and its chats from the Patchwork; the folder stays on the
-    /// computer. The list drops it at once; a failure loads the list again, which brings it back.
-    pub fn remove_project(project_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.projects.list.retain(|p| p.id != project_id);
-            session
-                .chats
-                .list
-                .retain(|c| c.project_id.as_deref() != Some(project_id.as_str()));
-        });
-        Self::change::<RemoveProject>(ProjectParams { project_id }, cx);
-    }
-
-    /// Loads chat `chat_id`'s messages: the open chat shows them, and another keeps them for
-    /// when it opens.
-    fn load_messages(chat_id: String, cx: &mut App) {
-        if Self::get(cx).connection.transport.is_none() {
-            return;
-        }
-        let already = cx.update_global::<Self, _>(|session, _| {
-            !session.order.messages_loading.insert(chat_id.clone())
-        });
-        // The answer on its way brings the chat up to date, and the pushes since with it.
-        if already {
-            return;
-        }
-        let params = ChatParams {
-            chat_id: chat_id.clone(),
-        };
-        let loaded = Loaded::Messages(chat_id.clone());
-        Self::load::<ListMessages>(params, loaded, cx, move |session, answer| {
-            session.order.messages_loading.remove(&chat_id);
-            let (messages, at) = match answer {
-                Ok(answer) => answer,
-                Err(e) => {
-                    session.connection.error = Some(e.to_string());
-                    return;
-                }
-            };
-            if session.order.is_behind_messages(at, &chat_id) {
-                return;
-            }
-            session.loaded_messages_at(&chat_id, at);
-            for message in &messages {
-                session.approvals.note(message);
-            }
-            if session.chats.is_open(&chat_id) {
-                session.messages.list = messages;
-            } else {
-                session.messages.keep(&chat_id, messages);
-            }
-        });
-    }
-
-    /// Closes the open chat, keeping its messages for when it opens again.
-    pub fn close(cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            session.chats.draft = None;
-            let was = session.chats.open.take();
-            session.messages.switch(was.as_deref(), None);
-        });
-    }
-
-    /// Begins a chat in project `project_id`, or in none, closing the open chat.
-    ///
-    /// The Patchwork makes the chat when its first message is sent, so a new chat left empty
-    /// leaves nothing in the list.
-    pub fn start_draft(project_id: Option<String>, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
-            let was = session.chats.open.take();
-            session.messages.switch(was.as_deref(), None);
-            let picked = session.chats.draft.take().unwrap_or_default();
-            session.chats.draft = Some(Draft {
-                project_id,
-                agent: picked.agent,
-                model: picked.model,
-            });
-        });
-    }
-
-    /// Sends `text` to the open chat, with `files`, each a name and what it holds. While a turn
-    /// runs it steers that turn, or with `queue` waits for it to end.
-    pub fn send(text: String, files: Vec<(String, Vec<u8>)>, queue: bool, cx: &mut App) {
-        use base64::Engine as _;
-        let uploads = files
-            .into_iter()
-            .map(|(name, bytes)| Upload {
-                name,
-                data: base64::prelude::BASE64_STANDARD.encode(bytes),
-            })
-            .collect();
-        let chats = &Self::get(cx).chats;
-        let Some(chat_id) = chats.open.clone() else {
-            if let Some(draft) = chats.draft.clone() {
-                Self::send_draft(draft, text, uploads, cx);
-            }
-            return;
-        };
-        let params = SendParams {
-            chat_id,
-            text,
-            uploads,
-            queue,
-        };
-        Self::call::<SendTurn>(params, cx, |_, _| {});
-    }
-
-    /// Makes the chat `draft` began and sends `text` with `uploads` as its first message.
-    ///
-    /// The made chat opens unless another was opened meanwhile. When the Patchwork can't make
-    /// it, the draft stays, so the next send tries again.
-    fn send_draft(draft: Draft, text: String, uploads: Vec<Upload>, cx: &mut App) {
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
-            return;
-        };
-        // Taken now, so a second send while the first is on its way makes no second chat.
-        cx.update_global::<Self, _>(|session, _| session.chats.draft = None);
-        let params = NewChatParams {
-            project_id: draft.project_id.clone(),
-            agent: draft.agent.clone(),
-            model: draft.model.clone(),
-            ..NewChatParams::default()
-        };
-        let source = Arc::downgrade(&transport);
-        let task = cx.background_spawn(async move { transport.call::<CreateChat>(&params) });
-        cx.spawn(async move |cx| {
-            let answer = task.await;
-            cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
-                    return;
-                }
-                match answer {
-                    Ok(chat) => {
-                        let chat_id = chat.id.clone();
-                        cx.update_global::<Self, _>(|session, _| {
-                            session.made_from_draft(chat);
-                        });
-                        let params = SendParams {
-                            chat_id,
-                            text,
-                            uploads,
-                            queue: false,
-                        };
-                        Self::call::<SendTurn>(params, cx, |_, _| {});
-                    }
-                    Err(e) => cx.update_global::<Self, _>(|session, _| {
-                        session.connection.error = Some(e.to_string());
-                        if session.chats.open.is_none() {
-                            session.chats.draft.get_or_insert(draft);
-                        }
-                    }),
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Lists `chat`, just made from a draft, and opens it unless another chat was opened since.
-    fn made_from_draft(&mut self, chat: Chat) {
-        if self.chats.open.is_none() {
-            self.chats.open = Some(chat.id.clone());
-            self.messages.switch(None, Some(&chat.id));
-        }
-        self.chats.upsert(chat);
-    }
-
-    /// Sends the open chat's queued message `message_id` into its running turn now.
-    pub fn steer(message_id: String, cx: &mut App) {
-        let Some(chat_id) = Self::get(cx).chats.open.clone() else {
-            return;
-        };
-        Self::call::<SteerTurn>(
-            QueuedParams {
-                chat_id,
-                message_id,
-            },
-            cx,
-            |_, ()| {},
-        );
-    }
-
-    /// Takes the open chat's queued message `message_id` back before the agent sees it.
-    pub fn unqueue(message_id: String, cx: &mut App) {
-        let Some(chat_id) = Self::get(cx).chats.open.clone() else {
-            return;
-        };
-        Self::call::<UnqueueTurn>(
-            QueuedParams {
-                chat_id,
-                message_id,
-            },
-            cx,
-            |_, ()| {},
-        );
-    }
-
-    /// Stops the open chat's turn.
-    pub fn stop(cx: &mut App) {
-        let Some(chat_id) = Self::get(cx).chats.open.clone() else {
-            return;
-        };
-        Self::call::<StopTurn>(ChatParams { chat_id }, cx, |_, ()| {});
-    }
-
-    /// Allows or denies a waiting approval.
-    pub fn answer(approval: &PendingApproval, allow: bool, cx: &mut App) {
-        let params = AnswerParams {
-            chat_id: approval.chat_id.clone(),
-            approval_id: approval.id.clone(),
-            allow: Some(allow),
-            answers: None,
-        };
-        let id = approval.id.clone();
-        Self::call::<AnswerApproval>(params, cx, move |session, ()| {
-            session.approvals.remove(&id);
-        });
-    }
-
-    /// Loads the devices paired with the Patchwork.
-    pub fn load_devices(cx: &mut App) {
-        Self::call_then::<ListDevices>(NoParams {}, cx, |session, answer| match answer {
-            Ok(list) => {
-                session.devices.list = list;
-                session.devices.loaded = true;
-                session.devices.error = None;
-            }
-            Err(e) => session.devices.error = Some(e.to_string()),
-        });
-    }
-
-    /// Loads subscription usage limits from the Patchwork. When `agent` is `Some`, refreshes only
-    /// that agent and briefly shows "Up to date" if `refresh` returned unchanged percentages.
-    pub fn load_usage(refresh: bool, agent: Option<String>, cx: &mut App) {
-        const UP_TO_DATE_FOR: Duration = Duration::from_millis(1200);
-
-        let session = Self::get(cx);
-        let Some(transport) = session.connection.transport.clone() else {
-            return;
-        };
-        if let Some(id) = agent.as_deref() {
-            if session.usage.pending.contains(id) {
-                return;
-            }
-        } else if session.usage.loading {
-            return;
-        }
-
-        let agent_for_state = agent.clone();
-        cx.update_global::<Self, _>(|session, _| {
-            if let Some(id) = agent_for_state {
-                if session.usage.up_to_date.as_deref() == Some(id.as_str()) {
-                    session.usage.up_to_date = None;
-                }
-                session.usage.pending.insert(id);
-            } else {
-                session.usage.loading = true;
-                session.usage.error = None;
-            }
-        });
-
-        let source = Arc::downgrade(&transport);
-        let params = UsageParams {
-            refresh,
-            agent: agent.clone(),
-        };
-        let task = cx.background_spawn(async move { transport.call::<GetUsage>(&params) });
-        cx.spawn(async move |cx| {
-            let answer = task.await;
-            let clear_up_to_date = cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
-                    return None;
-                }
-                let mut flash = None;
-                cx.update_global::<Self, _>(|session, _| match answer {
-                    Ok(snapshot) => {
-                        let unchanged =
-                            session
-                                .usage
-                                .apply(snapshot, agent.as_deref(), refresh, now_ms());
-                        if unchanged && let Some(id) = agent {
-                            session.usage.up_to_date = Some(id.clone());
-                            flash = Some(id);
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(id) = agent {
-                            session.usage.pending.remove(&id);
-                        } else {
-                            session.usage.loading = false;
-                        }
-                        session.usage.error = Some(e.to_string());
-                    }
-                });
-                flash
-            });
-            if let Some(id) = clear_up_to_date {
-                cx.background_executor().timer(UP_TO_DATE_FOR).await;
-                cx.update(|cx| {
-                    if Self::get(cx).connection.is_through(&source) {
-                        cx.update_global::<Self, _>(|session, _| {
-                            if session.usage.up_to_date.as_deref() == Some(id.as_str()) {
-                                session.usage.up_to_date = None;
-                            }
-                        });
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Loads the Patchwork's version and platform.
-    pub fn load_server_info(cx: &mut App) {
-        Self::call::<GetServerInfo>(NoParams {}, cx, |session, info| session.server = Some(info));
-    }
-
-    /// Unpairs the device with `id`, which is cut off at once and has to pair again.
-    pub fn unpair_device(id: String, cx: &mut App) {
-        let params = DeviceParams { id: id.clone() };
-        Self::call_then::<RevokeDevice>(params, cx, move |session, answer| match answer {
-            Ok(()) => {
-                session.devices.remove(&id);
-                session.devices.error = None;
-            }
-            Err(e) => session.devices.error = Some(e.to_string()),
-        });
-    }
-
     /// Starts the session over, unpaired, keeping what this device says about itself.
     fn start_over(&mut self) {
         *self = Self {
@@ -1108,7 +503,7 @@ impl Session {
     }
 
     /// Calls `M` off the UI thread and hands its answer to `done`, or keeps its error.
-    fn call<M: Method>(
+    pub(crate) fn call<M: Method>(
         params: M::Params,
         cx: &mut App,
         done: impl FnOnce(&mut Self, M::Output) + 'static,
@@ -1124,7 +519,7 @@ impl Session {
 
     /// Calls `M`, a change the lists already show, off the UI thread. A failure keeps its error
     /// and loads everything again, so the lists show what the Patchwork still has.
-    fn change<M: Method<Output = ()>>(params: M::Params, cx: &mut App)
+    pub(crate) fn change<M: Method<Output = ()>>(params: M::Params, cx: &mut App)
     where
         M::Params: Send + 'static,
     {
@@ -1151,7 +546,7 @@ impl Session {
 
     /// Calls `M` off the UI thread and hands its answer or its error to `done`, while the
     /// session still calls through the same transport.
-    fn call_then<M: Method>(
+    pub(crate) fn call_then<M: Method>(
         params: M::Params,
         cx: &mut App,
         done: impl FnOnce(&mut Self, Result<M::Output, ClientError>) + 'static,
@@ -1178,7 +573,7 @@ impl Session {
     /// Calls `M`, which answers a list, off the UI thread, and hands `done` the list with when
     /// it came, or its error. The pushes taken while it loaded that came after it, and change
     /// what `loaded` holds, are taken again after `done`.
-    fn load<M: Method>(
+    pub(crate) fn load<M: Method>(
         params: M::Params,
         loaded: Loaded,
         cx: &mut App,
@@ -1258,7 +653,7 @@ impl Session {
 
     /// Keeps when chat `chat_id`'s messages came, and forgets it for the chats whose messages
     /// are no longer held.
-    fn loaded_messages_at(&mut self, chat_id: &str, at: u64) {
+    pub(crate) fn loaded_messages_at(&mut self, chat_id: &str, at: u64) {
         self.order.messages_at.insert(chat_id.to_string(), at);
         let (chats, messages) = (&self.chats, &self.messages);
         self.order
@@ -1301,7 +696,7 @@ impl Session {
     }
 }
 /// The time now, in milliseconds since the Unix epoch, as the Patchwork stamps its chats.
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
