@@ -20,6 +20,8 @@ pub(super) struct WorkspaceState {
     /// The worktree picker and the worktree's status, which the web's row lacks.
     pub worktree_pick: AnyElement,
     pub worktree: Option<AnyElement>,
+    /// The queued messages button, while messages wait.
+    pub queued: Option<AnyElement>,
 }
 
 impl Composer {
@@ -102,6 +104,14 @@ impl Composer {
                     .child(small(s.worktree_pick))
                     .children(s.worktree.map(small)),
             )
-            .child(machine)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(s.queued)
+                    .child(machine),
+            )
     }
 }

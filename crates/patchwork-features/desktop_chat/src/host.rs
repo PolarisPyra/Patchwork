@@ -130,6 +130,16 @@ pub enum ChatEvent {
     EditLatestQueued,
     /// Save the queued message being edited.
     UpdateQueued,
+    /// Put this queued message into the composer to edit.
+    EditQueued(String),
+    /// Put back the draft the edit of a queued message set aside.
+    CancelQueuedEdit,
+    /// Steer the running reply with this queued message.
+    SteerQueued(String),
+    /// Take this queued message back.
+    RemoveQueued(String),
+    /// Send the queued messages on, with no reply running.
+    SendQueued,
     /// Close the usage popover.
     DismissUsage,
     /// Send a command to the agent, such as `/compact`.
