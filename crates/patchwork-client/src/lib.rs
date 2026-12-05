@@ -14,6 +14,7 @@
 // Rust guideline compliant 2026-10-09
 
 mod app_update;
+mod cache;
 mod diagnostics;
 mod ops;
 mod session;
@@ -24,6 +25,7 @@ pub mod transport;
 pub mod local;
 
 pub use app_update::{AppRelease, is_newer};
+pub use cache::{Cache, CacheError, Cached};
 pub use diagnostics::ConnectionLog;
 pub use patchwork_protocol::devices::DeviceAbout;
 pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
