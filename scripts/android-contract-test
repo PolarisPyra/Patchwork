@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Checks that the Android host's Java reads the frames loom-android writes: Frames.java decodes the
+# golden frame in crates/loom/loom-android/tests/fixtures as Rust does, and turns down broken ones.
+# The Rust half is loom-android's the_golden_frame_java_reads_is_what_rust_writes test.
+#
+# Usage: scripts/android-contract-test. It needs a JDK 11 or newer, and no Android SDK.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+javac --release 11 -d "$out" apps/android/java/dev/patchwork/ade/android/Frames.java \
+  apps/android/javatest/dev/patchwork/ade/android/FramesTest.java
+java -cp "$out" dev.patchwork.ade.android.FramesTest crates/loom/loom-android/tests/fixtures

@@ -7,6 +7,7 @@ for people using it.
 | --- | --- |
 | [Development](development.md) | Requirements, running the app, building, and checks |
 | [Architecture](architecture.md) | Repo layout, the SQLite data model, and where tasks and chats run |
+| [Android app](android.md) | The Rust guest and Java host, the frame contract, and the checks before a phone change ships |
 | [Agent CLIs](agent-clis.md) | How each agent is detected, run, approved, steered, and imported |
 | [Scheduled tasks, hooks, computer use](artifacts-and-automation.md) | The three features around the agents, and how each one decides what to do |
 | [Chat app replies](chat-app-replies.md) | How a chat app's chats read other chats' progress, and the personalities they talk in |
