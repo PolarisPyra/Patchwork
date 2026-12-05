@@ -3,6 +3,20 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.19] - 2026-12-05
+
+## What's Changed
+* test(client): cover a repeated or restarted push number by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/522
+* feat(android): check the frame contract on both sides, and page long chats by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/521
+* fix(mobile): start chat rows with the title by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/524
+* feat(sidebar): show when a chat last had a message by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/523
+* feat(chat): list queued messages from a button in the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/526
+* feat(chat): resume when usage is back, and put Retry under the error by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/525
+* feat(goals): review a goal when the agent goes idle, and stop it from the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/527
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.18...26.12.19
+
 ## [26.12.18] - 2026-12-05
 
 ## What's Changed
