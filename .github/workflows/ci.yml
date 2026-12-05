@@ -1,7 +1,8 @@
 name: CI
 
 # Checks every PR, a run started by hand and a weekly run on main. Two jobs side by side: check
-# (rustfmt, clippy, and clippy on the Android app for the phone's target) and audit (Cargo.lock against the RustSec
+# (rustfmt, clippy, clippy on the Android app for the phone's target, and the Kotlin host built
+# through R8) and audit (Cargo.lock against the RustSec
 # advisories, so an advisory on something the app ships is seen without anyone having to look).
 # On a PR that touches no Rust inputs (docs, site, other workflows), check skips the Rust build and
 # finishes in seconds while still satisfying the ruleset on main.
@@ -116,6 +117,14 @@ jobs:
         run: |
           cargo test -p loom-android frame
           scripts/android-contract-test
+
+      # The Kotlin host compiles, and R8 keeps the classes and methods Rust calls over JNI. No cargo
+      # build: the native library is packed later, by assembleRelease in release.yml.
+      - name: Build the Android host
+        if: steps.changed.outputs.rust == 'true'
+        run: |
+          export JAVA_HOME=$JAVA_HOME_21_X64
+          cd apps/android && ./gradlew minifyReleaseWithR8 --console=plain
 
   audit:
     runs-on: ubuntu-24.04
