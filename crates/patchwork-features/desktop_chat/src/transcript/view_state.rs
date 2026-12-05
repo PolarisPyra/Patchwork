@@ -3,7 +3,8 @@
 // Rust guideline compliant 2026-11-27
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui::{App, Pixels, px};
 use patchwork_design_theme::MeasuredList;
@@ -29,7 +30,7 @@ pub struct TranscriptView {
     /// Replies seen streaming, whose steps start open once they settle.
     pub streamed: HashSet<String>,
     pub(crate) seen_messages: HashSet<String>,
-    pub(crate) entered_messages: HashSet<String>,
+    pub(crate) entered_messages: HashMap<String, Instant>,
     pub(crate) primed: bool,
     pub(crate) expect_new_chat: Option<String>,
     pub(crate) jump_anim: Cell<(bool, u64)>,
@@ -68,7 +69,7 @@ impl TranscriptView {
             shown: Vec::new(),
             streamed: HashSet::new(),
             seen_messages: HashSet::new(),
-            entered_messages: HashSet::new(),
+            entered_messages: HashMap::new(),
             primed: false,
             expect_new_chat: None,
             jump_anim: Cell::new((false, 0)),
