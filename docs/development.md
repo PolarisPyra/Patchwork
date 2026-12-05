@@ -57,7 +57,8 @@ adb shell am start -n dev.patchwork.ade.android.dev/dev.patchwork.ade.android.Pa
 cargo for each ABI and the APK packs it beside the Kotlin host. `assembleDebug` builds "Patchwork
 Dev" (`dev.patchwork.ade.android.dev`), installed beside the release app with its own settings and
 pairing; `installDebug` also installs it on the device `adb` sees. `assembleRelease` builds the
-release app. The APKs land in `apps/android/build/outputs/apk/`. `-Pabis=x86_64` or
+release app, shrunk by R8. Rust finds the host's classes and methods by name over JNI, so
+`apps/android/proguard-rules.pro` keeps those names; a new JNI entry point needs a rule there. The APKs land in `apps/android/build/outputs/apk/`. `-Pabis=x86_64` or
 `-Pabis=arm64-v8a` picks the ABIs; without it both are built.
 
 The release APK is signed with the keystore at `$PATCHWORK_ANDROID_KEYSTORE` (its password in

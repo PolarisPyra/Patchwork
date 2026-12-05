@@ -91,7 +91,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     }
 
     private fun fit(insets: WindowInsets) {
-        val bars = insets.getInsets(WindowInsets.Type.systemBars())
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val keyboard = insets.getInsets(WindowInsets.Type.ime())
         val bottom = max(bars.bottom, keyboard.bottom)
         if (paddingLeft != bars.left ||

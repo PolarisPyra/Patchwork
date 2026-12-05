@@ -27,9 +27,7 @@ android {
     defaultConfig {
         applicationId = "dev.patchwork.ade.android"
         minSdk = minApiLevel
-        // 34, not newer: from 35 Android draws every app edge to edge and stops shrinking the
-        // content rectangle for the bars and the keyboard, which is how the views make room for them.
-        targetSdk = 34
+        targetSdk = 36
         versionName = workspaceVersion
         versionCode = versionParts[0] * 1_000_000 + versionParts[1] * 10_000 + versionParts[2]
         manifestPlaceholders["appLabel"] = "Patchwork"
@@ -64,6 +62,9 @@ android {
         }
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
