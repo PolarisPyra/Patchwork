@@ -34,6 +34,10 @@ The phone is a client of the desktop. It runs no agents and keeps no chat histor
 The host never decides what a screen shows; it shows what the frames say and reports what the person
 did. Rust never touches a view; it describes elements and reads events.
 
+Each screen is a folder under `apps/android/guest/screens`. A screen asks the desktop for
+anything through the `Session` methods in `crates/patchwork-client/src/ops`, one file per
+feature.
+
 ## The frame contract
 
 `crates/loom/loom-android/src/frame.rs` writes frames and `Frames.kt` reads them.
