@@ -80,9 +80,12 @@ feature.
 ## Long chats
 
 The chat builds only its newest 40 messages (`PAGE` in `screens/chat/mod.rs`). Scrolling near
-the top loads 40 more. The host keeps the message at the top of the screen where it was while rows are
-added above it, so loading never moves what the person is reading. A jump from the turns sheet
-shows from that turn to the newest.
+the top loads 40 more. The chat holds at most three pages (`WINDOW`): past that, loading a page
+above drops the newest page below, and scrolling near the bottom loads it again and drops the
+oldest. While newer messages are dropped, the jump to the newest shows and the messages do not
+follow a streaming reply. The host keeps the message at the top of the screen where it was while
+rows are added or removed around it, so loading never moves what the person is reading. A jump
+from the turns sheet shows from that turn to the newest.
 
 ## Before a change ships
 
@@ -105,8 +108,8 @@ Then run on a phone or an emulator, with a chat of a few hundred messages:
 
 - **AndroidX.** The APK is built by Gradle (`apps/android/build.gradle.kts`), but the host uses
   only the platform SDK. `RecyclerView`, Macrobenchmark and instrumented tests need AndroidX
-  libraries. The bounded transcript above
-  stands in for `RecyclerView` until measurements show it is not enough.
+  libraries. The windowed transcript above
+  keeps the view count bounded as `RecyclerView` would, until measurements show it is not enough.
 - **Loom as the UI.** Loom is kept while a Rust-described chat screen meets the checks above. If
   it cannot, the screens move to native Android over the same client, and the frame contract
   goes with them.

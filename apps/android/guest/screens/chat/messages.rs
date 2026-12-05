@@ -4,6 +4,7 @@
 // Rust guideline compliant 2026-10-09
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use gpui::App;
 use loom_core::Element;
@@ -17,7 +18,7 @@ use patchwork_mobile::shared::time::{needs_stamp, now_ms, stamp_ms};
 use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
 
 use super::markdown::{self, Block, Kind, Prose};
-use super::{AWAY, NEAR_TOP, PAGE, mention, running};
+use super::{AWAY, NEAR_TOP, PAGE, WINDOW, mention, running};
 use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Ui as _, col, color, icon, row, scroll, text};
 
@@ -646,15 +647,22 @@ fn message_row(
     Some(out.with_child(content))
 }
 
-/// The first of `len` messages shown when `older` pages were loaded above the newest page.
+/// The first of `len` messages shown when they start `older` pages above the newest page.
 fn first_shown(len: usize, older: usize) -> usize {
     len.saturating_sub(PAGE.saturating_mul(older.saturating_add(1)))
 }
 
+/// The messages shown when they start `older` pages above the newest page, at most
+/// [`WINDOW`] pages of them.
+fn shown(len: usize, older: usize) -> Range<usize> {
+    let start = first_shown(len, older);
+    start..len.min(start.saturating_add(PAGE.saturating_mul(WINDOW)))
+}
+
 /// The messages, scrolled to the newest, or from the turn picked in the turns sheet.
 ///
-/// Only the newest pages are built, so a long chat keeps few views; scrolling near the top loads
-/// the page before.
+/// At most a few pages are built, so a long chat keeps few views; scrolling near the top loads
+/// the page before and near the bottom the page after, dropping one at the other end.
 pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
@@ -677,9 +685,13 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
                 }),
         );
     }
-    let start = from.unwrap_or_else(|| first_shown(messages.len(), state.older));
-    let more = from.is_none() && start > 0;
-    for ix in start..messages.len() {
+    let range = from.map_or_else(
+        || shown(messages.len(), state.older),
+        |ix| ix..messages.len(),
+    );
+    let more = from.is_none() && range.start > 0;
+    let newer = range.end < messages.len();
+    for ix in range {
         if let Some(row) = message_row(shell, messages, ix, now, cx) {
             rows = rows.with_child(row);
         }
@@ -693,19 +705,25 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
         .with_key(key)
         .fill_w()
         .fill_h()
-        .prop("stick_bottom", from.is_none())
+        .prop("stick_bottom", from.is_none() && !newer)
         .prop(
             "scroll_end",
             i64::try_from(state.scroll_end).unwrap_or(i64::MAX),
         )
         .on_scroll(move |shell, from_top, from_bottom, _| {
-            let away = from_bottom > AWAY;
-            let load = more && from_top <= NEAR_TOP;
-            if load {
-                shell.screens.chat.older += 1;
-            }
-            if shell.screens.chat.away != away || load {
-                shell.screens.chat.away = away;
+            let away = newer || from_bottom > AWAY;
+            let state = &mut shell.screens.chat;
+            let load = if more && from_top <= NEAR_TOP {
+                state.older += 1;
+                true
+            } else if newer && from_bottom <= NEAR_TOP {
+                state.older = state.older.saturating_sub(1);
+                true
+            } else {
+                false
+            };
+            if state.away != away || load {
+                state.away = away;
                 shell.refresh();
             }
         })
@@ -839,6 +857,17 @@ pub(super) mod tests {
         assert_eq!(first_shown(PAGE * 3 + 5, 1), PAGE + 5);
         assert_eq!(first_shown(PAGE * 3 + 5, 9), 0);
         assert_eq!(first_shown(PAGE, usize::MAX), 0);
+    }
+
+    #[test]
+    fn a_long_chat_keeps_at_most_a_window_of_pages() {
+        let len = PAGE * 10 + 5;
+        assert_eq!(shown(len, 0), PAGE * 9 + 5..len);
+        assert_eq!(shown(len, WINDOW - 1), PAGE * (10 - WINDOW) + 5..len);
+        assert_eq!(shown(len, WINDOW), PAGE * (9 - WINDOW) + 5..PAGE * 9 + 5);
+        assert_eq!(shown(len, 9), 5..PAGE * WINDOW + 5);
+        assert_eq!(shown(len, 10), 0..PAGE * WINDOW);
+        assert_eq!(shown(10, 4), 0..10);
     }
 
     #[test]

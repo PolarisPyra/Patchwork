@@ -32,10 +32,14 @@ use crate::ui::{Cx, Ui as _, col, depth, icon, icon_button, row, text};
 const TICK: Duration = Duration::from_secs(1);
 /// How far from the bottom of the messages, in dp, the jump to the newest one shows.
 const AWAY: f32 = 240.0;
-/// How near the top of the messages, in dp, older ones load. Java reports crossing it.
+/// How near the top of the messages, in dp, older ones load, and near the bottom, newer ones.
+/// Java reports crossing it.
 const NEAR_TOP: f32 = 240.0;
 /// How many messages a chat opens with, and how many more each load near the top adds.
 const PAGE: usize = 40;
+/// How many pages the messages hold at most; past it, a page loaded at one end drops one at the
+/// other.
+const WINDOW: usize = 3;
 /// The speech recognizer heard nothing it could match.
 const NO_MATCH: i32 = 7;
 /// The speech recognizer heard no speech before it gave up.
@@ -101,7 +105,7 @@ pub(crate) struct State {
     pub(crate) scroll_end: u64,
     /// The row of the turn the messages start at, after a jump from the turns sheet.
     pub(crate) from: Option<usize>,
-    /// How many pages of older messages were loaded above the newest page.
+    /// How many pages above the newest page the shown messages start.
     pub(crate) older: usize,
     /// The draft as it was when dictation began.
     pub(crate) voice_base: Option<String>,

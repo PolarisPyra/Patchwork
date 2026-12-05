@@ -200,6 +200,8 @@ object Loom {
         var scrollEnd = Long.MIN_VALUE
         var atBottom = true
         var nearTop = false
+        var nearBottom = false
+        var unstuck = false
         var anchor: View? = null
         var anchorOffset = 0
         var dirtyBox = false
@@ -770,12 +772,20 @@ object Loom {
 
     private fun scrollProp(view: View, n: N, name: String, value: Any?) {
         when (name) {
-            "stick_bottom" -> n.stick = true == value
+            "stick_bottom" -> {
+                val stick = true == value
+                if (stick && n.unstuck) {
+                    n.atBottom = false
+                }
+                n.stick = stick
+                n.unstuck = !stick
+            }
             "scroll_end" -> {
                 val token = num(value, 0f).toLong()
                 if (token != n.scrollEnd) {
                     val first = n.scrollEnd == Long.MIN_VALUE
                     n.scrollEnd = token
+                    n.unstuck = false
                     if (!first || n.stick) {
                         n.atBottom = true
                         view.post { toBottom(view, n, !first) }
@@ -1065,11 +1075,10 @@ object Loom {
         view.addView(inner, fill)
         view.setOnScrollChangeListener { _, _, _, _, _ -> scrolled(view, n) }
         inner.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
-            if (b - t == ob - ot) {
-                return@addOnLayoutChangeListener
-            }
             if (n.stick && n.atBottom) {
-                view.post { toBottom(view, n, false) }
+                if (b - t != ob - ot) {
+                    view.post { toBottom(view, n, false) }
+                }
             } else {
                 view.post { keepAnchor(view, n) }
             }
@@ -1107,6 +1116,7 @@ object Loom {
             view.smoothScrollTo(0, y)
         } else {
             view.scrollTo(0, y)
+            view.smoothScrollBy(0, 0)
         }
     }
 
@@ -1144,7 +1154,7 @@ object Loom {
             val top = rows.top + anchor.top
             view.scrollTo(0, Math.max(0, top - n.anchorOffset))
         }
-        scrolled(view, n, n.nearTop)
+        scrolled(view, n, n.nearTop || n.nearBottom)
     }
 
     private fun scrolled(view: ScrollView, n: N) {
@@ -1158,9 +1168,11 @@ object Loom {
         val fromBottom = inner.height - (fromTop + view.height)
         val bottom = fromBottom <= px(AT_BOTTOM_DP.toFloat())
         val top = fromTop <= px(NEAR_TOP_DP.toFloat())
-        if (bottom != n.atBottom || top != n.nearTop || (again && top)) {
+        val near = fromBottom <= px(NEAR_TOP_DP.toFloat())
+        if (bottom != n.atBottom || top != n.nearTop || near != n.nearBottom || (again && (top || near))) {
             n.atBottom = bottom
             n.nearTop = top
+            n.nearBottom = near
             if ((n.listen and L_SCROLL) != 0) {
                 send(n.id, SCROLL, null, fromTop / density, Math.max(0, fromBottom) / density)
             }
