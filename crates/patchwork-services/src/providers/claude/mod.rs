@@ -8,5 +8,6 @@ mod config;
 
 #[doc(inline)]
 pub use config::{
-    auth, configured_model, credentials, entrypoint, home, mcp_signed_in, models, settings_file,
+    auth, configured_model, credentials, entrypoint, home, mcp_signed_in, models, refresh_sign_in,
+    settings_file,
 };

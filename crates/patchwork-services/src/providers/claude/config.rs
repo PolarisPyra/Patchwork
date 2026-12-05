@@ -87,6 +87,20 @@ pub fn auth(status: &mut AgentStatus) {
     }
 }
 
+/// Has Claude Code refresh its stored sign-in, which `claude auth status` does once it expired.
+pub fn refresh_sign_in() {
+    if let Some(bin) = crate::providers::claude::cli::binary() {
+        let mut cmd = command_at(&bin);
+        cmd.env("CLAUDE_CODE_ENTRYPOINT", entrypoint());
+        drop(probe_command(
+            cmd,
+            &["auth", "status"],
+            PROBE_TIMEOUT,
+            |_| false,
+        ));
+    }
+}
+
 /// Read only model settings, without launching an inference request.
 #[must_use]
 pub fn configured_model() -> Option<String> {
