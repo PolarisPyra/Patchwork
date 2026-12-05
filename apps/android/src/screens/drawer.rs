@@ -8,10 +8,10 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
-use patchwork_mobile_drawer::drawer::{GroupKey, groups, search_chats};
-use patchwork_mobile_shared::actions::title_of;
-use patchwork_mobile_shared::time::{ago_ms, now_ms};
-use patchwork_mobile_shared::{CONTROL_RADIUS, DEV_BUILD, TOUCH, matches};
+use patchwork_mobile::drawer::{GroupKey, groups, search_chats};
+use patchwork_mobile::shared::actions::title_of;
+use patchwork_mobile::shared::time::{ago_ms, now_ms};
+use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, TOUCH, matches};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::screens::chats::actions;
@@ -138,7 +138,7 @@ fn chat_row(kind: Kind, chat: &Chat, open: bool, waiting: usize, now: u64, t: &T
         )
         .with_child(trailing);
     if open {
-        item = item.bg(patchwork_mobile_shared::lit(t));
+        item = item.bg(patchwork_mobile::shared::lit(t));
     }
     let id = chat.id.clone();
     item.tap(move |shell, cx| shell.go_to(Place::OpenChat(id.clone()), cx))

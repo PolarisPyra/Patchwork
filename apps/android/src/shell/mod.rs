@@ -11,7 +11,7 @@ use loom_android::{FrameTimes, HostEvent, Surface};
 use loom_core::Element;
 use patchwork_client::{Pairing, Session};
 use patchwork_design_theme::theme;
-use patchwork_mobile_shared::prefs::MobilePrefs;
+use patchwork_mobile::shared::prefs::MobilePrefs;
 
 pub(crate) use overlays::{Menu, MenuItem, Prompt, Toast};
 pub(crate) use routes::Place;

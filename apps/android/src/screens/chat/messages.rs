@@ -12,8 +12,8 @@ use patchwork_design_theme::chat::image_markdown::without_image_markdown;
 use patchwork_design_theme::text::format_tokens;
 use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, fs_xs, radius_lg, radius_sm, theme};
 use patchwork_model::goal::{Upkeep, upkeep};
-use patchwork_mobile_shared::count;
-use patchwork_mobile_shared::time::{needs_stamp, now_ms, stamp_ms};
+use patchwork_mobile::shared::count;
+use patchwork_mobile::shared::time::{needs_stamp, now_ms, stamp_ms};
 use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
 
 use super::markdown::{self, Block, Kind, Prose};

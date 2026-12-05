@@ -6,8 +6,8 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::theme;
-use patchwork_mobile_drawer::archived::archived;
-use patchwork_mobile_shared::time::now_ms;
+use patchwork_mobile::archived::archived;
+use patchwork_mobile::shared::time::now_ms;
 
 use crate::screens::chats::actions;
 use crate::screens::chats::rows::{chat_row, empty_state, list_item};

@@ -6,9 +6,9 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Capabilities, Pairing, Session};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile_shared::compat::VERSION;
-use patchwork_mobile_shared::prefs::{ColorMode, MobilePrefs};
-use patchwork_mobile_shared::{DEV_BUILD, Haptic, haptic, install};
+use patchwork_mobile::shared::compat::VERSION;
+use patchwork_mobile::shared::prefs::{ColorMode, MobilePrefs};
+use patchwork_mobile::shared::{DEV_BUILD, Haptic, haptic, install};
 use patchwork_model::themes::TextSize;
 
 use super::kit::{Segment, chevron, group, ink, item, segmented, small_button, switch};

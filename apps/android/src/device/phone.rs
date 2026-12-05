@@ -5,8 +5,8 @@
 
 use gpui::App;
 use loom_android::{Install, Speech, call};
-use patchwork_mobile_chat::voice::{self, Heard, Phone};
-use patchwork_mobile_shared::install::{self, Installer, Progress};
+use patchwork_mobile::voice::{self, Heard, Phone};
+use patchwork_mobile::shared::install::{self, Installer, Progress};
 
 /// The phone as the composer and Settings use it.
 struct Android;
@@ -39,7 +39,7 @@ impl Installer for Android {
 pub(crate) fn connect(cx: &mut App) {
     voice::set_phone(Android, cx);
     install::set_installer(Android, cx);
-    patchwork_mobile_shared::set_haptic(|kind| call("haptic", &kind.code().to_string()), cx);
+    patchwork_mobile::shared::set_haptic(|kind| call("haptic", &kind.code().to_string()), cx);
 }
 
 /// Passes on what speech recognition reported.

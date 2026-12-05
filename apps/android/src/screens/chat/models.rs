@@ -7,7 +7,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::{fs_lg, fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile_shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, haptic};
+use patchwork_mobile::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, haptic};
 use patchwork_protocol::app::ModelInfo;
 
 use super::Sheet;

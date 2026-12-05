@@ -6,8 +6,8 @@ use gpui::App;
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Pairing, Session};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xxl, radius_lg, theme};
-use patchwork_mobile_pairing::scan::{self, pairing_link, read_code};
-use patchwork_mobile_shared::{CONTROL_RADIUS, TOUCH};
+use patchwork_mobile::scan::{self, pairing_link, read_code};
+use patchwork_mobile::shared::{CONTROL_RADIUS, TOUCH};
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, depth, icon, input, row, scroll, text};

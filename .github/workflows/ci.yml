@@ -108,9 +108,7 @@ jobs:
           export CXX_aarch64_linux_android=$bin/aarch64-linux-android30-clang++
           export AR_aarch64_linux_android=$bin/llvm-ar
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
-          cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile-shared \
-            -p patchwork-mobile-chat -p patchwork-mobile-drawer -p patchwork-mobile-settings \
-            -p patchwork-mobile-pairing --target aarch64-linux-android --all-targets -- -D warnings
+          cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile --target aarch64-linux-android --all-targets -- -D warnings
 
       # Rust writes the frames the Android host's Java reads; both halves check the same golden frame.
       - name: Android frame contract

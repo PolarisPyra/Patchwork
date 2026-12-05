@@ -28,10 +28,9 @@ depends only on the ones above it in this list.
    - **View modules** (`logos`, `chat` and `actions`): drawn from Patchwork's data. A view module
      may read `patchwork-domain` and the design modules.
 5. **Features** (`crates/patchwork-features/*`): one crate per screen area. Desktop areas are
-   `desktop_<area>` (`patchwork-desktop-<area>`) and phone areas `mobile/mobile_<area>`
-   (`patchwork-mobile-<area>`): `mobile_chat`, `mobile_drawer`, `mobile_settings` and
-   `mobile_pairing`. The phone's features build on `mobile_shared` (`patchwork-mobile-shared`),
-   which holds what they share and is not a feature itself: the controls and list rows, the overlay
+   `desktop_<area>` (`patchwork-desktop-<area>`). The phone's screens are one crate, `mobile`
+   (`patchwork-mobile`), with a module per screen. They build on its `shared` module, which holds
+   what they share and is not a feature itself: the controls and list rows, the overlay
    over every screen, row menus, preferences, and the globals the app sets. A feature is a view entity that holds its own UI state and reads the
    client. A feature never depends on another feature, nor on the core directly: it reaches the
    core through `patchwork_client::local::core`.
@@ -66,7 +65,7 @@ depends only on the ones above it in this list.
   frame and its panels (`panels.home`, `panels.chat`, `panels.details`, `panels.dock`); `screens/`
   one file per feature crate.
 - Android: `app.rs` loads the fonts and theme from the design crates; `nav.rs` switches between the
-  screens of the `mobile_*` feature crates and draws `mobile_shared`'s overlay over them.
+  screens of `patchwork-mobile` and draws its `shared` overlay over them.
 
 ## Element ids
 

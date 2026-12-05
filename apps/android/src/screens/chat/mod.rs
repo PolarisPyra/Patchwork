@@ -20,9 +20,9 @@ use gpui::{App, BorrowAppContext as _, Global, Subscription};
 use loom_core::Element;
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
-use patchwork_mobile_chat::voice::Heard;
-use patchwork_mobile_shared::actions::{UNTITLED, title_of};
-use patchwork_mobile_shared::{TOUCH, compat, model_name};
+use patchwork_mobile::voice::Heard;
+use patchwork_mobile::shared::actions::{UNTITLED, title_of};
+use patchwork_mobile::shared::{TOUCH, compat, model_name};
 use patchwork_protocol::chats::ChatStatus;
 
 use crate::shell::{Screen, Shell};

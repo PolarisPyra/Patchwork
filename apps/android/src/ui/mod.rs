@@ -129,10 +129,10 @@ pub(crate) fn icon_button(
 ) -> Element {
     let t = theme(cx);
     row()
-        .w(patchwork_mobile_shared::TOUCH)
-        .h(patchwork_mobile_shared::TOUCH)
+        .w(patchwork_mobile::shared::TOUCH)
+        .h(patchwork_mobile::shared::TOUCH)
         .justify("center")
-        .radius(patchwork_mobile_shared::TOUCH / 2.0)
+        .radius(patchwork_mobile::shared::TOUCH / 2.0)
         .press(t.bg_hover)
         .label(label)
         .with_child(icon(name, 22.0, tint))

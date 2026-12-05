@@ -6,9 +6,9 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::{fs_sm, theme};
-use patchwork_mobile_drawer::projects::project_rows;
-use patchwork_mobile_shared::count;
-use patchwork_mobile_shared::time::{ago_ms, now_ms};
+use patchwork_mobile::projects::project_rows;
+use patchwork_mobile::shared::count;
+use patchwork_mobile::shared::time::{ago_ms, now_ms};
 
 use crate::screens::chats::{self, actions, rows};
 use crate::shell::{Screen, Shell};

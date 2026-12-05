@@ -5,7 +5,7 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
-use patchwork_mobile_shared::{CONTROL_RADIUS, TOUCH};
+use patchwork_mobile::shared::{CONTROL_RADIUS, TOUCH};
 
 use super::Page;
 use super::status::Tone;
