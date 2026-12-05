@@ -18,7 +18,7 @@ use patchwork_design_theme::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_theme::text::display_title;
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_lg, radius_sm, theme};
+use patchwork_design_theme::{Theme, radius_sm, theme};
 
 use crate::{Row, Sidebar};
 
@@ -180,14 +180,6 @@ pub(crate) fn chat_row(
         (gpui::transparent_black(), t.tree_hover)
     };
     let probe = w.cursor_probe(&target);
-    let provider = div()
-        .h_4()
-        .flex_none()
-        .flex()
-        .items_center()
-        .text_size(px(fs_lg()))
-        .text_color(t.text_muted)
-        .child("#");
     let mark: Option<AnyElement> = if th.favorite {
         Some(
             icon(IconName::StarFill, 13.)
@@ -237,10 +229,6 @@ pub(crate) fn chat_row(
         .worktree_mark(&th.id, cx)
         .and_then(|mark| worktree_mark(mark, &t));
     let app_mark = chat_app_mark(AppState::get(cx).chat_apps.get(&th.id), &t, cx);
-    let provider = provider.when(
-        mark.is_none() && worktree.is_none() && app_mark.is_none(),
-        Styled::mr_neg_1,
-    );
     let label = match &worktree {
         Some((_, says)) => format!("{title}, {}", says.to_lowercase()),
         None => title.clone(),
@@ -306,7 +294,6 @@ pub(crate) fn chat_row(
             }
         }))
         .children(probe)
-        .child(provider)
         .children(mark)
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
         .children(app_mark)
