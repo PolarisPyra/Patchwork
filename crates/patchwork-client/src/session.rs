@@ -18,6 +18,7 @@ use patchwork_protocol::methods::{
 };
 use patchwork_protocol::pushes::{Appended, Push};
 
+use crate::diagnostics::ConnectionLog;
 use crate::stores::{
     AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
     RemoteProjectsStore, UsageStore,
@@ -66,6 +67,8 @@ pub struct Session {
     pub about: DeviceAbout,
     /// What keeps a loaded list and the pushes around it in the order the Patchwork sent them.
     pub(crate) order: Order,
+    /// What happened to the connection, for the diagnostics Settings copies.
+    pub log: ConnectionLog,
 }
 
 impl Global for Session {}
@@ -216,6 +219,9 @@ impl Session {
             session.messages.forget_kept();
             session.connection.transport = Some(transport);
             session.connection.token = token;
+            session
+                .log
+                .note(now_ms(), format!("connected to {address}"));
             session.connection.pairing = Pairing::Connected(address);
             session.connection.error = None;
         });
@@ -261,6 +267,9 @@ impl Session {
                     Self::connect(Arc::new(transport), address, Some(token), cx);
                 }
                 Err(e) => cx.update_global::<Self, _>(|session, _| {
+                    session
+                        .log
+                        .note(now_ms(), format!("pairing with {address} failed: {e}"));
                     // Claiming a code is refused with the computer's own reason, such as a
                     // wrong code, which is already worded for people.
                     session.connection.pairing = Pairing::Failed(match e {
@@ -308,6 +317,9 @@ impl Session {
                         shown = Pairing::Failed(e.explain(&address));
                         cx.update(|cx| {
                             cx.update_global::<Self, _>(|session, _| {
+                                session
+                                    .log
+                                    .note(now_ms(), format!("connecting to {address} failed: {e}"));
                                 session.connection.pairing = shown.clone();
                             });
                         });
@@ -354,6 +366,9 @@ impl Session {
                     }
                     Err(e) => {
                         cx.update_global::<Self, _>(|session, _| {
+                            session
+                                .log
+                                .note(now_ms(), format!("loading server info failed: {e}"));
                             session.connection.error = Some(e.to_string());
                         });
                     }
@@ -408,6 +423,9 @@ impl Session {
             }
             cx.update(|cx| {
                 cx.update_global::<Self, _>(|session, _| {
+                    session
+                        .log
+                        .note(now_ms(), format!("the connection closed after {lasted:?}"));
                     session.connection.error = Some("Reconnecting".into());
                 });
             });
@@ -443,6 +461,13 @@ impl Session {
                     }
                     Err(e) => {
                         log::info!("reconnecting failed: {e}");
+                        cx.update(|cx| {
+                            cx.update_global::<Self, _>(|session, _| {
+                                session
+                                    .log
+                                    .note(now_ms(), format!("reconnecting failed: {e}"));
+                            });
+                        });
                         cx.background_executor().timer(wait).await;
                         wait = (wait * 2).min(RECONNECT_MOST);
                     }
@@ -453,9 +478,10 @@ impl Session {
     }
 
     /// Starts the session over, unpaired, keeping what this device says about itself.
-    fn start_over(&mut self) {
+    pub(crate) fn start_over(&mut self) {
         *self = Self {
             about: std::mem::take(&mut self.about),
+            log: std::mem::take(&mut self.log),
             ..Self::default()
         };
     }
@@ -465,6 +491,9 @@ impl Session {
     fn unpaired_there(cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
             session.start_over();
+            session
+                .log
+                .note(now_ms(), "the Patchwork refused this device's token");
             session.connection.error = Some(UNPAIRED_THERE.into());
         });
     }
@@ -475,7 +504,10 @@ impl Session {
         let connection = &Self::get(cx).connection;
         let transport = connection.transport.clone();
         let token = connection.token.clone();
-        cx.update_global::<Self, _>(|session, _| session.start_over());
+        cx.update_global::<Self, _>(|session, _| {
+            session.start_over();
+            session.log.note(now_ms(), "unpaired this device");
+        });
         let (Some(transport), Some(token)) = (transport, token) else {
             return;
         };
