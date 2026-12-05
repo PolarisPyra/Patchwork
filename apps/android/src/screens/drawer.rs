@@ -130,13 +130,6 @@ fn chat_row(kind: Kind, chat: &Chat, open: bool, waiting: usize, now: u64, t: &T
             Kind::Found => 12.0,
         })
         .with_child(
-            row()
-                .w(20.0)
-                .h(20.0)
-                .justify("center")
-                .with_child(text("#").size(fs_md()).fg(t.text_muted)),
-        )
-        .with_child(
             text(title_of(chat))
                 .size(fs_md())
                 .fg(t.text)
