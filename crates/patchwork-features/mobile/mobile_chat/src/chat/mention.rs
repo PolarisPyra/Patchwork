@@ -87,7 +87,7 @@ impl ChatScreen {
                         .truncate()
                         .text_size(px(fs_md()))
                         .text_color(t.text)
-                        .child(format!("{sigil}{title}")),
+                        .child(format!("{sigil} {title}")),
                 )
                 .child(
                     div()
@@ -126,7 +126,7 @@ impl ChatScreen {
     ) {
         let text = self.draft.read(cx).value().to_string();
         let before = text.get(..start).unwrap_or(&text);
-        let name = format!("#{title}");
+        let name = format!("# {title}");
         let next = format!("{before}{name} ");
         self.draft
             .update(cx, |draft, cx| draft.set_value(next, window, cx));

@@ -1205,7 +1205,7 @@ impl SettingsScreen {
                                 .truncate()
                                 .text_size(px(fs_md()))
                                 .text_color(t.text)
-                                .child(format!("Patchwork on your computer {}", server.version)),
+                                .child(format!("Patchwork for PC {}", server.version)),
                         )
                         .child(div().text_size(px(fs_sm())).text_color(color).child(detail)),
                 )
