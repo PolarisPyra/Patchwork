@@ -321,8 +321,11 @@ fn diagnostics_row(t: &Theme) -> Element {
     )
     .press(t.bg_hover)
     .tap(|shell, cx| {
+        let crashes = crate::device::crashes::read(cx)
+            .map(|log| format!("\nCrashes\n{log}"))
+            .unwrap_or_default();
         let text = format!(
-            "{}\n{}{}",
+            "{}\n{}{}{crashes}",
             version_copy_text(cx),
             Session::get(cx).diagnostics(now_ms()),
             shell.frames.summary(),
