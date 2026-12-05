@@ -337,26 +337,4 @@ pub(super) const CHATS: &[Capability] = &[
         events: &[],
         run: chats::unmute_all,
     },
-    Capability {
-        id: "resume_chat_at_reset",
-        area: "usage",
-        about: "Set a chat that stopped at its agent's usage limit to continue by itself when the limit resets. It fails when the chat did not stop at a limit or the provider gave no reset time.",
-        args: &[
-            text(
-                "chat_id",
-                "The chat's id, from list_chats, read_chat or start_chat.",
-            ),
-            text(
-                "name",
-                "What the person called the chat, in their words, when you have no id.",
-            ),
-        ],
-        returns: "When the chat continues, as the provider reported the reset.",
-        resources: &["chat", "usage limit"],
-        permission: Permission::Act,
-        reversible: true,
-        asynchronous: true,
-        events: &["the chat continues", "the chat finishes"],
-        run: chats::resume_at_reset,
-    },
 ];

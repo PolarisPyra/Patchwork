@@ -2,8 +2,7 @@
 //! agent's session.
 //!
 //! Patchwork resumes a cut-off turn itself at the next launch, once; the button
-//! is for the turns it left alone. A reply a usage limit ended can also wait for the limit to
-//! reset and resume then.
+//! is for the turns it left alone.
 
 // Rust guideline compliant 2026-11-29
 
@@ -19,16 +18,14 @@ use patchwork_design_theme::icons::IconName;
 use gpui::Entity;
 use crate::prelude::*;
 use patchwork_client::AppState;
-use patchwork_services::platform::now_ms;
 use std::sync::Arc;
 
-use gpui::{Div, Role, div, prelude::*, px};
+use gpui::{Div, div, prelude::*, px};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Message, Chat};
 
-use patchwork_design_theme::{fs_sm, Theme};
+use patchwork_design_theme::Theme;
 
-use patchwork_design_theme::text::resets_in;
 use crate::window::{is_working};
 
 /// The window's interrupted reply methods, for any [`ChatWindow`].
@@ -49,23 +46,6 @@ pub trait InterruptedReplyExt: ChatWindow {
                 this.reload(cx);
             },
         );
-    }
-
-    /// Sets the open chat's failed turn to resume once its usage limit resets, or with
-    /// `wait` off, drops that.
-    fn wait_for_limit(&mut self, wait: bool, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.as_ref() else {
-            return;
-        };
-        let result = if wait {
-            self.core.resume_at_limit_reset(&chat.id).map(|_| ())
-        } else {
-            self.core.cancel_limit_resume(&chat.id)
-        };
-        if let Err(e) = result {
-            AppState::set_error(cx, Some(e.to_string()));
-        }
-        cx.notify();
     }
 
     fn hand_off(&mut self, agent: AgentKind, model: Option<String>, cx: &mut Context<Self>) {
@@ -96,23 +76,18 @@ pub trait InterruptedReplyExt: ChatWindow {
 
 impl<W: ChatWindow> InterruptedReplyExt for W {}
 
-/// What resumes the turn of `m`, while it is the reply the chat can resume and no turn runs:
-/// the Resume button, and for a reply a usage limit ended, resuming by itself once the limit
-/// resets.
+/// What resumes the turn of `m`, while it is the reply the chat can resume and no turn runs.
 pub fn resume_row<W: ChatWindow>(
     core: &Core,
     composer: &Entity<Composer>,
     chat: &Chat,
     m: &Message,
-    t: &Theme,
+    _t: &Theme,
     cx: &mut Context<W>,
 ) -> Option<Div> {
     chat.resumable_reply()
         .filter(|last| last.id == m.id && !is_working(chat))?;
-    let now = now_ms();
-    let waiting = core.limit_resume_at(&chat.id);
-    let reset = core.limit_reset(chat).filter(|_| waiting.is_none());
-    let limited = reset.is_some() || waiting.is_some();
+    let limited = core.limit_reset(chat).is_some();
     let others: Vec<AgentKind> = AppState::get(cx)
         .settings
         .agents
@@ -179,27 +154,6 @@ pub fn resume_row<W: ChatWindow>(
                     .child("Resume")
                     .on_click(cx.listener(|w, _, _, cx| w.resume_turn(cx))),
             )
-            .children(hand_off)
-            .children(reset.map(|at| {
-                let label = format!("Resume when the limit resets, {}", resets_in(at, now));
-                patchwork_design_theme::action_button("resume-at-reset")
-                    .accessibility_label(label.clone())
-                    .child(label)
-                    .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(true, cx)))
-            }))
-            .children(waiting.map(|at| {
-                div()
-                    .id("resume-waiting")
-                    .role(Role::Status)
-                    .text_size(px(fs_sm()))
-                    .text_color(t.text_muted)
-                    .child(format!("Resumes {}", resets_in(at, now)))
-            }))
-            .children(waiting.map(|_| {
-                patchwork_design_theme::action_button("resume-at-reset-cancel")
-                    .accessibility_label("Do not resume when the limit resets")
-                    .child("Cancel")
-                    .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(false, cx)))
-            })),
+            .children(hand_off),
     )
 }
