@@ -1,12 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- PatchworkActivity (apps/android/host) shows the screens Loom builds from views and loads
-     libpatchwork_android.so, which describes them. scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.patchwork.ade.android">
+     libpatchwork_android.so, which describes them. build.gradle.kts sets the version from the
+     workspace's, so it matches the desktop app's. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 34, not newer: from 35 Android draws every app edge to edge and stops shrinking the
-         content rectangle for the bars and the keyboard, which is how the views make room for them. -->
-    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Reads the pairing QR code. A phone without a camera still pairs by typing. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -26,12 +23,10 @@
     </queries>
 
     <application
-        android:label="Patchwork"
+        android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:hasCode="true"
-        android:debuggable="true"
-        android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".PatchworkActivity"

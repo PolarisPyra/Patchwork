@@ -10,3 +10,8 @@ dist
 *.swp
 *.log
 .patchwork
+# Gradle's output and caches for the Android app.
+/apps/android/build
+/apps/android/.gradle
+/apps/android/.kotlin
+/apps/android/local.properties

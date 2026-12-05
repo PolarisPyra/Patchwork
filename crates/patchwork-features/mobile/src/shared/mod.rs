@@ -60,7 +60,7 @@ const LIT: f32 = 0.14;
 pub fn lit(t: &Theme) -> gpui::Hsla {
     t.text.opacity(LIT)
 }
-/// Whether this is the dev build, made by `scripts/cargo-android --dev` and installed beside the
+/// Whether this is the dev build, made by `./gradlew assembleDebug` and installed beside the
 /// release app.
 pub const DEV_BUILD: bool = option_env!("PATCHWORK_ANDROID_DEV").is_some();
 

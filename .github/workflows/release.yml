@@ -384,7 +384,7 @@ jobs:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
     if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
-    # The runner image has the Android SDK, an NDK and a JDK, which scripts/cargo-android finds.
+    # The runner image has the Android SDK, an NDK and a JDK, which the Gradle build in apps/android finds.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -426,9 +426,10 @@ jobs:
           else
             unset PATCHWORK_ANDROID_KEYSTORE_PASSWORD PATCHWORK_ANDROID_KEY_ALIAS
           fi
-          scripts/cargo-android --release --no-run
+          export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
+          (cd apps/android && ./gradlew assembleRelease --console=plain)
           rm -f "$RUNNER_TEMP/release.keystore"
-          cp target/android/Patchwork.apk Patchwork_android.apk
+          cp apps/android/build/outputs/apk/release/patchwork-android-release.apk Patchwork_android.apk
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

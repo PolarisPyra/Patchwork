@@ -48,15 +48,23 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc
 ## Build the Android client
 
 ```sh
-scripts/cargo-android
+cd apps/android
+./gradlew installDebug -Pabis=x86_64
+adb shell am start -n dev.patchwork.ade.android.dev/dev.patchwork.ade.android.PatchworkActivity
 ```
 
-It builds `target/android/Patchwork.apk` for the device or emulator `adb` sees, then installs and
-opens it. If none is connected, it starts an emulator first: `$PATCHWORK_AVD`, or the first AVD
-`emulator -list-avds` prints. `--release` builds the release profile, `--abi x86_64` or
-`--abi arm64-v8a` picks the ABI, and `--no-run` only builds the APK, for both ABIs unless `--abi`
-is given. It needs a JDK, the Android SDK at `$ANDROID_HOME` (default `~/Android/Sdk`) with an
-NDK, build-tools, a platform and the emulator, and these targets in rustup:
+`apps/android` is a Gradle project. Its `cargoBuild` task builds `libpatchwork_android.so` with
+cargo for each ABI and the APK packs it beside the Java host. `assembleDebug` builds "Patchwork
+Dev" (`dev.patchwork.ade.android.dev`), installed beside the release app with its own settings and
+pairing; `installDebug` also installs it on the device `adb` sees. `assembleRelease` builds the
+release app. The APKs land in `apps/android/build/outputs/apk/`. `-Pabis=x86_64` or
+`-Pabis=arm64-v8a` picks the ABIs; without it both are built.
+
+The release APK is signed with the keystore at `$PATCHWORK_ANDROID_KEYSTORE` (its password in
+`$PATCHWORK_ANDROID_KEYSTORE_PASSWORD`, its key's alias in `$PATCHWORK_ANDROID_KEY_ALIAS`), or with
+the debug key when that is not set. It needs a JDK 17 or newer, the Android SDK at `$ANDROID_HOME`
+or in `apps/android/local.properties` with an NDK (`$ANDROID_NDK_HOME`, or the newest under the
+SDK's `ndk`), and these targets in rustup:
 
 ```sh
 rustup target add x86_64-linux-android aarch64-linux-android

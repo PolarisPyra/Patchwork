@@ -28,7 +28,7 @@ from crates.io through Longbridge's `gpui-kit`, which bundles GPUI, gpui-base an
   - `src/row_menu/`, `src/machines.rs` — the sidebar rows' context menu and the machines view
 - `apps/android` (`patchwork-android`) — the Android client, a GPUI app that connects to a running
   Patchwork. It runs on `crates/loom/loom-android`, GPUI's Android backend, and is built
-  into an APK by `scripts/cargo-android`. It reads `patchwork_client::Session`, draws with
+  into an APK by the Gradle project in `apps/android`. It reads `patchwork_client::Session`, draws with
   the design and view crates, and never links the engine.
   - `src/app.rs` — loads the shared fonts and theme and opens the window
   - `src/nav.rs` — the root view, which switches between the `mobile_*` crates' screens on their
