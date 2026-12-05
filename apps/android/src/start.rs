@@ -11,7 +11,7 @@ use patchwork_client::Session;
 use patchwork_mobile_shared::prefs::MobilePrefs;
 
 use crate::shell::{Shell, appearance};
-use crate::storage::persist::{keep_pairing, keep_prefs};
+use crate::storage::persist::{keep_cache, keep_pairing, keep_prefs};
 
 /// Called by Java's `Loom.nativeStart` each time an activity starts.
 #[cfg(target_os = "android")]
@@ -52,6 +52,7 @@ pub fn run(files: PathBuf) {
         Session::set_about(about, cx);
         crate::device::phone::connect(cx);
         keep_prefs(files.clone(), cx);
+        keep_cache(&files, cx);
         keep_pairing(files, cx);
         patchwork_design_theme::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
         let shell = cx.new(Shell::new);
