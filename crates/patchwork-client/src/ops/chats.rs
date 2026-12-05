@@ -1,0 +1,148 @@
+//! Listing, opening and changing chats.
+
+// Rust guideline compliant 2026-10-09
+
+use gpui::{App, BorrowAppContext as _};
+use patchwork_protocol::NoParams;
+use patchwork_protocol::chats::{ArchiveParams, ChatParams, NewChatParams, UpdateChatParams};
+use patchwork_protocol::methods::{ArchiveChat, CreateChat, DeleteChat, ListChats, UpdateChat};
+
+use crate::session::{Loaded, Session, now_ms};
+
+impl Session {
+    /// Loads the chat list anew.
+    pub fn reload_chats(cx: &mut App) {
+        Self::load::<ListChats>(
+            NoParams {},
+            Loaded::Chats,
+            cx,
+            |session, answer| match answer {
+                Ok((chats, at)) => {
+                    if at >= session.order.chats_at {
+                        session.order.chats_at = at;
+                        session.chats.list = chats;
+                    }
+                }
+                Err(e) => session.connection.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    /// Opens chat `chat_id` and loads its messages. Messages kept from an earlier visit, or
+    /// fetched ahead, show at once while the Patchwork's answer brings them up to date.
+    pub fn open(chat_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.chats.draft = None;
+            let was = session.chats.open.replace(chat_id.clone());
+            session.messages.switch(was.as_deref(), Some(&chat_id));
+        });
+        Self::load_messages(chat_id, cx);
+    }
+
+    /// Fetches chat `chat_id`'s messages ahead of its opening, unless they are kept already, so
+    /// it opens at once.
+    pub fn prefetch(chat_id: String, cx: &mut App) {
+        let session = Self::get(cx);
+        if session.chats.is_open(&chat_id) || session.messages.has_kept(&chat_id) {
+            return;
+        }
+        Self::load_messages(chat_id, cx);
+    }
+
+    /// Makes a chat in project `project_id`, or in none, on the Patchwork's defaults, and opens
+    /// it once made.
+    pub fn create_chat(project_id: Option<String>, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.chats.draft = None;
+            let was = session.chats.open.take();
+            session.messages.switch(was.as_deref(), None);
+        });
+        let params = NewChatParams {
+            project_id,
+            ..NewChatParams::default()
+        };
+        Self::call::<CreateChat>(params, cx, |session, chat| {
+            session.chats.open = Some(chat.id.clone());
+            session.chats.upsert(chat);
+        });
+    }
+
+    /// Moves chat `chat_id` to the archive on the Patchwork, closing it when it is open. The list
+    /// marks it archived at once; a failure loads the chats again, which brings it back.
+    pub fn archive_chat(chat_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.messages.forget(&chat_id);
+            if session.chats.close(&chat_id) {
+                session.messages.clear();
+            }
+            session
+                .chats
+                .update(&chat_id, |c| c.archived_at = Some(now_ms()));
+        });
+        let params = ArchiveParams {
+            chat_id,
+            archived: true,
+        };
+        Self::change::<ArchiveChat>(params, cx);
+    }
+
+    /// Brings chat `chat_id` back from the archive, as an undo of [`Self::archive_chat`] does.
+    pub fn unarchive_chat(chat_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.chats.update(&chat_id, |c| c.archived_at = None);
+        });
+        let params = ArchiveParams {
+            chat_id,
+            archived: false,
+        };
+        Self::change::<ArchiveChat>(params, cx);
+    }
+
+    /// Renames chat `chat_id` to `title`, trimmed. An empty title changes nothing.
+    pub fn rename_chat(chat_id: String, title: &str, cx: &mut App) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        cx.update_global::<Self, _>(|session, _| {
+            session
+                .chats
+                .update(&chat_id, |c| c.title.clone_from(&title));
+        });
+        let params = UpdateChatParams {
+            chat_id,
+            title: Some(title),
+            pinned: None,
+            ..Default::default()
+        };
+        Self::change::<UpdateChat>(params, cx);
+    }
+
+    /// Pins chat `chat_id` to the top of the lists, or unpins it. Only a chat in a project can
+    /// be pinned; the Patchwork refuses the rest, and the list then shows it unpinned again.
+    pub fn pin_chat(chat_id: String, pinned: bool, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.chats.update(&chat_id, |c| c.pinned = pinned);
+        });
+        let params = UpdateChatParams {
+            chat_id,
+            title: None,
+            pinned: Some(pinned),
+            ..Default::default()
+        };
+        Self::change::<UpdateChat>(params, cx);
+    }
+
+    /// Deletes chat `chat_id` for good on the Patchwork. The list drops it at once; a failure
+    /// loads the chats again, which brings it back.
+    pub fn delete_chat(chat_id: String, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.approvals.forget_chat(&chat_id);
+            session.messages.forget(&chat_id);
+            if session.chats.remove(&chat_id) {
+                session.messages.clear();
+            }
+        });
+        Self::change::<DeleteChat>(ChatParams { chat_id }, cx);
+    }
+}
