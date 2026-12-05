@@ -102,6 +102,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
 /// The typed form: Scan first, then the address, the code and Pair.
 fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> Element {
     let scan = button("Scan QR code", Some("qr-code"), true, t)
+        .test_id("pairing_scan")
         .opacity(if connecting { 0.5 } else { 1.0 })
         .tap(|shell, cx| {
             if !matches!(Session::get(cx).connection.pairing, Pairing::Connecting) {
@@ -111,6 +112,7 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
     let address = field(
         "Address",
         input(&state.address, state.seq)
+            .test_id("pairing_address")
             .prop("placeholder", "http://192.168.1.20:7703")
             .prop("input", "uri")
             .prop("action", "next")
@@ -124,6 +126,7 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
     let code = field(
         "Pairing code",
         input(&state.code, state.seq)
+            .test_id("pairing_code")
             .prop("input", "text")
             .prop("action", "go")
             .prop("focused", state.focus_code)
@@ -142,6 +145,7 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
         false,
         t,
     )
+    .test_id("pairing_pair")
     .tap(pair);
     col()
         .with_child(col().pad_top(32.0).with_child(scan))
@@ -157,7 +161,12 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
                 .pad_top(24.0)
                 .gap(12.0)
                 .with_child(pair_button)
-                .with_children(reason.map(|reason| text(reason).size(fs_sm()).fg(t.danger))),
+                .with_children(reason.map(|reason| {
+                    text(reason)
+                        .test_id("pairing_error")
+                        .size(fs_sm())
+                        .fg(t.danger)
+                })),
         )
 }
 

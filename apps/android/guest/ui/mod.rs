@@ -358,6 +358,12 @@ pub(crate) trait Ui: Sized {
         self.prop("label", words)
     }
 
+    /// The name UI tests find the box by, which the host gives the view as its resource id.
+    #[must_use]
+    fn test_id(self, id: &str) -> Self {
+        self.prop("test_id", id)
+    }
+
     /// Draws the box at `alpha`, from 0 to 1.
     #[must_use]
     fn opacity(self, alpha: f32) -> Self {
