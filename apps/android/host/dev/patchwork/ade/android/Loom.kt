@@ -32,6 +32,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -84,6 +85,13 @@ object Loom {
     private val VIEWS = HashMap<Long, View>()
     private val IMAGES = HashMap<String, Bitmap>()
     private val ICONS = HashMap<String, Bitmap>()
+    private val TEST_IDS = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            val id = node(host)?.testId ?: return
+            info.viewIdResourceName = "${host.context.packageName}:id/$id"
+        }
+    }
 
     private var activity: PatchworkActivity? = null
     private var root: Flex? = null
@@ -203,6 +211,7 @@ object Loom {
         var inputKind = "text"
         var multiline = false
         var maxLines = 0
+        var testId: String? = null
     }
 
     private fun node(view: View): N? {
@@ -595,6 +604,11 @@ object Loom {
             }
             "label" -> {
                 view.contentDescription = value as? String
+                return
+            }
+            "test_id" -> {
+                n.testId = value as? String
+                view.accessibilityDelegate = if (n.testId == null) null else TEST_IDS
                 return
             }
             else -> {}

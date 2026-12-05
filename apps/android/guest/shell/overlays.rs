@@ -119,7 +119,12 @@ pub(super) fn drawer(shell: &Shell, cx: &App) -> Element {
         .with_child(
             fill(row())
                 .align("stretch")
-                .with_child(screens::drawer::view(shell, cx).bg(t.bg_panel).grow(5.0))
+                .with_child(
+                    screens::drawer::view(shell, cx)
+                        .test_id("drawer_menu")
+                        .bg(t.bg_panel)
+                        .grow(5.0),
+                )
                 .with_child(col().grow(1.0)),
         )
 }

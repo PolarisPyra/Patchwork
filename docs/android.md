@@ -86,7 +86,10 @@ shows from that turn to the newest.
 
 ## Before a change ships
 
-Run on a phone or an emulator, with a chat of a few hundred messages:
+Run `scripts/android-ui-test` with the dev build installed. It clears the dev app's data, then drives
+pairing, an offline launch and the menu, finding views by the ids the guest sets with `test_id`.
+
+Then run on a phone or an emulator, with a chat of a few hundred messages:
 
 1. `scripts/android-measure` for cold start, then open the long chat and run
    `scripts/android-measure --no-start` for scroll frames and memory. Compare with the numbers

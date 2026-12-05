@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Drives "Patchwork Dev" on the connected device and checks what each step shows, by the test ids
+# the guest puts on its views (`test_id` in apps/android/guest/ui). It clears the dev app's data
+# first and leaves it cleared.
+#
+# Usage: scripts/android-ui-test
+#
+# Checks, with nothing paired: the pairing form shows, and pairing with an address where nothing
+# answers shows an error. With a saved pairing and no desktop reachable: the app opens on a new
+# chat, and a swipe to the right brings out the menu.
+#
+# It needs adb, one connected device or emulator, and the dev build installed
+# (./gradlew installDebug in apps/android).
+set -euo pipefail
+
+package=dev.patchwork.ade.android.dev
+activity=$package/dev.patchwork.ade.android.PatchworkActivity
+nowhere=http://10.0.2.2:9
+
+adb get-state >/dev/null 2>&1 || { echo "no device connected" >&2; exit 1; }
+adb shell pm path "$package" >/dev/null 2>&1 || { echo "$package is not installed" >&2; exit 1; }
+
+screen() {
+  adb shell uiautomator dump /data/local/tmp/patchwork-ui.xml >/dev/null
+  adb exec-out cat /data/local/tmp/patchwork-ui.xml
+}
+
+shows() {
+  screen | grep -q "resource-id=\"$package:id/$1\""
+}
+
+# Waits up to 20 seconds for the view with id $1.
+expect() {
+  for _ in $(seq 1 20); do
+    shows "$1" && return 0
+    sleep 1
+  done
+  echo "FAIL: $2: no $1 on screen" >&2
+  exit 1
+}
+
+expect_not() {
+  if shows "$1"; then
+    echo "FAIL: $2: $1 is on screen" >&2
+    exit 1
+  fi
+}
+
+tap() {
+  local bounds
+  bounds=$(screen | grep -o "resource-id=\"$package:id/$1\"[^>]*bounds=\"[^\"]*\"" | grep -o 'bounds="[^"]*"' | head -1)
+  read -r x1 y1 x2 y2 <<<"$(echo "$bounds" | tr -c '0-9' ' ')"
+  adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+}
+
+start() {
+  adb shell am force-stop "$package"
+  adb shell am start -W -n "$activity" >/dev/null
+}
+
+adb shell pm clear "$package" >/dev/null
+
+start
+expect pairing_address "unpaired launch"
+expect pairing_code "unpaired launch"
+expect pairing_pair "unpaired launch"
+expect pairing_scan "unpaired launch"
+echo "ok: an unpaired launch shows the pairing form"
+
+tap pairing_address
+adb shell input text "$nowhere"
+tap pairing_code
+adb shell input text 000000
+adb shell input keyevent KEYCODE_BACK
+tap pairing_pair
+expect pairing_error "pairing with nothing answering"
+echo "ok: pairing where nothing answers shows an error"
+
+adb shell am force-stop "$package"
+printf '%s\nfaketoken\n' "$nowhere" >"${TMPDIR:-/tmp}/patchwork-pairing"
+adb push "${TMPDIR:-/tmp}/patchwork-pairing" /data/local/tmp/patchwork-pairing >/dev/null 2>&1
+adb shell run-as "$package" mkdir -p files
+adb shell run-as "$package" cp /data/local/tmp/patchwork-pairing files/pairing
+rm -f "${TMPDIR:-/tmp}/patchwork-pairing"
+start
+expect composer_draft "offline launch with a saved pairing"
+expect_not pairing_address "offline launch with a saved pairing"
+echo "ok: an offline launch with a saved pairing opens a new chat"
+
+expect_not drawer_menu "menu before the swipe"
+size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: //p' | tail -1)
+width=${size%x*}
+height=${size#*x}
+adb shell input swipe $((width / 3)) $((height / 2)) $((width * 9 / 10)) $((height / 2)) 250
+expect drawer_menu "swipe to the right"
+echo "ok: a swipe to the right brings out the menu"
+
+adb shell rm -f /data/local/tmp/patchwork-ui.xml /data/local/tmp/patchwork-pairing
+echo "all passed"

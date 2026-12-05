@@ -745,6 +745,7 @@ fn send_button(state: &State, cx: &App) -> Element {
     let busy = running(cx);
     let disc = row()
         .with_key("send")
+        .test_id("composer_send")
         .w(DISC)
         .h(DISC)
         .justify("center")
@@ -782,6 +783,7 @@ fn add_button(cx: &App) -> Element {
     let t = theme(cx);
     row()
         .with_key("add")
+        .test_id("composer_add")
         .w(DISC)
         .h(DISC)
         .justify("center")
@@ -868,6 +870,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     }
     let field = input(&state.draft, state.seq)
         .with_key("draft")
+        .test_id("composer_draft")
         .prop("multiline", true)
         .prop("placeholder", PLACEHOLDER)
         .prop("placeholder_color", color(t.text_subtle))
