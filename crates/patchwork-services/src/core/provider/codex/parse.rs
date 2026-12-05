@@ -25,8 +25,9 @@ use crate::core::provider::ToolStart;
 use crate::core::provider::TurnSpec;
 
 use super::{
-    begin, GOAL_CLEAR_REQUEST, INTERRUPT_REQUEST, SKILLS_REQUEST, STEER_REQUEST, chat_params,
-    CHAT_REQUEST,
+    begin, GOAL_CLEAR_REQUEST, GOAL_PRE_CLEAR_REQUEST, GOAL_PRE_GET_REQUEST,
+    GOAL_PRE_PAUSE_REQUEST, GOAL_CONTROL_REQUEST, GOAL_QUESTION_PAUSE_REQUEST, GOAL_START_REQUEST,
+    INTERRUPT_REQUEST, SKILLS_REQUEST, STEER_REQUEST, TURN_REQUEST, chat_params, CHAT_REQUEST,
 };
 
 /// Maps `item/started` / `item/completed`.
@@ -231,7 +232,7 @@ fn codex_server_request(v: &Value) -> Parsed {
                     .first()
                     .map(|q| q.question.clone())
                     .unwrap_or_default(),
-                reply: json!({"id": v["id"], "question": true}),
+                reply: json!({"id": v["id"], "question": true, "async_question": params["isBlocking"] == false}),
                 questions,
                 target: None,
             };
@@ -278,6 +279,14 @@ fn codex_questions(questions: &Value) -> Vec<Question> {
         .collect()
 }
 
+fn native_goal(params: &Value) -> Option<Parsed> {
+    Some(Parsed::NativeGoal {
+        thread_id: params["threadId"].as_str()?.into(),
+        objective: params["goal"]["objective"].as_str()?.into(),
+        status: params["goal"]["status"].as_str()?.into(),
+    })
+}
+
 /// Maps one JSON-RPC message from `codex app-server`.
 #[must_use]
 pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
@@ -292,7 +301,84 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                 .and_then(|id| id.strip_prefix(SUBAGENT_READ)?.trim_start().split_once(' '));
             if let Some((chat, name)) = subagent {
                 out.push(subagent_started(chat, name, v, spec, message_id));
-            } else if id == SKILLS_REQUEST || id == INTERRUPT_REQUEST || id == GOAL_CLEAR_REQUEST {
+            } else if id == GOAL_PRE_GET_REQUEST {
+                if let Some(message) = error {
+                    out.extend([Parsed::Error(message.into()), Parsed::Finished]);
+                } else if let Some(thread_id) = spec.session_id {
+                    let goal = v["result"].get("goal");
+                    match goal {
+                        Some(goal) if goal["status"] == "active" => {
+                            if spec.native_goal_paused == Some(false)
+                                && spec.native_goal_objective.is_none()
+                            {
+                                let Some(objective) = goal["objective"].as_str() else {
+                                    return vec![
+                                        Parsed::Error("Invalid Codex goal objective".into()),
+                                        Parsed::Finished,
+                                    ];
+                                };
+                                out.push(Parsed::TemporaryGoalPause(objective.into()));
+                            }
+                            out.push(Parsed::Send(json!({"id": GOAL_PRE_PAUSE_REQUEST, "method": "thread/goal/set", "params": {"threadId": thread_id, "status": "paused"}}).to_string()));
+                        }
+                        Some(goal)
+                            if goal.is_null()
+                                || matches!(
+                                    goal["status"].as_str(),
+                                    Some(
+                                        "paused"
+                                            | "complete"
+                                            | "blocked"
+                                            | "usageLimited"
+                                            | "budgetLimited"
+                                    )
+                                ) =>
+                        {
+                            if (spec.native_goal_paused == Some(false)
+                                || goal["status"] == "complete")
+                                && let (Some(objective), Some(status)) =
+                                    (goal["objective"].as_str(), goal["status"].as_str())
+                            {
+                                out.push(Parsed::NativeGoal {
+                                    thread_id: thread_id.into(),
+                                    objective: objective.into(),
+                                    status: status.into(),
+                                });
+                            }
+                            out.push(Parsed::Send(json!({"id": CHAT_REQUEST, "method": "thread/resume", "params": chat_params(spec, Some(thread_id))}).to_string()));
+                        }
+                        _ => out.extend([
+                            Parsed::Error("Invalid Codex goal status".into()),
+                            Parsed::Finished,
+                        ]),
+                    }
+                }
+            } else if id == GOAL_PRE_CLEAR_REQUEST || id == GOAL_PRE_PAUSE_REQUEST {
+                if let Some(message) =
+                    error.filter(|_| id != GOAL_PRE_CLEAR_REQUEST || v["error"]["code"] != -32601)
+                {
+                    out.extend([Parsed::Error(message.into()), Parsed::Finished]);
+                } else if let Some(thread_id) = spec.session_id {
+                    out.push(Parsed::Send(json!({"id": CHAT_REQUEST, "method": "thread/resume", "params": chat_params(spec, Some(thread_id))}).to_string()));
+                }
+            } else if id == GOAL_CLEAR_REQUEST {
+                match error {
+                    None => out.push(Parsed::SendNext),
+                    Some(_) if v["error"]["code"] == -32601 => out.push(Parsed::SendNext),
+                    Some(message) => out.extend([Parsed::Error(message.into()), Parsed::Finished]),
+                }
+            } else if id == GOAL_START_REQUEST
+                || id == GOAL_CONTROL_REQUEST
+                || id == GOAL_QUESTION_PAUSE_REQUEST
+            {
+                if let Some(message) = error {
+                    out.extend([Parsed::Error(message.into()), Parsed::Finished]);
+                } else if id == GOAL_QUESTION_PAUSE_REQUEST {
+                    out.push(Parsed::GoalControlAcknowledged);
+                }
+            } else if id == TURN_REQUEST && error.is_none() {
+                out.push(Parsed::ResumeTemporaryGoal);
+            } else if id == SKILLS_REQUEST || id == INTERRUPT_REQUEST {
                 // Nothing to do: the skills folder is only an addition, Stop sends SIGTERM to an
                 // agent that does not end its turn when interrupted, and a chat with no goal of
                 // Codex's own has nothing to clear.
@@ -325,6 +411,19 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
             }
         }
         (Some(_), Some(_)) => out.push(codex_server_request(v)),
+        (None, Some("serverRequest/resolved")) => {
+            if let (Some(thread_id), Some(request_id)) =
+                (params["threadId"].as_str(), params.get("requestId"))
+            {
+                out.push(Parsed::ResolvedQuestion {
+                    thread_id: thread_id.into(),
+                    request_id: request_id.clone(),
+                });
+            }
+        }
+        (None, Some("thread/goal/updated")) => {
+            out.extend(native_goal(params));
+        }
         (None, Some("item/started")) if params["item"]["type"] == "contextCompaction" => {
             out.push(Parsed::Compacting);
         }
@@ -482,4 +581,77 @@ fn refused(message_id: &str, refusal: Refusal) -> Parsed {
         message_id: message_id.into(),
         refusal,
     })
+}
+
+#[cfg(test)]
+mod question_tests {
+    use std::collections::HashMap;
+
+    use serde_json::json;
+
+    use super::{Parsed, codex_server_request};
+
+    #[test]
+    fn native_goal_requires_and_preserves_thread_identity() {
+        let params =
+            json!({"threadId": "child", "goal": {"objective": "work", "status": "complete"}});
+        let Some(Parsed::NativeGoal {
+            thread_id,
+            objective,
+            status,
+        }) = super::native_goal(&params)
+        else {
+            panic!("expected native goal update");
+        };
+        assert_eq!(
+            (thread_id.as_str(), objective.as_str(), status.as_str()),
+            ("child", "work", "complete")
+        );
+        assert!(
+            super::native_goal(&json!({"goal": {"objective": "work", "status": "complete"}}))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn question_request_round_trips_answers() {
+        let request = json!({
+            "id": 42,
+            "method": "item/tool/requestUserInput",
+            "params": {"questions": [{
+                "id": "choice", "header": "Choice", "question": "Which one?",
+                "options": [{"label": "First", "description": "Use the first option"}]
+            }]}
+        });
+        let Parsed::Approval {
+            reply, questions, ..
+        } = codex_server_request(&request)
+        else {
+            panic!("expected a questionnaire request");
+        };
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].question, "Which one?");
+        assert_eq!(questions[0].options[0].label, "First");
+        let answers = HashMap::from([("choice".to_string(), vec!["First".to_string()])]);
+        let response = super::super::approval_reply(&reply, true, &answers);
+        let response: serde_json::Value = serde_json::from_str(&response).expect("valid JSON");
+        assert_eq!(
+            response,
+            json!({"id": 42, "result": {"answers": {"choice": {"answers": ["First"]}}}})
+        );
+    }
+
+    #[test]
+    fn nonblocking_question_is_marked_for_persistence() {
+        let request = json!({
+            "id": 7, "method": "item/tool/requestUserInput",
+            "params": {"isBlocking": false, "questions": [
+                {"id": "q", "question": "Choose", "options": []}
+            ]}
+        });
+        let Parsed::Approval { reply, .. } = codex_server_request(&request) else {
+            panic!("expected a questionnaire request");
+        };
+        assert_eq!(reply["async_question"], true);
+    }
 }

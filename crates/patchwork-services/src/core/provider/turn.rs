@@ -26,6 +26,8 @@ pub struct TurnSpec<'a> {
     /// The model that reads images, when `model` cannot. Only Patchwork's own agent uses it.
     pub vision_model: Option<&'a crate::core::settings::VisionModel>,
     pub text: &'a str,
+    pub native_goal_objective: Option<&'a str>,
+    pub native_goal_paused: Option<bool>,
     pub mode: AccessMode,
     /// Reasoning effort, e.g. "high"; None leaves the CLI's default.
     pub effort: Option<&'a str>,
@@ -128,6 +130,19 @@ pub fn interrupt(
     turn_id: Option<&str>,
 ) -> Option<String> {
     agent.provider().interrupt(session_id, turn_id)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum GoalRequest<'a> {
+    Activate(&'a str),
+    Pause,
+    PauseForQuestion,
+    Clear,
+}
+
+#[must_use]
+pub fn goal_line(agent: AgentKind, chat_id: &str, request: GoalRequest<'_>) -> Option<String> {
+    agent.provider().goal_line(chat_id, request)
 }
 
 pub use patchwork_model::provider::{

@@ -388,12 +388,24 @@ impl Store {
 
     /// Atomically remember the goal's dismissal and clear it from storage and memory.
     pub(crate) fn dismiss_goal(&self, id: &str, signature: &str) -> Result<(), Error> {
+        self.dismiss_goal_matching(id, signature, None).map(|_| ())
+    }
+
+    pub(crate) fn dismiss_goal_matching(
+        &self,
+        id: &str,
+        signature: &str,
+        expected: Option<&crate::core::chats::Goal>,
+    ) -> Result<bool, Error> {
         let mut inner = self.lock();
         let index = inner
             .chats
             .iter()
             .position(|chat| chat.id == id)
             .ok_or(crate::core::chats::NOT_FOUND)?;
+        if expected.is_some_and(|goal| inner.chats[index].goal.as_ref() != Some(goal)) {
+            return Ok(false);
+        }
         let tx = inner.conn.transaction().map_err(err)?;
         tx.execute(
             "INSERT INTO app_state (key, value) VALUES (?1, ?2)
@@ -405,7 +417,7 @@ impl Store {
             .map_err(err)?;
         tx.commit().map_err(err)?;
         inner.chats[index].goal = None;
-        Ok(())
+        Ok(true)
     }
 
     /// Mutate one chat (no-op if missing) and persist what changed.
@@ -985,5 +997,33 @@ mod tests {
         let store = Store::open(&dir.0).expect("a new store");
         store.read_outputs("missing");
         assert!(store.chat_as_held("missing").is_none());
+    }
+
+    #[test]
+    fn stale_goal_completion_does_not_dismiss_a_replacement() {
+        let dir = TempDir::new("stale-goal");
+        let store = Store::open(&dir.0).expect("a new store");
+        let mut chat = chat_with_output("c1");
+        let old = crate::core::orchestration::goal::new_goal(None, "old goal");
+        let replacement = crate::core::orchestration::goal::new_goal(None, "new goal");
+        chat.goal = Some(replacement.clone());
+        store.insert_chats(vec![chat]).expect("the chat saved");
+        assert!(
+            !store
+                .dismiss_goal_matching("c1", "old", Some(&old))
+                .expect("dismissal checked")
+        );
+        assert_eq!(
+            store.chat("c1").and_then(|chat| chat.goal),
+            Some(replacement.clone())
+        );
+        assert!(
+            store
+                .dismiss_goal_matching("c1", "new", Some(&replacement))
+                .expect("goal dismissed")
+        );
+        drop(store);
+        let reopened = Store::open(&dir.0).expect("the store reopened");
+        assert_eq!(reopened.chat("c1").and_then(|chat| chat.goal), None);
     }
 }

@@ -57,6 +57,18 @@ pub enum TaskEvent {
 pub enum Parsed {
     Event(ChatEvent),
     SessionId(String),
+    GoalControlAcknowledged,
+    TemporaryGoalPause(String),
+    ResumeTemporaryGoal,
+    NativeGoal {
+        thread_id: String,
+        objective: String,
+        status: String,
+    },
+    ResolvedQuestion {
+        thread_id: String,
+        request_id: Value,
+    },
     SlashCommands(Vec<ProviderSlashCommand>),
     /// A task the agent reports on: started, moved to the background, progressing, ended, or the
     /// set of those still running.

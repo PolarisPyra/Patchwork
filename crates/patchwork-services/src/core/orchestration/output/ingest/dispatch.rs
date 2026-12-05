@@ -36,6 +36,10 @@ fn send(turn: &Turn, commands: &mut Commands, item: Parsed) {
     }
 }
 
+fn resolved_async_question(reply: &Value, request_id: &Value) -> bool {
+    reply["async_question"] == true && reply.get("id") == Some(request_id)
+}
+
 /// Sends the steering messages an agent stopped its reply for, as one prompt that starts its
 /// next reply. False when there were none or the agent can no longer take them, in which case
 /// they wait as queued messages for the turn's end to send.
@@ -155,6 +159,62 @@ impl Reading {
             Parsed::Steered => self.steered(),
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
             Parsed::SessionId(id) => self.session_started(id),
+            Parsed::GoalControlAcknowledged => {
+                if self.awaiting_goal_pause {
+                    self.awaiting_goal_pause = false;
+                    if !self.background.keeps_stdin_open() {
+                        self.turn.close_unless_steered();
+                    }
+                }
+            }
+            Parsed::TemporaryGoalPause(objective) => self.temporary_goal_pause = Some(objective),
+            Parsed::ResumeTemporaryGoal => {
+                if let Some(objective) = self.temporary_goal_pause.take() {
+                    let mut stdin = self.turn.stdin.locked();
+                    let current = self
+                        .turn
+                        .core
+                        .store
+                        .chat(&self.turn.chat_id)
+                        .and_then(|chat| chat.goal);
+                    if super::super::super::goal::native_keeps_up(&self.turn)
+                        && current
+                            .as_ref()
+                            .is_some_and(|goal| goal.objective == objective)
+                        && let Some(session) = self.turn.session_id.as_deref()
+                        && let Some(line) = provider::goal_line(
+                            self.turn.agent,
+                            session,
+                            provider::GoalRequest::Activate(&objective),
+                        )
+                    {
+                        write_to(&mut stdin, &line);
+                    }
+                }
+            }
+            Parsed::NativeGoal {
+                thread_id,
+                objective,
+                status,
+            } => {
+                if self.turn.session_id.as_deref() == Some(&thread_id)
+                    && !(status == "paused"
+                        && self.temporary_goal_pause.as_deref() == Some(objective.as_str()))
+                {
+                    super::super::super::goal::native_update(&self.turn, &objective, &status);
+                }
+            }
+            Parsed::ResolvedQuestion {
+                thread_id,
+                request_id,
+            } => {
+                if self.turn.session_id.as_deref() == Some(&thread_id) {
+                    self.turn
+                        .pending
+                        .locked()
+                        .retain(|_, pending| !resolved_async_question(&pending.reply, &request_id));
+                }
+            }
             Parsed::SlashCommands(listed) => {
                 self.turn
                     .publish(ChatEvent::SlashCommandsUpdated { commands: listed });
@@ -294,6 +354,10 @@ impl Reading {
         // An agent that stays up idles for the next message, so its session and connectors are
         // not set up again for each one. It takes messages meanwhile, including while a task it
         // started keeps running.
+        if super::super::super::goal::pause_native_for_question(&self.turn) {
+            self.awaiting_goal_pause = true;
+            return;
+        }
         if can_idle(&self.turn, self.goal.as_ref(), self.stream_error.as_ref()) {
             self.idle(false, None);
         } else if !self.background.keeps_stdin_open() {
@@ -317,6 +381,7 @@ impl Reading {
     /// sends SIGTERM if it hangs. Work held open out of the stream stops with its agent, so one
     /// Stop ends both.
     fn stopped(&mut self) {
+        super::super::super::goal::pause_native(&self.turn, provider::GoalRequest::Pause);
         if stays_up(&self.turn, self.goal.as_ref()) && !self.reader.is_holding() {
             self.turn.interrupts.answer();
             // An error in the stopped reply does not carry over to the next one.
@@ -404,6 +469,9 @@ impl Reading {
             self.publish_event(event);
         }
         // A reply that has ended goes idle, or closes stdin, once no task holds it open.
+        if self.awaiting_goal_pause {
+            return;
+        }
         if self.ended && can_idle(&self.turn, self.goal.as_ref(), self.stream_error.as_ref()) {
             if self.completed < self.segments.len() {
                 self.idle(false, None);
@@ -486,5 +554,24 @@ impl Reading {
             });
         }
         self.turn_requests = self.requests.len();
+    }
+}
+
+#[cfg(test)]
+mod resolved_question_tests {
+    use serde_json::json;
+
+    #[test]
+    fn only_the_matching_nonblocking_question_expires() {
+        let request = json!(7);
+        assert!(super::resolved_async_question(
+            &json!({"id": 7, "async_question": true}),
+            &request
+        ));
+        assert!(!super::resolved_async_question(
+            &json!({"id": 8, "async_question": true}),
+            &request
+        ));
+        assert!(!super::resolved_async_question(&json!({"id": 7}), &request));
     }
 }

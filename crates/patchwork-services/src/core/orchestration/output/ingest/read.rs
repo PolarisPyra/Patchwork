@@ -124,6 +124,8 @@ pub(super) struct Reading {
     pub(super) replaying: bool,
     /// The agent reported its turn finished.
     pub(super) ended: bool,
+    pub(super) awaiting_goal_pause: bool,
+    pub(super) temporary_goal_pause: Option<String>,
     /// Text streamed to the frontend but not yet stored; saving every delta stalls the reader,
     /// so it is stored before the next event and at the end.
     pub(super) unsaved: Unsaved,
@@ -174,6 +176,8 @@ impl Reading {
             session_lost: false,
             replaying: false,
             ended: false,
+            awaiting_goal_pause: false,
+            temporary_goal_pause: None,
             unsaved: Unsaved::default(),
             requests: Vec::new(),
             fallback_model: None,
@@ -343,6 +347,12 @@ impl Reading {
     /// kept it running) is answered from here on, below that message. So is a reply an idle
     /// Claude starts on its own, such as once a background command ends.
     fn take_steers(&mut self, value: &Value, tick: bool) {
+        if matches!(
+            self.reader.route(value, self.turn.session_id.as_deref()),
+            Route::Only(_)
+        ) {
+            return;
+        }
         let resumed =
             self.reader.starts_reply(value) && self.turn.idle.swap(false, Ordering::SeqCst);
         let warm_reply = self.caps.steer != Steer::Inline && !self.turn.steers.locked().is_empty();

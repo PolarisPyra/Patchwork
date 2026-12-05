@@ -95,6 +95,58 @@ impl Turn {
     }
 }
 
+#[cfg(test)]
+mod question_lifecycle_tests {
+    use std::sync::Arc;
+
+    use crate::core::chats::{
+        AccessMode, Approval, ApprovalExt, ApprovalStatus, Chat, ChatExt, Message, MessageExt,
+        MessageStatus, Question, Role,
+    };
+    use crate::core::events::ChatEvent;
+    use crate::core::provider::AgentKind;
+
+    #[test]
+    fn nonblocking_question_survives_reply_completion() {
+        let mut chat = Chat::new("test".into(), AgentKind::Codex, AccessMode::FullAccess);
+        let mut message = Message::new(Role::Assistant, String::new(), MessageStatus::Streaming);
+        let id = message.id.clone();
+        let mut async_question = Approval::pending("Question".into(), "Choose".into());
+        async_question.by_message = true;
+        async_question.questions.push(Question {
+            id: "choice".into(),
+            header: "Choice".into(),
+            question: "Choose".into(),
+            options: vec![],
+            multi_select: false,
+        });
+        let blocking_question = Approval::pending("Question".into(), "Choose".into());
+        message.approvals = vec![async_question, blocking_question];
+        chat.messages.push(Arc::new(message));
+        super::apply(
+            &mut chat,
+            &ChatEvent::TurnCompleted {
+                message_id: id,
+                status: MessageStatus::Complete,
+                error: None,
+            },
+        );
+        assert_eq!(
+            chat.messages[0].approvals[0].status,
+            ApprovalStatus::Pending
+        );
+        assert_eq!(chat.messages[0].approvals[1].status, ApprovalStatus::Denied);
+        let saved = serde_json::to_string(&chat).expect("serialize chat");
+        let reopened: Chat = serde_json::from_str(&saved).expect("deserialize chat");
+        assert_eq!(
+            reopened.messages[0].approvals[0].status,
+            ApprovalStatus::Pending
+        );
+        assert!(reopened.messages[0].approvals[0].by_message);
+        assert_eq!(reopened.messages[0].approvals[0].questions[0].id, "choice");
+    }
+}
+
 /// Saves `event` onto the stored message, then streams it to the frontend.
 pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
     let event = settle_late(core, chat_id, event);
