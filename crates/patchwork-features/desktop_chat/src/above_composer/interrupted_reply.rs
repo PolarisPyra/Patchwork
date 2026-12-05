@@ -2,10 +2,12 @@
 //! agent's session.
 //!
 //! Patchwork resumes a cut-off turn itself at the next launch, once; the button
-//! is for the turns it left alone.
+//! is for the turns it left alone. A reply a usage limit ended can also wait for the limit to
+//! reset and resume then, when the user asks.
 
 // Rust guideline compliant 2026-11-29
 
+use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::Anchor;
@@ -18,13 +20,15 @@ use patchwork_design_theme::icons::IconName;
 use gpui::Entity;
 use crate::prelude::*;
 use patchwork_client::AppState;
+use patchwork_services::platform::now_ms;
 use std::sync::Arc;
 
-use gpui::{Div, div, prelude::*, px};
+use gpui::{Div, Role, div, prelude::*, px};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Message, Chat};
 
-use patchwork_design_theme::Theme;
+use patchwork_design_theme::{Theme, fs_sm};
+use patchwork_design_theme::text::resets_in;
 
 use crate::window::{is_working};
 
@@ -46,6 +50,23 @@ pub trait InterruptedReplyExt: ChatWindow {
                 this.reload(cx);
             },
         );
+    }
+
+    /// Sets the open chat's failed turn to resume once its usage limit resets, or with
+    /// `wait` off, drops that.
+    fn wait_for_limit(&mut self, wait: bool, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat.as_ref() else {
+            return;
+        };
+        let result = if wait {
+            self.core.resume_at_limit_reset(&chat.id).map(|_| ())
+        } else {
+            self.core.cancel_limit_resume(&chat.id)
+        };
+        if let Err(e) = result {
+            AppState::set_error(cx, Some(e.to_string()));
+        }
+        cx.notify();
     }
 
     fn hand_off(&mut self, agent: AgentKind, model: Option<String>, cx: &mut Context<Self>) {
@@ -76,18 +97,24 @@ pub trait InterruptedReplyExt: ChatWindow {
 
 impl<W: ChatWindow> InterruptedReplyExt for W {}
 
-/// What resumes the turn of `m`, while it is the reply the chat can resume and no turn runs.
+/// What resumes the turn of `m`, while it is the reply the chat can resume and no turn runs:
+/// the Resume button, and for a reply a usage limit ended, another agent or a wait for the
+/// limit to reset.
 pub fn resume_row<W: ChatWindow>(
     core: &Core,
     composer: &Entity<Composer>,
     chat: &Chat,
     m: &Message,
-    _t: &Theme,
+    retry: Option<Button>,
+    t: &Theme,
     cx: &mut Context<W>,
 ) -> Option<Div> {
     chat.resumable_reply()
         .filter(|last| last.id == m.id && !is_working(chat))?;
-    let limited = core.limit_reset(chat).is_some();
+    let limited = core.limit_failed(chat);
+    let now = now_ms();
+    let waiting = core.limit_resume_at(&chat.id);
+    let reset = core.limit_reset(chat).filter(|_| waiting.is_none());
     let others: Vec<AgentKind> = AppState::get(cx)
         .settings
         .agents
@@ -136,8 +163,8 @@ pub fn resume_row<W: ChatWindow>(
             })
             .collect();
         patchwork_design_theme::action_button("hand-off")
-            .accessibility_label("Continue this reply with another agent")
-            .child("Continue with")
+            .accessibility_label("Resume this reply with another agent")
+            .child("Resume with")
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
                 fill_menu(m.min_w(px(160.)), &items, window, cx)
             })
@@ -147,6 +174,7 @@ pub fn resume_row<W: ChatWindow>(
             .flex()
             .items_center()
             .gap_2()
+            .children(retry)
             .child(
                 patchwork_design_theme::action_button("resume-turn")
                     .primary()
@@ -154,6 +182,27 @@ pub fn resume_row<W: ChatWindow>(
                     .child("Resume")
                     .on_click(cx.listener(|w, _, _, cx| w.resume_turn(cx))),
             )
-            .children(hand_off),
+            .children(hand_off)
+            .children(reset.map(|at| {
+                let label = format!("Resume when usage is back, {}", resets_in(at, now));
+                patchwork_design_theme::action_button("resume-at-reset")
+                    .accessibility_label(label.clone())
+                    .child(label)
+                    .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(true, cx)))
+            }))
+            .children(waiting.map(|at| {
+                div()
+                    .id("resume-waiting")
+                    .role(Role::Status)
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child(format!("Resumes {}", resets_in(at, now)))
+            }))
+            .children(waiting.map(|_| {
+                patchwork_design_theme::action_button("resume-at-reset-cancel")
+                    .accessibility_label("Do not resume when usage is back")
+                    .child("Cancel")
+                    .on_click(cx.listener(|w, _, _, cx| w.wait_for_limit(false, cx)))
+            })),
     )
 }

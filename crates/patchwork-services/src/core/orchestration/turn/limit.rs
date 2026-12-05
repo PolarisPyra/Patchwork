@@ -1,4 +1,5 @@
-//! Usage-limit status for interrupted turns.
+//! A turn the agent's usage limit ended: when that limit resets, and resuming the turn then
+//! when the user asks for it.
 
 // Rust guideline compliant 2026-10-09
 
@@ -7,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::core::system::now_ms;
+use chrono::{DateTime, Local, Timelike};
 use serde::{Deserialize, Serialize};
 
 use crate::core::events::ChatEvent;
@@ -39,6 +41,72 @@ fn used_up_until(usage: &ProviderUsage) -> Option<u64> {
         .max()
 }
 
+/// Whether `error` says the agent's usage limit was reached.
+fn limit_error(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    lower.contains("usage limit")
+        || (lower.contains("hit your") && lower.contains("limit"))
+        || lower.contains("quota exceeded")
+        || lower.contains("rate limit reached")
+}
+
+/// The first clock time in `text`, such as "2:09 PM" or "12:20am", as the next such moment
+/// after `now`, in Unix epoch milliseconds.
+fn reset_in_text(text: &str, now: DateTime<Local>) -> Option<u64> {
+    let lower = text.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts = bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_digit());
+        if starts && let Some(at) = clock_at(&lower[i..], now) {
+            return Some(at);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn clock_at(text: &str, now: DateTime<Local>) -> Option<u64> {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let hour_len = digits(text);
+    if !(1..=2).contains(&hour_len) {
+        return None;
+    }
+    let hour: u32 = text[..hour_len].parse().ok()?;
+    let mut rest = &text[hour_len..];
+    let mut minute = 0;
+    if let Some(after) = rest.strip_prefix(':') {
+        if digits(after) != 2 {
+            return None;
+        }
+        minute = after[..2].parse().ok()?;
+        rest = &after[2..];
+    }
+    let rest = rest.trim_start();
+    let pm = if rest.starts_with("pm") || rest.starts_with("p.m.") {
+        true
+    } else if rest.starts_with("am") || rest.starts_with("a.m.") {
+        false
+    } else {
+        return None;
+    };
+    if !(1..=12).contains(&hour) || minute > 59 {
+        return None;
+    }
+    let hour = hour % 12 + if pm { 12 } else { 0 };
+    let today = now
+        .with_hour(hour)?
+        .with_minute(minute)?
+        .with_second(0)?
+        .with_nanosecond(0)?;
+    let at = if today <= now {
+        today + chrono::Duration::days(1)
+    } else {
+        today
+    };
+    u64::try_from(at.timestamp_millis()).ok()
+}
+
 /// One turn waiting for a limit to reset, or one whose wait the user cancelled.
 #[derive(Debug, Clone)]
 pub struct LimitWait {
@@ -53,10 +121,11 @@ pub struct LimitWait {
 }
 
 impl LimitWait {
-    /// The wait as it is saved: its time, its reply, and `off` once it is cancelled.
+    /// The wait as it is saved: its time, its reply, and `on` while it is to resume. Waits
+    /// saved before `on` was written load switched off.
     fn saved(&self) -> String {
-        let off = if self.on { "" } else { "\noff" };
-        format!("{}\n{}{off}", self.at, self.message_id)
+        let state = if self.on { "on" } else { "off" };
+        format!("{}\n{}\n{state}", self.at, self.message_id)
     }
 
     /// A wait read back from how `saved` wrote it.
@@ -65,7 +134,7 @@ impl LimitWait {
         Some(Self {
             at: lines.next()?.parse().ok()?,
             message_id: lines.next()?.into(),
-            on: false,
+            on: lines.next() == Some("on"),
         })
     }
 }
@@ -135,13 +204,34 @@ impl Core {
             return Some(reset);
         }
         // The numbers are gone or have moved, but a wait set on this reply holds its reset.
-        self.runner
+        let waited = self
+            .runner
             .limit_waits
             .locked()
             .get(&chat.id)
             .filter(|wait| wait.message_id == reply.id)
             .map(|wait| wait.at.saturating_sub(MARGIN_MS))
-            .filter(|reset| *reset > now_ms())
+            .filter(|reset| *reset > now_ms());
+        waited.or_else(|| {
+            reply
+                .error
+                .as_deref()
+                .filter(|error| limit_error(error))
+                .and_then(|error| reset_in_text(error, Local::now()))
+        })
+    }
+
+    /// Whether the chat's last reply failed on its agent's usage limit, from the usage numbers
+    /// or from what the error says.
+    #[must_use]
+    pub fn limit_failed(&self, chat: &Chat) -> bool {
+        let Some(reply) = chat
+            .resumable_reply()
+            .filter(|m| m.status == MessageStatus::Error)
+        else {
+            return false;
+        };
+        reply.error.as_deref().is_some_and(limit_error) || self.limit_reset(chat).is_some()
     }
 
     /// Notes that the chat's reply `message_id`, by `agent`, failed on the agent's usage limit,
@@ -287,11 +377,34 @@ impl Core {
             .map(|wait| wait.at)
     }
 
+    /// Sets the chat's failed turn to resume once its agent's usage limit has reset, as the
+    /// user asked, and returns when.
+    ///
     /// # Errors
     ///
-    /// Always returns an error because continuation requires user action.
-    pub fn resume_at_limit_reset(&self, _chat_id: &str) -> Result<u64, Error> {
-        Err("Automatic continuation is disabled; resume the chat manually".into())
+    /// Returns an error when the chat is unknown, when its last reply did not fail on a usage
+    /// limit that is still to reset, or when the wait cannot be saved.
+    pub fn resume_at_limit_reset(&self, chat_id: &str) -> Result<u64, Error> {
+        let chat = self.chat(chat_id)?;
+        let reset = self
+            .limit_reset(&chat)
+            .ok_or("This reply did not stop on a usage limit that is still to reset")?;
+        let message_id = chat
+            .resumable_reply()
+            .map(|m| m.id.clone())
+            .ok_or("This reply cannot be resumed")?;
+        let at = reset + MARGIN_MS;
+        let mut waits = self.runner.limit_waits.lock();
+        let waits = waits.as_mut().unwrap_or_else(|e| e.get_mut());
+        let wait = LimitWait {
+            at,
+            message_id,
+            on: true,
+        };
+        self.store.set_state(&key(chat_id), &wait.saved())?;
+        waits.insert(chat_id.into(), wait);
+        self.drop_reset_notices(chat_id);
+        Ok(at)
     }
 
     /// Stops the chat's turn from resuming when its limit resets. The wait is kept, switched
@@ -410,7 +523,9 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use super::LimitWait;
+    use chrono::{Local, TimeZone};
+
+    use super::{LimitWait, limit_error, reset_in_text};
 
     #[test]
     fn saved_waits_never_resume_automatically() {
@@ -419,5 +534,47 @@ mod tests {
             assert!(!wait.on);
             assert_eq!(wait.message_id, "reply");
         }
+    }
+
+    #[test]
+    fn a_wait_the_user_asked_for_survives_saving() {
+        let wait = LimitWait {
+            at: 123,
+            message_id: "reply".into(),
+            on: true,
+        };
+        let read = LimitWait::read(&wait.saved()).expect("valid saved wait");
+        assert!(read.on);
+        assert_eq!((read.at, read.message_id.as_str()), (123, "reply"));
+    }
+
+    #[test]
+    fn codex_and_claude_limit_errors_give_their_reset() {
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 5, 11, 38, 0)
+            .single()
+            .expect("valid time");
+        let codex = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:09 PM.";
+        assert!(limit_error(codex));
+        let at = Local
+            .with_ymd_and_hms(2026, 12, 5, 14, 9, 0)
+            .single()
+            .expect("valid time");
+        assert_eq!(
+            reset_in_text(codex, now),
+            u64::try_from(at.timestamp_millis()).ok()
+        );
+        let claude = "You've hit your 5-hour limit · resets 12:20am";
+        assert!(limit_error(claude));
+        let tomorrow = Local
+            .with_ymd_and_hms(2026, 12, 6, 0, 20, 0)
+            .single()
+            .expect("valid time");
+        assert_eq!(
+            reset_in_text(claude, now),
+            u64::try_from(tomorrow.timestamp_millis()).ok()
+        );
+        assert!(!limit_error("The agent exited unexpectedly"));
+        assert_eq!(reset_in_text("Exit code 127 at 3", now), None);
     }
 }

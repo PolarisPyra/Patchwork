@@ -16,7 +16,7 @@ use gpui::component::shimmer::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_design_theme::icons::IconName;
-use patchwork_design_theme::{Theme, alert_with_actions, fs_md, fs_sm, fs_xs};
+use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs};
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use patchwork_design_theme::text::{format_clock, full_elapsed};
@@ -64,9 +64,13 @@ pub(super) fn foot<W: ChatWindow>(
                 .into_any_element(),
         );
     }
+    let resumable = chat
+        .resumable_reply()
+        .is_some_and(|last| last.id == m.id && !crate::window::is_working(chat));
+    let mut row_retry = None;
     if let Some(error) = &m.error {
-        // A reply that failed before writing anything has no action row, so its Retry sits with
-        // the error.
+        // A reply that failed before writing anything has no action row, so its Retry sits under
+        // the error, in the resume row when the reply has one.
         let retry = previous
             .filter(|p| {
                 p.role == MessageRole::User
@@ -83,9 +87,17 @@ pub(super) fn foot<W: ChatWindow>(
                     }
                 }))
             });
+        let retry = if resumable {
+            row_retry = retry;
+            None
+        } else {
+            retry
+        };
         out.push(error_callout(&m.id, error, retry, t).into_any_element());
     }
-    if let Some(row) = interrupted_reply::resume_row(&w.core, &w.composer, chat, m, t, cx) {
+    if let Some(row) =
+        interrupted_reply::resume_row(&w.core, &w.composer, chat, m, row_retry, t, cx)
+    {
         out.push(row.into_any_element());
     }
     if actions && !m.cut_off && !m.text.trim().is_empty() {
@@ -195,14 +207,12 @@ fn refusal_alert(id: &str, category: Option<&str>, explanation: &str, t: &Theme)
 
 /// The Retry button of the error callout under reply `id`, before it is told what to send again.
 fn retry_button(id: &str) -> Button {
-    patchwork_design_theme::button(SharedString::from(format!("error-retry-{id}")))
-        .label("Retry")
-        .small()
-        .outline()
-        .flex_none()
+    patchwork_design_theme::action_button(SharedString::from(format!("error-retry-{id}")))
+        .accessibility_label("Send the message again")
+        .child("Retry")
 }
 
-/// The callout under a reply that failed: what went wrong, with `retry` beside it.
+/// The callout under a reply that failed: what went wrong, with `retry` under it.
 fn error_callout(id: &str, error: &str, retry: Option<Button>, t: &Theme) -> Div {
     let alert = Alert::error(SharedString::from(format!("error-{id}")), error.to_owned())
         .icon(Icon::from(IconName::Warning).text_color(t.danger))
@@ -211,7 +221,14 @@ fn error_callout(id: &str, error: &str, retry: Option<Button>, t: &Theme) -> Div
         .border_color(t.danger)
         .text_color(t.danger)
         .text_size(px(fs_sm()));
-    alert_with_actions(alert, retry.map(IntoElement::into_any_element))
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .w_full()
+        .child(div().w_full().child(alert))
+        .children(retry)
 }
 
 /// The button that folds and unfolds the steps of reply `id`: what the turn did, then what
@@ -445,12 +462,10 @@ mod tests {
             let callout = window.find("callout").bounds();
             let retry = window.find("error-retry-m1").bounds();
             assert_eq!(callout.size.width, px(COLUMN));
-            // Retry sits at the trailing edge, the alert taking the width it leaves.
-            assert!(
-                retry.left() > callout.center().x,
-                "{retry:?} in {callout:?}"
-            );
-            assert!(retry.right() <= callout.right());
+            // Retry sits under the alert, at the leading edge.
+            assert_eq!(retry.left(), callout.left());
+            assert!(retry.top() > callout.top(), "{retry:?} in {callout:?}");
+            assert!(retry.bottom() <= callout.bottom());
             window.click("error-retry-m1", cx);
         });
         assert_eq!(view.read_with(cx, |v, _| v.retried), 1);
