@@ -16,9 +16,9 @@ use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_design_theme::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use gpui::component::button::{Button, ButtonVariants as _};
-use patchwork_design_theme::text::display_title;
+use patchwork_design_theme::text::{display_title, format_relative};
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{Theme, radius_sm, theme};
+use patchwork_design_theme::{Theme, fs_sm, radius_sm, tabular_figures, theme};
 
 use crate::{Row, Sidebar};
 
@@ -197,8 +197,19 @@ pub(crate) fn chat_row(
     };
     // The spinner and shield sit in the archive button's 20px box, so hovering swaps one for the
     // other in place. The spinner shows a task working in a project whose tabs are not open.
-    let state: AnyElement =
-        work_mark(needs_approval, busy, &t).unwrap_or_else(|| div().into_any_element());
+    let state: AnyElement = work_mark(needs_approval, busy, &t).unwrap_or_else(|| {
+        let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
+        div()
+            .h_5()
+            .flex()
+            .items_center()
+            .text_size(px(fs_sm()))
+            .line_height(px(fs_sm()))
+            .text_color(if picked { t.text_muted } else { t.text_subtle })
+            .font_features(tabular_figures())
+            .child(format_relative(at))
+            .into_any_element()
+    });
     let unread = th.unread && !picked;
     let name_color = if picked || busy || needs_approval || unread {
         t.text
