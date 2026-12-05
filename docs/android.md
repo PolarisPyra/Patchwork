@@ -7,7 +7,7 @@ boundary between the Rust guest and the Java host.
 ## The split
 
 ```text
-Android views (apps/android/java)          the Java host: views, input, insets, accessibility,
+Android views (apps/android/host)          the Java host: views, input, insets, accessibility,
         ▲              │                    permissions, lifecycle
   frames (binary)   events (JNI)
         │              ▼
@@ -27,7 +27,7 @@ The phone is a client of the desktop. It runs no agents and keeps no chat histor
 | State | Owner | The others hold |
 | --- | --- | --- |
 | Chats, messages, approvals, settings | The desktop | A copy, replaced on reload |
-| Which chat is open, the draft, what is folded | The guest (`apps/android/src/screens`) | Nothing |
+| Which chat is open, the draft, what is folded | The guest (`apps/android/guest/screens`) | Nothing |
 | Scroll position, focus, the keyboard, text selection | The Java host | What Java reports in events |
 | Pairing address and token | The guest's files folder (`storage/pairing.rs`) | Nothing |
 
