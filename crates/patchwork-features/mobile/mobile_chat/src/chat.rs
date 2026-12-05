@@ -3100,7 +3100,7 @@ fn sent_files(names: &[String], t: &Theme) -> Div {
                     .truncate()
                     .text_size(px(BUBBLE_TEXT))
                     .text_color(t.text)
-                    .child(format!("#{title}"))
+                    .child(format!("# {title}"))
                     .on_click(move |_, _, cx| {
                         let id = Session::get(cx)
                             .chats
