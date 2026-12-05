@@ -8,8 +8,8 @@ use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::text::full_elapsed;
 use patchwork_design_theme::{fs_lg, fs_sm, fs_xs, radius_lg, radius_sm, theme};
-use patchwork_mobile_shared::time::now_ms;
-use patchwork_mobile_shared::{Haptic, TOUCH, count, haptic, model_name};
+use patchwork_mobile::shared::time::now_ms;
+use patchwork_mobile::shared::{Haptic, TOUCH, count, haptic, model_name};
 use patchwork_model::provider::Logo;
 use patchwork_protocol::messages::{
     ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Role, ToolStatus,
@@ -801,7 +801,7 @@ fn add_button(cx: &App) -> Element {
 
 /// The agent's mark, when the app ships one that draws in its own colors or as an icon.
 pub(super) fn agent_mark(agent: &str, side: f32, fg: Hsla) -> Option<Element> {
-    let kind = patchwork_mobile_shared::agent_kind(agent)?;
+    let kind = patchwork_mobile::shared::agent_kind(agent)?;
     match kind.identity().logo {
         Logo::Icon(name) => Some(icon(name, side, fg)),
         Logo::File { file, .. } => Some(

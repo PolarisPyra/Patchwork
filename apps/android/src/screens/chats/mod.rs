@@ -11,8 +11,8 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::theme;
-use patchwork_mobile_shared::matches;
-use patchwork_mobile_shared::time::now_ms;
+use patchwork_mobile::shared::matches;
+use patchwork_mobile::shared::time::now_ms;
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, icon_button, scroll, top_bar};

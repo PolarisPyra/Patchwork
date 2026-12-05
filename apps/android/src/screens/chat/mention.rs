@@ -12,7 +12,7 @@ use patchwork_client::Session;
 use patchwork_design_theme::chat::sigils::{SigilKind, Sigils, chat_token, referenced_chats};
 use patchwork_design_theme::text::display_title;
 use patchwork_design_theme::{fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile_shared::{Haptic, TOUCH, agent_name, haptic};
+use patchwork_mobile::shared::{Haptic, TOUCH, agent_name, haptic};
 use patchwork_protocol::chats::Chat;
 use patchwork_protocol::messages::{Message, Part, Role};
 

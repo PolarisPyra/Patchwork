@@ -4,9 +4,9 @@
 
 use gpui::App;
 use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Session, is_newer};
-use patchwork_mobile_shared::compat::{self, VERSION};
-use patchwork_mobile_shared::install::Progress;
-use patchwork_mobile_shared::time::short_ms;
+use patchwork_mobile::shared::compat::{self, VERSION};
+use patchwork_mobile::shared::install::Progress;
+use patchwork_mobile::shared::time::short_ms;
 use patchwork_protocol::app::DesktopUpdateState;
 use patchwork_protocol::devices::Device;
 
@@ -367,7 +367,7 @@ pub(super) fn version_copy_text(cx: &App) -> String {
 #[cfg(test)]
 mod tests {
     use patchwork_client::Compatibility;
-    use patchwork_mobile_shared::install::Progress;
+    use patchwork_mobile::shared::install::Progress;
 
     use patchwork_client::{Capabilities, DeviceAbout};
     use patchwork_protocol::app::DesktopUpdateState;

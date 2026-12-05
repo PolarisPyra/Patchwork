@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::{AppContext as _, Application};
 use loom_android::GuestPlatform;
 use patchwork_client::Session;
-use patchwork_mobile_shared::prefs::MobilePrefs;
+use patchwork_mobile::shared::prefs::MobilePrefs;
 
 use crate::shell::{Shell, appearance};
 use crate::storage::persist::{keep_cache, keep_pairing, keep_prefs};

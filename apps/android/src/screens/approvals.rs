@@ -6,8 +6,8 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, PendingApproval, Session};
 use patchwork_design_theme::{fs_lg, fs_md, fs_sm, fs_xs, radius_lg, theme};
-use patchwork_mobile_shared::actions::{UNTITLED, title_of};
-use patchwork_mobile_shared::{Haptic, TOUCH, haptic};
+use patchwork_mobile::shared::actions::{UNTITLED, title_of};
+use patchwork_mobile::shared::{Haptic, TOUCH, haptic};
 
 use crate::screens::chat::gate;
 use crate::shell::Shell;

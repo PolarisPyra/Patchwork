@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::App;
 use patchwork_client::{Cache, Pairing, Session};
-use patchwork_mobile_shared::prefs::MobilePrefs;
+use patchwork_mobile::shared::prefs::MobilePrefs;
 
 use super::pairing as saved;
 

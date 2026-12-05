@@ -64,18 +64,18 @@ feature depends on no other feature and reaches the core only through
 - `desktop_onboarding` (`patchwork-desktop-onboarding`) — first-run setup flow
 - `desktop_dialogs` (`patchwork-desktop-dialogs`) — workspace dialogs (`add_project`,
   `credential`, `granular`, and `interrupted`)
-The phone's crates sit together in `crates/patchwork-features/mobile/`:
+The phone's screens are one crate, `crates/patchwork-features/mobile/` (`patchwork-mobile`), which
+builds without the client's `local` feature:
 
-- `mobile_chat` (`patchwork-mobile-chat`) — the phone's chat screen, its turn rail and voice
+- `chat`, `rail`, `voice`, `sphere` and `approvals` — the chat screen, its turn rail and voice
   mode, and the approvals screen
-- `mobile_drawer` (`patchwork-mobile-drawer`) — the phone's menu drawer and lists: projects, a
+- `drawer`, `projects`, `chats`, `archived` and `search` — the menu drawer and lists: projects, a
   project's chats, archived chats, and search
-- `mobile_settings` (`patchwork-mobile-settings`) — the phone's settings screen and frame-rate HUD
-- `mobile_pairing` (`patchwork-mobile-pairing`) — the phone's pairing screen and QR scanner
-- `mobile_shared` (`patchwork-mobile-shared`) — not a feature: what the phone's features share
-  (controls and list rows, the overlay with its menus and usage card, row actions, the version
-  check and installer, preferences, pull to refresh, times, and the app's globals). The phone's
-  crates build without the client's `local` feature
+- `settings` and `hud` — the settings screen and frame-rate HUD
+- `pairing` and `scan` — the pairing screen and QR scanner
+- `shared` — not a screen: what the screens share (controls and list rows, the overlay with its
+  menus and usage card, row actions, the version check and installer, preferences, pull to
+  refresh, times, and the app's globals)
 
 ### Design (`crates/patchwork-ui/`)
 

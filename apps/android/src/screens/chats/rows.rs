@@ -8,9 +8,9 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::PendingApproval;
 use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, theme};
-use patchwork_mobile_shared::actions::title_of;
-use patchwork_mobile_shared::time::ago_ms;
-use patchwork_mobile_shared::{MARK, TOUCH, model_name};
+use patchwork_mobile::shared::actions::title_of;
+use patchwork_mobile::shared::time::ago_ms;
+use patchwork_mobile::shared::{MARK, TOUCH, model_name};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::shell::Shell;

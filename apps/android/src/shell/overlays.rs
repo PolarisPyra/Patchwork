@@ -191,7 +191,7 @@ impl Prompt {
             .size(fs_lg())
             .fg(t.text)
             .bg(t.bg_input)
-            .radius(patchwork_mobile_shared::CONTROL_RADIUS)
+            .radius(patchwork_mobile::shared::CONTROL_RADIUS)
             .pad_h(12.0)
             .pad_v(10.0)
             .on_text(|shell, value, _| {
@@ -270,7 +270,7 @@ impl Toast {
             .prop("bottom", 24.0_f32)
             .with_key("toast")
             .bg(t.bg_elevated)
-            .radius(patchwork_mobile_shared::CONTROL_RADIUS)
+            .radius(patchwork_mobile::shared::CONTROL_RADIUS)
             .pad_h(16.0)
             .min_h(48.0)
             .gap(12.0)

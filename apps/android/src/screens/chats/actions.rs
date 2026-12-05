@@ -6,9 +6,9 @@
 use std::rc::Rc;
 
 use patchwork_client::{Features, Session};
-use patchwork_mobile_shared::compat;
+use patchwork_mobile::shared::compat;
 
-use patchwork_mobile_shared::actions::title_of;
+use patchwork_mobile::shared::actions::title_of;
 use patchwork_protocol::chats::Chat;
 use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};

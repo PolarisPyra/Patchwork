@@ -12,7 +12,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::theme;
-use patchwork_mobile_shared::{Haptic, haptic, install};
+use patchwork_mobile::shared::{Haptic, haptic, install};
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, scroll, top_bar};
