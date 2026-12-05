@@ -148,7 +148,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         &turn,
         &queued.iter().flat_map(FollowUp::ids).collect::<Vec<_>>(),
     );
-    if cancelled {
+    if cancelled || status == MessageStatus::Error {
         hold_unanswered(
             &turn,
             &unanswered

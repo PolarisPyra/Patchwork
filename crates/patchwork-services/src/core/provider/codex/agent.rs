@@ -54,6 +54,7 @@ impl AgentProvider for Codex {
             checklist_tool: Some("update_plan tool"),
             skill_call: SkillCall::Mention,
             runs_permission_hook: true,
+            native_goals: true,
             ..Capabilities::BASE
         }
     }
@@ -113,11 +114,19 @@ impl AgentProvider for Codex {
 
     // Codex takes them as the chat's developer instructions.
     fn instructions(&self, settings: &Settings, _skills: &[Skill]) -> Option<String> {
-        Some(crate::core::orchestration::agent_instructions(
-            settings,
-            AgentKind::Codex,
+        let instructions =
+            crate::core::orchestration::agent_instructions(settings, AgentKind::Codex);
+        Some(format!(
+            "{instructions}\n\nWhen asking the user to choose between options, use the request_user_input tool when available so they can answer in the questionnaire."
         ))
-        .filter(|text| !text.is_empty())
+    }
+
+    fn goal_line(
+        &self,
+        chat_id: &str,
+        request: crate::core::provider::GoalRequest<'_>,
+    ) -> Option<String> {
+        Some(super::goal_line(chat_id, request))
     }
 
     fn turn_args(&self, spec: &TurnSpec) -> Vec<String> {
@@ -183,6 +192,10 @@ impl AgentProvider for Codex {
 struct CodexReader;
 
 impl LineReader for CodexReader {
+    fn starts_reply(&self, value: &Value) -> bool {
+        value["method"] == "turn/started" && value["params"]["turn"]["id"].is_string()
+    }
+
     // They go to its chat alone: its finished turn is not this one's. Its requests, such as
     // approvals, are answered here like any other.
     fn route(&self, value: &Value, session_id: Option<&str>) -> Route {
@@ -204,5 +217,36 @@ impl LineReader for CodexReader {
         message_id: &str,
     ) -> Vec<ChatEvent> {
         super::subagent_events(value, spec, message_id)
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::{CodexReader, LineReader};
+    use serde_json::json;
+
+    #[test]
+    fn turn_started_is_a_reply_start() {
+        let reader = CodexReader;
+        assert!(
+            reader
+                .starts_reply(&json!({"method": "turn/started", "params": {"turn": {"id": "t1"}}}))
+        );
+        assert!(
+            !reader.starts_reply(
+                &json!({"method": "turn/completed", "params": {"turn": {"id": "t1"}}})
+            )
+        );
+        assert!(!reader.starts_reply(&json!({"method": "turn/started"})));
+    }
+
+    #[test]
+    fn child_turn_start_routes_away_from_parent() {
+        let reader = CodexReader;
+        let event = json!({"method": "turn/started", "params": {"threadId": "child", "turn": {"id": "t1"}}});
+        assert_eq!(
+            reader.route(&event, Some("parent")),
+            super::Route::Only("child".into())
+        );
     }
 }

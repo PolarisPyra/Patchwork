@@ -13,10 +13,13 @@ pub use crate::providers::codex::{
     auth, cli, config_file, configured_model, home, models, rollout_files,
 };
 #[doc(inline)]
-pub use input::{approval_reply, compact_args, interrupt, steer_input, turn_args, turn_input};
+pub use input::{
+    approval_reply, compact_args, goal_line, interrupt, steer_input, turn_args, turn_input,
+};
 use input::{
-    CHAT_REQUEST, GOAL_CLEAR_REQUEST, INTERRUPT_REQUEST, SKILLS_REQUEST, STEER_REQUEST, begin,
-    chat_params,
+    CHAT_REQUEST, GOAL_CLEAR_REQUEST, GOAL_PRE_CLEAR_REQUEST, GOAL_PRE_GET_REQUEST,
+    GOAL_PRE_PAUSE_REQUEST, GOAL_CONTROL_REQUEST, GOAL_QUESTION_PAUSE_REQUEST, GOAL_START_REQUEST,
+    INTERRUPT_REQUEST, SKILLS_REQUEST, STEER_REQUEST, TURN_REQUEST, begin, chat_params,
 };
 #[doc(inline)]
 pub use parse::parse;

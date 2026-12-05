@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
-use crate::core::{Error, Core, orchestration};
+use crate::core::{Error, Core};
 use crate::core::persistence::Store;
 use crate::core::system::now_ms;
-use crate::core::chats::{Goal, GoalStatus, MessageStatus};
-use crate::core::events::ChatEvent;
+use crate::core::chats::{ApprovalStatus, Chat, Goal, GoalStatus, MessageStatus};
+use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::orchestration::turn::start::Turn;
-use crate::core::provider::{GoalCommand, goal_command};
+use crate::core::orchestration::turn::process::write_line;
+use crate::core::provider::{GoalCommand, GoalRequest, ProviderKind, goal_command, goal_line};
 pub use patchwork_model::goal::{CONTINUE, Upkeep, is_goal_continuation, is_upkeep, upkeep};
 
 fn dismissal_key(chat_id: &str) -> String {
@@ -128,18 +129,85 @@ fn carry_on(objective: &str) -> String {
 /// The text the agent gets for `text`: a `/goal` that sets or resumes the goal becomes its brief,
 /// and any other message is unchanged.
 pub(crate) fn agent_text(store: &Store, chat_id: &str, text: String) -> String {
+    let native = store
+        .chat(chat_id)
+        .is_some_and(|t| t.agent.capabilities().native_goals);
     match goal_command(&text) {
+        Some(GoalCommand::Set(_)) if native => text,
         Some(GoalCommand::Set(objective)) => brief(objective),
-        Some(GoalCommand::Resume) => store
-            .chat(chat_id)
-            .and_then(|t| t.goal)
-            .map_or(text, |g| brief(&g.objective)),
+        Some(GoalCommand::Resume) => store.chat(chat_id).and_then(|t| t.goal).map_or(text, |g| {
+            if native {
+                format!("/goal {}", g.objective)
+            } else {
+                brief(&g.objective)
+            }
+        }),
         _ => text,
     }
 }
 
+pub(crate) fn keeps_up(active: bool, question: bool, cancelled: bool) -> bool {
+    active && !question && !cancelled
+}
+
+pub(in crate::core::orchestration) fn native_keeps_up(turn: &Turn) -> bool {
+    turn.core.store.chat(&turn.chat_id).is_some_and(|chat| {
+        keeps_up(
+            chat.goal
+                .as_ref()
+                .is_some_and(|g| g.status == GoalStatus::Active),
+            has_pending_question(&chat),
+            turn.cancelled.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    })
+}
+
+pub(in crate::core::orchestration) fn pause_native(turn: &Turn, request: GoalRequest<'_>) -> bool {
+    if !turn.agent.capabilities().native_goals {
+        return false;
+    }
+    let active = turn
+        .core
+        .store
+        .chat(&turn.chat_id)
+        .and_then(|t| t.goal)
+        .is_some_and(|g| g.status == GoalStatus::Active);
+    if !active {
+        return false;
+    }
+    turn.core.pause_goal(&turn.chat_id);
+    if let Some(line) = turn
+        .session_id
+        .as_deref()
+        .and_then(|session| goal_line(turn.agent, session, request))
+    {
+        return write_line(&turn.stdin, &line);
+    }
+    false
+}
+
+pub(in crate::core::orchestration) fn pause_native_for_question(turn: &Turn) -> bool {
+    if turn.agent.capabilities().native_goals
+        && turn
+            .core
+            .store
+            .chat(&turn.chat_id)
+            .is_some_and(|chat| has_pending_question(&chat))
+    {
+        return pause_native(turn, GoalRequest::PauseForQuestion);
+    }
+    false
+}
+
 /// Where a reply leaves the goal, from the line it ends with: met, blocked, or still active.
 fn verdict(reply: &str) -> GoalStatus {
+    let lower = reply.trim().to_lowercase();
+    if lower.lines().any(|line| {
+        let line = line.trim();
+        line.contains("you've hit your") && line.contains("limit") && line.contains("reset")
+    }) {
+        return GoalStatus::Paused;
+    }
     let last = reply
         .lines()
         .rev()
@@ -155,6 +223,74 @@ fn verdict(reply: &str) -> GoalStatus {
         GoalStatus::Blocked
     } else {
         GoalStatus::Active
+    }
+}
+
+fn native_status(status: &str) -> Option<GoalStatus> {
+    match status {
+        "complete" => Some(GoalStatus::Complete),
+        "blocked" => Some(GoalStatus::Blocked),
+        "paused" | "usageLimited" | "budgetLimited" => Some(GoalStatus::Paused),
+        _ => None,
+    }
+}
+
+fn matching_native_status(goal: &Goal, objective: &str, status: &str) -> Option<GoalStatus> {
+    (goal.objective == objective && (goal.status == GoalStatus::Active || status == "complete"))
+        .then(|| native_status(status))
+        .flatten()
+}
+
+fn has_pending_question(chat: &Chat) -> bool {
+    chat.messages
+        .iter()
+        .flat_map(|message| &message.approvals)
+        .any(|approval| {
+            approval.by_message
+                && approval.status == ApprovalStatus::Pending
+                && !approval.questions.is_empty()
+        })
+}
+
+pub(in crate::core::orchestration) fn native_update(turn: &Turn, objective: &str, status: &str) {
+    let Some(goal) = turn
+        .core
+        .store
+        .chat(&turn.chat_id)
+        .and_then(|chat| chat.goal)
+    else {
+        return;
+    };
+    let Some(status) = matching_native_status(&goal, objective, status) else {
+        return;
+    };
+    if status == GoalStatus::Complete {
+        match turn
+            .core
+            .store
+            .dismiss_goal_matching(&turn.chat_id, &signature(&goal), Some(&goal))
+        {
+            Ok(true) => turn.emit(ChatEvent::GoalUpdated { goal: None }),
+            Ok(false) => {}
+            Err(error) => log::warn!(error:% = error; "failed to clear completed goal: {{error}}"),
+        }
+    } else {
+        let mut updated = None;
+        let saved = turn.core.store.update_chat(&turn.chat_id, |chat| {
+            if chat.goal.as_ref() == Some(&goal) {
+                let next = goal.with_status(status, now_ms());
+                chat.goal = Some(next.clone());
+                updated = Some(next);
+            }
+        });
+        match saved {
+            Ok(()) => {
+                if let Some(goal) = updated {
+                    turn.emit(ChatEvent::GoalUpdated { goal: Some(goal) });
+                }
+            }
+            Err(error) => log::warn!(error:% = error; "failed to update native goal: {{error}}"),
+        }
     }
 }
 
@@ -176,35 +312,72 @@ pub(in crate::core::orchestration) fn settle(
     else {
         return false;
     };
-    let next = if cancelled || status != MessageStatus::Complete {
-        // Stopped, failed or killed: nothing pursues the goal, so it waits to be resumed.
-        GoalStatus::Paused
-    } else {
-        let replies: Vec<_> = chat
-            .as_ref()
-            .map(|t| {
-                t.messages
-                    .iter()
-                    .filter(|m| replies.contains(&m.id))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let last = replies.last().map(|m| m.text.as_str()).unwrap_or_default();
-        let idle = replies.iter().all(|m| m.tools.is_empty());
-        match verdict(last) {
-            GoalStatus::Active if stalled(&turn.core.store, &turn.chat_id, &goal, idle) => {
-                GoalStatus::Stalled
+    if !cancelled
+        && status == MessageStatus::Complete
+        && chat.as_ref().is_some_and(has_pending_question)
+    {
+        return false;
+    }
+    let next =
+        if cancelled || status != MessageStatus::Complete || turn.agent.capabilities().native_goals
+        {
+            // Stopped, failed or killed: nothing pursues the goal, so it waits to be resumed.
+            GoalStatus::Paused
+        } else {
+            let replies: Vec<_> = chat
+                .as_ref()
+                .map(|t| {
+                    t.messages
+                        .iter()
+                        .filter(|m| replies.contains(&m.id))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let last = replies.last().map(|m| m.text.as_str()).unwrap_or_default();
+            let idle = replies.iter().all(|m| m.tools.is_empty());
+            match verdict(last) {
+                GoalStatus::Active if stalled(&turn.core.store, &turn.chat_id, &goal, idle) => {
+                    GoalStatus::Stalled
+                }
+                verdict => verdict,
             }
-            verdict => verdict,
-        }
-    };
-    let goal = Goal {
+        };
+    let settled = Goal {
         checks: Some(goal.checks.unwrap_or(0) + 1),
-        ..goal.with_status(next, now_ms())
+        ..goal.clone().with_status(next, now_ms())
     };
-    turn.publish(ChatEvent::GoalUpdated { goal: Some(goal) });
-    next == GoalStatus::Active
+    if next == GoalStatus::Complete {
+        match turn
+            .core
+            .store
+            .dismiss_goal_matching(&turn.chat_id, &signature(&goal), Some(&goal))
+        {
+            Ok(true) => turn.emit(ChatEvent::GoalUpdated { goal: None }),
+            Ok(false) => {}
+            Err(error) => log::warn!(error:% = error; "failed to clear completed goal: {{error}}"),
+        }
+        return false;
+    }
+    let mut changed = false;
+    match turn.core.store.update_chat(&turn.chat_id, |chat| {
+        if chat.goal.as_ref() == Some(&goal) {
+            chat.goal = Some(settled.clone());
+            changed = true;
+        }
+    }) {
+        Ok(()) if changed => {
+            turn.emit(ChatEvent::GoalUpdated {
+                goal: Some(settled),
+            });
+            next == GoalStatus::Active
+        }
+        Ok(()) => false,
+        Err(error) => {
+            log::warn!(error:% = error; "failed to settle goal: {{error}}");
+            false
+        }
+    }
 }
 
 /// Once the turn has ended, sends the messages queued meanwhile or, with none queued, the one
@@ -218,7 +391,9 @@ pub(in crate::core::orchestration) fn carry_on_later(core: &Arc<Core>, chat_id: 
         };
         let sent = if chat.messages.iter().any(|m| m.queued) {
             core.resume_queued(&chat_id)
-        } else if let Some(goal) = chat.goal.filter(|g| g.status == GoalStatus::Active) {
+        } else if !has_pending_question(&chat)
+            && let Some(goal) = chat.goal.filter(|g| g.status == GoalStatus::Active)
+        {
             core.send_message(chat_id, carry_on(&goal.objective), vec![], false)
                 .map(|_| ())
         } else {
@@ -231,6 +406,13 @@ pub(in crate::core::orchestration) fn carry_on_later(core: &Arc<Core>, chat_id: 
 }
 
 impl Core {
+    pub(crate) fn send_goal(&self, chat_id: &str, request: GoalRequest<'_>) -> Option<bool> {
+        let chat = self.store.chat(chat_id)?;
+        let line = goal_line(chat.agent, chat.session_id.as_deref()?, request)?;
+        self.runner
+            .with_turn(chat_id, |run| write_line(&run.stdin, &line))
+    }
+
     /// Clears the goal. A reply still running finishes, and nothing carries the goal on after it.
     ///
     /// # Errors
@@ -240,8 +422,15 @@ impl Core {
         let Some(goal) = self.store.chat(chat_id).and_then(|t| t.goal) else {
             return Ok(());
         };
-        self.store.dismiss_goal(chat_id, &signature(&goal))?;
-        orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: None });
+        if self
+            .store
+            .dismiss_goal_matching(chat_id, &signature(&goal), Some(&goal))?
+        {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.into(),
+                event: ChatEvent::GoalUpdated { goal: None },
+            });
+        }
         Ok(())
     }
 
@@ -256,12 +445,120 @@ impl Core {
         else {
             return;
         };
-        orchestration::publish(
-            self,
-            chat_id,
-            ChatEvent::GoalUpdated {
-                goal: Some(goal.with_status(GoalStatus::Paused, now_ms())),
-            },
+        let mut paused = None;
+        let saved = self.store.update_chat(chat_id, |chat| {
+            if chat.goal.as_ref() == Some(&goal) {
+                let next = goal.with_status(GoalStatus::Paused, now_ms());
+                chat.goal = Some(next.clone());
+                paused = Some(next);
+            }
+        });
+        match saved {
+            Ok(()) => {
+                if let Some(goal) = paused {
+                    self.emit(ChatEventEnvelope {
+                        chat_id: chat_id.into(),
+                        event: ChatEvent::GoalUpdated { goal: Some(goal) },
+                    });
+                }
+            }
+            Err(error) => log::warn!(error:% = error; "failed to pause goal: {{error}}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use std::sync::Arc;
+
+    use super::{
+        GoalStatus, has_pending_question, matching_native_status, native_status, new_goal, verdict,
+    };
+    use crate::core::chats::{ChatExt, MessageExt};
+    use crate::core::chats::{
+        AccessMode, Approval, ApprovalStatus, Chat, Message, MessageStatus, Question, Role,
+    };
+    use crate::core::provider::AgentKind;
+
+    #[test]
+    fn pending_question_prevents_goal_continuation_until_answered() {
+        let mut chat = Chat::new("test".into(), AgentKind::Codex, AccessMode::FullAccess);
+        let mut message = Message::new(Role::Assistant, String::new(), MessageStatus::Complete);
+        let mut approval: Approval = serde_json::from_value(serde_json::json!({
+            "id": "question", "title": "Choose", "detail": "", "status": "pending",
+            "byMessage": true
+        }))
+        .expect("valid approval");
+        approval.questions.push(Question {
+            id: "choice".into(),
+            header: "Choice".into(),
+            question: "Which?".into(),
+            options: vec![],
+            multi_select: false,
+        });
+        message.approvals.push(approval);
+        chat.messages.push(Arc::new(message));
+        assert!(has_pending_question(&chat));
+        Arc::make_mut(&mut chat.messages[0]).approvals[0].status = ApprovalStatus::Allowed;
+        assert!(!has_pending_question(&chat));
+    }
+
+    #[test]
+    fn native_completion_clears_a_matching_paused_goal() {
+        let goal = new_goal(None, "first");
+        assert_eq!(matching_native_status(&goal, "other", "complete"), None);
+        assert_eq!(
+            matching_native_status(&goal, "first", "complete"),
+            Some(GoalStatus::Complete)
+        );
+        let started = goal.started_at;
+        let paused = goal.with_status(GoalStatus::Paused, started);
+        assert_eq!(
+            matching_native_status(&paused, "first", "complete"),
+            Some(GoalStatus::Complete)
+        );
+        assert_eq!(matching_native_status(&paused, "first", "blocked"), None);
+    }
+
+    #[test]
+    fn native_terminal_states_are_mapped() {
+        assert_eq!(native_status("complete"), Some(GoalStatus::Complete));
+        assert_eq!(native_status("blocked"), Some(GoalStatus::Blocked));
+        assert_eq!(native_status("usageLimited"), Some(GoalStatus::Paused));
+        assert_eq!(native_status("budgetLimited"), Some(GoalStatus::Paused));
+        assert_eq!(native_status("active"), None);
+    }
+
+    #[test]
+    fn native_goal_keeps_the_process_only_while_active_and_unanswered() {
+        assert!(super::keeps_up(true, false, false));
+        assert!(!super::keeps_up(true, true, false));
+        assert!(!super::keeps_up(false, false, false));
+        assert!(!super::keeps_up(true, false, true));
+    }
+
+    #[test]
+    fn usage_limit_notice_pauses_goal() {
+        assert_eq!(
+            verdict("You've hit your 5-hour limit · resets 12:20am"),
+            GoalStatus::Paused
+        );
+        assert_eq!(
+            verdict("Working on the usage limit reset handling."),
+            GoalStatus::Active
+        );
+    }
+
+    #[test]
+    fn reply_end_does_not_complete_an_unfinished_goal() {
+        assert_eq!(
+            verdict("Made progress. More work remains."),
+            GoalStatus::Active
+        );
+        assert_eq!(verdict("Work checked.\nGOAL MET"), GoalStatus::Complete);
+        assert_eq!(
+            verdict("GOAL BLOCKED: Need user input"),
+            GoalStatus::Blocked
         );
     }
 }

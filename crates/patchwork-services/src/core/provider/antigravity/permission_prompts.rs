@@ -293,6 +293,8 @@ mod tests {
             root: "/repo",
             chat_id: "chat-1",
             text: "",
+            native_goal_objective: None,
+            native_goal_paused: None,
             attachments: &[],
             images: &[],
             session_id: None,

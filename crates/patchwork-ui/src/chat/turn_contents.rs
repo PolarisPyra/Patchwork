@@ -212,14 +212,42 @@ impl StepPlan {
     }
 }
 
+fn display_text(text: &str, status: MessageStatus, last_text: bool) -> &str {
+    let text = text.trim();
+    if status != MessageStatus::Complete || !last_text {
+        return text;
+    }
+    let (before, last) = text.rsplit_once('\n').unwrap_or(("", text));
+    if last
+        .trim()
+        .trim_matches(['*', '_', '`'])
+        .trim()
+        .eq_ignore_ascii_case("GOAL MET")
+    {
+        before.trim_end()
+    } else {
+        text
+    }
+}
+
 fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
     let tool = |i: usize| message.tools.get(i);
     Some(match at {
         StepAt::Text(index) => match message.parts.get(*index)? {
-            Part::Text { text } => Step::Text(text.trim()),
+            Part::Text { text } => {
+                let last_text = message
+                    .parts
+                    .iter()
+                    .rposition(|part| matches!(part, Part::Text { .. }));
+                Step::Text(display_text(
+                    text,
+                    message.status,
+                    last_text == Some(*index),
+                ))
+            }
             _ => return None,
         },
-        StepAt::WholeText => Step::Text(message.text.trim()),
+        StepAt::WholeText => Step::Text(display_text(&message.text, message.status, true)),
         StepAt::Work(entries) => Step::Work(
             entries
                 .iter()
@@ -667,4 +695,32 @@ pub fn command_result(tool: &ToolCall) -> Option<CommandResult> {
 #[must_use]
 pub fn is_goal_cleared_reply(text: &str) -> bool {
     text.trim_start().starts_with("Goal cleared")
+}
+
+#[cfg(test)]
+mod goal_marker_tests {
+    use super::{MessageStatus, display_text};
+
+    #[test]
+    fn completion_marker_is_hidden_only_from_the_final_completed_text() {
+        let text = "Finished the work.\n\n**GOAL MET**";
+        assert_eq!(
+            display_text(text, MessageStatus::Complete, true),
+            "Finished the work."
+        );
+        assert_eq!(display_text(text, MessageStatus::Streaming, true), text);
+        assert_eq!(display_text(text, MessageStatus::Complete, false), text);
+        assert_eq!(
+            display_text("GOAL BLOCKED: waiting", MessageStatus::Complete, true),
+            "GOAL BLOCKED: waiting"
+        );
+        assert_eq!(
+            display_text(
+                "The phrase GOAL MET is in this sentence.",
+                MessageStatus::Complete,
+                true
+            ),
+            "The phrase GOAL MET is in this sentence."
+        );
+    }
 }

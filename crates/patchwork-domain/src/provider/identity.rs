@@ -124,6 +124,8 @@ pub struct Capabilities {
     pub skill_call: SkillCall,
     /// Restores an unmet goal of its own when a session resumes.
     pub restores_own_goal: bool,
+    /// Keeps a goal of its own, which it pursues between turns while its process stays up.
+    pub native_goals: bool,
     /// Asks about calls through Patchwork's permission relay.
     pub relays_permissions: bool,
     /// Runs Patchwork's permission hook before its calls.
@@ -158,6 +160,7 @@ impl Capabilities {
         checklist_tool: None,
         skill_call: SkillCall::ReadFile,
         restores_own_goal: false,
+        native_goals: false,
         relays_permissions: false,
         runs_permission_hook: false,
         blocks_at_launch: false,

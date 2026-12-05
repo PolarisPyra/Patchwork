@@ -17,6 +17,7 @@ use crate::core::source_control;
 use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::turn::end::{hold_unanswered, turn_hooks, record_turn};
+use crate::core::orchestration::goal;
 use crate::core::orchestration::turn::start::Turn;
 
 /// Whether Claude, having ended its reply cleanly, can stay up for the next message.
@@ -28,7 +29,11 @@ pub(super) fn can_idle(turn: &Turn, goal: Option<&Goal>, stream_error: Option<&S
 /// process warm between messages so the next turn skips cold startup. An active goal ends the
 /// turn instead, so the goal is settled and carried on.
 pub(super) fn stays_up(turn: &Turn, goal: Option<&Goal>) -> bool {
-    turn.agent.capabilities().stays_up && !goal.is_some_and(|g| g.status == GoalStatus::Active)
+    let caps = turn.agent.capabilities();
+    if caps.native_goals {
+        return goal::native_keeps_up(turn);
+    }
+    caps.stays_up && !goal.is_some_and(|g| g.status == GoalStatus::Active)
 }
 
 /// Completes the replies not yet completed, with the files they changed, and marks the turn

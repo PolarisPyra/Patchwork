@@ -170,6 +170,10 @@ pub trait AgentProvider: Send + Sync + Debug {
     /// The stdin line that stops the reply without ending the process.
     fn interrupt(&self, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String>;
 
+    fn goal_line(&self, _chat_id: &str, _request: super::GoalRequest<'_>) -> Option<String> {
+        None
+    }
+
     /// The stdin line answering an approval, from the `reply` the parser attached to it.
     fn approval_reply(
         &self,

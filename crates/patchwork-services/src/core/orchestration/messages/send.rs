@@ -53,6 +53,22 @@ fn answer_open_questions(chat: &mut Chat) -> Vec<(String, String)> {
 }
 
 impl Core {
+    fn record_goal_message(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
+        let msg = user_message(text, Vec::new());
+        let m = msg.clone();
+        self.store
+            .update_chat(chat_id, |t| t.messages.push(Arc::new(m)))?;
+        self.emit(ChatEventEnvelope {
+            chat_id: chat_id.into(),
+            event: ChatEvent::MessageStarted {
+                message: msg.clone(),
+            },
+        });
+        Ok(msg)
+    }
+}
+
+impl Core {
     /// How many chats have an agent replying now.
     pub fn running_turns(&self) -> usize {
         self.runner.running().len()
@@ -235,26 +251,19 @@ impl Core {
             provider::GoalCommand::Show => Some(Err(Error::from(
                 "Name the goal after /goal, or pause, resume or clear it",
             ))),
-            provider::GoalCommand::Clear => Some(self.stop_goal(&chat_id)),
+            provider::GoalCommand::Clear => Some(self.stop_goal(&chat_id).map(|()| {
+                self.send_goal(&chat_id, provider::GoalRequest::Clear);
+            })),
             provider::GoalCommand::Pause => {
                 self.pause_goal(&chat_id);
+                self.send_goal(&chat_id, provider::GoalRequest::Pause);
                 Some(Ok(()))
             }
             provider::GoalCommand::Set(_) | provider::GoalCommand::Resume => None,
         });
         if let Some(done) = goal_local {
             done?;
-            let msg = user_message(&text, Vec::new());
-            let m = msg.clone();
-            self.store
-                .update_chat(&chat_id, |t| t.messages.push(Arc::new(m)))?;
-            self.emit(ChatEventEnvelope {
-                chat_id,
-                event: ChatEvent::MessageStarted {
-                    message: msg.clone(),
-                },
-            });
-            return Ok(msg);
+            return self.record_goal_message(&chat_id, &text);
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
@@ -268,6 +277,15 @@ impl Core {
             };
             // Only an explicit new goal or resume reopens a dismissed goal.
             orchestration::goal::clear_dismissal(&self.store, &chat_id)?;
+            if let Some(sent) =
+                self.send_goal(&chat_id, provider::GoalRequest::Activate(&goal.objective))
+            {
+                if !sent {
+                    return Err("The agent did not take the goal, so it was not set".into());
+                }
+                orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+                return self.record_goal_message(&chat_id, &text);
+            }
             orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
         }
         // Antigravity has no setting for when it compacts, so a chat over its compact window

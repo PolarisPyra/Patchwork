@@ -162,6 +162,7 @@ pub(super) fn request_approval(
     }
     let mut approval = Approval {
         questions,
+        by_message: reply["async_question"] == true,
         kind: target.as_ref().map(|t| t.kind),
         suggestions: target
             .as_ref()

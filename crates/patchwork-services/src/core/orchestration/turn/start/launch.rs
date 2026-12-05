@@ -211,6 +211,20 @@ impl Runner {
         };
         // A /goal that sets or resumes the goal reaches the agent as the goal's brief.
         let text = crate::core::orchestration::goal::agent_text(&core.store, &chat_id, text);
+        let native_goal_objective = if agent.capabilities().native_goals {
+            match provider::goal_command(&text) {
+                Some(provider::GoalCommand::Set(objective)) => Some(objective.to_owned()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let native_goal_paused = agent
+            .capabilities()
+            .native_goals
+            .then(|| core.store.chat(&chat_id).and_then(|chat| chat.goal))
+            .flatten()
+            .map(|goal| goal.status != crate::core::chats::GoalStatus::Active);
         // A message that names a skill as "$name" anywhere reaches the agent in the form it runs.
         let text = match crate::core::extensions::skills::invoked(&text, &skills) {
             Some((skill, rest)) => crate::core::extensions::skills::invocation(agent, &skill, rest),
@@ -272,6 +286,8 @@ impl Runner {
             model: model.as_deref(),
             vision_model: vision_model.as_ref(),
             text: &text,
+            native_goal_objective: native_goal_objective.as_deref(),
+            native_goal_paused,
             mode,
             effort: effort.as_deref(),
             compact_window,
@@ -514,6 +530,8 @@ impl Runner {
             model,
             vision_model,
             text,
+            native_goal_objective,
+            native_goal_paused,
             resumes,
             sent_context: sends_context,
             mode: Arc::clone(&live_mode),

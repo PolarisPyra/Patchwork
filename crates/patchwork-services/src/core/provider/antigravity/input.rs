@@ -439,6 +439,8 @@ mod tests {
             host: None,
             chat_id: "chat-1",
             session_id: None,
+            native_goal_objective: None,
+            native_goal_paused: None,
             model: None,
             vision_model: None,
             text: "hi",
