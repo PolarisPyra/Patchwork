@@ -59,6 +59,10 @@ did. Rust never touches a view; it describes elements and reads events.
   (`configChanges` in the manifest); dark mode reaches the guest as an `APPEARANCE` event.
 - `RESUME` and `PAUSE` reach the guest. After the process dies, the app starts from the pairing
   saved in the files folder and loads everything from the desktop again.
+- With a saved pairing, the app opens on a new chat at once and shows the chats, projects and
+  messages kept in `cache.sqlite` while it connects. It keeps trying until the desktop answers,
+  so an offline launch still shows the cached chats. Only a phone with no pairing, or one the
+  desktop refused, opens on the pairing screen.
 
 ## Reconnecting
 
