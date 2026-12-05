@@ -15,6 +15,7 @@
 
 mod app_update;
 mod cache;
+mod diagnostics;
 mod ops;
 mod session;
 mod stores;
@@ -25,6 +26,7 @@ pub mod local;
 
 pub use app_update::{AppRelease, is_newer};
 pub use cache::{Cache, CacheError, Cached};
+pub use diagnostics::ConnectionLog;
 pub use patchwork_protocol::devices::DeviceAbout;
 pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 pub use session::Session;
