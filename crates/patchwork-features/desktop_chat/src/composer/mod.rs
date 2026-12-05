@@ -20,6 +20,7 @@ pub mod layout;
 pub mod send;
 pub mod sigil_menu;
 pub mod draft;
+pub mod queued;
 pub mod workspace_row;
 
 pub use draft::{Composer, Picks};

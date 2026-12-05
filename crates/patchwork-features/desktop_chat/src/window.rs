@@ -11,7 +11,7 @@ use std::ops::DerefMut;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, FocusHandle, ScrollHandle, Window};
+use gpui::{App, Context, Entity, FocusHandle, Window};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Chat, Message, Part};
@@ -119,12 +119,8 @@ pub struct ChatUi {
     pub worktree_marks_key: Option<u64>,
     /// A redraw is due in a second, for the elapsed times on screen.
     pub ticking: bool,
-    pub queue_open: bool,
-    /// The queued strip's rows, for its scrollbar.
-    pub queue_scroll: ScrollHandle,
     pub queued_edit: Option<QueuedEdit>,
     pub chat_drafts: ChatDrafts,
-    pub steer_pressed: bool,
     pub lineage: Lineage,
     /// Whether the open chat was opened from an orchestrator card, and shows as a peek.
     pub peeking: bool,
@@ -188,11 +184,8 @@ impl ChatUi {
             worktree_marks: HashMap::new(),
             worktree_marks_key: None,
             ticking: false,
-            queue_open: true,
-            queue_scroll: ScrollHandle::new(),
             queued_edit: None,
             chat_drafts: ChatDrafts::default(),
-            steer_pressed: false,
             lineage: Lineage::default(),
             peeking: false,
             composer,

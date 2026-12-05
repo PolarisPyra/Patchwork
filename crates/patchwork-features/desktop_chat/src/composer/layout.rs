@@ -21,6 +21,7 @@ use patchwork_design_theme::text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
 use super::background::Tasks;
+use super::queued::Queued;
 use super::footer::FooterState;
 use super::access_picker::access_of;
 use super::menus::{Menu, compact_label};
@@ -297,10 +298,23 @@ impl Composer {
         // The send menu checks what the button does.
         self.queues = queue_next;
         let can_compact = chat.is_some_and(|t| !t.messages.is_empty()) && !working;
+        let queued: Vec<Queued> = chat
+            .map(|chat| {
+                chat.messages
+                    .iter()
+                    .filter(|m| m.queued)
+                    .map(|m| Queued {
+                        id: m.id.clone(),
+                        text: m.text.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let row = WorkspaceState {
             project: host.project(cx).map(|p| (p.name.clone(), p.path.clone())),
             worktree_pick,
             worktree,
+            queued: self.queued_chip(&queued, working, editing, &t, cx),
         };
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
