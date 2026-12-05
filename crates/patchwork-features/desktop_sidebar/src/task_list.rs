@@ -9,7 +9,7 @@ use gpui::component::Sizable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{ClickEvent, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{ClickEvent, FontWeight, KeyDownEvent, Role, SharedString, div, prelude::*, px};
 use patchwork_model::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
@@ -18,7 +18,7 @@ use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{fs_md, fs_sm, theme};
 
 use crate::chats_section::chats_section;
-use crate::chat_row::{TREE_GUTTER, chat_row, reveal_button, tree_row};
+use crate::chat_row::{TREE_GUTTER, chat_row, reveal_button, tree_row, waits_for_approval, work_mark};
 use crate::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::{Row, Sidebar};
 
@@ -65,6 +65,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .gap(px(1.))
         .size_full()
         .p_2()
+        .track_focus(&w.tree_focus)
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.tree_key(e, cx)))
         // The web tree's `overflow-y: scroll` keeps a 10px scrollbar gutter, so rows end clear of it.
         .pr(px(8. + TREE_GUTTER));
 
@@ -157,6 +159,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let target = Row::Project(p.id.clone());
         rows.push(target.clone());
         let picked = w.is_picked(&target);
+        let cursor = !picked && w.is_cursor(&target);
+        let probe = w.cursor_probe(&target);
         let pick = target.clone();
         let group_name = SharedString::from(format!("project-row:{}", p.id));
         let name = w.rename_field(&target, cx).unwrap_or_else(|| {
@@ -165,7 +169,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .min_w_0()
                 .truncate()
                 .text_size(px(fs_sm()))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text_muted)
                 .group_hover(group_name.clone(), |s| s.text_color(t.text))
                 .child(p.name.to_uppercase())
@@ -181,6 +185,25 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .group_hover(group.clone(), |s| s.opacity(1.))
                 .focus(|s| s.opacity(1.))
         };
+        let hidden_work = if open {
+            None
+        } else {
+            let asks = tasks.iter().any(|th| waits_for_approval(th));
+            let busy = tasks.iter().any(|th| th.is_busy());
+            work_mark(asks, busy, &t).map(|mark| {
+                let says = if asks {
+                    "a task needs approval"
+                } else {
+                    "working"
+                };
+                (mark, format!("{}, {says}", p.name))
+            })
+        };
+        let (hidden_work, row_label) = match hidden_work {
+            Some((mark, label)) => (Some(mark), label),
+            None => (None, p.name.clone()),
+        };
+        let marked = hidden_work.is_some();
         let undo_id = p.id.clone();
         let actions = div()
             .absolute()
@@ -188,6 +211,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .flex()
             .items_center()
             .gap_1()
+            .children(hidden_work)
             .when(sorted, |row| {
                 row.child(reveal(
                     reveal_button(
@@ -202,7 +226,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     })),
                 ))
             })
-            .child(reveal(
+            .child(
                 reveal_button(
                     &format!("task:{}", p.id),
                     format!("New task in {}", p.name),
@@ -213,13 +237,16 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     cx.stop_propagation();
                     this.new_chat_in(Some(task_id.clone()), None, cx);
                 })),
-            ));
+            );
+        let mark_width = if marked { 24. } else { 0. };
         let buttons = if sorted { 2. } else { 1. };
-        let clear = buttons * 28.;
-        let row = tree_row(key, p.name.clone(), 1, open, picked, &t)
+        let clear = buttons * 28. + mark_width;
+        let row = tree_row(key, row_label, 1, open, picked, &t)
             .group(group.clone())
+            .pr(px(28. + mark_width))
             .group_hover(group.clone(), move |s| s.pr(px(clear)))
-            .relative()
+            .when(cursor, |s| s.bg(t.tree_hover))
+            .children(probe)
             .pl_1p5()
             .gap_1()
             .child(name)
@@ -257,6 +284,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let target = Row::Folder(f.id.clone());
                 rows.push(target.clone());
                 let picked = w.is_picked(&target);
+                let cursor = !picked && w.is_cursor(&target);
+                let probe = w.cursor_probe(&target);
                 let pick = target.clone();
                 let name = w.rename_field(&target, cx).unwrap_or_else(|| {
                     div()
@@ -276,6 +305,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let group = SharedString::from(format!("folder-row:{}", f.id));
                 let folder = tree_row(key, f.name.clone(), 2, open, picked, &t)
                     .group(group.clone())
+                    .when(cursor, |s| s.bg(t.tree_hover))
+                    .children(probe)
                     .pl_2p5()
                     .child(group_icon(IconName::FolderSimple, &t))
                     .child(name)
@@ -331,9 +362,18 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     tree = tree.child(projects);
     w.picking.tree = rows;
 
+    let tree = tree.w_full().h_auto().min_h_full().flex_none();
     div()
         .relative()
         .flex_1()
         .min_h_0()
-        .child(tree.overflow_y_scrollbar())
+        .child(
+            div()
+                .id("tasks-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&w.tree_scroll)
+                .child(tree),
+        )
+        .vertical_scrollbar(&w.tree_scroll)
 }

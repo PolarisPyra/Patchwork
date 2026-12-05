@@ -149,6 +149,9 @@ pub struct Chat {
     /// pinned.
     #[serde(default)]
     pub pinned: bool,
+    /// A reply finished while another chat was open, and the chat has not been opened since.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 /// Where a subagent's chat came from.
@@ -261,6 +264,7 @@ impl Chat {
             role_pending: self.role_pending,
             favorite: self.favorite,
             pinned: self.pinned,
+            unread: self.unread,
         }
     }
 

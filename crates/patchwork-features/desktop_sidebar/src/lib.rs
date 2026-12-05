@@ -19,6 +19,7 @@ mod chats_section;
 mod collapsed;
 mod frame;
 mod host;
+mod keys;
 mod provider_folders;
 mod rename_field;
 mod reorder;
@@ -30,10 +31,11 @@ mod task_list;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Empty, Subscription, Window, prelude::*};
+use gpui::{Empty, FocusHandle, ScrollHandle, Subscription, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_model::chats::Chat;
 use patchwork_client::AppState;
@@ -62,6 +64,13 @@ pub struct Sidebar {
     hovered_row: Option<String>,
     /// The task a dragged task would land before.
     task_drop_before: Option<String>,
+    /// The task tree's one Tab stop.
+    tree_focus: FocusHandle,
+    tree_scroll: ScrollHandle,
+    /// The arrow keys last moved the cursor, so its row shows it.
+    keyboard_cursor: bool,
+    /// The cursor moved, so its row is scrolled into view once drawn.
+    reveal_cursor: Rc<Cell<bool>>,
     _state: Subscription,
 }
 
@@ -93,6 +102,10 @@ impl Sidebar {
             sort_undo: HashMap::new(),
             hovered_row: None,
             task_drop_before: None,
+            tree_focus: cx.focus_handle().tab_stop(true),
+            tree_scroll: ScrollHandle::new(),
+            keyboard_cursor: false,
+            reveal_cursor: Rc::new(Cell::new(false)),
             _state: cx.observe_global::<AppState>(|_, cx| cx.notify()),
         }
     }
@@ -194,7 +207,10 @@ impl Sidebar {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.keyboard_cursor && !self.tree_focus.contains_focused(window, cx) {
+            self.keyboard_cursor = false;
+        }
         match self.host.view(cx) {
             Some(view) => frame::render(self, view, cx).into_any_element(),
             None => Empty.into_any_element(),

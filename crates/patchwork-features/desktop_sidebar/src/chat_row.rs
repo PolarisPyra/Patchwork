@@ -6,7 +6,7 @@ use patchwork_design_theme::text_tooltip;
 use gpui::component::Sizable as _;
 use patchwork_design_theme::icons::Spinner;
 use gpui::{
-    AnyElement, ClickEvent, DragMoveEvent, Div, Hsla, Role, SharedString, Stateful, div,
+    AnyElement, ClickEvent, DragMoveEvent, Div, FontWeight, Role, SharedString, Stateful, div,
     prelude::*, px,
 };
 use patchwork_model::chats::{ApprovalStatus, Chat};
@@ -16,9 +16,9 @@ use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_design_theme::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use gpui::component::button::{Button, ButtonVariants as _};
-use patchwork_design_theme::text::{display_title, format_relative};
+use patchwork_design_theme::text::display_title;
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, tabular_figures, theme};
+use patchwork_design_theme::{Theme, fs_lg, radius_sm, theme};
 
 use crate::{Row, Sidebar};
 
@@ -60,7 +60,7 @@ pub(crate) fn tree_row(
         .aria_label(name)
         .aria_expanded(open)
         .aria_selected(picked)
-        .tab_index(0)
+        .relative()
         .mx_1()
         .mb_0p5()
         .h(px(patchwork_design_theme::roomy(28.)))
@@ -86,6 +86,7 @@ pub(crate) fn reveal_button(id: &str, label: String, name: IconName, t: &Theme) 
         .flex_none()
         .rounded(px(radius_sm()))
         .text_color(t.text_muted)
+        .tab_stop(false)
         .child(icon(name, 17.))
 }
 
@@ -111,6 +112,40 @@ fn worktree_mark(mark: WorktreeMark, t: &Theme) -> Option<(AnyElement, &'static 
     Some((element, label))
 }
 
+/// Whether the chat's last reply waits on the user to allow or deny a call.
+pub(crate) fn waits_for_approval(th: &Chat) -> bool {
+    th.messages.last().is_some_and(|m| {
+        m.approvals
+            .iter()
+            .any(|a| a.status == ApprovalStatus::Pending)
+    })
+}
+
+/// A shield while a chat waits for approval, else a spinner while it works, in a 20px box.
+pub(crate) fn work_mark(needs_approval: bool, busy: bool, t: &Theme) -> Option<AnyElement> {
+    let mark = if needs_approval {
+        icon(IconName::ShieldWarning, 15.)
+            .text_color(t.warning)
+            .into_any_element()
+    } else if busy {
+        Spinner::new()
+            .with_size(gpui::px(12.))
+            .color(t.accent_text)
+            .into_any_element()
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .size_5()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark)
+            .into_any_element(),
+    )
+}
+
 /// A chat or task with its time, or what it is waiting on, and its agent's mark.
 pub(crate) fn chat_row(
     w: &Sidebar,
@@ -122,12 +157,7 @@ pub(crate) fn chat_row(
     let t = *theme(cx);
     let target = Row::Chat(th.id.clone());
     let picked = selected == Some(th.id.as_str()) || w.is_picked(&target);
-    let last = th.messages.last();
-    let needs_approval = last.is_some_and(|m| {
-        m.approvals
-            .iter()
-            .any(|a| a.status == ApprovalStatus::Pending)
-    });
+    let needs_approval = waits_for_approval(th);
     let busy = th.is_busy();
     let title = display_title(&th.title);
     let (ml, mr, pl, pr) = match depth {
@@ -144,15 +174,18 @@ pub(crate) fn chat_row(
     );
     let (fill, hover) = if picked {
         (t.bg_accent_soft, t.tree_selected)
+    } else if w.is_cursor(&target) {
+        (t.tree_hover, t.tree_hover)
     } else {
         (gpui::transparent_black(), t.tree_hover)
     };
+    let probe = w.cursor_probe(&target);
     let provider = div()
         .h_4()
         .flex_none()
         .flex()
         .items_center()
-        .text_size(px(fs_md()))
+        .text_size(px(fs_lg()))
         .text_color(t.text_muted)
         .child("#");
     let mark: Option<AnyElement> = if th.favorite {
@@ -172,34 +205,13 @@ pub(crate) fn chat_row(
     };
     // The spinner and shield sit in the archive button's 20px box, so hovering swaps one for the
     // other in place. The spinner shows a task working in a project whose tabs are not open.
-    let state: AnyElement = if needs_approval || busy {
-        let mark = if needs_approval {
-            icon(IconName::ShieldWarning, 15.)
-                .text_color(t.warning)
-                .into_any_element()
-        } else {
-            Spinner::new()
-                .with_size(gpui::px(12.))
-                .color(t.accent_text)
-                .into_any_element()
-        };
-        // In the middle of the box, in line with the times of the rows around it.
-        div()
-            .size_5()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark)
-            .into_any_element()
+    let state: AnyElement =
+        work_mark(needs_approval, busy, &t).unwrap_or_else(|| div().into_any_element());
+    let unread = th.unread && !picked;
+    let name_color = if picked || busy || needs_approval || unread {
+        t.text
     } else {
-        let at = last.map_or(th.created_at, |m| m.created_at);
-        let color: Hsla = if picked { t.text_muted } else { t.text_subtle };
-        div()
-            .text_size(px(fs_sm()))
-            .text_color(color)
-            .font_features(tabular_figures())
-            .child(format_relative(at))
-            .into_any_element()
+        t.text_muted
     };
     let pick = target.clone();
     let renaming = w.rename_field(&target, cx);
@@ -212,6 +224,9 @@ pub(crate) fn chat_row(
             .flex_1()
             .min_w_0()
             .truncate()
+            .text_color(name_color)
+            .when(unread, |s| s.font_weight(FontWeight::BOLD))
+            .group_hover(group.clone(), |s| s.text_color(t.text))
             .child(title.clone())
             .into_any_element()
     });
@@ -226,9 +241,14 @@ pub(crate) fn chat_row(
         mark.is_none() && worktree.is_none() && app_mark.is_none(),
         Styled::mr_neg_1,
     );
-    let label: SharedString = match &worktree {
-        Some((_, says)) => format!("{title}, {}", says.to_lowercase()).into(),
-        None => title.clone().into(),
+    let label = match &worktree {
+        Some((_, says)) => format!("{title}, {}", says.to_lowercase()),
+        None => title.clone(),
+    };
+    let label: SharedString = if unread {
+        format!("{label}, unread").into()
+    } else {
+        label.into()
     };
     let row = div()
         .id(SharedString::from(format!("chat:{}", th.id)))
@@ -237,7 +257,6 @@ pub(crate) fn chat_row(
         .aria_level(depth + 1)
         .aria_selected(picked)
         .aria_label(label)
-        .tab_index(0)
         .h(px(patchwork_design_theme::roomy(28.)))
         .flex_none()
         .flex()
@@ -286,6 +305,7 @@ pub(crate) fn chat_row(
                 cx.notify();
             }
         }))
+        .children(probe)
         .child(provider)
         .children(mark)
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))

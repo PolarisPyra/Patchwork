@@ -42,6 +42,7 @@ impl ChatExt for Chat {
             role_pending: false,
             favorite: false,
             pinned: false,
+            unread: false,
         }
     }
 }
