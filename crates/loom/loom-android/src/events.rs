@@ -1,0 +1,129 @@
+//! What Java sends the guest: what the person did to a view, the activity's comings and goings,
+//! and what the microphone, the file picker, the installer and the camera gave back.
+
+// Rust guideline compliant 2026-10-09
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use loom_core::Event;
+
+/// Something that happened on the Java side.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostEvent {
+    /// The person acted on the view of element `id`.
+    Ui {
+        /// The element's id, as the surface gave it.
+        id: u64,
+        /// What they did.
+        event: Event,
+    },
+    /// The back gesture, while the app asked for it.
+    Back,
+    /// The activity came to the front.
+    Resume,
+    /// The activity left the front.
+    Pause,
+    /// The system switched between light and dark.
+    Appearance {
+        /// Whether it is dark now.
+        dark: bool,
+    },
+    /// A new activity took the screen; everything has to be sent again.
+    Attach,
+    /// Speech recognition moved on.
+    Speech(Speech),
+    /// The person picked a file. `data` is None when it could not be read whole.
+    File {
+        /// The file's name, such as `photo.jpg`.
+        name: String,
+        /// What it holds.
+        data: Option<Vec<u8>>,
+    },
+    /// An update of the app moved on.
+    Install(Install),
+    /// A picture from the camera, or None when the camera cannot be used.
+    Camera(Option<Picture>),
+    /// The person swiped the app's menu open or shut.
+    Drawer {
+        /// Whether it is open now.
+        open: bool,
+    },
+}
+
+/// One picture from the camera: its brightness, row by row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// One byte a pixel.
+    pub luma: Vec<u8>,
+    /// Pixels a row.
+    pub width: u32,
+    /// Rows.
+    pub height: u32,
+}
+
+/// How an update of the app is going.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Install {
+    /// Downloading, this share done, from 0 to 1; below 0 when the size is unknown.
+    Downloading(f32),
+    /// Downloaded: Android is installing it, or asking the person to allow it.
+    Installing,
+    /// The person turned the install down.
+    Cancelled,
+    /// It failed, for this reason, in words for the screen.
+    Failed(String),
+}
+
+/// What speech recognition reported.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Speech {
+    /// The recognizer is listening.
+    Ready,
+    /// The words heard so far.
+    Partial(String),
+    /// The phrase as heard once the person stopped; it ends the session.
+    Final(String),
+    /// How loud the voice is, about -2 to 10.
+    Level(f32),
+    /// The session ended without a phrase, with Android's error code. -1 means the phone has no
+    /// recognizer, and -2 that the microphone permission was refused.
+    Error(i32),
+}
+
+static INBOX: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// Queues `event` for the guest thread and wakes it.
+pub fn post(event: HostEvent) {
+    if let HostEvent::Appearance { dark } = event {
+        DARK.store(dark, Ordering::Relaxed);
+    }
+    INBOX
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push_back(event);
+    crate::guest::wake();
+}
+
+/// Takes the events that arrived since the last call, oldest first.
+#[must_use]
+pub fn take_events() -> Vec<HostEvent> {
+    INBOX
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .drain(..)
+        .collect()
+}
+
+/// Whether the system is in dark mode, as Java last said.
+#[must_use]
+pub fn is_dark() -> bool {
+    DARK.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_dark(dark: bool) {
+    DARK.store(dark, Ordering::Relaxed);
+}

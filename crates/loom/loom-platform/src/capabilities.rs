@@ -5,8 +5,6 @@ use std::fmt;
 pub enum Platform {
     Desktop,
     Android,
-    Ios,
-    Web,
 }
 
 impl Platform {
@@ -15,8 +13,6 @@ impl Platform {
         match self {
             Self::Desktop => "desktop",
             Self::Android => "android",
-            Self::Ios => "ios",
-            Self::Web => "web",
         }
     }
 
@@ -26,10 +22,9 @@ impl Platform {
         use Capability::{Clipboard, Haptics, Hover, Keyboard, MultiWindow, OpenUrl, SafeArea, Touch};
         match self {
             Self::Desktop => Capabilities::of(&[Clipboard, OpenUrl, Keyboard, Hover, MultiWindow]),
-            Self::Android | Self::Ios => {
+            Self::Android => {
                 Capabilities::of(&[Clipboard, OpenUrl, Haptics, SafeArea, Touch, Keyboard])
             }
-            Self::Web => Capabilities::of(&[Clipboard, OpenUrl, Keyboard, Hover, Touch, SafeArea]),
         }
     }
 }
@@ -132,12 +127,12 @@ mod tests {
     #[test]
     fn phones_have_haptics_and_desktops_hover() {
         assert!(
-            Platform::Ios
+            Platform::Android
                 .default_capabilities()
                 .contains(Capability::Haptics)
         );
         assert!(
-            !Platform::Web
+            !Platform::Desktop
                 .default_capabilities()
                 .contains(Capability::Haptics)
         );
