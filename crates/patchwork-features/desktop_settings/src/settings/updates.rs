@@ -51,6 +51,20 @@ fn versions_at(all: &[Release], opened: &[usize]) -> HashSet<String> {
         .collect()
 }
 
+/// The diagnostic version string the Version row's Copy button copies.
+fn version_copy_text() -> String {
+    let caps = patchwork_client::Capabilities::current();
+    format!(
+        "Patchwork {} ({} · {}, cap v{} min v{}, features {:#x})",
+        patchwork_services::platform::VERSION,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        caps.current.0,
+        caps.min.0,
+        caps.effective_features().bits(),
+    )
+}
+
 /// Where updating stands, in one line.
 fn status_text(status: &UpdateStatus) -> String {
     match &status.state {
@@ -253,7 +267,24 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .label_width(px(ABOUT_LABEL_W))
             .item(
                 about_label("Version"),
-                mono(patchwork_services::platform::VERSION.to_string()).into_any_element(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(mono(patchwork_services::platform::VERSION.to_string())),
+                    )
+                    .child(
+                        Clipboard::new("about-copy-version")
+                            .small()
+                            .label("Copy")
+                            .accessibility_label("Copy the version info")
+                            .value(version_copy_text()),
+                    )
+                    .into_any_element(),
                 1,
             )
             .item(
