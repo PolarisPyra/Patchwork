@@ -11,7 +11,6 @@ pub use crate::session::SessionExt as _;
 pub use crate::above_composer::approval_banner::ApprovalBannerExt as _;
 pub use crate::above_composer::proposed_plan::ProposedPlanExt as _;
 pub use crate::above_composer::interrupted_reply::InterruptedReplyExt as _;
-pub use crate::above_composer::plan_steps::PlanStepsExt as _;
 pub use crate::above_composer::secret_request::SecretRequestExt as _;
 pub use crate::above_composer::agent_questions::AgentQuestionsExt as _;
 pub use crate::above_composer::in_terminal::InTerminalExt as _;
