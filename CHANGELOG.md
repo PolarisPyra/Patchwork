@@ -3,6 +3,19 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.18] - 2026-12-05
+
+## What's Changed
+* chore(sidebar): drop the # before chat names by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/517
+* fix(chat): stop resuming chats by themselves when a usage limit resets by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/515
+* feat(codex): use Codex's own goals, and keep non-blocking questions open by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/520
+* fix(markdown): align inline chips without a baseline offset by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/518
+* feat(chat): border the composer while a goal is open by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/519
+* fix(chat): animate new messages only while they arrive by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/516
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.17...26.12.18
+
 ## [26.12.17] - 2026-12-05
 
 ## What's Changed
