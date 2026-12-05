@@ -1,0 +1,586 @@
+//! The open chat, or the one being begun: its messages, the composer, and the tools it ran.
+//!
+//! Messages sit under day stamps and follow the newest one while the list is at its bottom. The
+//! composer sends, queues while a turn runs, stops it, attaches files, dictates and mentions
+//! other chats. The model picker and the list of turns rise as sheets over the screen.
+
+// Rust guideline compliant 2026-10-09
+
+mod composer;
+mod markdown;
+mod mention;
+mod messages;
+mod models;
+mod rail;
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use gpui::{App, BorrowAppContext as _, Global, Subscription};
+use loom_core::Element;
+use patchwork_client::{Features, Session};
+use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
+use patchwork_mobile_chat::voice::Heard;
+use patchwork_mobile_shared::actions::{UNTITLED, title_of};
+use patchwork_mobile_shared::{TOUCH, compat, model_name};
+use patchwork_protocol::chats::ChatStatus;
+
+use crate::shell::{Screen, Shell};
+use crate::ui::{Cx, Ui as _, col, depth, icon, icon_button, row, text};
+
+/// How often the working bar's clock moves on while a turn runs.
+const TICK: Duration = Duration::from_secs(1);
+/// How far from the bottom of the messages, in dp, the jump to the newest one shows.
+const AWAY: f32 = 240.0;
+/// The speech recognizer heard nothing it could match.
+const NO_MATCH: i32 = 7;
+/// The speech recognizer heard no speech before it gave up.
+const SPEECH_TIMEOUT: i32 = 6;
+/// The phone has no speech recognizer.
+const NO_RECOGNIZER: i32 = -1;
+/// The person refused the microphone.
+const REFUSED: i32 = -2;
+/// The height of the strip at the top of a sheet that holds its handle.
+const HANDLE_ROOM: f32 = 24.0;
+/// The width of a sheet's handle.
+const HANDLE_WIDE: f32 = 32.0;
+/// The thickness of a sheet's handle.
+const HANDLE_TALL: f32 = 4.0;
+
+/// A file picked for the next message.
+#[derive(Debug)]
+pub(crate) struct Picked {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    /// Its bytes, or why it can't be sent.
+    pub(crate) data: Result<Vec<u8>, &'static str>,
+    /// The key of its preview, given to Java, when it is a picture.
+    pub(crate) preview: Option<String>,
+}
+
+/// A sheet risen over the chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Sheet {
+    /// The models, of agent `agent`, with the legacy ones on their own page when `legacy`.
+    Models { agent: String, legacy: bool },
+    /// The chat's turns.
+    Turns,
+}
+
+/// What the screen keeps between frames.
+#[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each fold of the screen opens on its own"
+)]
+pub(crate) struct State {
+    /// The chat the rest is about; `None` while one is being begun.
+    pub(crate) chat: Option<String>,
+    /// The text in the composer.
+    pub(crate) draft: String,
+    /// Bumped to put `draft` into the field.
+    pub(crate) seq: u64,
+    /// The files picked for the next message.
+    pub(crate) files: Vec<Picked>,
+    pub(crate) next_file: u64,
+    /// The chats mentioned with their sigil, by name and id.
+    pub(crate) picked_chats: Vec<(String, String)>,
+    /// The tool runs and outputs opened, by key.
+    pub(crate) open: BTreeSet<String>,
+    pub(crate) working_open: bool,
+    pub(crate) plan_open: bool,
+    pub(crate) queue_collapsed: bool,
+    pub(crate) sheet: Option<Sheet>,
+    /// Whether the messages are scrolled away from the newest.
+    pub(crate) away: bool,
+    /// Bumped to scroll the messages to the newest.
+    pub(crate) scroll_end: u64,
+    /// The row of the turn the messages start at, after a jump from the turns sheet.
+    pub(crate) from: Option<usize>,
+    /// The draft as it was when dictation began.
+    pub(crate) voice_base: Option<String>,
+    /// Whether the composer's field has the keyboard.
+    pub(crate) focused: bool,
+    ticking: bool,
+}
+
+impl State {
+    /// Forgets what was open for the last chat and follows `chat`, keeping the draft when
+    /// `keep_draft`.
+    fn follow(&mut self, chat: Option<String>, keep_draft: bool) {
+        self.chat = chat;
+        self.open.clear();
+        self.working_open = false;
+        self.plan_open = false;
+        self.queue_collapsed = false;
+        self.sheet = None;
+        self.away = false;
+        self.from = None;
+        self.scroll_end += 1;
+        if !keep_draft {
+            self.draft.clear();
+            self.files.clear();
+            self.picked_chats.clear();
+            self.voice_base = None;
+            self.seq += 1;
+        }
+    }
+
+    /// Shows the newest message.
+    pub(crate) fn show_newest(&mut self) {
+        self.from = None;
+        self.away = false;
+        self.scroll_end += 1;
+    }
+}
+
+/// Something the phone reported for the composer.
+#[derive(Debug)]
+enum Arrival {
+    /// Dictated words, final.
+    Words(String),
+    /// A picked file; `None` when the phone could not read it whole.
+    File(String, Option<Vec<u8>>),
+    /// Something to say at the bottom of the screen.
+    Notice(&'static str),
+}
+
+/// What the microphone and the file picker reported, waiting for the chat to take it.
+#[derive(Debug, Default)]
+struct Device {
+    listening: bool,
+    hearing: Option<String>,
+    arrived: Vec<Arrival>,
+}
+
+impl Global for Device {}
+
+/// Whether the open chat's turn is running.
+pub(crate) fn running(cx: &App) -> bool {
+    Session::get(cx)
+        .chats
+        .open_chat()
+        .is_some_and(|chat| chat.status == ChatStatus::Running)
+}
+
+/// Whether `action` can run against the paired Patchwork, which needs `feature`. Says why not
+/// at the bottom when it cannot.
+pub(crate) fn gate(shell: &mut Shell, action: &str, feature: Features, cx: &mut Cx<'_>) -> bool {
+    if compat::check(action, feature, cx).is_none() {
+        return true;
+    }
+    if Session::get(cx).server.is_none() {
+        Session::load_server_info(cx);
+        shell.toast(
+            "Couldn't check Patchwork on your computer yet. Try again.",
+            None,
+            cx,
+        );
+    } else {
+        shell.toast(format!("Update Patchwork to {action}"), None, cx);
+    }
+    false
+}
+
+/// `base` with `words` after it, a space between.
+fn joined(base: &str, words: &str) -> String {
+    let words = words.trim();
+    if base.trim().is_empty() {
+        words.to_string()
+    } else if base.ends_with(char::is_whitespace) || words.is_empty() {
+        format!("{base}{words}")
+    } else {
+        format!("{base} {words}")
+    }
+}
+
+/// What to say when dictation ended with recognizer error `code`; nothing for silence.
+fn voice_notice(code: i32) -> Option<&'static str> {
+    match code {
+        NO_MATCH | SPEECH_TIMEOUT => None,
+        NO_RECOGNIZER => Some("Voice typing isn't available on this phone"),
+        REFUSED => Some("Allow the microphone to type by voice"),
+        _ => Some("Couldn't hear that. Try again."),
+    }
+}
+
+/// Takes what speech recognition reported.
+pub(crate) fn heard(heard: Heard, cx: &mut App) {
+    if matches!(heard, Heard::Level(_)) {
+        return;
+    }
+    cx.default_global::<Device>();
+    cx.update_global::<Device, _>(|device, _| match heard {
+        Heard::Ready => device.listening = true,
+        Heard::Partial(words) => {
+            device.listening = true;
+            device.hearing = Some(words);
+        }
+        Heard::Final(words) => {
+            device.listening = false;
+            device.hearing = None;
+            device.arrived.push(Arrival::Words(words));
+        }
+        Heard::Error(code) => {
+            device.listening = false;
+            device.hearing = None;
+            if let Some(notice) = voice_notice(code) {
+                device.arrived.push(Arrival::Notice(notice));
+            }
+        }
+        Heard::Level(_) => {}
+    });
+}
+
+/// Takes a file the person picked. `data` is `None` when the phone could not read it whole.
+pub(crate) fn picked(name: String, data: Option<Vec<u8>>, cx: &mut App) {
+    cx.default_global::<Device>();
+    cx.update_global::<Device, _>(|device, _| device.arrived.push(Arrival::File(name, data)));
+}
+
+/// Brings what the phone reported into the composer.
+fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
+    let (listening, hearing) = cx.try_global::<Device>().map_or((false, None), |device| {
+        (device.listening, device.hearing.clone())
+    });
+    let arrived = if cx
+        .try_global::<Device>()
+        .is_some_and(|device| !device.arrived.is_empty())
+    {
+        cx.update_global::<Device, _>(|device, _| std::mem::take(&mut device.arrived))
+    } else {
+        Vec::new()
+    };
+    let state = &mut shell.screens.chat;
+    if let (true, Some(hearing)) = (listening, hearing) {
+        let base = state
+            .voice_base
+            .get_or_insert_with(|| state.draft.clone())
+            .clone();
+        let next = joined(&base, &hearing);
+        if next != state.draft {
+            state.draft = next;
+            state.seq += 1;
+        }
+    }
+    for arrival in arrived {
+        match arrival {
+            Arrival::Words(words) => {
+                let state = &mut shell.screens.chat;
+                let base = state
+                    .voice_base
+                    .take()
+                    .unwrap_or_else(|| state.draft.clone());
+                state.draft = joined(&base, &words);
+                state.seq += 1;
+            }
+            Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
+            Arrival::Notice(notice) => shell.toast(notice, None, cx),
+        }
+    }
+    if !listening {
+        shell.screens.chat.voice_base = None;
+    }
+    shell.refresh();
+}
+
+/// Follows a change of chat, and keeps the clock going while a turn runs.
+fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
+    if shell.nav.shown != Screen::Chat {
+        return;
+    }
+    let open = Session::get(cx).chats.open.clone();
+    let state = &mut shell.screens.chat;
+    if state.chat != open {
+        let keep = state.chat.is_none();
+        state.follow(open, keep);
+    }
+    tick(shell, cx);
+}
+
+/// Redraws the screen each second while the open chat's turn runs, so its clock moves on.
+fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
+    if shell.screens.chat.ticking || !running(cx) {
+        return;
+    }
+    shell.screens.chat.ticking = true;
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(TICK).await;
+            let going = this
+                .update(cx, |shell, cx| {
+                    let going = shell.nav.shown == Screen::Chat && running(cx);
+                    if going {
+                        shell.refresh();
+                    } else {
+                        shell.screens.chat.ticking = false;
+                    }
+                    going
+                })
+                .unwrap_or(false);
+            if !going {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Opens chat `chat_id` in place of the one shown.
+pub(crate) fn switch_to(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
+    shell.open_chat(chat_id.clone(), cx);
+    shell.screens.chat.follow(Some(chat_id), false);
+    shell.refresh();
+}
+
+/// A sheet over the screen holding `rows`, with a scrim above it that closes it.
+pub(crate) fn sheet(rows: Vec<Element>, cx: &App) -> Element {
+    let t = theme(cx);
+    col()
+        .absolute()
+        .prop("top", 0.0_f32)
+        .prop("left", 0.0_f32)
+        .prop("right", 0.0_f32)
+        .prop("bottom", 0.0_f32)
+        .with_key("chat-sheet")
+        .with_child(
+            col()
+                .absolute()
+                .prop("top", 0.0_f32)
+                .prop("left", 0.0_f32)
+                .prop("right", 0.0_f32)
+                .prop("bottom", 0.0_f32)
+                .bg(t.shadow)
+                .label("Close")
+                .tap(|shell, _| {
+                    shell.screens.chat.sheet = None;
+                    shell.refresh();
+                }),
+        )
+        .with_child(
+            col()
+                .absolute()
+                .prop("left", 0.0_f32)
+                .prop("right", 0.0_f32)
+                .prop("bottom", 0.0_f32)
+                .prop("sheet", true)
+                .bg(t.bg_elevated)
+                .radius(radius_lg())
+                .pad_bottom(16.0)
+                .on_key("dismiss", |shell, _| {
+                    shell.screens.chat.sheet = None;
+                    shell.refresh();
+                })
+                .with_child(
+                    col()
+                        .fill_w()
+                        .h(HANDLE_ROOM)
+                        .align("center")
+                        .justify("center")
+                        .with_child(
+                            col()
+                                .w(HANDLE_WIDE)
+                                .h(HANDLE_TALL)
+                                .radius(HANDLE_TALL / 2.0)
+                                .bg(t.border_strong),
+                        ),
+                )
+                .with_children(rows),
+        )
+}
+
+/// The bar at the top: back or the menu, the chat's title over its model, and the turns.
+fn header(shell: &Shell, cx: &App) -> Element {
+    let t = theme(cx);
+    let session = Session::get(cx);
+    let chat = session.chats.open_chat();
+    let title = chat.map_or_else(|| UNTITLED.to_string(), title_of);
+    let subtitle = models::choice(cx).map(|(_, agent, model)| model_name(&agent, model.as_deref()));
+    let lead = if shell.nav.history.is_empty() {
+        icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
+            shell.open_drawer(cx);
+        })
+    } else {
+        icon_button("arrow-left", "Back", t.text, cx, |shell, cx| {
+            shell.leave(cx);
+        })
+    };
+    let mut middle = col()
+        .grow(1.0)
+        .min_h(TOUCH)
+        .justify("center")
+        .with_child(text(title).size(fs_lg()).bold().fg(t.text).lines(1));
+    if let Some(subtitle) = subtitle.filter(|s| !s.is_empty()) {
+        middle = middle
+            .label("Choose model")
+            .with_child(text(subtitle).size(fs_sm()).fg(t.text_muted).lines(1))
+            .tap(models::open);
+    }
+    let mut bar = row()
+        .h(56.0)
+        .pad_h(4.0)
+        .gap(4.0)
+        .with_child(lead)
+        .with_child(middle);
+    if rail::has_turns(&session.messages.list) {
+        bar = bar.with_child(icon_button(
+            "list-numbers",
+            "Turns",
+            t.text,
+            cx,
+            |shell, _| {
+                loom_android::call("keyboard_hide", "");
+                shell.screens.chat.sheet = Some(Sheet::Turns);
+                shell.refresh();
+            },
+        ));
+    }
+    bar
+}
+
+/// The words over an empty chat.
+fn greeting(cx: &App) -> Element {
+    let t = theme(cx);
+    col()
+        .fill_w()
+        .fill_h()
+        .justify("center")
+        .pad_h(32.0)
+        .with_child(
+            text("How can I help?")
+                .size(fs_xl())
+                .fg(t.text_muted)
+                .prop("text_align", "center"),
+        )
+}
+
+/// The round button that scrolls to the newest message.
+fn jump(cx: &App) -> Element {
+    let t = theme(cx);
+    row()
+        .absolute()
+        .prop("right", 16.0_f32)
+        .prop("bottom", 12.0_f32)
+        .w(TOUCH)
+        .h(TOUCH)
+        .justify("center")
+        .radius(TOUCH / 2.0)
+        .bg(t.bg_elevated)
+        .press(t.bg_hover)
+        .label("Jump to latest")
+        .with_key("jump")
+        .with_child(icon("arrow-down", 20.0, t.text))
+        .tap(|shell, _| {
+            shell.screens.chat.show_newest();
+            shell.refresh();
+        })
+}
+
+/// The screen.
+pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
+    let t = theme(cx);
+    let state = &shell.screens.chat;
+    let session = Session::get(cx);
+    let empty = session.messages.list.is_empty();
+    let mut middle = depth().grow(1.0);
+    if empty {
+        middle = middle.with_child(greeting(cx));
+    } else {
+        middle = middle.with_child(messages::list(shell, cx));
+        if state.away || state.from.is_some() {
+            middle = middle.with_child(jump(cx));
+        }
+    }
+    let main = col()
+        .fill_w()
+        .fill_h()
+        .with_child(header(shell, cx))
+        .with_child(middle)
+        .with_child(composer::bottom(shell, cx));
+    let mut screen = depth().bg(t.bg_app).with_child(main);
+    match &state.sheet {
+        Some(Sheet::Models { agent, legacy }) => {
+            screen = screen.with_child(sheet(models::rows(agent, *legacy, cx), cx));
+        }
+        Some(Sheet::Turns) => screen = screen.with_child(sheet(rail::rows(cx), cx)),
+        None => {}
+    }
+    screen
+}
+
+/// Takes the back gesture to put a sheet away. Returns whether it did.
+pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
+    if shell.screens.chat.sheet.take().is_some() {
+        shell.refresh();
+        return true;
+    }
+    false
+}
+
+/// Whether a sheet is up, which the back gesture puts away.
+pub(crate) fn has_back(shell: &Shell) -> bool {
+    shell.screens.chat.sheet.is_some()
+}
+
+/// The screen just came up: it follows the chat open now and starts its clock.
+pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
+    let open = Session::get(cx).chats.open.clone();
+    let state = &mut shell.screens.chat;
+    if state.chat == open {
+        state.sheet = None;
+    } else {
+        state.follow(open, false);
+    }
+    tick(shell, cx);
+}
+
+/// What the chat follows besides the session: the microphone and the file picker, and the
+/// session for a change of chat and a running turn's clock.
+pub(crate) fn subscribe(cx: &mut Cx<'_>) -> Vec<Subscription> {
+    cx.default_global::<Device>();
+    vec![
+        cx.observe_global::<Device>(device_changed),
+        cx.observe_global::<Session>(session_changed),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictation_joins_the_draft_with_a_space() {
+        assert_eq!(joined("", " hello "), "hello");
+        assert_eq!(joined("Fix", "the build"), "Fix the build");
+        assert_eq!(joined("Fix ", "the build"), "Fix the build");
+        assert_eq!(joined("Fix", ""), "Fix");
+    }
+
+    #[test]
+    fn silence_ends_dictation_quietly_and_failures_say_why() {
+        assert_eq!(voice_notice(NO_MATCH), None);
+        assert_eq!(voice_notice(SPEECH_TIMEOUT), None);
+        assert!(voice_notice(REFUSED).is_some());
+        assert!(voice_notice(NO_RECOGNIZER).is_some());
+        assert!(voice_notice(3).is_some());
+    }
+
+    #[test]
+    fn following_another_chat_clears_what_was_open() {
+        let mut state = State {
+            draft: "hi".into(),
+            working_open: true,
+            sheet: Some(Sheet::Turns),
+            from: Some(3),
+            ..State::default()
+        };
+        state.open.insert("a:0".into());
+        state.follow(Some("b".into()), true);
+        assert_eq!(state.draft, "hi");
+        assert!(state.open.is_empty() && !state.working_open && state.sheet.is_none());
+        assert_eq!(state.from, None);
+        state.follow(Some("c".into()), false);
+        assert!(state.draft.is_empty());
+        assert_eq!(state.seq, 1);
+    }
+}

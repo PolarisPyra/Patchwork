@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- PatchworkActivity (apps/android/java) is NativeActivity, which loads libpatchwork_android.so
-     and runs android_main, plus the view the software keyboard binds to. scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
+<!-- PatchworkActivity (apps/android/java) shows the screens Loom builds from views and loads
+     libpatchwork_android.so, which describes them. scripts/cargo-android sets the version from the workspace's, so it matches the desktop app's. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.patchwork.ade.android">
 
     <!-- 34, not newer: from 35 Android draws every app edge to edge and stops shrinking the
-         content rectangle for the bars and the keyboard, which is how the platform finds them. -->
+         content rectangle for the bars and the keyboard, which is how the views make room for them. -->
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Reads the pairing QR code. A phone without a camera still pairs by typing. -->
@@ -40,9 +40,6 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|density|uiMode">
-            <meta-data android:name="android.app.lib_name" android:value="patchwork_android" />
-            <!-- Holds the launch splash until the first frame is drawn; see the platform's frames.rs. -->
-            <meta-data android:name="android.app.func_name" android:value="Patchwork_onCreate" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

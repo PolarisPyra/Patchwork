@@ -1,0 +1,489 @@
+//! The building blocks the screens are made of: Loom elements styled with the design tokens,
+//! and handlers that run an action on the [`Shell`] when the person acts on a view.
+
+// Rust guideline compliant 2026-10-09
+
+use std::rc::Rc;
+
+use gpui::{App, Hsla, Rgba};
+use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
+use patchwork_design_theme::theme;
+
+use crate::shell::Shell;
+
+/// The context actions run in.
+pub(crate) type Cx<'a> = gpui::Context<'a, Shell>;
+
+/// Something a handler asked the shell to do.
+pub(crate) type Act = Box<dyn FnOnce(&mut Shell, &mut Cx<'_>)>;
+
+/// An action a view can run any number of times.
+pub(crate) type Action = Rc<dyn Fn(&mut Shell, &mut Cx<'_>)>;
+
+const ACTS: &str = "acts";
+
+/// Queues `act` for the shell to run once the event is handled.
+pub(crate) fn queue(cx: &mut loom_core::Context, act: Act) {
+    cx.update(ACTS, Vec::<Act>::new, |acts| acts.push(act));
+}
+
+/// Takes the actions handlers queued.
+pub(crate) fn take(cx: &mut loom_core::Context) -> Vec<Act> {
+    let mut taken = Vec::new();
+    cx.update(ACTS, Vec::<Act>::new, |acts| taken = std::mem::take(acts));
+    taken
+}
+
+/// `color` as Loom's RGBA value.
+#[must_use]
+pub(crate) fn color(color: Hsla) -> PropValue {
+    let rgba = Rgba::from(color);
+    let byte = |channel: f32| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to a byte first"
+        )]
+        let byte = (channel.clamp(0.0, 1.0) * 255.0).round() as u32;
+        byte
+    };
+    PropValue::Color(
+        (byte(rgba.r) << 24) | (byte(rgba.g) << 16) | (byte(rgba.b) << 8) | byte(rgba.a),
+    )
+}
+
+/// `color` as Android's ARGB number.
+#[must_use]
+pub(crate) fn argb(color: Hsla) -> u32 {
+    match self::color(color) {
+        PropValue::Color(rgba) => rgba.rotate_right(8),
+        _ => 0,
+    }
+}
+
+/// A box that lays its children out top to bottom.
+#[must_use]
+pub(crate) fn col() -> Element {
+    Element::new(ElementKind::View)
+}
+
+/// A box that lays its children out left to right.
+#[must_use]
+pub(crate) fn row() -> Element {
+    Element::new(ElementKind::View)
+        .with_prop("axis", "horizontal")
+        .with_prop("align", "center")
+}
+
+/// A box that lays its children over each other.
+#[must_use]
+pub(crate) fn depth() -> Element {
+    Element::new(ElementKind::View).with_prop("axis", "depth")
+}
+
+/// A box that takes the space left over, pushing what follows to the end.
+#[must_use]
+pub(crate) fn spacer() -> Element {
+    col().grow(1.0)
+}
+
+/// A run of text.
+#[must_use]
+pub(crate) fn text(content: impl Into<String>) -> Element {
+    Element::new(ElementKind::Text).with_prop("text", content.into())
+}
+
+/// An icon from `assets/icons`, such as `plus`, drawn `size` square in `tint`.
+#[must_use]
+pub(crate) fn icon(name: &str, size: f32, tint: Hsla) -> Element {
+    Element::new(ElementKind::Image)
+        .with_prop("src", format!("icon:{name}"))
+        .with_prop("tint", color(tint))
+        .w(size)
+        .h(size)
+}
+
+/// A box that scrolls its children top to bottom.
+#[must_use]
+pub(crate) fn scroll() -> Element {
+    Element::new(ElementKind::Scroll).grow(1.0)
+}
+
+/// A text field holding `value`. Java shows the person's typing as it goes and takes `value`
+/// again only when `seq` changes, so a screen clears or fills the field by bumping `seq`.
+#[must_use]
+pub(crate) fn input(value: &str, seq: u64) -> Element {
+    Element::new(ElementKind::Input)
+        .with_prop("value", value)
+        .with_prop("value_seq", i64::try_from(seq).unwrap_or(i64::MAX))
+}
+
+/// A round button showing icon `name`, `TOUCH` square, which runs `act` when tapped.
+#[must_use]
+pub(crate) fn icon_button(
+    name: &str,
+    label: &str,
+    tint: Hsla,
+    cx: &App,
+    act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static,
+) -> Element {
+    let t = theme(cx);
+    row()
+        .w(patchwork_mobile_shared::TOUCH)
+        .h(patchwork_mobile_shared::TOUCH)
+        .justify("center")
+        .radius(patchwork_mobile_shared::TOUCH / 2.0)
+        .press(t.bg_hover)
+        .label(label)
+        .with_child(icon(name, 22.0, tint))
+        .tap(act)
+}
+
+/// The bar at the top of a screen: the menu button on a first screen and back on any other,
+/// the title, then `trailing`.
+#[must_use]
+pub(crate) fn top_bar(shell: &Shell, title: &str, trailing: Vec<Element>, cx: &App) -> Element {
+    let t = theme(cx);
+    let lead = if shell.nav.history.is_empty() {
+        icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
+            shell.open_drawer(cx);
+        })
+    } else {
+        icon_button("arrow-left", "Back", t.text, cx, |shell, cx| {
+            shell.leave(cx);
+        })
+    };
+    row()
+        .h(56.0)
+        .pad_h(4.0)
+        .gap(4.0)
+        .with_child(lead)
+        .with_child(
+            text(title)
+                .size(patchwork_design_theme::fs_lg())
+                .bold()
+                .fg(t.text)
+                .lines(1)
+                .grow(1.0),
+        )
+        .with_children(trailing)
+}
+
+/// Styling and handlers on any element.
+pub(crate) trait Ui: Sized {
+    /// Sets property `name`.
+    #[must_use]
+    fn prop(self, name: &str, value: impl Into<PropValue>) -> Self;
+
+    /// Runs `handler` for events of `kind`.
+    #[must_use]
+    fn handle(
+        self,
+        kind: EventKind,
+        handler: impl Fn(&Event, &mut loom_core::Context) -> Propagation + 'static,
+    ) -> Self;
+
+    /// Fills the box with `c`.
+    #[must_use]
+    fn bg(self, c: Hsla) -> Self {
+        self.prop("background", color(c))
+    }
+
+    /// Colors the text `c`.
+    #[must_use]
+    fn fg(self, c: Hsla) -> Self {
+        self.prop("foreground", color(c))
+    }
+
+    /// Fills the box with `c` while a finger is down on it.
+    #[must_use]
+    fn press(self, c: Hsla) -> Self {
+        self.prop("press", color(c))
+    }
+
+    /// Draws a `width` line of `c` round the box.
+    #[must_use]
+    fn border(self, width: f32, c: Hsla) -> Self {
+        self.prop("border_width", width)
+            .prop("border_color", color(c))
+    }
+
+    /// Pads every side by `dp`.
+    #[must_use]
+    fn pad(self, dp: f32) -> Self {
+        self.prop("padding", dp)
+    }
+
+    /// Pads the left and right by `dp`.
+    #[must_use]
+    fn pad_h(self, dp: f32) -> Self {
+        self.prop("padding_h", dp)
+    }
+
+    /// Pads the top and bottom by `dp`.
+    #[must_use]
+    fn pad_v(self, dp: f32) -> Self {
+        self.prop("padding_v", dp)
+    }
+
+    /// Pads the top by `dp`.
+    #[must_use]
+    fn pad_top(self, dp: f32) -> Self {
+        self.prop("padding_top", dp)
+    }
+
+    /// Pads the bottom by `dp`.
+    #[must_use]
+    fn pad_bottom(self, dp: f32) -> Self {
+        self.prop("padding_bottom", dp)
+    }
+
+    /// Pads the left by `dp`.
+    #[must_use]
+    fn pad_left(self, dp: f32) -> Self {
+        self.prop("padding_left", dp)
+    }
+
+    /// Pads the right by `dp`.
+    #[must_use]
+    fn pad_right(self, dp: f32) -> Self {
+        self.prop("padding_right", dp)
+    }
+
+    /// Leaves `dp` between children.
+    #[must_use]
+    fn gap(self, dp: f32) -> Self {
+        self.prop("gap", dp)
+    }
+
+    /// Takes this share of the space left over.
+    #[must_use]
+    fn grow(self, share: f32) -> Self {
+        self.prop("grow", share)
+    }
+
+    /// Makes the box `dp` wide.
+    #[must_use]
+    fn w(self, dp: f32) -> Self {
+        self.prop("width", dp)
+    }
+
+    /// Makes the box `dp` tall.
+    #[must_use]
+    fn h(self, dp: f32) -> Self {
+        self.prop("height", dp)
+    }
+
+    /// Makes the box as wide as its parent.
+    #[must_use]
+    fn fill_w(self) -> Self {
+        self.prop("width", -1.0_f32)
+    }
+
+    /// Makes the box as tall as its parent.
+    #[must_use]
+    fn fill_h(self) -> Self {
+        self.prop("height", -1.0_f32)
+    }
+
+    /// Keeps the box at least `dp` tall.
+    #[must_use]
+    fn min_h(self, dp: f32) -> Self {
+        self.prop("min_height", dp)
+    }
+
+    /// Keeps the box at most `dp` wide.
+    #[must_use]
+    fn max_w(self, dp: f32) -> Self {
+        self.prop("max_width", dp)
+    }
+
+    /// Keeps the box at most `dp` tall.
+    #[must_use]
+    fn max_h(self, dp: f32) -> Self {
+        self.prop("max_height", dp)
+    }
+
+    /// Rounds the corners by `dp`.
+    #[must_use]
+    fn radius(self, dp: f32) -> Self {
+        self.prop("radius", dp)
+    }
+
+    /// Cuts children off at the rounded corners.
+    #[must_use]
+    fn clip(self) -> Self {
+        self.prop("clip", true)
+    }
+
+    /// Places children across the axis: `start`, `center`, `end` or `stretch`.
+    #[must_use]
+    fn align(self, how: &str) -> Self {
+        self.prop("align", how)
+    }
+
+    /// Places children along the axis: `start`, `center`, `end` or `space-between`.
+    #[must_use]
+    fn justify(self, how: &str) -> Self {
+        self.prop("justify", how)
+    }
+
+    /// Takes the box out of its parent's flow, placed by `top`, `left`, `right` and `bottom`.
+    #[must_use]
+    fn absolute(self) -> Self {
+        self.prop("absolute", true)
+    }
+
+    /// Sets the text size, in dp.
+    #[must_use]
+    fn size(self, dp: f32) -> Self {
+        self.prop("font_size", dp)
+    }
+
+    /// Makes the text bold.
+    #[must_use]
+    fn bold(self) -> Self {
+        self.prop("font_weight", 700_i32)
+    }
+
+    /// Cuts the text off after `n` lines.
+    #[must_use]
+    fn lines(self, n: i64) -> Self {
+        self.prop("max_lines", n)
+    }
+
+    /// What a screen reader says for the box.
+    #[must_use]
+    fn label(self, words: &str) -> Self {
+        self.prop("label", words)
+    }
+
+    /// Draws the box at `alpha`, from 0 to 1.
+    #[must_use]
+    fn opacity(self, alpha: f32) -> Self {
+        self.prop("opacity", alpha)
+    }
+
+    /// Runs `act` when the box is tapped.
+    #[must_use]
+    fn tap(self, act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Self {
+        let act: Action = Rc::new(act);
+        self.handle(EventKind::Activate, move |_, cx| {
+            let act = Rc::clone(&act);
+            queue(cx, Box::new(move |shell, cx| act(shell, cx)));
+            Propagation::Stop
+        })
+    }
+
+    /// Runs `act` when Java reports key `name`, such as `enter` or `long_press`.
+    #[must_use]
+    fn on_key(self, name: &'static str, act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Self {
+        let act: Action = Rc::new(act);
+        self.handle(EventKind::Key, move |event, cx| match event {
+            Event::Key { key, .. } if key == name => {
+                let act = Rc::clone(&act);
+                queue(cx, Box::new(move |shell, cx| act(shell, cx)));
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        })
+    }
+
+    /// Runs `act` when the box is held down.
+    #[must_use]
+    fn long_press(self, act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Self {
+        self.on_key("long_press", act)
+    }
+
+    /// Runs `act` when the keyboard's action key is pressed in a field.
+    #[must_use]
+    fn on_submit(self, act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Self {
+        self.on_key("enter", act)
+    }
+
+    /// Runs `act` with the field's text each time it changes, or with a link's address when one
+    /// in the text is tapped.
+    #[must_use]
+    fn on_text(self, act: impl Fn(&mut Shell, String, &mut Cx<'_>) + 'static) -> Self {
+        let act = Rc::new(act);
+        self.handle(EventKind::Text, move |event, cx| {
+            if let Event::Text(value) = event {
+                let act = Rc::clone(&act);
+                let value = value.clone();
+                queue(cx, Box::new(move |shell, cx| act(shell, value, cx)));
+            }
+            Propagation::Stop
+        })
+    }
+
+    /// Runs `act` with true when the field takes the keyboard and false when it lets go.
+    #[must_use]
+    fn on_focus(self, act: impl Fn(&mut Shell, bool, &mut Cx<'_>) + 'static) -> Self {
+        let act = Rc::new(act);
+        let blur = Rc::clone(&act);
+        self.handle(EventKind::Focus, move |_, cx| {
+            let act = Rc::clone(&act);
+            queue(cx, Box::new(move |shell, cx| act(shell, true, cx)));
+            Propagation::Stop
+        })
+        .handle(EventKind::Blur, move |_, cx| {
+            let act = Rc::clone(&blur);
+            queue(cx, Box::new(move |shell, cx| act(shell, false, cx)));
+            Propagation::Stop
+        })
+    }
+
+    /// Runs `act` as a scroll box moves, with how far its top and its bottom are from the
+    /// content's, in dp.
+    #[must_use]
+    fn on_scroll(self, act: impl Fn(&mut Shell, f32, f32, &mut Cx<'_>) + 'static) -> Self {
+        let act = Rc::new(act);
+        self.handle(EventKind::Scroll, move |event, cx| {
+            if let Event::Scroll { dx, dy } = *event {
+                let act = Rc::clone(&act);
+                queue(cx, Box::new(move |shell, cx| act(shell, dx, dy, cx)));
+            }
+            Propagation::Stop
+        })
+    }
+}
+
+impl Ui for Element {
+    fn prop(self, name: &str, value: impl Into<PropValue>) -> Self {
+        self.with_prop(name, value)
+    }
+
+    fn handle(
+        self,
+        kind: EventKind,
+        handler: impl Fn(&Event, &mut loom_core::Context) -> Propagation + 'static,
+    ) -> Self {
+        self.on(kind, handler)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::hsla;
+
+    use super::*;
+
+    #[test]
+    fn colors_go_as_rgba() {
+        assert_eq!(
+            color(hsla(0.0, 1.0, 0.5, 1.0)),
+            PropValue::Color(0xFF00_00FF)
+        );
+        assert_eq!(argb(hsla(0.0, 1.0, 0.5, 1.0)), 0xFFFF_0000);
+    }
+
+    #[test]
+    fn handlers_queue_actions() {
+        let mut cx = loom_core::Context::new();
+        let element = col().tap(|_, _| {});
+        let handler = element.handlers()[0].1.clone();
+        assert_eq!(handler.call(&Event::Activate, &mut cx), Propagation::Stop);
+        assert_eq!(take(&mut cx).len(), 1);
+        assert!(take(&mut cx).is_empty());
+    }
+}

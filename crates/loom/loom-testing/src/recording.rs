@@ -123,17 +123,12 @@ mod tests {
 
     #[test]
     fn the_recording_host_passes_conformance_everywhere() {
-        for platform in [
-            Platform::Desktop,
-            Platform::Android,
-            Platform::Ios,
-            Platform::Web,
-        ] {
+        for platform in [Platform::Desktop, Platform::Android] {
             let result = conformance(|| RecordingHost::new(platform), RecordingHost::snapshot);
             assert_eq!(result, Ok(()), "{platform}");
         }
         let bare = conformance(
-            || RecordingHost::new(Platform::Web).with_capabilities(Capabilities::none()),
+            || RecordingHost::new(Platform::Desktop).with_capabilities(Capabilities::none()),
             RecordingHost::snapshot,
         );
         assert_eq!(bare, Ok(()));
@@ -151,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_renderer_rerenders_only_after_a_handler_changes_state() {
-        let mut host = RecordingHost::new(Platform::Ios);
+        let mut host = RecordingHost::new(Platform::Android);
         let mut renderer = Renderer::new();
         let build = |cx: &mut loom_core::Context| {
             let taps = cx.get_or("taps", 0_i64);

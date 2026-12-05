@@ -13,12 +13,7 @@ members = [
   "crates/loom/loom-style",
   "crates/loom/loom-accessibility",
   "crates/loom/loom-platform",
-  "crates/loom/loom-ios",
-  "crates/loom/loom-web",
   "crates/loom/loom-testing",
-  "apps/ios",
-  "apps/web",
-  "tests",
   "crates/patchwork-ui",
   "crates/patchwork-features/desktop_settings",
   "crates/patchwork-features/desktop_search",
@@ -67,17 +62,14 @@ loom-gpui = { path = "crates/loom/loom-gpui" }
 loom-motion = { path = "crates/loom/loom-motion" }
 loom-input = { path = "crates/loom/loom-input" }
 loom-navigation = { path = "crates/loom/loom-navigation" }
+loom-android = { path = "crates/loom/loom-android" }
 loom-core = { path = "crates/loom/loom-core" }
 loom-elements = { path = "crates/loom/loom-elements" }
 loom-layout = { path = "crates/loom/loom-layout" }
 loom-style = { path = "crates/loom/loom-style" }
 loom-accessibility = { path = "crates/loom/loom-accessibility" }
 loom-platform = { path = "crates/loom/loom-platform" }
-loom-ios = { path = "crates/loom/loom-ios" }
-loom-web = { path = "crates/loom/loom-web" }
 loom-testing = { path = "crates/loom/loom-testing" }
-patchwork-ios = { path = "apps/ios" }
-patchwork-web = { path = "apps/web" }
 patchwork-model = { package = "patchwork-domain", path = "crates/patchwork-domain" }
 patchwork-desktop-dialogs = { path = "crates/patchwork-features/desktop_dialogs" }
 patchwork-desktop-canvas = { path = "crates/patchwork-features/desktop_canvas" }
@@ -101,7 +93,6 @@ patchwork-mobile-pairing = { path = "crates/patchwork-features/mobile/mobile_pai
 patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
 patchwork-design-theme = { package = "patchwork-ui", path = "crates/patchwork-ui" }
-patchwork-android-platform = { package = "loom-android", path = "crates/loom/loom-android" }
 
 anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }

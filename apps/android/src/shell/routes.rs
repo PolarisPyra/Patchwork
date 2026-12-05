@@ -1,0 +1,139 @@
+//! The moves between screens: opening one over another, starting afresh, and where the menu's
+//! places lead.
+
+// Rust guideline compliant 2026-10-09
+
+use patchwork_client::Session;
+
+use super::{Screen, Shell};
+use crate::screens;
+use crate::ui::Cx;
+
+/// A place the app's menu leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Start a chat in this project, or with `None` in no project.
+    NewChat(Option<String>),
+    /// Open this chat.
+    OpenChat(String),
+    /// Show this project's chats, or with `None` the chats in no project.
+    OpenProject(Option<String>),
+    /// Show the projects.
+    Projects,
+    /// Show the approvals waiting.
+    Approvals,
+    /// Show the archived chats.
+    Archived,
+    /// Show Settings.
+    Settings,
+}
+
+impl Shell {
+    /// Goes where the menu's `place` leads. Each place stands first, with the menu's button at
+    /// its top left; a project's chats stand over the project list, and Settings over the shown
+    /// screen.
+    pub(crate) fn go_to(&mut self, place: Place, cx: &mut Cx<'_>) {
+        self.close_drawer();
+        match place {
+            Place::NewChat(project) => self.new_chat(project, true, cx),
+            Place::OpenChat(chat_id) => {
+                if Session::get(cx).chats.is_open(&chat_id) && self.nav.shown == Screen::Chat {
+                    return;
+                }
+                self.leave_chat(cx);
+                Session::open(chat_id, cx);
+                self.restart(Screen::Chat, cx);
+            }
+            Place::OpenProject(project) => {
+                screens::chats::show(self, project, cx);
+                self.restart(Screen::Projects, cx);
+                self.open(Screen::Chats, cx);
+            }
+            Place::Projects => self.restart(Screen::Projects, cx),
+            Place::Approvals => self.restart(Screen::Approvals, cx),
+            Place::Archived => self.restart(Screen::Archived, cx),
+            Place::Settings => {
+                screens::settings::show(self, cx);
+                if self.nav.shown != Screen::Settings {
+                    self.open(Screen::Settings, cx);
+                }
+            }
+        }
+    }
+
+    /// Opens `chat_id` over the shown screen, so back returns to it.
+    pub(crate) fn open_chat(&mut self, chat_id: String, cx: &mut Cx<'_>) {
+        Session::open(chat_id, cx);
+        self.open(Screen::Chat, cx);
+    }
+
+    /// Begins a chat in `project`, or in none, and shows it: over the shown screen, or with
+    /// `first` as the first screen. The Patchwork makes the chat when its first message is sent.
+    pub(crate) fn new_chat(&mut self, project: Option<String>, first: bool, cx: &mut Cx<'_>) {
+        self.leave_chat(cx);
+        if first {
+            self.restart(Screen::Chat, cx);
+        } else {
+            self.open(Screen::Chat, cx);
+        }
+        Session::start_draft(project, cx);
+    }
+
+    /// Closes the open chat, or the one begun and not sent, as the chat screen goes.
+    pub(crate) fn leave_chat(&mut self, cx: &mut Cx<'_>) {
+        if self.nav.shown == Screen::Chat {
+            Session::close(cx);
+        }
+    }
+
+    /// Opens `screen` over the shown one, so back returns here.
+    pub(crate) fn open(&mut self, screen: Screen, cx: &mut Cx<'_>) {
+        if self.nav.shown != screen {
+            self.nav.history.push(self.nav.shown);
+            self.show(screen, cx);
+        }
+    }
+
+    /// Shows `screen` with nothing behind it, closing the chat when leaving it.
+    pub(crate) fn restart(&mut self, screen: Screen, cx: &mut Cx<'_>) {
+        if screen != Screen::Chat {
+            self.leave_chat(cx);
+        }
+        self.nav.history.clear();
+        self.show(screen, cx);
+    }
+
+    /// Goes back to the screen the shown one was opened from.
+    pub(crate) fn leave(&mut self, cx: &mut Cx<'_>) {
+        let Some(previous) = self.nav.history.pop() else {
+            return;
+        };
+        self.leave_chat(cx);
+        self.show(previous, cx);
+    }
+
+    /// Slides the app's menu out.
+    pub(crate) fn open_drawer(&mut self, cx: &mut Cx<'_>) {
+        loom_android::call("keyboard_hide", "");
+        screens::drawer::opened(self, cx);
+        self.nav.drawer = true;
+        self.refresh();
+    }
+
+    /// Puts the app's menu away.
+    pub(crate) fn close_drawer(&mut self) {
+        self.nav.drawer = false;
+        self.refresh();
+    }
+
+    fn show(&mut self, screen: Screen, cx: &mut Cx<'_>) {
+        if self.nav.shown != screen {
+            loom_android::call("keyboard_hide", "");
+        }
+        self.nav.shown = screen;
+        self.menu = None;
+        self.prompt = None;
+        screens::shown(self, cx);
+        self.refresh();
+    }
+}
