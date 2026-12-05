@@ -244,10 +244,7 @@ impl Composer {
         let chat = host.chat(cx);
         let goal_pending = chat
             .and_then(|chat| chat.goal.as_ref())
-            .is_some_and(|goal| {
-                use patchwork_client::local::core::chats::GoalStatus;
-                goal.status != GoalStatus::Complete
-            });
+            .is_some_and(|goal| goal_runs(goal.status));
         let agent = picks.agent;
         let model_label = self
             .models_of(agent)
@@ -611,11 +608,31 @@ impl Composer {
     }
 }
 
+/// Whether a goal is running, which the moving border and the Stop button show. A paused,
+/// stalled or blocked goal keeps only its frozen timer.
+fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
+    status == patchwork_client::local::core::chats::GoalStatus::Active
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, point, px, size};
+    use patchwork_client::local::core::chats::GoalStatus;
 
-    use super::{GOAL_RADIUS, goal_edge};
+    use super::{GOAL_RADIUS, goal_edge, goal_runs};
+
+    #[test]
+    fn only_an_active_goal_runs() {
+        assert!(goal_runs(GoalStatus::Active));
+        for status in [
+            GoalStatus::Paused,
+            GoalStatus::Stalled,
+            GoalStatus::Blocked,
+            GoalStatus::Complete,
+        ] {
+            assert!(!goal_runs(status));
+        }
+    }
 
     #[test]
     fn goal_border_follows_inner_composer_corner() {
