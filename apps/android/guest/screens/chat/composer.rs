@@ -516,24 +516,30 @@ fn working_bar(
         .pad_h(STRIP_PAD)
         .gap(8.0)
         .align("center");
-    if goal {
-        bar = bar.with_child(icon("target", 13.0, t.text_muted).with_key("working-goal"));
-    }
-    bar = bar.with_child(
+    bar = bar.with_child(if activity.tone == Tone::Waiting {
         text(activity.label)
             .with_key("working-label")
             .size(fs_sm())
             .fg(tint)
             .lines(1)
-            .grow(1.0),
-    );
-    if let Some(elapsed) = activity.elapsed {
-        bar = bar.with_child(
-            text(elapsed)
-                .with_key("working-elapsed")
-                .size(fs_xs())
-                .fg(t.text_subtle),
-        );
+            .grow(1.0)
+    } else {
+        row().with_key("working-label").grow(1.0)
+    });
+    if goal || activity.elapsed.is_some() {
+        let mut time = row().with_key("working-time").gap(4.0).align("center");
+        if goal {
+            time = time.with_child(icon("target", 13.0, t.text_muted).with_key("working-goal"));
+        }
+        if let Some(elapsed) = activity.elapsed {
+            time = time.with_child(
+                text(elapsed)
+                    .with_key("working-elapsed")
+                    .size(fs_xs())
+                    .fg(if goal { t.text_muted } else { t.text_subtle }),
+            );
+        }
+        bar = bar.with_child(time);
     }
     if let Some(steps) = plan {
         let plan_open = shell.screens.chat.plan_open;
@@ -663,8 +669,9 @@ fn goal_row(cx: &App) -> Element {
         .with_key("goal-status")
         .min_h(34.0)
         .pad_h(STRIP_PAD)
-        .gap(6.0)
+        .gap(4.0)
         .align("center")
+        .justify("end")
         .with_child(icon("target", 13.0, t.text_muted))
         .with_child(text("Goal").size(fs_xs()).fg(t.text_muted))
 }
@@ -812,13 +819,19 @@ fn frame_head(shell: &Shell, goal: bool, cx: &App) -> Vec<Element> {
     let items = working_items(messages, busy, now);
     let plan = plan_of(messages, busy);
     let mut rows = Vec::new();
+    let background = messages
+        .iter()
+        .filter(|m| m.status != MessageStatus::Queued)
+        .any(|m| !m.background.is_empty());
     if busy || !items.is_empty() {
         let activity = working_activity(messages, busy, now);
-        rows.push(working_bar(shell, activity, items, plan, goal, cx));
-        if let Some(steps) = plan
-            && shell.screens.chat.plan_open
-        {
-            rows.push(plan_steps_list(steps, cx));
+        if goal || plan.is_some() || background || activity.tone == Tone::Waiting {
+            rows.push(working_bar(shell, activity, items, plan, goal, cx));
+            if let Some(steps) = plan
+                && shell.screens.chat.plan_open
+            {
+                rows.push(plan_steps_list(steps, cx));
+            }
         }
     } else if goal {
         if let Some(activity) = waiting_activity(messages) {
