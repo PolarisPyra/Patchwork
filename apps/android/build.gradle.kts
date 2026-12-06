@@ -106,34 +106,43 @@ abstract class CargoBuild @Inject constructor(private val exec: ExecOperations) 
             ""
         }
         val profile = if (dev) "debug" else "release"
-        jniLibs.get().asFile.deleteRecursively()
-        for (abi in abis.get()) {
+        val targets = abis.get().map { abi ->
             val triple = when (abi) {
                 "x86_64" -> "x86_64-linux-android"
                 "arm64-v8a" -> "aarch64-linux-android"
                 else -> throw GradleException("unsupported ABI: $abi")
             }
-            val envTriple = triple.replace('-', '_')
-            val clang = File(toolchain, "$triple${minApi.get()}-clang").path
-            exec.exec {
-                workingDir = root
-                environment("ANDROID_NDK_HOME", ndk.get())
+            abi to triple
+        }
+        jniLibs.get().asFile.deleteRecursively()
+        if (targets.isEmpty()) return
+        exec.exec {
+            workingDir = root
+            environment("ANDROID_NDK_HOME", ndk.get())
+            for ((_, triple) in targets) {
+                val envTriple = triple.replace('-', '_')
+                val clang = File(toolchain, "$triple${minApi.get()}-clang").path
                 environment("CC_$envTriple", clang)
                 environment("CXX_$envTriple", "$clang++")
                 environment("AR_$envTriple", File(toolchain, "llvm-ar").path)
                 environment("CARGO_TARGET_${envTriple.uppercase()}_LINKER", clang)
-                if (dev) {
-                    environment("PATCHWORK_ANDROID_DEV", "1")
-                    environment("PATCHWORK_ANDROID_MODELS", catalog)
-                    environment("CARGO_PROFILE_DEV_OPT_LEVEL", "2")
-                } else {
-                    environment.remove("PATCHWORK_ANDROID_DEV")
-                    environment.remove("PATCHWORK_ANDROID_MODELS")
-                }
-                val args = mutableListOf("cargo", "build", "-p", "patchwork-android", "--target", triple)
-                if (!dev) args += "--release"
-                commandLine(args)
             }
+            if (dev) {
+                environment("PATCHWORK_ANDROID_DEV", "1")
+                environment("PATCHWORK_ANDROID_MODELS", catalog)
+                environment("CARGO_PROFILE_DEV_OPT_LEVEL", "2")
+            } else {
+                environment.remove("PATCHWORK_ANDROID_DEV")
+                environment.remove("PATCHWORK_ANDROID_MODELS")
+            }
+            val args = mutableListOf("cargo", "build", "-p", "patchwork-android")
+            for ((_, triple) in targets) {
+                args += listOf("--target", triple)
+            }
+            if (!dev) args += "--release"
+            commandLine(args)
+        }
+        for ((abi, triple) in targets) {
             val lib = root.resolve("target/$triple/$profile/libpatchwork_android.so")
             lib.copyTo(jniLibs.get().asFile.resolve("$abi/libpatchwork_android.so"), overwrite = true)
         }

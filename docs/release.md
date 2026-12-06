@@ -11,6 +11,7 @@ A GitHub release tagged `YY.M.N` (CalVer: the next N this month, or 0 in a new m
 | `Patchwork_amd64.AppImage` | Linux, built by `scripts/build.sh` |
 | `Patchwork_x64.exe` | Windows, the release build of the app |
 | `Patchwork_aarch64.dmg` | macOS on Apple silicon, `Patchwork.app` signed ad hoc |
+| `Patchwork_android.apk` | Android (`arm64-v8a`), signed with the Android release key |
 | `latest.json` | The release's tag and notes, and each file's address, SHA-256 and signature, which the app's updater reads |
 | `latest.json.minisig` | The release key's signature over `latest.json` |
 | `patchwork-remote-*` (five) | The helpers the app copies to SSH hosts: Linux and macOS on x86_64 and aarch64, and Windows on x86_64 |
@@ -58,11 +59,12 @@ The Release workflow (`.github/workflows/release.yml`) runs these jobs:
 1. `notes` writes the notes, sets the tag's version in `Cargo.toml` and `Cargo.lock`, and puts the
    notes at the top of `CHANGELOG.md` as `## [YY.M.N] - YYYY-MM-DD`, for the builds only.
 2. `linux`, `windows`, `macos` and `android` build the four apps and the helpers at that
-   version, side by side. `android` builds `Patchwork_android.apk` for arm64 and x86_64 phones with
+   version, side by side. `android` builds `Patchwork_android.apk` for `arm64-v8a` phones with
    Gradle (`apps/android`), signed with the Android release key (below).
 3. `publish` starts once all four are built. It signs every file, pushes the tag with the release
-   deploy key, publishes the release with all of them at once, announces it on Discord, and commits
-   the version and the notes to `main` as "Release YY.M.N". The tag is pushed with the deploy key
+   deploy key, publishes the release with all of them at once, publishes SLSA build provenance
+   attestations (`actions/attest-build-provenance`), announces it on Discord, and commits the
+   version and the notes to `main` as "Release YY.M.N". The tag is pushed with the deploy key
    because `GITHUB_TOKEN` may not tag a commit that changes a workflow file. Its message, "Made by
    release run N", tells the Release run that the tag's push starts to do nothing.
 
@@ -119,9 +121,12 @@ The signer, in the Release workflow, and the website's deploy tool, in the Site 
 installed from a lockfile, `.github/signer` and `.github/deploy`, in a step of their own before
 the key or the deploy token is in any step's environment. `npm ci` takes only the packages a lockfile records, each checked against its hash.
 To move either to a new version, change it in that folder's `package.json` and run
-`npm install --package-lock-only --ignore-scripts` there. `scripts/build.sh` checks the
-`appimagetool` and the AppImage runtime it downloads against SHA-256s written in the script, and CI's `audit` job checks
-`Cargo.lock` against the RustSec advisories on every change and each week.
+`npm install --package-lock-only --ignore-scripts` there. `scripts/build.sh` checks the `appimagetool` and the AppImage runtime it downloads against SHA-256s
+written in the script, and CI's `deny` job checks `Cargo.lock` with `cargo-deny` (RustSec
+advisories, licenses, bans and sources) on every change and each week.
+
+Every shipped release binary and SSH helper also receives a GitHub SLSA build provenance
+attestation, verifiable with `gh attestation verify <file> --owner PolarisPyra`.
 
 `latest.json` is signed too, as `latest.json.minisig` beside it, and the app reads a release only
 when that signature checks out. Its version and its `withdrawn` list are then the release key's
