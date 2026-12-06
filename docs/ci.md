@@ -22,7 +22,7 @@ Push tag YY.M.N (or workflow_dispatch)
 
 | Workflow | Starts on | Jobs |
 | --- | --- | --- |
-| CI (`ci.yml`) | Every PR, Mondays on `main`, by hand | `check`: rustfmt and clippy with `-D warnings`. `audit`: `cargo audit` against the RustSec advisories |
+| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `check`: rustfmt and clippy with `-D warnings`. `audit`: `cargo audit` against the RustSec advisories |
 | Site (`site.yml`) | A PR or a push to `main` that changes `site/`, `.github/deploy/` or the workflow | Checks the pages; on `main`, deploys `site/` to Cloudflare Pages and checks the deployed page |
 | Release (`release.yml`), run "Release YY.M.N" | `gh workflow run release.yml` on `main`, or a pushed tag `YY.M.N` | `notes`, then `linux`, `windows`, `macos` side by side, then `publish` ([Releasing](release.md)) |
 | Release (`release.yml`), run "Release build check" | `gh workflow run release.yml -f mode=check` | The three builds alone, to refresh their Rust caches and catch a broken release build before a release; publishes nothing |

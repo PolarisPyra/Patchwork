@@ -1,8 +1,8 @@
 name: CI
 
-# Checks every PR, a run started by hand and a weekly run on main. Two jobs side by side: check
-# (rustfmt, clippy, clippy on the Android app for the phone's target, and the Kotlin host built
-# through R8) and audit (Cargo.lock against the RustSec
+# Checks every PR, every push to main, a run started by hand and a weekly run on main. Two jobs
+# side by side: check (rustfmt, clippy, clippy on the Android app for the phone's target, and the
+# Kotlin host built through R8) and audit (Cargo.lock against the RustSec
 # advisories, so an advisory on something the app ships is seen without anyone having to look).
 # On a PR that touches no Rust inputs (docs, site, other workflows), check skips the Rust build and
 # finishes in seconds while still satisfying the ruleset on main.
@@ -11,6 +11,10 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
+    # Nothing these check.
+    paths-ignore: ["site/**", "docs/**", "**.md"]
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
@@ -18,7 +22,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to a PR makes its older run's result moot.
+# A newer push to a PR makes its older run's result moot. Each push to main runs to the end, so
+# merges in a row do not cancel each other's checks.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -64,10 +69,10 @@ jobs:
       # What GPUI links against on Linux (X11/Wayland input, fonts, D-Bus) plus clang for mold.
       - name: Install the Linux packages
         if: steps.changed.outputs.rust == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 --no-install-recommends \
-            clang libdbus-1-dev libfontconfig-dev \
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: >-
+            clang libdbus-1-dev libfontconfig-dev
             libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
