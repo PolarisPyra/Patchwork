@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use crate::core::chats::{Chat, GoalStatus, Role, StepStatus, title};
 use crate::core::orchestration::goal::claude_review::{Outcome, precheck};
 use crate::core::orchestration::turn::start::Turn;
-use crate::core::provider::AgentKind;
+use crate::core::provider::{AgentKind, ProviderKind};
 
 const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
 const MAX_TRANSCRIPT_CHARS: usize = 40_000;
@@ -14,10 +14,7 @@ const MAX_TOOL_OUTPUT_CHARS: usize = 600;
 const START_MARGIN_MS: u64 = 60_000;
 
 fn reviews(agent: AgentKind) -> bool {
-    matches!(
-        agent,
-        AgentKind::Antigravity | AgentKind::Qwen | AgentKind::Kimi | AgentKind::Auggie
-    )
+    agent != AgentKind::Claude && !agent.capabilities().native_goals
 }
 
 fn head(text: &str, limit: usize) -> String {

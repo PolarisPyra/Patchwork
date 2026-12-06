@@ -196,21 +196,18 @@ pub(crate) fn take_cut_off(store: &Store, chat_id: &str, goal: &Goal) -> bool {
     cut_off
 }
 
-/// The line a reply ends with once the goal is met.
-const MET: &str = "GOAL MET";
-
-/// The start of the line a reply ends with when the goal cannot be met without the user.
-const BLOCKED: &str = "GOAL BLOCKED";
-
-/// What the agent is told to work toward `objective`, and how to say where it stands.
+/// What the agent is told to work toward `objective`.
 fn brief(objective: &str) -> String {
     format!(
         "Work toward this goal until it is fully met:\n\n{objective}\n\n\
-         After each of your replies you are asked to continue, until a reply ends with a line \
-         that reads {MET} only after checking the entire goal. Use {BLOCKED}: followed by the \
-         reason only when no meaningful work can continue without user input or an external \
-         change. Difficulty, uncertainty, incomplete work, and a failed attempt are not blockers. \
-         Recheck a suspected blocker and pursue any independent work before stopping."
+         After each of your replies, a separate reviewer reads the conversation and decides \
+         whether the goal is met, and you are asked to continue until it is. The reviewer does \
+         not run commands or read files, so show the evidence for each part of the goal in the \
+         conversation, such as the commands you ran and their results. Saying the goal is met is \
+         not evidence. Difficulty, uncertainty, incomplete work, and a failed attempt are not \
+         blockers. Recheck a suspected blocker and pursue any independent work, and only when no \
+         meaningful work can continue without user input or an external change, say exactly \
+         what is needed."
     )
 }
 
@@ -222,9 +219,9 @@ pub(crate) fn handed_over(objective: &str) -> String {
 fn carry_on(goal: &Goal) -> String {
     let mut text = format!(
         "{CONTINUE}{}\n\n\
-         Check the current state and continue any available work. End your reply with {MET} only \
-         once the entire goal is met and checked, or {BLOCKED}: and the reason only when no \
-         meaningful work can continue without user input or an external change.",
+         Check the current state and continue any available work, showing the evidence for what \
+         is done. Only when no meaningful work can continue without user input or an external \
+         change, say exactly what is needed.",
         goal.objective,
     );
     if let Some(reason) = goal.review_reason.as_deref() {
@@ -335,30 +332,14 @@ pub(in crate::core::orchestration) fn pause_native_for_question(turn: &Turn) -> 
     write_to(&mut stdin, &line)
 }
 
-/// Where a reply leaves the goal, from the line it ends with: met, blocked, or still active.
-fn verdict(reply: &str) -> GoalStatus {
-    let lower = reply.trim().to_lowercase();
-    if lower.lines().any(|line| {
-        let line = line.trim();
+const UNREVIEWED: &str = "The goal review could not be completed.";
+
+const LIMITED: &str = "The agent hit its usage limit.";
+
+fn usage_limited(reply: &str) -> bool {
+    reply.to_lowercase().lines().any(|line| {
         line.contains("you've hit your") && line.contains("limit") && line.contains("reset")
-    }) {
-        return GoalStatus::Paused;
-    }
-    let last = reply
-        .lines()
-        .rev()
-        .map(|line| line.trim().trim_matches(['*', '_', '`']).trim())
-        .find(|line| !line.is_empty())
-        .unwrap_or_default();
-    if last.eq_ignore_ascii_case(MET) {
-        GoalStatus::Complete
-    } else if last.get(..BLOCKED.len()).is_some_and(|start| {
-        start.eq_ignore_ascii_case(BLOCKED) && last[BLOCKED.len()..].trim_start().starts_with(':')
-    }) {
-        GoalStatus::Blocked
-    } else {
-        GoalStatus::Active
-    }
+    })
 }
 
 fn native_status(status: &str) -> Option<GoalStatus> {
@@ -462,6 +443,7 @@ pub(in crate::core::orchestration) fn settle(
     {
         return false;
     }
+    let mut reason = review.and_then(|(_, _, _, reason)| reason.clone());
     let next = if cancelled || status != MessageStatus::Complete {
         // Stopped, failed or killed: nothing pursues the goal, so it waits to be resumed.
         GoalStatus::Paused
@@ -487,7 +469,15 @@ pub(in crate::core::orchestration) fn settle(
             && !chat
                 .as_ref()
                 .is_some_and(|chat| chat.messages.iter().any(|message| message.queued));
-        let verdict = review.map_or_else(|| verdict(last), |(_, _, status, _)| *status);
+        let verdict = if usage_limited(last) {
+            reason = Some(LIMITED.into());
+            GoalStatus::Paused
+        } else if let Some((_, _, status, _)) = review {
+            *status
+        } else {
+            reason = Some(UNREVIEWED.into());
+            GoalStatus::Paused
+        };
         let blocked = confirmed_blocked(
             &turn.core.store,
             &turn.chat_id,
@@ -507,7 +497,7 @@ pub(in crate::core::orchestration) fn settle(
     };
     let settled = Goal {
         checks: Some(goal.checks.unwrap_or(0) + 1),
-        review_reason: review.and_then(|(_, _, _, reason)| reason.clone()),
+        review_reason: reason,
         ..goal.clone().with_status(next, now_ms())
     };
     if next == GoalStatus::Complete {
