@@ -371,14 +371,16 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
     // What came with the handshake is read already, and the socket will not say it is there.
     let mut unread = true;
     let how = loop {
+        let mut wrote = false;
         loop {
             match calls.try_recv() {
                 Ok(call) => {
                     let id = next_id;
                     next_id += 1;
-                    match socket.send(Message::text(request(id, &call))) {
+                    match socket.write(Message::text(request(id, &call))) {
                         Ok(()) => {
                             taking.waiting.insert(id, call.reply);
+                            wrote = true;
                         }
                         Err(e) => {
                             let _ = call.reply.send(Err(e.into()));
@@ -392,6 +394,9 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
                     return Ended::Lost;
                 }
             }
+        }
+        if wrote && socket.flush().is_err() {
+            break Ended::Lost;
         }
         let allowed = if asked { SILENT } else { QUIET };
         let left = (heard + allowed).saturating_duration_since(Instant::now());
