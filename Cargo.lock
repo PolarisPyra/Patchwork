@@ -4394,14 +4394,14 @@ dependencies = [
 
 [[package]]
 name = "loom-accessibility"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-android"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "anyhow",
  "futures",
@@ -4415,11 +4415,11 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "26.12.19"
+version = "26.12.20"
 
 [[package]]
 name = "loom-elements"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
  "loom-layout",
@@ -4428,7 +4428,7 @@ dependencies = [
 
 [[package]]
 name = "loom-gpui"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "gpui-kit",
  "loom-core",
@@ -4437,7 +4437,7 @@ dependencies = [
 
 [[package]]
 name = "loom-input"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
  "loom-motion",
@@ -4445,29 +4445,29 @@ dependencies = [
 
 [[package]]
 name = "loom-layout"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-motion"
-version = "26.12.19"
+version = "26.12.20"
 
 [[package]]
 name = "loom-navigation"
-version = "26.12.19"
+version = "26.12.20"
 
 [[package]]
 name = "loom-platform"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
 ]
 
 [[package]]
 name = "loom-style"
-version = "26.12.19"
+version = "26.12.20"
 dependencies = [
  "loom-core",
 ]
@@ -5947,7 +5947,7 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "winreg 0.56.0",
  "x11rb",
  "xcap",
