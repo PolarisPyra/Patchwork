@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.27] - 2026-12-06
+
+## What's Changed
+* docs: allow motion that explains a change in AGENTS.md by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/573
+* feat(android): motion, working haptics and list polish by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/574
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.26...26.12.27
+
 ## [26.12.26] - 2026-12-06
 
 ## What's Changed
