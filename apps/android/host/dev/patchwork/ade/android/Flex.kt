@@ -30,6 +30,7 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphNatural = 0
     private var morphWasClipped = false
     @JvmField var sheet: Sheet? = null
+    @JvmField var rows: Rows? = null
 
     init {
         clipToPadding = false
@@ -327,6 +328,11 @@ class Flex(context: Context) : ViewGroup(context) {
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        arrange(l, t, r, b)
+        rows?.settle(this)
+    }
+
+    private fun arrange(l: Int, t: Int, r: Int, b: Int) {
         val width = r - l
         val height = if (morphShare < 1f) morphNatural else b - t
         val left = paddingLeft

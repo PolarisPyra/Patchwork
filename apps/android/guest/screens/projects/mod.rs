@@ -15,7 +15,8 @@ use patchwork_mobile::shared::time::{ago_ms, now_ms};
 use crate::screens::chats::{self, actions, rows};
 use crate::shell::{Screen, Shell};
 use crate::ui::{
-    Cx, Ui as _, col, compat_banner, icon, icon_button, row, scroll, spacer, text, top_bar,
+    Cx, Ui as _, col, compat_banner, connection_banner, icon, icon_button, picked_haptic, scroll,
+    selection_bar, text, top_bar,
 };
 
 /// What the screen keeps between frames.
@@ -40,7 +41,8 @@ fn picked_ids(shell: &Shell, cx: &App) -> Vec<String> {
 }
 
 /// Picks project `id`, or drops it when picked, starting to pick if not yet.
-fn toggle(shell: &mut Shell, id: &str) {
+fn toggle(shell: &mut Shell, id: &str, cx: &App) {
+    picked_haptic(shell.screens.projects.picked.is_some(), cx);
     let picked = shell
         .screens
         .projects
@@ -58,53 +60,33 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking: close, select all and remove.
+/// The bar while picking: remove.
 fn picking_bar(all: bool, cx: &App) -> Element {
     let t = theme(cx);
-    let (glyph, label) = if all {
-        ("check-circle-fill", "Clear selection")
-    } else {
-        ("circle", "Select all")
-    };
-    let tint = if all { t.accent } else { t.text };
-    let bar = row()
-        .h(56.0)
-        .pad_h(4.0)
-        .gap(4.0)
-        .with_child(icon_button(
-            "x",
-            "Stop selecting",
-            t.text,
-            cx,
-            |shell, _| {
-                stop(shell);
-            },
-        ))
-        .with_child(spacer());
-    bar.with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
-        let ids = if all {
-            HashSet::new()
-        } else {
-            Session::get(cx)
-                .projects
-                .list
-                .iter()
-                .map(|project| project.id.clone())
-                .collect()
-        };
-        shell.screens.projects.picked = Some(ids);
-        shell.refresh();
-    }))
-    .with_child(icon_button(
-        "minus-circle",
-        "Remove",
-        t.danger,
-        cx,
-        |shell, cx| {
-            let ids = picked_ids(shell, cx);
-            actions::confirm_remove_many(shell, ids, cx, stop);
+    let remove = icon_button("minus-circle", "Remove", t.danger, cx, |shell, cx| {
+        let ids = picked_ids(shell, cx);
+        actions::confirm_remove_many(shell, ids, cx, stop);
+    });
+    selection_bar(
+        56.0,
+        all,
+        stop,
+        |shell, all, cx| {
+            let ids = if all {
+                Session::get(cx)
+                    .projects
+                    .list
+                    .iter()
+                    .map(|project| project.id.clone())
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            shell.screens.projects.picked = Some(ids);
         },
-    ))
+        vec![remove],
+        cx,
+    )
 }
 
 /// The screen.
@@ -112,23 +94,28 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let session = Session::get(cx);
     let now = now_ms();
-    let mut list = col();
+    let mut list = col().prop("animate_rows", true);
     if let Some(banner) = compat_banner(cx) {
         list = list.with_child(col().pad_h(16.0).pad_top(8.0).with_child(banner));
     }
-    if let Some(notice) = &session.connection.error {
+    if let Some(notice) = session
+        .connection
+        .error
+        .as_ref()
+        .filter(|notice| !notice.trim().is_empty())
+    {
         list = list.with_child(
-            text(notice.clone())
-                .with_key("notice")
-                .size(fs_sm())
-                .fg(t.text_muted)
+            col()
                 .pad_h(16.0)
-                .pad_v(12.0),
+                .pad_top(8.0)
+                .with_child(connection_banner(notice.clone(), cx)),
         );
     }
     let picked = shell.screens.projects.picked.as_ref();
     let listed = project_rows(&session.projects, &session.chats.list);
-    if listed.is_empty() && session.projects.loaded {
+    if listed.is_empty() && !session.projects.loaded {
+        list = list.with_child(rows::placeholder_rows(t));
+    } else if listed.is_empty() {
         list = list.with_child(rows::empty_state(
             "No projects yet. Add a folder in Patchwork on your computer, or tap + to chat.",
             t,
@@ -166,12 +153,12 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     key,
                     crate::ui::row()
                         .gap(12.0)
-                        .with_child(icon(glyph, 22.0, tint))
+                        .with_child(icon(glyph, 22.0, tint).prop("appear", true))
                         .with_child(content.grow(1.0)),
                     t,
                 )
-                .tap(move |shell, _| toggle(shell, &tap))
-                .long_press(move |shell, _| toggle(shell, &hold))
+                .tap(move |shell, cx| toggle(shell, &tap, cx))
+                .long_press(move |shell, cx| toggle(shell, &hold, cx))
             }
             (Some(_), None) => rows::list_item(key, content, t),
             (None, id) => {
@@ -181,7 +168,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     shell.open(Screen::Chats, cx);
                 });
                 match id {
-                    Some(id) => item.long_press(move |shell, _| toggle(shell, &id)),
+                    Some(id) => item.long_press(move |shell, cx| toggle(shell, &id, cx)),
                     None => item,
                 }
             }

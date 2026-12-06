@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::PendingApproval;
-use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, theme};
+use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, radius_sm, theme};
 use patchwork_mobile::shared::actions::title_of;
 use patchwork_mobile::shared::time::ago_ms;
 use patchwork_mobile::shared::{MARK, TOUCH, model_name};
@@ -167,6 +167,24 @@ pub(crate) fn empty_state(words: &str, t: &Theme) -> Element {
         .fg(t.text_muted)
         .prop("text_align", "center")
         .pad(24.0)
+}
+
+/// Rows standing in for a list that has not arrived yet.
+#[must_use]
+pub(crate) fn placeholder_rows(t: &Theme) -> Element {
+    let line =
+        |width: f32, height: f32| col().w(width).h(height).radius(radius_sm()).bg(t.bg_panel);
+    (0..6).fold(col().with_key("placeholder"), |rows, at| {
+        let width = if at % 2 == 0 { 180.0 } else { 140.0 };
+        rows.with_child(
+            col()
+                .pad_h(16.0)
+                .pad_v(14.0)
+                .gap(8.0)
+                .with_child(line(width, 14.0))
+                .with_child(line(240.0, 12.0)),
+        )
+    })
 }
 
 /// A search field holding `query`, with a button that clears it while it holds text.

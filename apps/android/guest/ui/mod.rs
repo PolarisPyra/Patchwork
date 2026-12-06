@@ -188,6 +188,76 @@ pub(crate) fn compat_banner(cx: &App) -> Option<Element> {
     )
 }
 
+/// A banner saying the connection to the Patchwork failed with `message`.
+#[must_use]
+pub(crate) fn connection_banner(message: String, cx: &App) -> Element {
+    let t = theme(cx);
+    row()
+        .with_key("connection-banner")
+        .fill_w()
+        .pad(12.0)
+        .gap(10.0)
+        .align("start")
+        .bg(t.bg_panel)
+        .radius(radius_lg())
+        .with_child(icon("shield-warning", 18.0, t.danger))
+        .with_child(text(message).size(fs_sm()).fg(t.text).grow(1.0))
+}
+
+/// Plays the tap of picking an item: a firm one when it starts picking, a light one after.
+pub(crate) fn picked_haptic(picking: bool, cx: &App) {
+    haptic(
+        if picking {
+            Haptic::Selection
+        } else {
+            Haptic::LongPress
+        },
+        cx,
+    );
+}
+
+/// The bar while picking, `height` tall: stop, select all or clear when `all` are picked, then
+/// `actions`. `select` picks every item listed, or none when given false.
+#[must_use]
+pub(crate) fn selection_bar(
+    height: f32,
+    all: bool,
+    stop: impl Fn(&mut Shell) + 'static,
+    select: impl Fn(&mut Shell, bool, &App) + 'static,
+    actions: Vec<Element>,
+    cx: &App,
+) -> Element {
+    let t = theme(cx);
+    let (glyph, label, tint) = if all {
+        ("check-circle-fill", "Clear selection", t.accent)
+    } else {
+        ("circle", "Select all", t.text)
+    };
+    row()
+        .with_key("selection-bar")
+        .prop("enter", 12.0_f32)
+        .h(height)
+        .pad_h(4.0)
+        .gap(4.0)
+        .with_child(icon_button(
+            "x",
+            "Stop selecting",
+            t.text,
+            cx,
+            move |shell, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                stop(shell);
+            },
+        ))
+        .with_child(spacer())
+        .with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
+            haptic(Haptic::SegmentTick, cx);
+            select(shell, !all, cx);
+            shell.refresh();
+        }))
+        .with_children(actions)
+}
+
 /// The bar at the top of a screen: the menu button on a first screen and back on any other,
 /// the title, then `trailing`.
 #[must_use]

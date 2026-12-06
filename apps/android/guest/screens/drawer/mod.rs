@@ -18,7 +18,9 @@ use crate::screens::chat::gate;
 use crate::screens::chats::actions;
 use crate::screens::chats::rows::{approval_badge, approval_counts, live_dot};
 use crate::shell::{Place, Shell};
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, text};
+use crate::ui::{
+    Cx, Ui as _, col, icon, icon_button, picked_haptic, row, scroll, selection_bar, spacer, text,
+};
 
 /// The height of one row in the menu.
 const ROW: f32 = TOUCH;
@@ -73,7 +75,7 @@ enum Kind {
 
 /// A section's quiet heading.
 fn heading(words: &str, t: &Theme) -> Element {
-    text(words.to_uppercase())
+    text(words)
         .size(fs_sm())
         .bold()
         .fg(t.text_muted)
@@ -170,11 +172,11 @@ fn chat_row(
     }
     let (tap, hold) = (chat.id.clone(), chat.id.clone());
     let item = if picked.is_some() {
-        item.tap(move |shell, _| toggle(shell, Pick::Chats, &tap))
+        item.tap(move |shell, cx| toggle(shell, Pick::Chats, &tap, cx))
     } else {
         item.tap(move |shell, cx| shell.go_to(Place::OpenChat(tap.clone()), cx))
     };
-    item.long_press(move |shell, _| toggle(shell, Pick::Chats, &hold))
+    item.long_press(move |shell, cx| toggle(shell, Pick::Chats, &hold, cx))
 }
 
 /// The check of a row while picking `on` or not.
@@ -184,7 +186,7 @@ fn check(on: bool, t: &Theme) -> Element {
     } else {
         ("circle", t.text_subtle)
     };
-    icon(glyph, 20.0, tint)
+    icon(glyph, 20.0, tint).prop("appear", true)
 }
 
 /// The ids of the chats or projects, by `pick`, the menu shows now.
@@ -245,8 +247,9 @@ fn picked(state: &State, pick: Pick, id: &str) -> Option<bool> {
 }
 
 /// Picks `id`, or drops it when picked, starting to pick `pick` if not yet.
-fn toggle(shell: &mut Shell, pick: Pick, id: &str) {
+fn toggle(shell: &mut Shell, pick: Pick, id: &str, cx: &App) {
     let state = &mut shell.screens.drawer;
+    picked_haptic(state.picking == Some(pick), cx);
     if state.picking != Some(pick) {
         state.picking = Some(pick);
         state.picked.clear();
@@ -264,43 +267,12 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking `pick`: close, select all, then pin or unpin,
-/// archive and delete for chats, or remove for projects.
+/// The bar while picking: pin or unpin, archive and delete chats, or remove projects.
 fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
     let t = theme(cx);
-    let (glyph, label) = if all {
-        ("check-circle-fill", "Clear selection")
-    } else {
-        ("circle", "Select all")
-    };
-    let tint = if all { t.accent } else { t.text };
-    let mut bar = row()
-        .h(TOUCH)
-        .gap(4.0)
-        .with_child(icon_button(
-            "x",
-            "Stop selecting",
-            t.text,
-            cx,
-            |shell, _| {
-                stop(shell);
-            },
-        ))
-        .with_child(spacer());
-    bar = bar.with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
-        let ids = if all {
-            HashSet::new()
-        } else {
-            shown_ids(&shell.screens.drawer, pick, cx)
-                .into_iter()
-                .collect()
-        };
-        shell.screens.drawer.picked = ids;
-        shell.refresh();
-    }));
-    match pick {
-        Pick::Chats => bar
-            .with_child(icon_button(
+    let actions = match pick {
+        Pick::Chats => vec![
+            icon_button(
                 if pinned { "push-pin-slash" } else { "push-pin" },
                 if pinned { "Unpin" } else { "Pin" },
                 t.text,
@@ -312,25 +284,20 @@ fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
                         stop(shell);
                     }
                 },
-            ))
-            .with_child(icon_button(
-                "archive",
-                "Archive",
-                t.text,
-                cx,
-                |shell, cx| {
-                    let ids = picked_ids(&shell.screens.drawer, cx);
-                    if !ids.is_empty() {
-                        actions::archive_many(shell, ids, cx);
-                        stop(shell);
-                    }
-                },
-            ))
-            .with_child(icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
+            ),
+            icon_button("archive", "Archive", t.text, cx, |shell, cx| {
+                let ids = picked_ids(&shell.screens.drawer, cx);
+                if !ids.is_empty() {
+                    actions::archive_many(shell, ids, cx);
+                    stop(shell);
+                }
+            }),
+            icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
                 let ids = picked_ids(&shell.screens.drawer, cx);
                 actions::confirm_delete_many(shell, ids, cx, stop);
-            })),
-        Pick::Projects => bar.with_child(icon_button(
+            }),
+        ],
+        Pick::Projects => vec![icon_button(
             "minus-circle",
             "Remove",
             t.danger,
@@ -339,8 +306,25 @@ fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
                 let ids = picked_ids(&shell.screens.drawer, cx);
                 actions::confirm_remove_many(shell, ids, cx, stop);
             },
-        )),
-    }
+        )],
+    };
+    selection_bar(
+        TOUCH,
+        all,
+        stop,
+        move |shell, all, cx| {
+            let ids = if all {
+                shown_ids(&shell.screens.drawer, pick, cx)
+                    .into_iter()
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            shell.screens.drawer.picked = ids;
+        },
+        actions,
+        cx,
+    )
 }
 
 /// Project `project`'s heading over its threads, `folded` or not, with its check while
@@ -365,7 +349,7 @@ fn project_heading(
         .gap(if picked.is_some() { 12.0 } else { 4.0 })
         .with_child(mark)
         .with_child(
-            text(name.to_uppercase())
+            text(name)
                 .size(fs_sm())
                 .bold()
                 .fg(t.text_muted)
@@ -376,10 +360,10 @@ fn project_heading(
         if picked.is_some() {
             let tap = id.clone();
             return item
-                .tap(move |shell, _| toggle(shell, Pick::Projects, &tap))
-                .long_press(move |shell, _| toggle(shell, Pick::Projects, &id));
+                .tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
+                .long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx));
         }
-        item = item.long_press(move |shell, _| toggle(shell, Pick::Projects, &id));
+        item = item.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx));
     }
     item.tap(move |shell, _| {
         shell.screens.drawer.fold(project.clone());
@@ -400,11 +384,11 @@ fn found_project(id: String, name: String, picked: Option<bool>, t: &Theme) -> E
         .with_child(text(name).size(fs_md()).fg(t.text).lines(1).grow(1.0));
     let tap = id.clone();
     let item = if picked.is_some() {
-        item.tap(move |shell, _| toggle(shell, Pick::Projects, &tap))
+        item.tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
     } else {
         item.tap(move |shell, cx| shell.go_to(Place::OpenProject(Some(tap.clone())), cx))
     };
-    item.long_press(move |shell, _| toggle(shell, Pick::Projects, &id))
+    item.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
 }
 
 /// A quiet line saying why the list is empty.
@@ -494,8 +478,12 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
             }
         }
     }
-    if parts.chats.is_empty() && parts.projects.is_empty() && session.projects.loaded {
-        body.push(note("Your chats show here once you start one.", t));
+    if parts.chats.is_empty() && parts.projects.is_empty() {
+        body.push(if session.projects.loaded {
+            note("Your chats show here once you start one.", t)
+        } else {
+            crate::screens::chats::rows::placeholder_rows(t)
+        });
     }
     body
 }
@@ -611,6 +599,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     .pad_h(8.0)
                     .pad_bottom(8.0)
                     .gap(2.0)
+                    .prop("animate_rows", true)
                     .with_children(body),
             ),
         )

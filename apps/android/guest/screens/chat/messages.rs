@@ -904,7 +904,12 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let messages = &Session::get(cx).messages.list;
     let from = state.from.filter(|&ix| ix < messages.len());
     let now = now_ms();
-    let mut rows = col().pad_h(16.0).pad_top(8.0).pad_bottom(16.0).gap(16.0);
+    let mut rows = col()
+        .prop("animate_rows", true)
+        .pad_h(16.0)
+        .pad_top(8.0)
+        .pad_bottom(16.0)
+        .gap(16.0);
     if from.is_some_and(|ix| ix > 0) {
         rows = rows.with_child(
             text("Show all messages")

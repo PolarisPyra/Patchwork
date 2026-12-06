@@ -1,5 +1,6 @@
 package dev.patchwork.ade.android
 
+import android.animation.LayoutTransition
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -32,6 +33,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -61,7 +63,10 @@ object Loom {
     const val DRAWER = 11
     const val DISMISS = 12
     const val SWIPE = 13
+    private const val ARRIVE_MS = 150L
     private const val MORPH_MS = 330L
+    private const val APPEAR_FROM = 0.6f
+    private val ENTER = PathInterpolator(0.2f, 0f, 0f, 1f)
 
     private const val L_ACTIVATE = 1
     private const val L_TEXT = 2
@@ -185,6 +190,7 @@ object Loom {
         var clip = false
         var goal = false
         var morph: Any? = null
+        var appeared = false
         var text: String? = ""
         var runs: String? = null
         var links: String? = null
@@ -342,10 +348,13 @@ object Loom {
             return
         }
         val from = view.parent
+        val transition = if (from === into) into.layoutTransition else null
+        transition?.disableTransitionType(LayoutTransition.DISAPPEARING)
         if (from is ViewGroup) {
             from.removeView(view)
         }
         into.addView(view, Math.min(index, into.childCount.toLong()).toInt())
+        transition?.enableTransitionType(LayoutTransition.DISAPPEARING)
     }
 
     private fun update(id: Long, set: List<Any?>, gone: List<String>) {
@@ -614,6 +623,41 @@ object Loom {
                     view.morph(MORPH_MS)
                 }
                 n.morph = value
+                return
+            }
+            "appear" -> {
+                if (!n.appeared) {
+                    n.appeared = true
+                    view.alpha = 0f
+                    view.scaleX = APPEAR_FROM
+                    view.scaleY = APPEAR_FROM
+                    view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ARRIVE_MS).start()
+                }
+                return
+            }
+            "animate_rows" -> {
+                if (view is Flex && view.rows == null && true == value) {
+                    val transition = LayoutTransition()
+                    transition.disableTransitionType(LayoutTransition.APPEARING)
+                    transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING)
+                    transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING)
+                    view.layoutTransition = transition
+                    view.rows = Rows()
+                }
+                return
+            }
+            "enter" -> {
+                if (!n.appeared) {
+                    n.appeared = true
+                    view.alpha = 0f
+                    view.translationX = px(num(value, 0f)).toFloat()
+                    view.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(ARRIVE_MS)
+                        .setInterpolator(ENTER)
+                        .start()
+                }
                 return
             }
             "sheet" -> {
