@@ -773,7 +773,7 @@ fn confirm_card(
                 .child(
                     div()
                         .text_size(px(fs_md()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
                         .child(title.clone()),
                 )
@@ -830,7 +830,7 @@ fn rename_card(
         .child(
             div()
                 .text_size(px(fs_md()))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text)
                 .child("Rename chat"),
         )
@@ -907,7 +907,7 @@ fn image_card(
                         .min_w_0()
                         .truncate()
                         .text_size(px(fs_md()))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(gpui::white())
                         .child(preview.title.clone()),
                 )

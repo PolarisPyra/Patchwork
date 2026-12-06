@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::Weak;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use super::hub::Out;
@@ -51,28 +51,45 @@ pub(crate) struct Progress {
     notes: HashMap<(Platform, String), String>,
 }
 
-/// Sends the events of bound chats, and the messages the person sends them, to their chats
-/// until the server closes.
 pub(super) fn forward(core: &Weak<Core>, events: &Receiver<Out>) {
     let mut working: HashMap<String, Progress> = HashMap::new();
-    while let Ok(out) = events.recv() {
-        let Some(core) = core.upgrade() else {
-            return;
-        };
-        match out {
-            Out::Event(event) => core.send_out(event, &mut working),
-            Out::Sent {
-                chat_id,
-                message,
-                from,
-            } => {
-                // A message from a chat app joins a turn asked for on the computer, so the
-                // reply goes there too.
-                if let (Some(_), Some(progress)) = (&from, working.get_mut(&chat_id)) {
-                    progress.local = false;
+    let mut was_away = false;
+    loop {
+        match events.recv_timeout(Duration::from_secs(15)) {
+            Ok(out) => {
+                let Some(core) = core.upgrade() else {
+                    return;
+                };
+                match out {
+                    Out::Event(event) => core.send_out(event, &mut working),
+                    Out::Sent {
+                        chat_id,
+                        message,
+                        from,
+                    } => {
+                        if let (Some(_), Some(progress)) = (&from, working.get_mut(&chat_id)) {
+                            progress.local = false;
+                        }
+                        core.show_sent(&chat_id, &message, from.as_ref());
+                    }
                 }
-                core.show_sent(&chat_id, &message, from.as_ref());
+                let away_now = core.away();
+                if away_now && !was_away {
+                    core.flush_pending_approvals(None);
+                }
+                was_away = away_now;
             }
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(core) = core.upgrade() else {
+                    return;
+                };
+                let away_now = core.away();
+                if away_now && !was_away {
+                    core.flush_pending_approvals(None);
+                }
+                was_away = away_now;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -151,21 +168,55 @@ pub(super) fn savable(approval: &Approval) -> bool {
     approval.questions.is_empty() && approval.kind.is_some() && !approval.suggestions.is_empty()
 }
 
-/// What `chat` on `platform` is told once a request was answered: just that when it was
-/// answered there, else also where it was answered.
+#[derive(Clone, Copy)]
+pub(super) enum Resolution {
+    Expired,
+    Answered,
+    Allowed { auto: bool },
+    Denied { auto: bool },
+}
+
+impl Resolution {
+    pub(super) fn from_event(event: &ChatEvent) -> Option<Self> {
+        let ChatEvent::ApprovalResolved {
+            allowed,
+            answers,
+            auto,
+            expired,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        Some(if *expired {
+            Self::Expired
+        } else if !answers.is_empty() {
+            Self::Answered
+        } else if *allowed {
+            Self::Allowed { auto: *auto }
+        } else {
+            Self::Denied { auto: *auto }
+        })
+    }
+}
+
 pub(super) fn outcome(
-    allowed: bool,
-    answered: bool,
+    resolution: Resolution,
     from: Option<&(Platform, String)>,
     platform: Platform,
     conversation: &str,
 ) -> String {
-    let what = if answered {
-        "Answered"
-    } else if allowed {
-        "Allowed"
-    } else {
-        "Denied"
+    let what = match resolution {
+        Resolution::Expired => return "Expired.".to_string(),
+        Resolution::Allowed { auto: true } if from.is_none() => {
+            return "Allowed by rule.".to_string();
+        }
+        Resolution::Denied { auto: true } if from.is_none() => {
+            return "Denied by rule.".to_string();
+        }
+        Resolution::Answered => "Answered",
+        Resolution::Allowed { .. } => "Allowed",
+        Resolution::Denied { .. } => "Denied",
     };
     match from {
         Some((p, c)) if *p == platform && c == conversation => format!("{what}."),
@@ -212,13 +263,9 @@ fn latest(text: &str, limit: usize) -> String {
     }
 }
 
-/// The core's outbound methods the gateway calls.
 pub(crate) trait Outbound {
-    /// Sends `text` to `chat`, split to the platform's length.
     fn say(&self, platform: Platform, conversation: &str, text: &str);
 
-    /// Sends `text` to `chat` with `buttons` under its last piece, and returns the id of that
-    /// piece when it can be edited.
     fn say_with(
         &self,
         platform: Platform,
@@ -227,26 +274,33 @@ pub(crate) trait Outbound {
         buttons: &[Button],
     ) -> Option<String>;
 
-    fn send_out(&self, envelope: ChatEventEnvelope, working: &mut HashMap<String, Progress>);
+    fn try_say_with(
+        &self,
+        platform: Platform,
+        conversation: &str,
+        text: &str,
+        buttons: &[Button],
+    ) -> Result<Option<String>, ()>;
 
-    /// Shows a message the person sent to `chat_id` in the chats that continue it, except the
-    /// conversation `from` it was sent from.
-    fn show_sent(&self, chat_id: &str, message: &Message, from: Option<&(Platform, String)>);
+    fn send_out(
+        self: &Arc<Self>,
+        envelope: ChatEventEnvelope,
+        working: &mut HashMap<String, Progress>,
+    );
 
-    /// Shows the reply written so far in a chat, in one message it edits as more is written.
-    /// Where a message cannot be edited, or each is mail or a paid text, the chat shows typing.
+    fn show_sent(
+        self: &Arc<Self>,
+        chat_id: &str,
+        message: &Message,
+        from: Option<&(Platform, String)>,
+    );
+
     fn show_writing(&self, conversation: &Binding, progress: &mut Progress, text: &str);
 
-    /// Turns the message `id`, which showed the reply being written, into the finished `reply`,
-    /// with what does not fit in it sent after. Returns whether the chat now has the reply.
     fn finish_writing(&self, conversation: &Binding, id: &str, reply: &str) -> bool;
 
-    /// Whether the turn that writes the message `reply` of `chat_id` was asked for in a chat
-    /// app: the message before it is the person's, sent from one.
     fn asked_on_chat_app(&self, chat_id: &str, reply: &str) -> bool;
 
-    /// What a chat app is told when a turn ends: the reply, what went wrong, and the files it
-    /// changed.
     fn reply(
         &self,
         chat_id: &str,
@@ -258,7 +312,7 @@ pub(crate) trait Outbound {
 
 impl Outbound for Core {
     fn say(&self, platform: Platform, conversation: &str, text: &str) {
-        self.say_with(platform, conversation, text, &[]);
+        let _ = self.try_say_with(platform, conversation, text, &[]);
     }
 
     fn say_with(
@@ -268,7 +322,21 @@ impl Outbound for Core {
         text: &str,
         buttons: &[Button],
     ) -> Option<String> {
-        let connector = HUB.connector(platform)?;
+        self.try_say_with(platform, conversation, text, buttons)
+            .ok()
+            .flatten()
+    }
+
+    fn try_say_with(
+        &self,
+        platform: Platform,
+        conversation: &str,
+        text: &str,
+        buttons: &[Button],
+    ) -> Result<Option<String>, ()> {
+        let Some(connector) = HUB.connector(platform) else {
+            return Err(());
+        };
         let pieces = chunks(text, platform.limit());
         let last = pieces.len().saturating_sub(1);
         let mut id = None;
@@ -278,16 +346,19 @@ impl Outbound for Core {
                 Ok(sent) => id = sent,
                 Err(error) => {
                     log::warn!(platform = platform.id(), error:% = error; "could not send to {{platform}}: {{error}}");
-                    return None;
+                    return Err(());
                 }
             }
         }
-        id
+        Ok(id)
     }
 
-    fn send_out(&self, envelope: ChatEventEnvelope, working: &mut HashMap<String, Progress>) {
+    fn send_out(
+        self: &Arc<Self>,
+        envelope: ChatEventEnvelope,
+        working: &mut HashMap<String, Progress>,
+    ) {
         let chat_id = envelope.chat_id;
-        // A chat that works again, or is gone, leaves no usage notice to continue it.
         if matches!(&envelope.event, ChatEvent::MessageStarted { message } if message.role == Role::Assistant)
             || matches!(envelope.event, ChatEvent::ChatDeleted)
         {
@@ -298,7 +369,6 @@ impl Outbound for Core {
             self.unbind_chat(&chat_id);
             return;
         }
-        // A reply is written in many small pieces, so most are only kept.
         let mut writing = None;
         if let ChatEvent::TextDelta { text, .. } = &envelope.event {
             let Some(progress) = working.get_mut(&chat_id).filter(|p| !p.local) else {
@@ -328,8 +398,6 @@ impl Outbound for Core {
             };
             working.insert(chat_id.clone(), progress);
         }
-        // A turn asked for on the computer is answered there. Its conversations hear of it only
-        // as any other chat's would, by the notification settings.
         if working.get(&chat_id).is_some_and(|p| p.local) {
             if matches!(envelope.event, ChatEvent::TurnCompleted { .. }) {
                 working.remove(&chat_id);
@@ -338,8 +406,50 @@ impl Outbound for Core {
             conversations.clear();
         }
         if conversations.is_empty() {
-            // A chat a dispatcher's conversation watches is told there; the rest go by the
-            // notification settings.
+            if matches!(
+                envelope.event,
+                ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. }
+            ) && let Some(parent_id) = self
+                .store()
+                .chat(&chat_id)
+                .and_then(|c| c.parent)
+                .map(|p| p.chat_id)
+            {
+                let parent_bound = self.bound_conversations(&parent_id);
+                let parent_local = working.get(&parent_id).is_some_and(|p| p.local);
+                if !parent_bound.is_empty() && !parent_local {
+                    match &envelope.event {
+                        ChatEvent::ApprovalRequested { approval, .. }
+                            if !approval.auto && approval.status == ApprovalStatus::Pending =>
+                        {
+                            if let Some(chat) = self.store().chat(&chat_id) {
+                                for b in parent_bound {
+                                    let core = Arc::clone(self);
+                                    let chat = chat.clone();
+                                    let approval = approval.clone();
+                                    let platform = b.platform;
+                                    let conversation = b.conversation;
+                                    HUB.enqueue(platform, move || {
+                                        core.show_request(
+                                            &chat,
+                                            &approval,
+                                            platform,
+                                            &conversation,
+                                        );
+                                    });
+                                }
+                            }
+                        }
+                        ChatEvent::ApprovalResolved { approval_id, .. } => {
+                            if let Some(resolution) = Resolution::from_event(&envelope.event) {
+                                self.close_notices(approval_id, resolution);
+                            }
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+            }
             if !self.tell_watchers(&chat_id, &envelope.event) {
                 self.notify(&chat_id, &envelope.event);
             }
@@ -347,10 +457,14 @@ impl Outbound for Core {
         }
         match envelope.event {
             ChatEvent::MessageStarted { message } if message.role == Role::Assistant => {
-                for b in &conversations {
-                    if let Some(connector) = HUB.connector(b.platform) {
-                        connector.typing(&b.conversation);
-                    }
+                for b in conversations {
+                    let platform = b.platform;
+                    let conversation = b.conversation;
+                    HUB.enqueue(platform, move || {
+                        if let Some(connector) = HUB.connector(platform) {
+                            connector.typing(&conversation);
+                        }
+                    });
                 }
             }
             ChatEvent::TextDelta { .. } => {
@@ -366,37 +480,94 @@ impl Outbound for Core {
                     return;
                 }
                 progress.typed = Some(Instant::now());
-                for b in &conversations {
-                    if let Some(connector) = HUB.connector(b.platform) {
-                        connector.typing(&b.conversation);
-                    }
+                for b in conversations {
+                    let platform = b.platform;
+                    let conversation = b.conversation;
+                    HUB.enqueue(platform, move || {
+                        if let Some(connector) = HUB.connector(platform) {
+                            connector.typing(&conversation);
+                        }
+                    });
                 }
             }
             ChatEvent::ApprovalRequested { approval, .. }
                 if !approval.auto && approval.status == ApprovalStatus::Pending =>
             {
-                let (text, buttons) = request(&approval);
-                for b in &conversations {
-                    self.say_with(b.platform, &b.conversation, &text, &buttons);
+                let (text, raw_buttons) = request(&approval);
+                let buttons: Vec<Button> = raw_buttons
+                    .into_iter()
+                    .map(|b| Button {
+                        label: b.label,
+                        reply: format!("/answer {} {}", approval.id, b.reply),
+                    })
+                    .collect();
+                for b in conversations {
+                    let core = Arc::clone(self);
+                    let text = text.clone();
+                    let buttons = buttons.clone();
+                    let platform = b.platform;
+                    let conversation = b.conversation;
+                    HUB.enqueue(platform, move || {
+                        let _ = core.try_say_with(platform, &conversation, &text, &buttons);
+                    });
                 }
             }
             ChatEvent::ApprovalResolved {
                 approval_id,
                 allowed,
                 answers,
-                auto: false,
+                auto,
+                expired,
                 ..
             } => {
-                let from = HUB.lock().answered.remove(&approval_id);
-                for b in &conversations {
-                    let text = outcome(
-                        allowed,
-                        !answers.is_empty(),
-                        from.as_ref(),
-                        b.platform,
-                        &b.conversation,
-                    );
-                    self.say(b.platform, &b.conversation, &text);
+                let (from, extra_notices) = {
+                    let mut state = HUB.lock();
+                    let from = state
+                        .answered
+                        .remove(&approval_id)
+                        .map(|(platform, conversation, _)| (platform, conversation));
+                    let (closed, kept) = std::mem::take(&mut state.notices)
+                        .into_iter()
+                        .partition::<Vec<_>, _>(|n| n.approval_id == approval_id);
+                    state.notices = kept;
+                    (from, closed)
+                };
+                let resolution = if expired {
+                    Resolution::Expired
+                } else if !answers.is_empty() {
+                    Resolution::Answered
+                } else if allowed {
+                    Resolution::Allowed { auto }
+                } else {
+                    Resolution::Denied { auto }
+                };
+                let notified: Vec<(Platform, String)> = conversations
+                    .iter()
+                    .map(|b| (b.platform, b.conversation.clone()))
+                    .collect();
+                for b in conversations {
+                    let text = outcome(resolution, from.as_ref(), b.platform, &b.conversation);
+                    let core = Arc::clone(self);
+                    let platform = b.platform;
+                    let conversation = b.conversation;
+                    HUB.enqueue(platform, move || {
+                        core.say(platform, &conversation, &text);
+                    });
+                }
+                for n in extra_notices {
+                    if notified
+                        .iter()
+                        .any(|(p, c)| *p == n.platform && c == &n.conversation)
+                    {
+                        continue;
+                    }
+                    let text = outcome(resolution, from.as_ref(), n.platform, &n.conversation);
+                    let core = Arc::clone(self);
+                    let platform = n.platform;
+                    let conversation = n.conversation;
+                    HUB.enqueue(platform, move || {
+                        core.say(platform, &conversation, &text);
+                    });
                 }
             }
             ChatEvent::TurnCompleted {
@@ -404,7 +575,6 @@ impl Outbound for Core {
                 status,
                 error,
             } => {
-                // Its own conversations get the reply, so no other is still owed word of it.
                 self.unwatch(&chat_id);
                 self.chat_app_returns(&chat_id);
                 let notes = working
@@ -415,21 +585,34 @@ impl Outbound for Core {
                     return;
                 };
                 self.chat_app_used(&chat_id);
-                for b in &conversations {
+                for b in conversations {
                     let note = notes
                         .get(&(b.platform, b.conversation.clone()))
-                        .filter(|id| !id.is_empty());
-                    if !note.is_some_and(|id| self.finish_writing(b, id, &reply)) {
-                        self.say_long(b.platform, &b.conversation, &reply);
-                    }
+                        .filter(|id| !id.is_empty())
+                        .cloned();
+                    let core = Arc::clone(self);
+                    let reply = reply.clone();
+                    let platform = b.platform;
+                    HUB.enqueue(platform, move || {
+                        if !note
+                            .as_deref()
+                            .is_some_and(|id| core.finish_writing(&b, id, &reply))
+                        {
+                            core.say_long(b.platform, &b.conversation, &reply);
+                        }
+                    });
                 }
             }
             _ => {}
         }
     }
 
-    fn show_sent(&self, chat_id: &str, message: &Message, from: Option<&(Platform, String)>) {
-        // What is typed on the computer stays there.
+    fn show_sent(
+        self: &Arc<Self>,
+        chat_id: &str,
+        message: &Message,
+        from: Option<&(Platform, String)>,
+    ) {
         if from.is_none() {
             return;
         }
@@ -440,7 +623,13 @@ impl Outbound for Core {
             }) {
                 continue;
             }
-            self.say(b.platform, &b.conversation, &text);
+            let core = Arc::clone(self);
+            let text = text.clone();
+            let platform = b.platform;
+            let conversation = b.conversation;
+            HUB.enqueue(platform, move || {
+                core.say(platform, &conversation, &text);
+            });
         }
     }
 

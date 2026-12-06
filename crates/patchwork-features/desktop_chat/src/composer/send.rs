@@ -23,25 +23,6 @@ impl Composer {
         if host.folder_missing(cx) {
             return;
         }
-        let working = host
-            .chat(cx)
-            .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
-        // Same as clicking the queued message's Steer button. The draft is not sent.
-        if alternate && working && host.has_queued(cx) {
-            cx.emit(ChatEvent::SteerFirstQueued);
-            return;
-        }
-        if self.attachments.is_empty()
-            && let Some(command) = sigil_menu::local_command(&text)
-        {
-            return self.run_local(command, None, window, cx);
-        }
-        let queue_next = self
-            .queue_next
-            .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
-        let queue = working && (alternate != queue_next);
-        // An answer written here goes to the agent's question, not into the chat.
-        // An answer is only text, so attached files go in by their paths rather than staying behind.
         if host.answering(cx) {
             if !text.is_empty() || !self.attachments.is_empty() {
                 let attachments = std::mem::take(&mut self.attachments);
@@ -56,6 +37,22 @@ impl Composer {
             }
             return;
         }
+        let working = host
+            .chat(cx)
+            .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
+        if alternate && working && host.has_queued(cx) {
+            cx.emit(ChatEvent::SteerFirstQueued);
+            return;
+        }
+        if self.attachments.is_empty()
+            && let Some(command) = sigil_menu::local_command(&text)
+        {
+            return self.run_local(command, None, window, cx);
+        }
+        let queue_next = self
+            .queue_next
+            .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
+        let queue = working && (alternate != queue_next);
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }

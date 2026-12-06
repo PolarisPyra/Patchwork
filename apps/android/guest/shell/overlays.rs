@@ -187,6 +187,7 @@ impl Prompt {
         let submit = Rc::clone(&self.submit);
         let confirm = Rc::clone(&self.submit);
         let field = input(&self.value, self.seq)
+            .prop("caret_color", crate::ui::color(t.accent))
             .prop("focused", true)
             .prop("action", "done")
             .size(fs_lg())
@@ -326,11 +327,10 @@ impl Shell {
         self.refresh();
     }
 
-    /// Puts `words` on the clipboard and says so.
-    pub(crate) fn copy(&mut self, words: &str, cx: &mut Cx<'_>) {
+    /// Puts `words` on the clipboard.
+    pub(crate) fn copy(words: &str, cx: &mut Cx<'_>) {
         loom_android::call("copy", words);
         haptic(Haptic::Confirm, cx);
-        self.toast("Copied", None, cx);
     }
 
     /// Shows `words` at the bottom of the screen for a few seconds, with Undo running `undo`

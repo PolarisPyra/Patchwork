@@ -265,9 +265,24 @@ impl Core {
     /// The kind of notification `event` of `chat` makes at `place`, when it makes one there:
     /// the chat is one a person started, and the settings ask for that kind there.
     pub fn notice_kind(&self, place: Place, chat: &Chat, event: &ChatEvent) -> Option<Kind> {
-        if chat.parent.is_some() {
-            return None;
-        }
+        let (effective_chat_id, effective_project_id) = if let Some(parent) = &chat.parent {
+            let is_pending_approval = matches!(
+                event,
+                ChatEvent::ApprovalRequested { approval, .. }
+                    if !approval.auto && approval.status == ApprovalStatus::Pending
+            );
+            if !is_pending_approval {
+                return None;
+            }
+            let parent_project = self
+                .store
+                .chat(&parent.chat_id)
+                .and_then(|c| c.project_id)
+                .or_else(|| chat.project_id.clone());
+            (parent.chat_id.as_str(), parent_project)
+        } else {
+            (chat.id.as_str(), chat.project_id.clone())
+        };
         let kind = match event {
             ChatEvent::ApprovalRequested { approval, .. }
                 if !approval.auto && approval.status == ApprovalStatus::Pending =>
@@ -275,7 +290,6 @@ impl Core {
                 Kind::Asks
             }
             ChatEvent::TurnCompleted { status, .. } => match status {
-                // A goal still being worked toward runs another turn; it notifies once met.
                 MessageStatus::Complete
                     if chat
                         .goal
@@ -289,7 +303,10 @@ impl Core {
                 _ => return None,
             },
             ChatEvent::GoalUpdated { goal: Some(goal) } if goal.status == GoalStatus::Complete => {
-                if !self.presence.first_goal(place, &chat.id, goal.started_at) {
+                if !self
+                    .presence
+                    .first_goal(place, effective_chat_id, goal.started_at)
+                {
                     return None;
                 }
                 Kind::Goal
@@ -299,7 +316,12 @@ impl Core {
         self.store
             .settings()
             .notifications
-            .wants(place, kind, &chat.id, chat.project_id.as_deref())
+            .wants(
+                place,
+                kind,
+                effective_chat_id,
+                effective_project_id.as_deref(),
+            )
             .then_some(kind)
     }
 

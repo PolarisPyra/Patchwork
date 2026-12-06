@@ -9,7 +9,25 @@ use patchwork_protocol::pushes::{ChatGone, MessageGone, Push};
 use super::Touched;
 use super::wire::{client_chat_as, client_message};
 use crate::core::Core;
+use crate::core::chats::Message;
 use crate::core::events::ChatEvent;
+
+fn collect_touched(messages: &[Arc<Message>], ids: &[String]) -> Vec<Arc<Message>> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::with_capacity(ids.len());
+    for message in messages.iter().rev() {
+        if ids.iter().any(|id| id == &message.id) {
+            found.push(Arc::clone(message));
+            if found.len() == ids.len() {
+                break;
+            }
+        }
+    }
+    found.reverse();
+    found
+}
 
 /// The pushes that bring a client up to date after the change `touched` describes.
 pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
@@ -23,22 +41,39 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
     }
     let running = core.turn_live(&touched.chat_id);
     let found = core.store().with_chat(&touched.chat_id, |chat| {
-        // A subagent's chat is not listed, so its changes are not news to a client.
-        if chat.parent.is_some() {
-            return None;
+        if let Some(parent) = &chat.parent {
+            if !touched.approval_changed {
+                return None;
+            }
+            let changed = collect_touched(&chat.messages, &touched.messages);
+            return Some((None, Some(parent.chat_id.clone()), changed));
         }
-        let changed: Vec<_> = chat
-            .messages
-            .iter()
-            .filter(|m| touched.messages.contains(&m.id))
-            .map(Arc::clone)
-            .collect();
-        Some((client_chat_as(chat, running), changed))
+        let changed = collect_touched(&chat.messages, &touched.messages);
+        Some((Some(client_chat_as(chat, running)), None, changed))
     });
     let Some(listed) = found else {
         return deleted();
     };
-    let Some((chat, changed)) = listed else {
+    let Some((chat, parent_id, changed)) = listed else {
+        return Vec::new();
+    };
+    if let Some(parent_id) = parent_id {
+        let mut pushes = Vec::with_capacity(1 + changed.len());
+        let parent_running = core.turn_live(&parent_id);
+        if let Some(parent) = core
+            .store()
+            .with_chat(&parent_id, |c| client_chat_as(c, parent_running))
+        {
+            pushes.push(Push::ChatUpserted(parent));
+        }
+        pushes.extend(
+            changed
+                .iter()
+                .map(|m| Push::MessageUpserted(client_message(&touched.chat_id, m))),
+        );
+        return pushes;
+    }
+    let Some(chat) = chat else {
         return Vec::new();
     };
     let mut pushes = Vec::with_capacity(1 + changed.len() + touched.removed.len());
@@ -66,7 +101,12 @@ pub(super) fn touched_by(chat_id: &str, event: &ChatEvent) -> Touched {
     match event {
         ChatEvent::MessageRemoved { message_id } => touched.removed.push(message_id.clone()),
         ChatEvent::ChatDeleted => touched.deleted = true,
-        // The rest change a message clients show, or else the chat, which is pushed anew.
+        ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. } => {
+            touched.approval_changed = true;
+            touched
+                .messages
+                .extend(event.client_message_id().map(String::from));
+        }
         _ => touched
             .messages
             .extend(event.client_message_id().map(String::from)),

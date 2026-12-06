@@ -227,6 +227,7 @@ pub enum ApprovalStatus {
     Pending,
     Allowed,
     Denied,
+    Expired,
 }
 
 /// An action the agent asked permission for during a turn.

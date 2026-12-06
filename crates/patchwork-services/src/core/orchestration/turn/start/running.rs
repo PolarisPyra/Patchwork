@@ -39,6 +39,8 @@ pub(in crate::core::orchestration) type NativeTurn = Arc<Mutex<Option<String>>>;
 pub(in crate::core::orchestration) struct RunningTurn {
     pub(in crate::core::orchestration) pid: u32,
     pub(in crate::core::orchestration) cancelled: Arc<AtomicBool>,
+    pub(in crate::core::orchestration) cancel_gen: Arc<AtomicU64>,
+    pub(in crate::core::orchestration) active_message: Arc<Mutex<String>>,
     /// The interrupts Stop wrote to the agent, and whether it answered them.
     pub(in crate::core::orchestration) interrupts: Arc<Interrupts>,
     /// Set once the agent process has exited and been reaped.

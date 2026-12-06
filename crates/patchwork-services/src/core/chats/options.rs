@@ -93,11 +93,14 @@ impl Core {
     ) -> Result<(), Error> {
         let chat = self.chat(id)?;
         self.store.update_chat(id, |t| t.access_mode = mode)?;
-        // An idle agent that cannot change modes was started with the old one.
         if chat.access_mode != mode {
             note(id, format!("{mode:?} access"));
             if !self.runner.set_access_mode(self, id, mode) {
-                self.runner.retire_idle(id);
+                if access_rank(mode) < access_rank(chat.access_mode) && self.runner.is_running(id) {
+                    self.runner.interrupt(id, chat.session_id.as_deref());
+                } else {
+                    self.runner.retire_idle(id);
+                }
             }
         }
         Ok(())
@@ -159,4 +162,13 @@ pub(super) fn can_switch(chat: &Chat, agent: AgentKind) -> Result<(), Error> {
         return Err("The agent can't change after the conversation has started".into());
     }
     Ok(())
+}
+
+fn access_rank(mode: AccessMode) -> u8 {
+    match mode {
+        AccessMode::Supervised => 0,
+        AccessMode::AutoAcceptEdits => 1,
+        AccessMode::Auto => 2,
+        AccessMode::FullAccess => 3,
+    }
 }

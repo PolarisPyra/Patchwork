@@ -29,48 +29,72 @@ const REMEMBERED: usize = 512;
 /// its messages no id.
 const SAME_WORDS: Duration = Duration::from_secs(3);
 
-/// Words that allow what the agent asks.
-const ALLOW: &[&str] = &["allow", "yes", "y", "ok", "approve"];
+pub(super) const ALLOW: &[&str] = &["allow", "yes", "y", "ok", "approve"];
 
-/// The word that allows what the agent asks, and requests like it from now on.
-const ALWAYS: &str = "always";
+pub(super) const ALWAYS: &str = "always";
 
-/// Words that turn down what the agent asks.
 pub(super) const DENY: &[&str] = &["deny", "no", "n", "reject", "cancel"];
 
-/// The answers in `text` to `questions`: one line per question, each the numbers of the options
-/// picked or the answer in words.
-pub(super) fn answers(questions: &[Question], text: &str) -> HashMap<String, Vec<String>> {
+pub(super) fn is_approval_word(text: &str) -> bool {
+    let word = text.trim().to_lowercase();
+    word == ALWAYS || ALLOW.contains(&word.as_str()) || DENY.contains(&word.as_str())
+}
+
+pub(super) fn answers(
+    questions: &[Question],
+    text: &str,
+) -> Result<HashMap<String, Vec<String>>, String> {
     let parts: Vec<&str> = if questions.len() == 1 {
-        vec![text.trim()]
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![trimmed]
+        }
     } else {
         text.split(['\n', ';'])
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .collect()
     };
-    questions
-        .iter()
-        .zip(parts)
-        .map(|(question, part)| {
-            let picked: Option<Vec<String>> = part
-                .split([',', ' '])
-                .filter(|n| !n.is_empty())
-                .map(|n| {
-                    n.parse::<usize>()
-                        .ok()
-                        .and_then(|n| n.checked_sub(1))
-                        .and_then(|i| question.options.get(i))
-                        .map(|o| o.label.clone())
-                })
-                .collect();
-            let answer = match picked {
-                Some(labels) if !labels.is_empty() => labels,
-                _ => vec![part.to_string()],
-            };
-            (question.id.clone(), answer)
-        })
-        .collect()
+    if parts.len() != questions.len() {
+        return Err(if questions.len() == 1 {
+            "Give your answer.".to_string()
+        } else {
+            format!(
+                "Answer all {} questions, one line per question.",
+                questions.len()
+            )
+        });
+    }
+    let mut out = HashMap::new();
+    for (question, part) in questions.iter().zip(parts) {
+        let picked: Option<Vec<String>> = part
+            .split([',', ' '])
+            .filter(|n| !n.is_empty())
+            .map(|n| {
+                n.parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| question.options.get(i))
+                    .map(|o| o.label.clone())
+            })
+            .collect();
+        let answer = match picked {
+            Some(labels) if !labels.is_empty() => {
+                if !question.multi_select && labels.len() > 1 {
+                    return Err(format!(
+                        "Choose only one option for \"{}\".",
+                        question.question
+                    ));
+                }
+                labels
+            }
+            _ => vec![part.to_string()],
+        };
+        out.insert(question.id.clone(), answer);
+    }
+    Ok(out)
 }
 
 /// The core's inbound methods the gateway calls.
@@ -88,8 +112,7 @@ pub(crate) trait Inbound {
     /// to pair.
     fn pair(&self, message: &Incoming);
 
-    /// The request the agent in `chat_id` is waiting on the user to answer.
-    fn waiting_approval(&self, chat_id: &str) -> Option<Approval>;
+    fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval>;
 
     /// Answers the agent's request with the user's reply.
     fn answer(
@@ -148,12 +171,40 @@ impl Inbound for Core {
         });
         let text = message.text.trim();
         let command = text.starts_with('/');
-        if !command
-            && let Some(id) = &chat
-            && let Some(approval) = self.waiting_approval(id)
-        {
-            self.answer(platform, conversation, id, &approval, text);
-            return;
+        if !command && let Some(id) = &chat {
+            let waiting = self.waiting_approvals(id);
+            let extra_notices = HUB
+                .lock()
+                .notices
+                .iter()
+                .filter(|n| {
+                    n.platform == platform
+                        && n.conversation == conversation
+                        && !waiting.iter().any(|w| w.id == n.approval_id)
+                        && self.approval_waiting(&n.chat_id, &n.approval_id).is_some()
+                })
+                .count();
+            match waiting.as_slice() {
+                [only] if extra_notices == 0 => {
+                    if only.secret.is_none()
+                        && (!only.questions.is_empty() || is_approval_word(text))
+                    {
+                        self.answer(platform, conversation, id, only, text);
+                        return;
+                    }
+                }
+                [_, ..] => {
+                    if is_approval_word(text) {
+                        self.say(
+                            platform,
+                            conversation,
+                            "Several requests are waiting. Press a button on the request you want to answer.",
+                        );
+                        return;
+                    }
+                }
+                [] => {}
+            }
         }
         if !command && self.answer_notice(platform, conversation, text) {
             return;
@@ -165,6 +216,12 @@ impl Inbound for Core {
     }
 
     fn repeated(&self, message: &Incoming) -> bool {
+        if message.id.is_none() {
+            let trimmed = message.text.trim();
+            if is_approval_word(trimmed) || trimmed.starts_with("/answer") {
+                return false;
+            }
+        }
         let now = Instant::now();
         let (key, by_id) = match &message.id {
             Some(id) => (id.clone(), true),
@@ -218,18 +275,18 @@ impl Inbound for Core {
         }
     }
 
-    fn waiting_approval(&self, chat_id: &str) -> Option<Approval> {
-        if !self.turn_running(chat_id) {
-            return None;
-        }
-        self.store()
-            .chat(chat_id)?
-            .messages
+    fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval> {
+        let running = self.turn_running(chat_id);
+        let Some(chat) = self.store().chat(chat_id) else {
+            return Vec::new();
+        };
+        chat.messages
             .iter()
             .rev()
             .flat_map(|m| m.approvals.iter())
-            .find(|a| a.status == ApprovalStatus::Pending && !a.auto)
+            .filter(|a| a.status == ApprovalStatus::Pending && !a.auto && (running || a.by_message))
             .cloned()
+            .collect()
     }
 
     fn answer(
@@ -249,29 +306,59 @@ impl Inbound for Core {
             return;
         }
         let word = text.to_lowercase();
+        if !approval.questions.is_empty() {
+            if word == "cancel" {
+                HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
+                if let Err(error) =
+                    self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
+                {
+                    HUB.clear_answered_if(&approval.id, platform, conversation);
+                    self.say(
+                        platform,
+                        conversation,
+                        &format!("Patchwork could not answer: {error}"),
+                    );
+                }
+                return;
+            }
+            let parsed = match answers(&approval.questions, text) {
+                Ok(parsed) => parsed,
+                Err(reason) => {
+                    self.say(platform, conversation, &reason);
+                    return;
+                }
+            };
+            HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
+            if let Err(error) = self.respond_approval(chat_id, &approval.id, true, parsed, None) {
+                HUB.clear_answered_if(&approval.id, platform, conversation);
+                self.say(
+                    platform,
+                    conversation,
+                    &format!("Patchwork could not answer: {error}"),
+                );
+            }
+            return;
+        }
         if word == ALWAYS && savable(approval) {
             self.allow_always(platform, conversation, chat_id, approval);
             return;
         }
         let decision = if DENY.contains(&word.as_str()) {
-            Some((false, HashMap::new()))
-        } else if approval.questions.is_empty() {
-            ALLOW
-                .contains(&word.as_str())
-                .then(|| (true, HashMap::new()))
+            Some(false)
+        } else if ALLOW.contains(&word.as_str()) {
+            Some(true)
         } else {
-            let answers = answers(&approval.questions, text);
-            (!answers.is_empty()).then_some((true, answers))
+            None
         };
-        let Some((allow, answers)) = decision else {
+        let Some(allow) = decision else {
             self.say(platform, conversation, "Reply allow or deny.");
             return;
         };
-        HUB.lock()
-            .answered
-            .insert(approval.id.clone(), (platform, conversation.to_string()));
-        if let Err(error) = self.respond_approval(chat_id, &approval.id, allow, answers, None) {
-            HUB.lock().answered.remove(&approval.id);
+        HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
+        if let Err(error) =
+            self.respond_approval(chat_id, &approval.id, allow, HashMap::new(), None)
+        {
+            HUB.clear_answered_if(&approval.id, platform, conversation);
             self.say(
                 platform,
                 conversation,
@@ -316,12 +403,10 @@ impl Inbound for Core {
             scope: scope.clone(),
             rule_id: Some(r.id.clone()),
         });
-        HUB.lock()
-            .answered
-            .insert(approval.id.clone(), (platform, conversation.to_string()));
+        HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
         if let Err(error) = self.respond_approval(chat_id, &approval.id, true, HashMap::new(), rule)
         {
-            HUB.lock().answered.remove(&approval.id);
+            HUB.clear_answered_if(&approval.id, platform, conversation);
             self.say(
                 platform,
                 conversation,

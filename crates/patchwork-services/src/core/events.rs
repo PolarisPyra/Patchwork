@@ -101,6 +101,8 @@ pub enum ChatEvent {
         /// Answered by a rule, without asking.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        expired: bool,
     },
     /// The agent's request for a secret was answered, or stopped waiting.
     SecretResolved {
@@ -291,17 +293,14 @@ impl ChatEvent {
 
     /// The message whose shape for phones and the web client the event adds or changes.
     ///
-    /// Those clients show a message's text, parts, status, files and usage, not its snapshots,
-    /// checks, background tasks, cursor or passing notices.
+    /// Those clients show a message's text, parts, status, files, usage and background tasks, not
+    /// its snapshots, checks, cursor or passing notices.
     #[must_use]
     pub fn client_message_id(&self) -> Option<&str> {
         match self {
             Self::MessageStarted { message } => Some(&message.id),
             Self::TurnRecorded { .. }
             | Self::ChecksRecorded { .. }
-            | Self::BackgroundTaskStarted { .. }
-            | Self::BackgroundTaskUpdated { .. }
-            | Self::BackgroundTaskEnded { .. }
             | Self::Cursor { .. }
             | Self::Retrying { .. }
             | Self::Quiet { .. } => None,

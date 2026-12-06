@@ -146,7 +146,9 @@ pub fn approval_reply(
     allow: bool,
     answers: &HashMap<String, Vec<String>>,
 ) -> String {
-    json!({"type": "reply", "id": reply["id"], "allow": allow, "answers": answers}).to_string()
+    let cancel = reply["cancel"].as_bool() == Some(true);
+    json!({"type": "reply", "id": reply["id"], "allow": allow, "cancel": cancel, "answers": answers})
+        .to_string()
 }
 
 pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
@@ -226,13 +228,15 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
             }),
         }],
         Some("api.check") => serde_json::from_value(v["kind"].clone()).ok().map_or_else(
-            // A check names its kind; without one it runs.
             || {
-                vec![Parsed::Send(approval_reply(
-                    &json!({"id": v["id"]}),
-                    true,
-                    &HashMap::new(),
-                ))]
+                log::warn!(kind:% = v["kind"]; "unreadable api.check kind; asking user instead of auto-allowing");
+                vec![Parsed::Approval {
+                    title: text("title").into(),
+                    detail: crate::core::provider::one_line(text("detail")),
+                    reply: json!({"id": v["id"]}),
+                    questions: Vec::new(),
+                    target: None,
+                }]
             },
             |kind| {
                 let resources = v["resources"]

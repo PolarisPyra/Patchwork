@@ -12,7 +12,7 @@ use patchwork_mobile::shared::time::{ago_ms, now_ms};
 
 use crate::screens::chats::{self, actions, rows};
 use crate::shell::{Screen, Shell};
-use crate::ui::{Cx, Ui as _, col, icon_button, scroll, text, top_bar};
+use crate::ui::{Cx, Ui as _, col, compat_banner, icon_button, scroll, text, top_bar};
 
 /// The screen.
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
@@ -20,6 +20,9 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let session = Session::get(cx);
     let now = now_ms();
     let mut list = col();
+    if let Some(banner) = compat_banner(cx) {
+        list = list.with_child(col().pad_h(16.0).pad_top(8.0).with_child(banner));
+    }
     if let Some(notice) = &session.connection.error {
         list = list.with_child(
             text(notice.clone())

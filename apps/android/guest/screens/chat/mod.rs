@@ -19,13 +19,14 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, Global, Subscription};
-use loom_core::Element;
+use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
 use patchwork_mobile::voice::Heard;
 use patchwork_mobile::shared::actions::{UNTITLED, title_of};
 use patchwork_mobile::shared::{TOUCH, compat, model_name};
 use patchwork_protocol::chats::ChatStatus;
+use patchwork_protocol::messages::MessageStatus;
 
 use crate::shell::{Screen, Shell};
 use crate::ui::{Cx, Ui as _, col, depth, icon, icon_button, row, text};
@@ -38,7 +39,7 @@ const AWAY: f32 = 240.0;
 /// Java reports crossing it.
 const NEAR_TOP: f32 = 240.0;
 /// How many messages a chat opens with, and how many more each load near the top adds.
-const PAGE: usize = 40;
+const PAGE: usize = 20;
 /// How many pages the messages hold at most; past it, a page loaded at one end drops one at the
 /// other.
 const WINDOW: usize = 3;
@@ -72,9 +73,16 @@ pub(crate) struct Picked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Sheet {
     /// The models, of agent `agent`, with the legacy ones on their own page when `legacy`.
-    Models { agent: String, legacy: bool },
+    Models {
+        agent: String,
+        legacy: bool,
+    },
     /// The chat's turns.
     Turns,
+    Image {
+        key: String,
+        name: String,
+    },
 }
 
 /// What the screen keeps between frames.
@@ -175,6 +183,15 @@ pub(crate) fn running(cx: &App) -> bool {
         .chats
         .open_chat()
         .is_some_and(|chat| chat.status == ChatStatus::Running)
+}
+
+pub(crate) fn has_live_work(cx: &App) -> bool {
+    running(cx)
+        || Session::get(cx)
+            .messages
+            .list
+            .iter()
+            .any(|m| m.status != MessageStatus::Queued && !m.background.is_empty())
 }
 
 /// Whether `action` can run against the paired Patchwork, which needs `feature`. Says why not
@@ -314,7 +331,7 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
 
 /// Redraws the screen each second while the open chat's turn runs, so its clock moves on.
 fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
-    if shell.screens.chat.ticking || !running(cx) {
+    if shell.screens.chat.ticking || !has_live_work(cx) {
         return;
     }
     shell.screens.chat.ticking = true;
@@ -323,7 +340,7 @@ fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
             cx.background_executor().timer(TICK).await;
             let going = this
                 .update(cx, |shell, cx| {
-                    let going = shell.nav.shown == Screen::Chat && running(cx);
+                    let going = shell.nav.shown == Screen::Chat && has_live_work(cx);
                     if going {
                         shell.refresh();
                     } else {
@@ -490,6 +507,80 @@ fn jump(cx: &App) -> Element {
         })
 }
 
+fn connection_banner(cx: &App) -> Option<Element> {
+    let session = Session::get(cx);
+    let online = session.connection.is_online();
+    let message = match session.connection.error.as_deref() {
+        Some(err) if !err.trim().is_empty() => err.to_string(),
+        _ if !online => "Reconnecting".to_string(),
+        _ => return None,
+    };
+    let t = theme(cx);
+    Some(
+        row()
+            .with_key("chat-connection-banner")
+            .fill_w()
+            .min_h(36.0)
+            .pad_h(16.0)
+            .pad_v(8.0)
+            .gap(8.0)
+            .align("center")
+            .bg(t.bg_elevated)
+            .with_child(icon("shield-warning", 16.0, t.danger))
+            .with_child(text(message).size(fs_sm()).fg(t.text).grow(1.0)),
+    )
+}
+
+fn image_overlay(key: &str, name: &str, cx: &App) -> Element {
+    let t = theme(cx);
+    col()
+        .absolute()
+        .prop("top", 0.0_f32)
+        .prop("left", 0.0_f32)
+        .prop("right", 0.0_f32)
+        .prop("bottom", 0.0_f32)
+        .with_key("chat-image-preview")
+        .bg(t.bg_app)
+        .with_child(
+            row()
+                .h(56.0)
+                .pad_h(8.0)
+                .gap(8.0)
+                .align("center")
+                .with_child(
+                    text(name.to_string())
+                        .size(fs_lg())
+                        .bold()
+                        .fg(t.text)
+                        .lines(1)
+                        .grow(1.0)
+                        .pad_left(8.0),
+                )
+                .with_child(icon_button("x", "Close", t.text, cx, |shell, _| {
+                    shell.screens.chat.sheet = None;
+                    shell.refresh();
+                })),
+        )
+        .with_child(
+            col()
+                .grow(1.0)
+                .fill_w()
+                .align("center")
+                .justify("center")
+                .pad(16.0)
+                .with_child(
+                    Element::new(ElementKind::Image)
+                        .with_prop("src", format!("data:{key}"))
+                        .fill_w()
+                        .fill_h(),
+                )
+                .tap(|shell, _| {
+                    shell.screens.chat.sheet = None;
+                    shell.refresh();
+                }),
+        )
+}
+
 /// The screen.
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
@@ -505,10 +596,12 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             middle = middle.with_child(jump(cx));
         }
     }
+    let banner = connection_banner(cx);
     let main = col()
         .fill_w()
         .fill_h()
         .with_child(header(shell, cx))
+        .with_children(banner)
         .with_child(middle)
         .with_child(composer::bottom(shell, cx));
     let mut screen = depth().bg(t.bg_app).with_child(main);
@@ -517,6 +610,9 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             screen = screen.with_child(sheet(models::rows(agent, *legacy, cx), cx));
         }
         Some(Sheet::Turns) => screen = screen.with_child(sheet(rail::rows(cx), cx)),
+        Some(Sheet::Image { key, name }) => {
+            screen = screen.with_child(image_overlay(key, name, cx));
+        }
         None => {}
     }
     screen

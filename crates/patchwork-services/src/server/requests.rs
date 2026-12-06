@@ -20,18 +20,21 @@ use patchwork_protocol::chats::{
 };
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUpdate,
-    GetUsage, InstallUpdate, ListAgents, ListChats, ListModels, ListMessages, ListProjects,
-    ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    GetUsage, InstallUpdate, ListAgents, ListApprovals, ListChats, ListMessages, ListModels,
+    ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn,
+    UpdateChat,
 };
 use patchwork_protocol::pushes::Push;
-use patchwork_protocol::turns::{AnswerParams, QueuedParams, SendParams, Sent};
+use patchwork_protocol::turns::{
+    AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
+};
 use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWindow};
 use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
 use super::wire::{agent_id, client_chat, client_messages};
 use super::{Handler, PairingStore, Touched, events};
-use crate::core::chats::{AccessMode, NewChat};
+use crate::core::chats::{AccessMode, ApprovalStatus, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
 use crate::core::Core;
 use crate::core::updates::{UpdateState, UpdateStatus};
@@ -125,19 +128,67 @@ impl Handler for Core {
                 core.remove_queued(&p.chat_id, &p.message_id)
             }),
             StopTurn::NAME => answer::<StopTurn>(params, |ChatParams { chat_id }| {
-                core.chats().stop(&chat_id);
-                Ok(())
+                core.chats().stop_with_goal(&chat_id)
             }),
             AnswerApproval::NAME => answer::<AnswerApproval>(params, |p: AnswerParams| {
                 let answers: HashMap<String, Vec<String>> =
                     p.answers.unwrap_or_default().into_iter().collect();
-                core.chats().answer(
-                    &p.chat_id,
-                    &p.approval_id,
-                    p.allow.unwrap_or(false),
-                    answers,
-                    None,
-                )
+                let allow = p.allow.unwrap_or(false);
+                if let Some(chat) = core.store().chat(&p.chat_id)
+                    && let Some(approval) = chat
+                        .messages
+                        .iter()
+                        .flat_map(|m| &m.approvals)
+                        .find(|a| a.id == p.approval_id)
+                {
+                    if approval.secret.is_some() {
+                        return Err("Secrets can only be entered on your computer".into());
+                    }
+                    if allow
+                        && !approval.questions.is_empty()
+                        && approval.questions.iter().any(|q| {
+                            answers
+                                .get(&q.id)
+                                .is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
+                        })
+                    {
+                        return Err("Choose an answer before submitting".into());
+                    }
+                }
+                core.chats()
+                    .answer(&p.chat_id, &p.approval_id, allow, answers, None)
+            }),
+            ListApprovals::NAME => answer::<ListApprovals>(params, |_| {
+                let version = core.approvals_version();
+                let mut items = Vec::new();
+                for chat in core.store().chats() {
+                    if chat.archived_at.is_some() {
+                        continue;
+                    }
+                    let running = core.turn_running(&chat.id);
+                    let parent_chat_id = chat.parent.as_ref().map(|p| p.chat_id.clone());
+                    for message in &chat.messages {
+                        for approval in &message.approvals {
+                            if approval.status != ApprovalStatus::Pending
+                                || approval.auto
+                                || (!running && !approval.by_message)
+                            {
+                                continue;
+                            }
+                            items.push(PendingApprovalItem {
+                                chat_id: chat.id.clone(),
+                                message_id: message.id.clone(),
+                                id: approval.id.clone(),
+                                title: approval.title.clone(),
+                                detail: approval.detail.clone(),
+                                questions: approval.questions.clone(),
+                                secret: approval.secret.is_some(),
+                                parent_chat_id: parent_chat_id.clone(),
+                            });
+                        }
+                    }
+                }
+                Ok(PendingApprovals { version, items })
             }),
             GetSettings::NAME => answer::<GetSettings>(params, |_| {
                 Ok(Settings {

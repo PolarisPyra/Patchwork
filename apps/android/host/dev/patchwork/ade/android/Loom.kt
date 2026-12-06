@@ -211,6 +211,7 @@ object Loom {
         var dirtyImage = false
         var dirtyListen = false
         var dirtyInput = false
+        var dirtyLayout = false
         var inputKind = "text"
         var multiline = false
         var maxLines = 0
@@ -357,7 +358,10 @@ object Loom {
             prop(view, n, name, null)
         }
         finish(view, n)
-        view.requestLayout()
+        if (n.dirtyLayout) {
+            n.dirtyLayout = false
+            view.requestLayout()
+        }
     }
 
     private fun num(value: Any?, fallback: Float): Float {
@@ -421,54 +425,67 @@ object Loom {
             }
             "width" -> {
                 lp.width = size(value, Flex.LP.WRAP)
+                n.dirtyLayout = true
                 return
             }
             "height" -> {
                 lp.height = size(value, Flex.LP.WRAP)
+                n.dirtyLayout = true
                 return
             }
             "min_width" -> {
                 lp.minWidth = if (value == null) 0 else px(num(value, 0f))
+                n.dirtyLayout = true
                 return
             }
             "min_height" -> {
                 lp.minHeight = if (value == null) 0 else px(num(value, 0f))
+                n.dirtyLayout = true
                 return
             }
             "max_width" -> {
                 lp.maxWidth = if (value == null) Int.MAX_VALUE else px(num(value, 0f))
+                n.dirtyLayout = true
                 return
             }
             "max_height" -> {
                 lp.maxHeight = if (value == null) Int.MAX_VALUE else px(num(value, 0f))
+                n.dirtyLayout = true
                 return
             }
             "grow" -> {
                 lp.grow = num(value, 0f)
+                n.dirtyLayout = true
                 return
             }
             "align_self" -> {
                 lp.alignSelf = alignment(value, Flex.UNSET)
+                n.dirtyLayout = true
                 return
             }
             "absolute" -> {
                 lp.absolute = true == value
+                n.dirtyLayout = true
                 return
             }
             "top" -> {
                 lp.top = edge(value)
+                n.dirtyLayout = true
                 return
             }
             "left" -> {
                 lp.left = edge(value)
+                n.dirtyLayout = true
                 return
             }
             "right" -> {
                 lp.right = edge(value)
+                n.dirtyLayout = true
                 return
             }
             "bottom" -> {
                 lp.bottom = edge(value)
+                n.dirtyLayout = true
                 return
             }
             "axis" -> {
@@ -482,6 +499,7 @@ object Loom {
                         } else {
                             Flex.VERTICAL
                         }
+                    n.dirtyLayout = true
                 }
                 return
             }
@@ -489,6 +507,7 @@ object Loom {
                 val g = flex(view, n)
                 if (g != null) {
                     g.gap = if (value == null) 0 else px(num(value, 0f))
+                    n.dirtyLayout = true
                 }
                 return
             }
@@ -496,6 +515,7 @@ object Loom {
                 val a = flex(view, n)
                 if (a != null) {
                     a.align = alignment(value, Flex.STRETCH)
+                    n.dirtyLayout = true
                 }
                 if (view is TextView) {
                     n.dirtyText = true
@@ -506,6 +526,7 @@ object Loom {
                 val j = flex(view, n)
                 if (j != null) {
                     j.justify = alignment(value, Flex.START)
+                    n.dirtyLayout = true
                 }
                 return
             }
@@ -664,13 +685,10 @@ object Loom {
                 n.chipRadius = px(num(value, 0f)).toFloat()
                 n.dirtyText = true
             }
-            "foreground" -> {
-                view.setTextColor(if (value is Int) value else Color.BLACK)
+            "foreground" -> view.setTextColor(if (value is Int) value else Color.BLACK)
+            "caret_color" -> {
                 if (view is EditText && value is Int) {
-                    val caret = GradientDrawable()
-                    caret.setColor(0xFF000000.toInt() or value)
-                    caret.setSize(px(2f), 0)
-                    view.setTextCursorDrawable(caret)
+                    caret(view, value)
                 }
             }
             "placeholder" -> view.hint = value as? String
@@ -872,7 +890,7 @@ object Loom {
             view.setOnLongClickListener(null)
             view.isLongClickable = false
         }
-        if (view is TextView && view !is EditText) {
+        if (view is TextView && view !is EditText && !n.links.isNullOrEmpty()) {
             n.dirtyText = true
         }
     }
@@ -1023,7 +1041,7 @@ object Loom {
         for (old in text.getSpans(0, text.length, ChipInk::class.java)) {
             text.removeSpan(old)
         }
-        for (old in text.getSpans(0, text.length, ChipWash::class.java)) {
+        for (old in text.getSpans(0, text.length, ChipBold::class.java)) {
             text.removeSpan(old)
         }
         val runs = n.runs
@@ -1044,13 +1062,13 @@ object Loom {
             }
             val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             text.setSpan(ChipInk(colors.first), start, end, flags)
-            text.setSpan(ChipWash(colors.second), start, end, flags)
+            text.setSpan(ChipBold(), start, end, flags)
         }
     }
 
     private class ChipInk(color: Int) : ForegroundColorSpan(color)
 
-    private class ChipWash(color: Int) : BackgroundColorSpan(color)
+    private class ChipBold : StyleSpan(Typeface.BOLD)
 
     private fun input(cx: Context, n: N): EditText {
         val edit = EditText(cx)
@@ -1087,6 +1105,20 @@ object Loom {
             true
         }
         return edit
+    }
+
+    private fun caret(edit: EditText, color: Int) {
+        val cursor = GradientDrawable()
+        cursor.setColor(color)
+        cursor.setSize(px(2f), 0)
+        edit.textCursorDrawable = cursor
+        val handles =
+            listOf(edit.textSelectHandle, edit.textSelectHandleLeft, edit.textSelectHandleRight)
+        handles.forEach { it?.mutate()?.setTint(color) }
+        edit.setTextSelectHandle(handles[0] ?: return)
+        edit.setTextSelectHandleLeft(handles[1] ?: return)
+        edit.setTextSelectHandleRight(handles[2] ?: return)
+        edit.highlightColor = (color and 0x00FFFFFF) or 0x55000000
     }
 
     private fun inputState(edit: EditText, n: N) {
@@ -1212,16 +1244,27 @@ object Loom {
 
     private fun markAnchor(view: ScrollView, n: N) {
         val rows = rows(n)
+        val count = rows.childCount
         val y = view.scrollY
         n.anchor = null
-        for (i in 0 until rows.childCount) {
-            val child = rows.getChildAt(i)
-            val top = rows.top + child.top
-            if (rows.top + child.bottom > y) {
-                n.anchor = child
-                n.anchorOffset = top - y
-                return
+        if (count == 0) {
+            return
+        }
+        val base = rows.top
+        var lo = 0
+        var hi = count
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (base + rows.getChildAt(mid).bottom <= y) {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
+        }
+        if (lo < count) {
+            val child = rows.getChildAt(lo)
+            n.anchor = child
+            n.anchorOffset = base + child.top - y
         }
     }
 

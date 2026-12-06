@@ -61,8 +61,8 @@ struct Ears {
     phone: Option<Rc<dyn Phone>>,
     speech: Option<SpeechSink>,
     audio: Option<AudioSink>,
-    /// The chat that asked for files.
     picker: Option<WeakEntity<ChatScreen>>,
+    listener: Option<WeakEntity<ChatScreen>>,
 }
 
 impl Global for Ears {}
@@ -101,12 +101,37 @@ pub fn picked(name: String, data: Option<Vec<u8>>, cx: &mut App) {
     let _ = chat.update(cx, |chat, cx| chat.attach(name, data, cx));
 }
 
+pub(crate) fn start_listening(chat: WeakEntity<ChatScreen>, cx: &mut App) {
+    let Some(phone) = phone(cx) else {
+        return;
+    };
+    cx.default_global::<Ears>().listener = Some(chat);
+    phone.listen();
+}
+
+pub(crate) fn stop_listening(cx: &mut App) {
+    let Some(phone) = phone(cx) else {
+        return;
+    };
+    phone.stop_listening();
+}
+
 /// Passes on what the phone's recognizer reported to the speech session listening.
 pub fn hear(heard: Heard, cx: &mut App) {
     let Some(ears) = cx.try_global::<Ears>() else {
         return;
     };
-    let (speech, audio) = (ears.speech.clone(), ears.audio.clone());
+    let (speech, audio, listener) = (
+        ears.speech.clone(),
+        ears.audio.clone(),
+        ears.listener.clone(),
+    );
+    if let Some(chat) = listener
+        && !matches!(heard, Heard::Level(_))
+    {
+        let copy = heard.clone();
+        let _ = chat.update(cx, |chat, cx| chat.on_heard(copy, cx));
+    }
     match heard {
         Heard::Level(db) => {
             if let Some(audio) = audio {

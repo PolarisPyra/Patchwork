@@ -103,6 +103,7 @@ pub trait ChatAppHooks: Send + Sync {
         _dispatcher: &str,
         _chat_id: &str,
         _text: &str,
+        _approval_id: Option<&str>,
     ) -> Result<String, Error> {
         Err(NO_CHAT_APPS.into())
     }
@@ -216,8 +217,9 @@ impl Core {
         dispatcher: &str,
         chat_id: &str,
         text: &str,
+        approval_id: Option<&str>,
     ) -> Result<String, Error> {
         self.chat_apps()
-            .answer_for_dispatcher(self, dispatcher, chat_id, text)
+            .answer_for_dispatcher(self, dispatcher, chat_id, text, approval_id)
     }
 }

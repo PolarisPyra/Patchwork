@@ -405,7 +405,7 @@ impl PairingScreen {
             .inset(px(40.))
             .rounded(px(12.))
             .border_2()
-            .border_color(gpui::white().opacity(0.85));
+            .border_color(t.text_on_accent.opacity(0.85));
         let note = scan.stray.then(|| {
             div()
                 .text_size(px(fs_sm()))
@@ -529,7 +529,7 @@ impl Render for PairingScreen {
             .child(
                 div()
                     .text_size(px(fs_md()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.text_muted)
                     .child("Patchwork"),
             )
@@ -540,7 +540,7 @@ impl Render for PairingScreen {
                     .child(
                         div()
                             .text_size(px(fs_xxl()))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(t.text)
                             .child(title),
                     )

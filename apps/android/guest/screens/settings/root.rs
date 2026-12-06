@@ -17,12 +17,17 @@ use super::status::{
     version_copy_text,
 };
 use super::{Page, open};
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, text};
+use crate::shell::Shell;
+use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 
 /// The list's sections, top to bottom.
 pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    vec![
+    let mut rows = Vec::with_capacity(5);
+    if let Some(banner) = compat_banner(cx) {
+        rows.push(banner);
+    }
+    rows.extend([
         computer(cx, t),
         group("Appearance", appearance(cx, t), t),
         group("App", vec![haptics_row(cx, t)], t),
@@ -31,7 +36,8 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
             vec![version_row(cx, t), desktop_row(cx, t), diagnostics_row(t)],
             t,
         ),
-    ]
+    ]);
+    rows
 }
 
 /// The paired computer: how the connection stands, where it is, and what both sides share.
@@ -245,10 +251,11 @@ fn appearance(cx: &App, t: &Theme) -> Vec<Element> {
             }),
         );
     let oled = prefs.oled;
-    let mut rows = vec![choice("Theme", modes, t)];
+    let mut rows = vec![choice("Theme", modes, t).with_key("appearance-theme")];
     if prefs.color_mode != ColorMode::Light {
         rows.push(
             item("moon", "True black", Vec::new(), vec![switch(oled, t)], t)
+                .with_key("appearance-true-black")
                 .press(t.bg_hover)
                 .tap(move |_, cx| {
                     haptic(
@@ -263,7 +270,7 @@ fn appearance(cx: &App, t: &Theme) -> Vec<Element> {
                 }),
         );
     }
-    rows.push(choice("Text size", sizes, t));
+    rows.push(choice("Text size", sizes, t).with_key("appearance-text-size"));
     rows
 }
 
@@ -360,15 +367,9 @@ fn haptics_row(cx: &App, t: &Theme) -> Element {
 /// The button that copies `words`.
 fn copy_button(words: String, cx: &App) -> Element {
     let t = theme(cx);
-    icon_button(
-        "copy",
-        "Copy version",
-        t.text_muted,
-        cx,
-        move |shell, cx| {
-            shell.copy(&words, cx);
-        },
-    )
+    icon_button("copy", "Copy version", t.text_muted, cx, move |_, cx| {
+        Shell::copy(&words, cx);
+    })
 }
 
 /// Patchwork on the computer, updating it from here, and a button that copies its version.
@@ -448,8 +449,8 @@ fn diagnostics_row(t: &Theme) -> Element {
         t,
     )
     .press(t.bg_hover)
-    .tap(|shell, cx| {
+    .tap(|_, cx| {
         let words = version_copy_text(cx);
-        shell.copy(&words, cx);
+        Shell::copy(&words, cx);
     })
 }

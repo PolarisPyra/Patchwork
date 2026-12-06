@@ -103,14 +103,44 @@ pub trait QueuedMessagesExt: ChatWindow {
 
     /// Takes a queued message back from the agent's queue.
     fn remove_queued(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.as_ref().map(|t| t.id.clone()) else {
+        let Some(chat) = self.chat.as_ref() else {
             return;
         };
+        let chat_id = chat.id.clone();
+        let pulled = chat
+            .messages
+            .iter()
+            .find(|m| m.queued && m.id == id)
+            .map(|m| (m.text.clone(), m.attachments.clone()));
         let id = id.to_string();
-        self.change(
-            "take the queued message back",
-            move |core| core.remove_queued(&chat, &id),
+        let core = Arc::clone(&self.core);
+        patchwork_design_theme::tasks::off_thread(
             cx,
+            move || core.remove_queued(&chat_id, &id),
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    if let Some((text, mut attachments)) = pulled {
+                        let (mut existing, existing_att) = this.composer_draft(cx);
+                        let merged = if existing.trim().is_empty() {
+                            text
+                        } else if text.trim().is_empty() {
+                            existing
+                        } else {
+                            existing.push('\n');
+                            existing.push_str(&text);
+                            existing
+                        };
+                        let mut all_att = existing_att;
+                        all_att.append(&mut attachments);
+                        this.set_composer_draft((merged, all_att), cx);
+                    }
+                    this.reload(cx);
+                }
+                Err(e) => {
+                    AppState::set_error(cx, Some(e.to_string()));
+                    this.reload(cx);
+                }
+            },
         );
     }
 

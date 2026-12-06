@@ -43,7 +43,7 @@ impl Session {
                 session.approvals.note(message);
             }
             if session.chats.is_open(&chat_id) {
-                session.messages.list = messages;
+                session.messages.replace_open(messages);
             } else {
                 session.messages.keep(&chat_id, messages);
             }

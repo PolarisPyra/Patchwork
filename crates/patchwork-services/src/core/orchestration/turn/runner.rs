@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::core::chats::MessageStatus;
 use crate::core::orchestration::changes::attribution::SharedAttribution;
 use crate::core::orchestration::messages::queue::{FollowUp, FollowUpInput};
-use crate::core::orchestration::turn::chat_run::ChatRun;
+use crate::core::orchestration::turn::chat_run::{ChatRun, HookDecision};
 use crate::core::orchestration::turn::limit::LimitWait;
 use crate::core::orchestration::turn::process::{
     INTERRUPT_GRACE, QUIT_GRACE, terminate, write_line, write_to,
@@ -63,6 +63,7 @@ pub struct Runner {
     /// Set once the app is quitting. A turn stopped from then on was cut off by the quit, not
     /// stopped by the user, so it ends interrupted and resumes at the next launch.
     quitting: AtomicBool,
+    recently_resolved: Mutex<HashMap<String, Instant>>,
 }
 
 impl std::fmt::Debug for Runner {
@@ -76,7 +77,11 @@ enum Interrupt {
     /// No agent is up; a start under way was asked to stop.
     NotUp,
     /// The agent is stopped as `cancel` stops it.
-    Cancel,
+    Cancel {
+        pid: u32,
+        exited: Arc<AtomicBool>,
+        scope: Option<String>,
+    },
     /// The interrupt was written, or not: the agent gets `wait` to end its reply.
     Sent {
         pid: u32,
@@ -164,6 +169,29 @@ impl Runner {
             .unwrap_or(false)
     }
 
+    pub(in crate::core::orchestration) fn active_message_id(
+        &self,
+        chat_id: &str,
+    ) -> Option<String> {
+        self.with_turn(chat_id, |turn| turn.active_message.locked().clone())
+    }
+
+    pub(in crate::core::orchestration) fn claim_recent_resolve(&self, approval_id: &str) -> bool {
+        const RECENT_TTL: Duration = Duration::from_secs(30);
+        let now = Instant::now();
+        let mut recent = self.recently_resolved.locked();
+        recent.retain(|_, at| now.saturating_duration_since(*at) < RECENT_TTL);
+        if recent.contains_key(approval_id) {
+            return false;
+        }
+        recent.insert(approval_id.to_owned(), now);
+        true
+    }
+
+    pub(in crate::core::orchestration) fn release_recent_resolve(&self, approval_id: &str) {
+        self.recently_resolved.locked().remove(approval_id);
+    }
+
     /// Whether an agent process is up in the chat, replying or idle.
     pub fn has_agent(&self, chat_id: &str) -> bool {
         self.with_turn(chat_id, |_| ()).is_some()
@@ -236,7 +264,10 @@ impl Runner {
             match &run.turn {
                 Some(turn)
                     if turn.idle.load(Ordering::SeqCst)
-                        && (even_alone || !turn.alone.load(Ordering::SeqCst)) => {}
+                        && (even_alone || !turn.alone.load(Ordering::SeqCst)) =>
+                {
+                    turn.cancelled.store(true, Ordering::SeqCst);
+                }
                 Some(turn) => {
                     turn.stale.store(true, Ordering::SeqCst);
                     return None;
@@ -248,7 +279,6 @@ impl Runner {
         let Some(turn) = stopped else {
             return;
         };
-        turn.cancelled.store(true, Ordering::SeqCst);
         std::thread::spawn(move || {
             terminate(turn.pid, turn.exited);
             if let Some(unit) = turn.scope {
@@ -440,8 +470,8 @@ impl Runner {
             {
                 let id = follow_up.message_id.clone();
                 turn.steers.locked().push_back(follow_up);
-                drop(stdin);
                 watch_steer(turn, &id, line);
+                drop(stdin);
                 return Delivery::Steered;
             }
             turn.queue.locked().push(follow_up);
@@ -454,8 +484,11 @@ impl Runner {
     /// could keep its output open, ends with it.
     pub fn cancel(&self, chat_id: &str) {
         let stopped = self.with_run(chat_id, |run| {
+            let waiters: Vec<_> = run.hooks.drain().map(|(_, tx)| tx).collect();
+            for tx in waiters {
+                let _ = tx.send(HookDecision::Lapsed);
+            }
             let Some(turn) = &run.turn else {
-                // Not up yet: the start stops it once it is.
                 if run.starting {
                     run.stop_when_up = true;
                 }
@@ -495,11 +528,38 @@ impl Runner {
             let line = (!turn.idle.load(Ordering::SeqCst))
                 .then(|| provider::interrupt(turn.agent, session_id, turn_id.as_deref()))
                 .flatten();
-            // Stop pressed again while the agent has yet to end its reply ends it now.
             let Some(line) = line.filter(|_| !turn.interrupts.waiting()) else {
-                return Interrupt::Cancel;
+                let waiters: Vec<_> = run.hooks.drain().map(|(_, tx)| tx).collect();
+                for tx in waiters {
+                    let _ = tx.send(HookDecision::Lapsed);
+                }
+                stop_turn(turn);
+                return Interrupt::Cancel {
+                    pid: turn.pid,
+                    exited: Arc::clone(&turn.exited),
+                    scope: turn.scope.clone(),
+                };
             };
             stop_turn(turn);
+            let waiters: Vec<_> = run.hooks.drain().map(|(_, tx)| tx).collect();
+            for tx in waiters {
+                let _ = tx.send(HookDecision::Lapsed);
+            }
+            if turn.agent.speaks_acp() {
+                let replies: Vec<serde_json::Value> = turn
+                    .pending
+                    .locked()
+                    .values()
+                    .filter(|p| p.reply.get("hook").is_none())
+                    .map(|p| p.reply.clone())
+                    .collect();
+                let empty = HashMap::new();
+                for mut reply in replies {
+                    reply["cancel"] = serde_json::Value::Bool(true);
+                    let cancel_line = provider::approval_reply(turn.agent, &reply, false, &empty);
+                    write_line(&turn.stdin, &cancel_line);
+                }
+            }
             let asked = turn.interrupts.ask();
             let wait = if write_line(&turn.stdin, &line) {
                 INTERRUPT_GRACE
@@ -515,34 +575,39 @@ impl Runner {
                 wait,
             }
         });
-        let Interrupt::Sent {
-            pid,
-            exited,
-            scope,
-            interrupts,
-            asked,
-            wait,
-        } = found
-        else {
-            if matches!(found, Interrupt::Cancel) {
-                self.cancel(chat_id);
+        match found {
+            Interrupt::NotUp => {}
+            Interrupt::Cancel { pid, exited, scope } => {
+                std::thread::spawn(move || {
+                    terminate(pid, exited);
+                    if let Some(unit) = scope {
+                        scope::stop(&unit);
+                    }
+                });
             }
-            return;
-        };
-        std::thread::spawn(move || {
-            let deadline = Instant::now() + wait;
-            let done = || exited.load(Ordering::SeqCst) || interrupts.answered(asked);
-            while !done() && Instant::now() < deadline {
-                // How often the stop checks whether the agent exited or answered, while it waits.
-                std::thread::sleep(Duration::from_millis(50));
+            Interrupt::Sent {
+                pid,
+                exited,
+                scope,
+                interrupts,
+                asked,
+                wait,
+            } => {
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + wait;
+                    let done = || exited.load(Ordering::SeqCst) || interrupts.answered(asked);
+                    while !done() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    if !done() {
+                        terminate(pid, exited);
+                        if let Some(unit) = scope {
+                            scope::stop(&unit);
+                        }
+                    }
+                });
             }
-            if !done() {
-                terminate(pid, exited);
-                if let Some(unit) = scope {
-                    scope::stop(&unit);
-                }
-            }
-        });
+        }
     }
 
     /// How a turn that was stopped ends: interrupted when the app's quit stopped it, so it can
@@ -563,6 +628,7 @@ impl Runner {
             turns
                 .map(|(_, turn)| {
                     turn.cancelled.store(true, Ordering::SeqCst);
+                    turn.cancel_gen.fetch_add(1, Ordering::SeqCst);
                     (turn.pid, Arc::clone(&turn.exited))
                 })
                 .collect()
@@ -646,4 +712,5 @@ pub(in crate::core::orchestration) fn watch_steer(
 /// them off its queue.
 fn stop_turn(turn: &RunningTurn) {
     turn.cancelled.store(true, Ordering::SeqCst);
+    turn.cancel_gen.fetch_add(1, Ordering::SeqCst);
 }

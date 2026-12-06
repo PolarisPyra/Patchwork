@@ -80,7 +80,7 @@ const DRAFT_MOST: f32 = 200.;
 /// The room the draft leaves for the rest of the chat above the keyboard.
 const DRAFT_ROOM: f32 = 200.;
 /// The size of the composer's round buttons on mobile (matching Claude's 36–38dp discs).
-const DISC: f32 = 38.;
+const DISC: f32 = TOUCH;
 /// The height of the composer's button row: a 44dp touch target, with the circle at its center.
 const TARGET: f32 = TOUCH;
 /// The side of the + glyph.
@@ -195,6 +195,11 @@ pub struct ChatScreen {
     working_tick: Option<Task<()>>,
     rail_idle: Option<Task<()>>,
     picked_chats: Vec<(String, String)>,
+    restore_draft: Option<String>,
+    listening: bool,
+    voice_base: Option<String>,
+    pending_voice_draft: Option<String>,
+    session_digest: u64,
     /// Redraws the screen whenever the session changes and as the draft is typed in, and scrolls
     /// to the turn the rail is moved to.
     _subscriptions: [Subscription; 3],
@@ -295,8 +300,19 @@ impl ChatScreen {
             working_tick: None,
             rail_idle: None,
             picked_chats: Vec::new(),
+            restore_draft: None,
+            listening: false,
+            voice_base: None,
+            pending_voice_draft: None,
+            session_digest: session_digest(Session::get(cx)),
             _subscriptions: [
-                cx.observe_global::<Session>(|_, cx| cx.notify()),
+                cx.observe_global::<Session>(|this, cx| {
+                    let next = session_digest(Session::get(cx));
+                    if next != this.session_digest {
+                        this.session_digest = next;
+                        cx.notify();
+                    }
+                }),
                 typed,
                 scrubbed,
             ],
@@ -307,6 +323,40 @@ impl ChatScreen {
     /// Files that can't be sent stay behind, so their chips say why.
     fn send(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let text = self.draft.read(cx).value();
+        let trimmed = text.trim();
+        if self.files.is_empty() {
+            match trimmed {
+                "/new" | "/clear" => {
+                    let project = Session::get(cx)
+                        .chats
+                        .open_chat()
+                        .and_then(|c| c.project_id.clone())
+                        .or_else(|| {
+                            Session::get(cx)
+                                .chats
+                                .draft
+                                .as_ref()
+                                .and_then(|d| d.project_id.clone())
+                        });
+                    self.picked_chats.clear();
+                    self.draft
+                        .update(cx, |draft, cx| draft.set_value("", window, cx));
+                    Session::start_draft(project, cx);
+                    cx.notify();
+                    return;
+                }
+                "/model" => {
+                    self.draft
+                        .update(cx, |draft, cx| draft.set_value("", window, cx));
+                    if let Some((target, agent, model)) = model_choice(cx) {
+                        overlay::models(target, agent, model, window, cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         let context = self.chat_context(&text, cx);
         let ready = self.files.iter().any(|file| file.data.is_ok()) || !context.is_empty();
         let queuing = running(cx);
@@ -327,17 +377,21 @@ impl ChatScreen {
         if !compat::gate(action, required, window, cx) {
             return;
         }
+        if !Session::get(cx).connection.is_online() {
+            cx.notify();
+            return;
+        }
         if !text.trim().is_empty() || ready {
-            self.draft
-                .update(cx, |draft, cx| draft.set_value("", window, cx));
-            self.hold.set(true);
+            let raw_text = text.clone();
             let now = Instant::now();
             let mut files = Vec::new();
             let mut kept = Vec::new();
+            let mut sent_picked = Vec::new();
             for (ix, file) in std::mem::take(&mut self.files).into_iter().enumerate() {
                 match &file.data {
                     Ok(data) => {
                         files.push((file.name.clone(), data.clone()));
+                        sent_picked.push(file.clone());
                         self.leaving_files.push((ix, file), now);
                     }
                     Err(_) => kept.push(file),
@@ -345,14 +399,80 @@ impl ChatScreen {
             }
             self.files = kept;
             files.extend(context);
-            self.picked_chats.clear();
+            let restore_chats = std::mem::take(&mut self.picked_chats);
+            let weak = cx.entity().downgrade();
+            let sent =
+                Session::send_checked(text.trim().to_string(), files, queuing, cx, move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if !raw_text.trim().is_empty() {
+                            this.restore_draft = Some(raw_text.to_string());
+                        }
+                        if this.picked_chats.is_empty() {
+                            this.picked_chats = restore_chats;
+                        }
+                        if !sent_picked.is_empty() {
+                            let mut merged = sent_picked;
+                            merged.append(&mut this.files);
+                            this.files = merged;
+                        }
+                        cx.notify();
+                    });
+                });
+            if !sent {
+                cx.notify();
+                return;
+            }
+            self.draft
+                .update(cx, |draft, cx| draft.set_value("", window, cx));
+            self.hold.set(true);
             self.sent_at = Some(now);
             self.view.borrow_mut().primed = true;
             if self.shown.0.is_none() {
                 self.expect_new_chat = true;
             }
-            Session::send(text.trim().to_string(), files, queuing, cx);
             self.list.set_follow_mode(FollowMode::Tail);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn on_heard(&mut self, heard: voice::Heard, cx: &mut Context<'_, Self>) {
+        match heard {
+            voice::Heard::Ready => {
+                self.listening = true;
+                if self.voice_base.is_none() {
+                    self.voice_base = Some(self.draft.read(cx).value().to_string());
+                }
+            }
+            voice::Heard::Partial(words) => {
+                self.listening = true;
+                let base = self
+                    .voice_base
+                    .get_or_insert_with(|| self.draft.read(cx).value().to_string())
+                    .clone();
+                self.pending_voice_draft = Some(join_voice(&base, &words));
+            }
+            voice::Heard::Final(words) => {
+                self.listening = false;
+                let base = self
+                    .voice_base
+                    .take()
+                    .unwrap_or_else(|| self.draft.read(cx).value().to_string());
+                self.pending_voice_draft = Some(join_voice(&base, &words));
+            }
+            voice::Heard::Error(code) => {
+                self.listening = false;
+                self.voice_base = None;
+                let notice = match code {
+                    6 | 7 => None,
+                    -1 => Some("Voice typing isn't available on this device"),
+                    -2 => Some("Allow the microphone to type by voice"),
+                    _ => Some("Couldn't hear that. Try again."),
+                };
+                if let Some(msg) = notice {
+                    overlay::toast(msg, None, cx);
+                }
+            }
+            voice::Heard::Level(_) => return,
         }
         cx.notify();
     }
@@ -422,6 +542,7 @@ impl ChatScreen {
             self.reveal = Some(Reveal {
                 id: m.id.clone(),
                 shown,
+                emitted: shown as usize,
                 at: now,
             });
         }
@@ -438,6 +559,10 @@ impl ChatScreen {
             now.duration_since(reveal.at).as_secs_f32(),
         );
         reveal.at = now;
+        let current = reveal.shown as usize;
+        if reveal.shown >= target || current.saturating_sub(reveal.emitted) >= 24 {
+            reveal.emitted = current;
+        }
         if reveal.shown < target {
             window.request_animation_frame();
         } else if live.is_none_or(|l| l.id != reveal.id) {
@@ -445,7 +570,7 @@ impl ChatScreen {
             self.reveal = None;
             return None;
         }
-        Some((reveal.id.clone(), reveal.shown as usize))
+        Some((reveal.id.clone(), reveal.emitted))
     }
 
     /// Tells the list which rows changed since the last frame, by their fingerprints `rows`, so it
@@ -779,7 +904,48 @@ impl RevealStart {
 struct Reveal {
     id: String,
     shown: f32,
+    emitted: usize,
     at: Instant,
+}
+
+fn session_digest(session: &Session) -> u64 {
+    let mut h = DefaultHasher::new();
+    session.chats.open.hash(&mut h);
+    if let Some(draft) = &session.chats.draft {
+        true.hash(&mut h);
+        draft.project_id.hash(&mut h);
+        draft.agent.hash(&mut h);
+        draft.model.hash(&mut h);
+    } else {
+        false.hash(&mut h);
+    }
+    session.messages.generation.hash(&mut h);
+    session.approvals.version.hash(&mut h);
+    session.connection.error.hash(&mut h);
+    session.connection.saved().is_some().hash(&mut h);
+    session.agents.list.len().hash(&mut h);
+    session
+        .server
+        .as_ref()
+        .map(|s| s.version.as_str())
+        .hash(&mut h);
+    if let Some(chat) = session.chats.open_chat() {
+        let status: u8 = match chat.status {
+            ChatStatus::Idle => 0,
+            ChatStatus::Running => 1,
+            ChatStatus::Error => 2,
+        };
+        status.hash(&mut h);
+        chat.title.hash(&mut h);
+        chat.agent.hash(&mut h);
+        chat.model.hash(&mut h);
+        chat.effort.hash(&mut h);
+        chat.updated_at.hash(&mut h);
+        chat.archived_at.hash(&mut h);
+        chat.branch.hash(&mut h);
+        chat.goal_running.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Opens or folds a message's tool run, by its [`tools_key`].
@@ -900,7 +1066,22 @@ fn fingerprint(m: &Message, parts: &[Part], stamped: bool, open: &BTreeSet<Strin
                 std::mem::discriminant(status).hash(&mut hash);
                 output.len().hash(&mut hash);
             }
-            Part::Approval { title, .. } => title.hash(&mut hash),
+            Part::Approval {
+                id,
+                title,
+                state,
+                questions,
+                answers,
+                secret,
+                ..
+            } => {
+                id.hash(&mut hash);
+                title.hash(&mut hash);
+                std::mem::discriminant(state).hash(&mut hash);
+                questions.len().hash(&mut hash);
+                answers.hash(&mut hash);
+                secret.hash(&mut hash);
+            }
             Part::Error { text } => text.hash(&mut hash),
             Part::Unknown { kind } => kind.hash(&mut hash),
             Part::Reasoning { .. } | Part::Plan { .. } => {}
@@ -1168,6 +1349,16 @@ impl Focusable for ChatScreen {
 impl Render for ChatScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         crate::shared::pwperf(0);
+        if let Some(restored) = self.restore_draft.take()
+            && self.draft.read(cx).value().trim().is_empty()
+        {
+            self.draft
+                .update(cx, |draft, cx| draft.set_value(restored, window, cx));
+        }
+        if let Some(voice_text) = self.pending_voice_draft.take() {
+            self.draft
+                .update(cx, |draft, cx| draft.set_value(voice_text, window, cx));
+        }
         let lines = draft_lines(chat_room(window));
         if lines != self.draft_lines {
             self.draft_lines = lines;
@@ -1382,7 +1573,8 @@ impl Render for ChatScreen {
             )
         });
         self.rail.sync(cx);
-        self.sync_working_tick(running, cx);
+        let live_work = running || has_background(&Session::get(cx).messages.list);
+        self.sync_working_tick(live_work, cx);
         // The menu leaves the chat open behind it; going back closes it.
         let back =
             lead_button("chat.back", self.menu, &t, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -1405,6 +1597,7 @@ impl Render for ChatScreen {
                 let _ = me.update(cx, |_, cx| cx.notify());
             })
         };
+        let status_banner = connection_banner(Session::get(cx), safe_top, &t);
         v_flex()
             .relative()
             .size_full()
@@ -1447,7 +1640,40 @@ impl Render for ChatScreen {
             )
             .child(self.composer(running, &t, window, cx))
             .child(header(back, &title, subtitle, pick, turns, safe_top, &t))
+            .children(status_banner)
     }
+}
+
+fn connection_banner(session: &Session, safe_top: gpui::Pixels, t: &Theme) -> Option<AnyElement> {
+    let online = session.connection.is_online();
+    let message = match session.connection.error.as_deref() {
+        Some(err) if !err.trim().is_empty() => err.to_string(),
+        _ if !online => "Reconnecting".to_string(),
+        _ => return None,
+    };
+    Some(
+        div()
+            .absolute()
+            .top(px(HEADER_HEIGHT) + safe_top)
+            .left_0()
+            .right_0()
+            .px_4()
+            .py_2()
+            .bg(t.bg_elevated)
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(icon(IconName::ShieldWarning, 16.).text_color(t.danger))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text)
+                    .child(message),
+            )
+            .into_any_element(),
+    )
 }
 
 /// What a new chat shows before its first message, as the Claude app greets one.
@@ -1530,7 +1756,7 @@ fn header(
                         .max_w_full()
                         .truncate()
                         .text_size(px(fs_md()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
                         .child(title.to_string()),
                 )
@@ -1825,7 +2051,11 @@ impl ChatScreen {
             });
         let something = !self.draft.read(cx).value().trim().is_empty()
             || self.files.iter().any(|file| file.data.is_ok());
-        let stopping = running && !something;
+        let goal_running = Session::get(cx)
+            .chats
+            .open_chat()
+            .is_some_and(|c| c.goal_running);
+        let stopping = (running || goal_running) && !something;
         let main = {
             let (fill, glyph) = (t.text, t.bg_editor);
             let blocked = !something && !stopping;
@@ -1889,6 +2119,52 @@ impl ChatScreen {
                 d.pl(px(FIELD_PAD - INSET))
             }
         });
+        let mic = phone.then(|| {
+            let listening = self.listening;
+            let glyph = if listening {
+                IconName::WaveformBold
+            } else {
+                IconName::MicrophoneBold
+            };
+            let btn = Button::new("composer.mic")
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(if listening { t.text_on_accent } else { t.text })
+                        .hover(if listening {
+                            t.accent_hover
+                        } else {
+                            t.bg_selected_muted
+                        })
+                        .active(t.text.opacity(PRESSED)),
+                )
+                .size(px(DISC))
+                .p_0()
+                .flex_none()
+                .rounded_full()
+                .bg(if listening {
+                    t.accent
+                } else {
+                    t.bg_selected_muted
+                })
+                .child(icon(glyph, QUIET_GLYPH))
+                .accessibility_label(if listening {
+                    "Stop dictation"
+                } else {
+                    "Dictate"
+                });
+            btn.on_click(cx.listener(move |this, _, _, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                if this.listening {
+                    this.listening = false;
+                    voice::stop_listening(cx);
+                } else {
+                    this.listening = true;
+                    this.voice_base = Some(this.draft.read(cx).value().to_string());
+                    voice::start_listening(cx.weak_entity(), cx);
+                }
+                cx.notify();
+            }))
+        });
         let row = h_flex()
             .items_center()
             .gap_2()
@@ -1901,6 +2177,7 @@ impl ChatScreen {
             } else {
                 div().flex_1()
             })
+            .children(mic)
             .child(main);
         let body = v_flex()
             .w_full()
@@ -2023,18 +2300,19 @@ impl ChatScreen {
     fn dock(&self, running: bool, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let messages = &Session::get(cx).messages.list;
         let now = now_ms();
-        let activity = running.then(|| working_activity(messages, now));
-        let items = if running && self.working_open {
-            working_items(messages, now)
+        let live_work = running || has_background(messages);
+        let activity = live_work.then(|| working_activity(messages, running, now));
+        let items = if live_work && self.working_open {
+            working_items(messages, running, now)
         } else {
             Vec::new()
         };
-        let item_count = if running && !self.working_open {
-            working_item_count(messages)
+        let item_count = if live_work && !self.working_open {
+            working_item_count(messages, running)
         } else {
             items.len()
         };
-        let plan = running.then(|| plan_of(messages)).flatten();
+        let plan = plan_of(messages, running);
         let waiting: Vec<&Message> = messages
             .iter()
             .filter(|m| m.status == MessageStatus::Queued)
@@ -2256,65 +2534,112 @@ fn single_line(text: &str) -> String {
     line
 }
 
-fn working_activity(messages: &[Message], now: u64) -> WorkingActivity {
-    let latest = messages
+fn live_reply(messages: &[Message]) -> Option<&Message> {
+    messages
         .iter()
         .rev()
-        .find(|m| m.status != MessageStatus::Queued);
-    let started_at = latest
-        .map(|m| m.created_at)
-        .filter(|&ts| ts > 0)
-        .or_else(|| {
-            messages
-                .iter()
-                .rev()
-                .find(|m| m.status != MessageStatus::Queued && m.created_at > 0)
-                .map(|m| m.created_at)
-        });
-    let elapsed = started_at
-        .filter(|&ts| now >= ts)
-        .map(|ts| full_elapsed(now - ts));
-    let (label, tone) = match latest {
-        Some(m) if m.role == Role::Assistant => {
-            if let Some(questions) = m.parts.iter().rev().find_map(|p| match p {
+        .find(|m| m.role == Role::Assistant && m.status == MessageStatus::Streaming)
+}
+
+fn has_background(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .any(|m| m.status != MessageStatus::Queued && !m.background.is_empty())
+}
+
+fn working_activity(messages: &[Message], busy: bool, now: u64) -> WorkingActivity {
+    if !busy {
+        let mut waiting = false;
+        let mut live = 0usize;
+        let mut oldest: Option<u64> = None;
+        for task in messages
+            .iter()
+            .filter(|m| m.status != MessageStatus::Queued)
+            .flat_map(|m| &m.background)
+        {
+            live += 1;
+            waiting |= task.waiting;
+            if task.started_at > 0 {
+                oldest = Some(oldest.map_or(task.started_at, |ts| ts.min(task.started_at)));
+            }
+        }
+        let elapsed = oldest
+            .filter(|&ts| now >= ts)
+            .map(|ts| full_elapsed(now - ts));
+        let (label, tone) = if waiting {
+            ("Waiting…".to_string(), ActivityTone::Waiting)
+        } else if live > 0 {
+            (
+                format!("{} running", count(live, "task", "tasks")),
+                ActivityTone::Working,
+            )
+        } else {
+            ("Working…".to_string(), ActivityTone::Working)
+        };
+        return WorkingActivity {
+            label,
+            tone,
+            elapsed,
+        };
+    }
+    if let Some(m) = live_reply(messages) {
+        let elapsed =
+            (m.created_at > 0 && now >= m.created_at).then(|| full_elapsed(now - m.created_at));
+        let (label, tone) = if let Some((has_questions, is_secret)) =
+            m.parts.iter().rev().find_map(|p| match p {
                 Part::Approval {
                     state: ApprovalState::Pending,
                     questions,
+                    secret,
                     ..
-                } => Some(!questions.is_empty()),
+                } => Some((!questions.is_empty(), *secret)),
                 _ => None,
             }) {
-                let label = if questions {
-                    "Waiting for answer…"
-                } else {
-                    "Waiting for approval…"
-                };
-                (label.to_string(), ActivityTone::Waiting)
-            } else if m.parts.iter().any(|p| {
-                matches!(
-                    p,
-                    Part::Tool {
-                        status: ToolStatus::Running,
-                        ..
-                    }
-                )
-            }) {
-                ("Working…".to_string(), ActivityTone::Working)
+            let label = if is_secret {
+                "Waiting for secret…"
+            } else if has_questions {
+                "Waiting for answer…"
             } else {
-                let label = match m.parts.last() {
-                    Some(Part::Reasoning { .. }) => "Thinking…",
-                    Some(Part::Text { text }) if !text.trim().is_empty() => "Responding…",
-                    _ => "Working…",
-                };
-                (label.to_string(), ActivityTone::Working)
-            }
-        }
-        Some(_) => ("Thinking…".to_string(), ActivityTone::Working),
-        None => ("Working…".to_string(), ActivityTone::Working),
-    };
+                "Waiting for approval…"
+            };
+            (label.to_string(), ActivityTone::Waiting)
+        } else if m.parts.iter().any(|p| {
+            matches!(
+                p,
+                Part::Tool {
+                    status: ToolStatus::Running,
+                    ..
+                }
+            )
+        }) {
+            ("Working…".to_string(), ActivityTone::Working)
+        } else {
+            let label = match m.parts.last() {
+                Some(Part::Reasoning { .. }) => "Thinking…",
+                Some(Part::Text { text }) if !text.trim().is_empty() => "Responding…",
+                _ => "Working…",
+            };
+            (label.to_string(), ActivityTone::Working)
+        };
+        return WorkingActivity {
+            label,
+            tone,
+            elapsed,
+        };
+    }
+    let started_at = messages
+        .iter()
+        .rev()
+        .find(|m| m.status != MessageStatus::Queued)
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.created_at)
+        .filter(|&ts| ts > 0);
+    let elapsed = started_at
+        .filter(|&ts| now >= ts)
+        .map(|ts| full_elapsed(now - ts));
     WorkingActivity {
-        label,
-        tone,
+        label: "Working…".to_string(),
+        tone: ActivityTone::Working,
         elapsed,
     }
 }
@@ -2332,13 +2657,9 @@ fn tool_label(name: &str, summary: &str) -> String {
     }
 }
 
-fn working_item_count(messages: &[Message]) -> usize {
-    let tools = messages
-        .iter()
-        .rev()
-        .find(|m| m.status != MessageStatus::Queued)
-        .filter(|m| m.role == Role::Assistant)
-        .map_or(0, |m| {
+fn working_item_count(messages: &[Message], busy: bool) -> usize {
+    let tools = if busy {
+        live_reply(messages).map_or(0, |m| {
             m.parts
                 .iter()
                 .filter(|p| {
@@ -2351,7 +2672,10 @@ fn working_item_count(messages: &[Message]) -> usize {
                     )
                 })
                 .count()
-        });
+        })
+    } else {
+        0
+    };
     tools
         + messages
             .iter()
@@ -2360,34 +2684,33 @@ fn working_item_count(messages: &[Message]) -> usize {
             .sum::<usize>()
 }
 
-fn working_items(messages: &[Message], now: u64) -> Vec<WorkingItem> {
-    let latest = messages
-        .iter()
-        .rev()
-        .find(|m| m.status != MessageStatus::Queued)
-        .filter(|m| m.role == Role::Assistant);
-    let mut items: Vec<WorkingItem> = latest
-        .map(|m| {
-            m.parts
-                .iter()
-                .filter_map(|p| match p {
-                    Part::Tool {
-                        status: ToolStatus::Running,
-                        name,
-                        summary,
-                        ..
-                    } => Some(WorkingItem {
-                        label: tool_label(name, summary),
-                        detail: None,
-                        tone: ActivityTone::Working,
-                        elapsed: None,
-                        background: false,
-                    }),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+fn working_items(messages: &[Message], busy: bool, now: u64) -> Vec<WorkingItem> {
+    let mut items: Vec<WorkingItem> = if busy {
+        live_reply(messages)
+            .map(|m| {
+                m.parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Tool {
+                            status: ToolStatus::Running,
+                            name,
+                            summary,
+                            ..
+                        } => Some(WorkingItem {
+                            label: tool_label(name, summary),
+                            detail: None,
+                            tone: ActivityTone::Working,
+                            elapsed: None,
+                            background: false,
+                        }),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     items.extend(
         messages
             .iter()
@@ -2490,7 +2813,7 @@ fn working_bar(
                     div()
                         .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(label_color)
                         .child(activity.label.trim_end_matches('…').to_string()),
                 )
@@ -2601,22 +2924,22 @@ fn working_bar(
     v_flex().w_full().child(bar).children(list)
 }
 
-fn plan_of(messages: &[Message]) -> Option<&[PlanStep]> {
-    let last = messages
-        .iter()
-        .rev()
-        .find(|m| m.status != MessageStatus::Queued)?;
-    if last.role != Role::Assistant {
+fn plan_of(messages: &[Message], busy: bool) -> Option<&[PlanStep]> {
+    if !busy || live_reply(messages).is_none() {
         return None;
     }
-    last.parts
+    messages
         .iter()
         .rev()
-        .find_map(|p| match p {
-            Part::Plan { steps } => Some(steps.as_slice()),
-            _ => None,
+        .filter(|m| m.status != MessageStatus::Queued)
+        .take_while(|m| m.role != Role::User)
+        .filter(|m| m.role == Role::Assistant)
+        .find_map(|m| {
+            m.parts.iter().rev().find_map(|p| match p {
+                Part::Plan { steps } if !steps.is_empty() => Some(steps.as_slice()),
+                _ => None,
+            })
         })
-        .filter(|steps| !steps.is_empty())
 }
 
 fn plan_done(steps: &[PlanStep]) -> usize {
@@ -2673,7 +2996,7 @@ fn plan_tray(steps: &[PlanStep], open: bool, on_toggle: Option<DockTap>, t: &The
             div()
                 .flex_none()
                 .text_size(px(fs_sm()))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text)
                 .font_features(tabular_figures())
                 .child(format!("Tasks {done}/{}", steps.len())),
@@ -2758,6 +3081,7 @@ fn queued_tray(
         h_flex()
             .id("queued.toggle")
             .w_full()
+            .min_h(px(TOUCH))
             .px_3()
             .py_1p5()
             .items_center()
@@ -2772,7 +3096,7 @@ fn queued_tray(
             .child(
                 div()
                     .text_size(px(fs_xs()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.text_muted)
                     .child(format!("Up next · {} queued", waiting.len())),
             )
@@ -2868,8 +3192,8 @@ fn queued_tray(
             h_flex()
                 .id(SharedString::from(format!("queued.steer:{}", m.id)))
                 .flex_none()
-                .h(px(30.))
-                .px_2p5()
+                .h(px(TOUCH))
+                .px_3()
                 .gap_1()
                 .items_center()
                 .justify_center()
@@ -2892,7 +3216,7 @@ fn queued_tray(
                 .child(
                     div()
                         .text_size(px(fs_xs()))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .child("Steer"),
                 )
         });
@@ -2903,7 +3227,7 @@ fn queued_tray(
                 .id(SharedString::from(format!("queued.edit_button:{}", m.id)))
                 .flex()
                 .flex_none()
-                .size(px(30.))
+                .size(px(TOUCH))
                 .items_center()
                 .justify_center()
                 .rounded_full()
@@ -2920,7 +3244,7 @@ fn queued_tray(
             .id(SharedString::from(format!("queued.drop:{}", m.id)))
             .flex()
             .flex_none()
-            .size(px(30.))
+            .size(px(TOUCH))
             .items_center()
             .justify_center()
             .rounded_full()
@@ -3143,7 +3467,13 @@ struct ToolCall<'a> {
 enum RichBlock<'a> {
     Text(&'a str),
     Tools(Vec<ToolCall<'a>>),
-    Approval(&'a str),
+    Approval {
+        title: &'a str,
+        questions: &'a [patchwork_protocol::messages::Question],
+        answers: &'a std::collections::BTreeMap<String, Vec<String>>,
+        state: ApprovalState,
+        secret: bool,
+    },
     Error(&'a str),
     Unsupported,
 }
@@ -3172,7 +3502,20 @@ fn rich_blocks(parts: &[Part]) -> Vec<RichBlock<'_>> {
                 }
                 RichBlock::Tools(vec![call])
             }
-            Part::Approval { title, .. } => RichBlock::Approval(title),
+            Part::Approval {
+                title,
+                questions,
+                answers,
+                state,
+                secret,
+                ..
+            } => RichBlock::Approval {
+                title,
+                questions,
+                answers,
+                state: *state,
+                secret: *secret,
+            },
             Part::Error { text } => RichBlock::Error(text),
             Part::Unknown { .. } => RichBlock::Unsupported,
             Part::Reasoning { .. } | Part::Plan { .. } => continue,
@@ -3340,21 +3683,52 @@ fn tools(
                 } else {
                     t.text_muted
                 };
+                let raw_out = call.output.to_string();
                 d.child(
-                    div()
+                    v_flex()
                         .w_full()
                         .min_w_0()
-                        .max_h(px(220.))
-                        .overflow_hidden()
                         .rounded(px(8.))
-                        .border_1()
-                        .border_color(t.border)
                         .bg(t.bg_editor)
                         .p_2()
-                        .font_family(font_mono())
-                        .text_size(px(fs_xs()))
-                        .text_color(out_color)
-                        .child(clip_tool_output(call.output).into_owned()),
+                        .gap_1()
+                        .child(
+                            h_flex().justify_end().child(
+                                h_flex()
+                                    .id(SharedString::from(format!("message.tool.copy:{out_key}")))
+                                    .min_h(px(TOUCH))
+                                    .px_2()
+                                    .gap_1()
+                                    .items_center()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .text_size(px(fs_xs()))
+                                    .text_color(t.text_muted)
+                                    .hover(|s| s.bg(t.bg_hover).text_color(t.text))
+                                    .child(icon(IconName::Copy, 13.))
+                                    .child("Copy")
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        haptic(Haptic::VirtualKey, cx);
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            raw_out.clone(),
+                                        ));
+                                        overlay::toast("Copied", None, cx);
+                                    }),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("message.tool.out:{out_key}")))
+                                .w_full()
+                                .min_w_0()
+                                .max_h(px(220.))
+                                .overflow_y_scroll()
+                                .font_family(font_mono())
+                                .text_size(px(fs_xs()))
+                                .text_color(out_color)
+                                .child(clip_tool_output(call.output).into_owned()),
+                        ),
                 )
             })
     });
@@ -3411,16 +3785,72 @@ fn message(
         RichBlock::Tools(calls) => {
             tools(&calls, &message.id, i, look.open, look.toggle, t).into_any_element()
         }
-        RichBlock::Approval(title) => quote(
-            "Waiting for approval".to_string(),
-            div()
-                .text_size(px(fs_sm()))
-                .text_color(t.text)
-                .child(title.to_string()),
-            t.warning,
-            t,
-        )
-        .into_any_element(),
+        RichBlock::Approval {
+            title,
+            questions,
+            answers,
+            state,
+            secret,
+        } => {
+            let (heading, body_text, accent) = match state {
+                ApprovalState::Pending if secret => (
+                    "Secret requested",
+                    format!("{title} \u{b7} Enter this secret on your computer."),
+                    t.warning,
+                ),
+                ApprovalState::Pending if !questions.is_empty() => (
+                    "Question",
+                    questions
+                        .first()
+                        .map_or_else(|| title.to_string(), |q| q.question.clone()),
+                    t.warning,
+                ),
+                ApprovalState::Pending => ("Waiting for approval", title.to_string(), t.warning),
+                ApprovalState::Allowed if !questions.is_empty() => {
+                    let summary = questions
+                        .iter()
+                        .map(|q| {
+                            let ans = answers.get(&q.id).map(|v| v.join(", ")).unwrap_or_default();
+                            if ans.is_empty() {
+                                q.question.clone()
+                            } else {
+                                format!("{}: {ans}", q.question)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    ("Answered", summary, t.text_muted)
+                }
+                ApprovalState::Allowed => ("Allowed", title.to_string(), t.text_muted),
+                ApprovalState::Denied if !questions.is_empty() => (
+                    "Dismissed",
+                    questions
+                        .first()
+                        .map_or_else(|| title.to_string(), |q| q.question.clone()),
+                    t.text_muted,
+                ),
+                ApprovalState::Denied => ("Denied", title.to_string(), t.text_muted),
+                ApprovalState::Expired if !questions.is_empty() => (
+                    "Expired",
+                    questions
+                        .first()
+                        .map_or_else(|| title.to_string(), |q| q.question.clone()),
+                    t.text_muted,
+                ),
+                ApprovalState::Expired => ("Expired", title.to_string(), t.text_muted),
+                ApprovalState::Unknown => ("Approval", title.to_string(), t.text_muted),
+            };
+            quote(
+                heading.to_string(),
+                div()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text)
+                    .child(body_text),
+                accent,
+                t,
+            )
+            .into_any_element()
+        }
         RichBlock::Error(text) => quote(
             "Error".to_string(),
             div()
@@ -3517,24 +3947,68 @@ fn message(
                 .text_size(px(BUBBLE_TEXT))
                 .line_height(px(BUBBLE_LINE))
         });
-    let bubble = div()
+    let copy_text = (!look.live)
+        .then(|| message_text(message).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let copy_action = copy_text.map(|plain| {
+        let msg_id = message.id.clone();
+        h_flex()
+            .id(SharedString::from(format!("message.copy:{msg_id}")))
+            .min_h(px(TOUCH))
+            .px_2()
+            .gap_1()
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_subtle)
+            .hover(|s| s.bg(t.bg_hover).text_color(t.text))
+            .child(icon(IconName::Copy, 13.))
+            .child("Copy")
+            .on_click(move |_, _, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(plain.clone()));
+                overlay::toast("Copied", None, cx);
+            })
+    });
+    let bubble = v_flex()
         .id(SharedString::from(format!(
             "message.content:{}",
             message.id
         )))
         .relative()
-        .flex()
+        .gap_0p5()
         .child(
-            Bubble::new()
-                .alignment(alignment)
-                .with_variant(variant)
-                .when(variant == BubbleVariant::Muted, |b| {
-                    b.max_w(relative(BUBBLE_WIDTH))
-                })
-                .content(content)
-                .children(lines),
-        );
+            div().flex().child(
+                Bubble::new()
+                    .alignment(alignment)
+                    .with_variant(variant)
+                    .when(variant == BubbleVariant::Muted, |b| {
+                        b.max_w(relative(BUBBLE_WIDTH))
+                    })
+                    .content(content)
+                    .children(lines),
+            ),
+        )
+        .when_some(copy_action, |col, btn| {
+            col.child(
+                h_flex()
+                    .when(message.role == Role::User, gpui::Styled::justify_end)
+                    .child(btn),
+            )
+        });
     bubble.into_any_element()
+}
+
+fn join_voice(base: &str, words: &str) -> String {
+    let words = words.trim();
+    if base.trim().is_empty() {
+        words.to_string()
+    } else if base.ends_with(char::is_whitespace) || words.is_empty() {
+        format!("{base}{words}")
+    } else {
+        format!("{base} {words}")
+    }
 }
 
 /// How much of a block of a reply streaming in shows.

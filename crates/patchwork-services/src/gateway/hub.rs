@@ -68,9 +68,7 @@ pub(super) struct State {
     /// Senders already told how to pair, so a stranger hears it once.
     pub told: HashSet<(Platform, String)>,
     pub conversations: HashMap<(Platform, String), Conversation>,
-    /// The conversation each request was answered from, by approval id, until the other chats
-    /// are told.
-    pub answered: HashMap<String, (Platform, String)>,
+    pub answered: HashMap<String, (Platform, String, Instant)>,
     /// The requests sent to chat apps from chats no conversation continues, oldest first.
     pub notices: Vec<Notice>,
     /// The messages taken lately, oldest first, so one a chat app delivers twice is taken once.
@@ -117,15 +115,72 @@ pub(super) struct Conversation {
     pub project: Option<Place>,
 }
 
-/// A running connection.
 pub(super) struct Link {
     pub connector: Arc<dyn Connector>,
     pub stop: Arc<AtomicBool>,
+    pub outbound: Sender<Box<dyn FnOnce() + Send>>,
 }
+
+const ANSWERED_TTL: Duration = Duration::from_secs(600);
+const ANSWERED_MAX: usize = 512;
 
 impl Hub {
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.locked()
+    }
+
+    pub(super) fn record_answered(
+        &self,
+        approval_id: String,
+        platform: Platform,
+        conversation: String,
+    ) {
+        let now = Instant::now();
+        let mut state = self.lock();
+        state
+            .answered
+            .retain(|_, (_, _, at)| now.saturating_duration_since(*at) < ANSWERED_TTL);
+        if state.answered.len() >= ANSWERED_MAX
+            && let Some(oldest) = state
+                .answered
+                .iter()
+                .min_by_key(|(_, (_, _, at))| *at)
+                .map(|(k, _)| k.clone())
+        {
+            state.answered.remove(&oldest);
+        }
+        state
+            .answered
+            .insert(approval_id, (platform, conversation, now));
+    }
+
+    pub(super) fn clear_answered_if(
+        &self,
+        approval_id: &str,
+        platform: Platform,
+        conversation: &str,
+    ) {
+        let mut state = self.lock();
+        if state
+            .answered
+            .get(approval_id)
+            .is_some_and(|(p, c, _)| *p == platform && c == conversation)
+        {
+            state.answered.remove(approval_id);
+        }
+    }
+
+    pub(super) fn enqueue(&self, platform: Platform, job: impl FnOnce() + Send + 'static) {
+        let tx = self
+            .lock()
+            .links
+            .get(&platform)
+            .map(|link| link.outbound.clone());
+        if let Some(tx) = tx {
+            let _ = tx.send(Box::new(job));
+        } else {
+            job();
+        }
     }
 
     /// The connection to `platform`, while it runs.
@@ -196,10 +251,19 @@ impl Hub {
     }
 }
 
-/// Starts a connection to `platform` on its own thread, retrying with a growing wait until it is
-/// stopped.
 pub(super) fn spawn(core: &Arc<Core>, platform: Platform, connector: Arc<dyn Connector>) {
     let stop = Arc::new(AtomicBool::new(false));
+    let (out_tx, out_rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+    if let Err(error) = std::thread::Builder::new()
+        .name(format!("gateway-send-{}", platform.id()))
+        .spawn(move || {
+            while let Ok(job) = out_rx.recv() {
+                job();
+            }
+        })
+    {
+        log::error!(error:% = error; "could not start a gateway sender thread: {{error}}");
+    }
     let mut state = HUB.lock();
     state.statuses.insert(platform, Status::Connecting);
     state.links.insert(
@@ -207,6 +271,7 @@ pub(super) fn spawn(core: &Arc<Core>, platform: Platform, connector: Arc<dyn Con
         Link {
             connector: Arc::clone(&connector),
             stop: Arc::clone(&stop),
+            outbound: out_tx,
         },
     );
     drop(state);
@@ -235,6 +300,7 @@ fn run(core: &Weak<Core>, platform: Platform, connector: &dyn Connector, stop: &
             if let Some(hub) = core.upgrade() {
                 HUB.set_status(platform, stop, Status::Connected(name));
                 hub.connection_changed();
+                hub.flush_pending_approvals(Some(platform));
             }
         };
         let inbox = |message: Incoming| {

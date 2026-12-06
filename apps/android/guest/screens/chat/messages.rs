@@ -4,24 +4,30 @@
 // Rust guideline compliant 2026-10-09
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_client::Session;
+use patchwork_client::{PendingApproval, Session};
 use patchwork_design_theme::chat::image_markdown::without_image_markdown;
 use patchwork_design_theme::text::format_tokens;
 use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, fs_xs, radius_lg, radius_sm, theme};
 use patchwork_model::goal::{Upkeep, upkeep};
-use patchwork_mobile::shared::count;
+use patchwork_mobile::shared::{TOUCH, count};
 use patchwork_mobile::shared::time::{needs_stamp, now_ms, stamp_ms};
-use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
+use patchwork_protocol::messages::{
+    ApprovalState, Message, MessageStatus, Part, Question, Role, ToolStatus,
+};
 
 use super::chips::{sent_chats, with_chips};
 use super::markdown::{self, Block, Kind, Prose};
 use super::{AWAY, NEAR_TOP, PAGE, WINDOW, mention, running};
 use crate::shell::{Menu, MenuItem, Shell};
-use crate::ui::{Ui as _, col, color, icon, row, scroll, text};
+use crate::ui::{Ui as _, col, color, icon, row, scroll, spacer, text};
 
 /// The most of a tool's output shown.
 const TOOL_OUTPUT_MAX: usize = 4000;
@@ -224,7 +230,10 @@ pub(super) enum Rich<'a> {
         id: &'a str,
         title: &'a str,
         detail: &'a str,
+        questions: &'a [Question],
+        answers: &'a BTreeMap<String, Vec<String>>,
         state: ApprovalState,
+        secret: bool,
     },
     Error(&'a str),
     Unsupported,
@@ -260,13 +269,18 @@ pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
                 id,
                 title,
                 detail,
+                questions,
+                answers,
                 state,
-                ..
+                secret,
             } => Rich::Approval {
                 id,
                 title,
                 detail,
+                questions,
+                answers,
                 state: *state,
+                secret: *secret,
             },
             Part::Error { text } => Rich::Error(text),
             Part::Unknown { .. } => Rich::Unsupported,
@@ -287,14 +301,15 @@ fn prose(p: &Prose, cx: &App) -> Element {
     };
     let mut body = text(p.text.clone())
         .size(size)
-        .fg(if p.quote { t.text_muted } else { t.text });
+        .fg(if p.quote { t.text_muted } else { t.text })
+        .prop("selectable", true);
     if bold {
         body = body.bold();
     }
     if !p.runs.is_empty() {
         body = body
-            .prop("runs", p.runs_prop())
-            .prop("links", p.links_prop())
+            .prop("runs", p.runs_prop().to_owned())
+            .prop("links", p.links_prop().to_owned())
             .prop("link_color", color(t.accent_text))
             .prop("code_background", color(t.bg_hover));
     }
@@ -314,23 +329,78 @@ fn prose(p: &Prose, cx: &App) -> Element {
     }
 }
 
+thread_local! {
+    static BLOCK_CACHE: RefCell<HashMap<String, Arc<Vec<Block>>>> = RefCell::new(HashMap::new());
+}
+
+const BLOCK_CACHE_LIMIT: usize = 256;
+
+fn cached_blocks(source: &str) -> Arc<Vec<Block>> {
+    BLOCK_CACHE.with(|cache| {
+        if let Some(hit) = cache.borrow().get(source) {
+            return Arc::clone(hit);
+        }
+        let parsed = Arc::new(markdown::blocks(&without_image_markdown(source)));
+        let mut map = cache.borrow_mut();
+        if map.len() >= BLOCK_CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(source.to_owned(), Arc::clone(&parsed));
+        parsed
+    })
+}
+
 /// The blocks of Markdown `source`.
 fn formatted(source: &str, cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    markdown::blocks(&without_image_markdown(source))
+    cached_blocks(source)
         .iter()
         .map(|block| match block {
             Block::Prose(p) => prose(p, cx),
-            Block::Code(code) => col()
-                .bg(t.bg_editor)
-                .radius(radius_sm())
-                .pad(12.0)
-                .with_child(
-                    text(code.clone())
-                        .prop("font_family", "mono")
-                        .size(fs_sm())
-                        .fg(t.text),
-                ),
+            Block::Code(code) => {
+                let copied = code.clone();
+                col()
+                    .bg(t.bg_editor)
+                    .radius(radius_sm())
+                    .pad_h(12.0)
+                    .pad_top(4.0)
+                    .pad_bottom(12.0)
+                    .gap(4.0)
+                    .with_child(
+                        row()
+                            .h(TOUCH)
+                            .align("center")
+                            .with_child(spacer())
+                            .with_child(
+                                row()
+                                    .h(TOUCH)
+                                    .pad_h(8.0)
+                                    .gap(6.0)
+                                    .align("center")
+                                    .radius(radius_sm())
+                                    .press(t.bg_hover)
+                                    .label("Copy code")
+                                    .with_child(icon("copy", 14.0, t.text_muted))
+                                    .with_child(text("Copy").size(fs_xs()).fg(t.text_muted))
+                                    .tap(move |shell, cx| {
+                                        Shell::copy(&copied, cx);
+                                        shell.toast("Copied", None, cx);
+                                    }),
+                            ),
+                    )
+                    .with_child(
+                        scroll()
+                            .prop("axis", "horizontal")
+                            .prop("grow", 0.0_f32)
+                            .with_child(
+                                text(code.clone())
+                                    .prop("font_family", "mono")
+                                    .prop("selectable", true)
+                                    .size(fs_sm())
+                                    .fg(t.text),
+                            ),
+                    )
+            }
         })
         .collect()
 }
@@ -356,7 +426,7 @@ fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element 
         .count();
     let total = count(calls.len(), "tool", "tools");
     let mut heading = row()
-        .min_h(32.0)
+        .min_h(TOUCH)
         .gap(6.0)
         .label(if open { "Fold tools" } else { "Show tools" })
         .with_child(icon(
@@ -395,7 +465,7 @@ fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element 
             _ => ("check", t.text_subtle, t.text_muted),
         };
         let mut call_row = row()
-            .min_h(28.0)
+            .min_h(TOUCH)
             .gap(8.0)
             .with_key(format!("call-{ix}"))
             .with_child(icon(glyph, 14.0, tint))
@@ -422,50 +492,159 @@ fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element 
         }
         block = block.with_child(call_row);
         if out_open && !output.is_empty() {
+            let trimmed_full = call.output.trim();
+            let line_count = trimmed_full.lines().count();
+            let truncated = trimmed_full.len() > TOOL_OUTPUT_MAX
+                || line_count > usize::try_from(TOOL_OUTPUT_LINES).unwrap_or(usize::MAX);
+            let full_key = format!("{key}:out:{ix}:full");
+            let full_open = shell.screens.chat.open.contains(&full_key);
+            let shown_output = if full_open {
+                trimmed_full.to_string()
+            } else {
+                output.into_owned()
+            };
+            let copied = trimmed_full.to_string();
+            let mut actions = row().h(TOUCH).align("center").gap(4.0);
+            if truncated {
+                let toggle_key = full_key.clone();
+                actions = actions.with_child(
+                    row()
+                        .h(TOUCH)
+                        .pad_h(8.0)
+                        .align("center")
+                        .radius(radius_sm())
+                        .press(t.bg_hover)
+                        .label(if full_open { "Show less" } else { "Show all" })
+                        .with_child(
+                            text(if full_open { "Show less" } else { "Show all" })
+                                .size(fs_xs())
+                                .fg(t.accent_text),
+                        )
+                        .tap(move |shell, _| toggle(shell, &toggle_key)),
+                );
+            }
+            actions = actions.with_child(spacer()).with_child(
+                row()
+                    .h(TOUCH)
+                    .pad_h(8.0)
+                    .gap(6.0)
+                    .align("center")
+                    .radius(radius_sm())
+                    .press(t.bg_hover)
+                    .label("Copy output")
+                    .with_child(icon("copy", 14.0, t.text_muted))
+                    .with_child(text("Copy").size(fs_xs()).fg(t.text_muted))
+                    .tap(move |shell, cx| {
+                        Shell::copy(&copied, cx);
+                        shell.toast("Copied", None, cx);
+                    }),
+            );
+            let mut out_text = text(shown_output)
+                .prop("font_family", "mono")
+                .prop("selectable", true)
+                .size(fs_xs())
+                .fg(if call.status == ToolStatus::Failed {
+                    t.danger
+                } else {
+                    t.text_muted
+                });
+            if !full_open {
+                out_text = out_text.lines(TOOL_OUTPUT_LINES);
+            }
             block = block.with_child(
                 col()
                     .bg(t.bg_editor)
                     .radius(radius_sm())
-                    .pad(8.0)
-                    .with_child(
-                        text(output.into_owned())
-                            .prop("font_family", "mono")
-                            .size(fs_xs())
-                            .lines(TOOL_OUTPUT_LINES)
-                            .fg(if call.status == ToolStatus::Failed {
-                                t.danger
-                            } else {
-                                t.text_muted
-                            }),
-                    ),
+                    .pad_h(8.0)
+                    .pad_bottom(8.0)
+                    .gap(4.0)
+                    .with_child(actions)
+                    .with_child(out_text),
             );
         }
     }
     block
 }
 
-/// An approval the agent asked for in message `message_id`, with Allow and Deny while it waits.
-fn approval(
-    message_id: &str,
-    id: &str,
-    title: &str,
-    detail: &str,
+#[derive(Clone, Copy)]
+struct ApprovalView<'a> {
+    id: &'a str,
+    title: &'a str,
+    detail: &'a str,
+    questions: &'a [Question],
+    recorded_answers: &'a BTreeMap<String, Vec<String>>,
     state: ApprovalState,
+    secret: bool,
+}
+
+fn approval(
+    shell: &Shell,
+    chat_id: &str,
+    message_id: &str,
+    view: ApprovalView<'_>,
     cx: &App,
 ) -> Element {
+    let ApprovalView {
+        id,
+        title,
+        detail,
+        questions,
+        recorded_answers,
+        state,
+        secret,
+    } = view;
     let t = theme(cx);
     match state {
-        ApprovalState::Allowed | ApprovalState::Denied => {
-            let said = if state == ApprovalState::Allowed {
-                "Allowed"
-            } else {
-                "Denied"
-            };
-            return text(format!("{said} \u{b7} {}", single_line(title)))
+        ApprovalState::Allowed => {
+            if !questions.is_empty() {
+                let mut receipt = col().bg(t.bg_panel).radius(radius_lg()).pad(12.0).gap(8.0);
+                for q in questions {
+                    let answer = recorded_answers
+                        .get(&q.id)
+                        .map(|v| v.join(", "))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "Answered".to_string());
+                    receipt = receipt.with_child(
+                        col()
+                            .gap(2.0)
+                            .with_child(text(q.question.clone()).size(fs_sm()).bold().fg(t.text))
+                            .with_child(text(answer).size(fs_sm()).fg(t.text_muted)),
+                    );
+                }
+                return receipt;
+            }
+            return text(format!("Allowed \u{b7} {}", single_line(title)))
                 .size(fs_sm())
                 .fg(t.text_muted);
         }
-        ApprovalState::Pending | ApprovalState::Unknown => {}
+        ApprovalState::Denied => {
+            let said = if questions.is_empty() {
+                "Denied"
+            } else {
+                "Dismissed"
+            };
+            let subject = questions.first().map_or(title, |q| q.question.as_str());
+            return text(format!("{said} \u{b7} {}", single_line(subject)))
+                .size(fs_sm())
+                .fg(t.text_muted);
+        }
+        ApprovalState::Expired => {
+            let subject = questions.first().map_or(title, |q| q.question.as_str());
+            return text(format!("Expired \u{b7} {}", single_line(subject)))
+                .size(fs_sm())
+                .fg(t.text_muted);
+        }
+        ApprovalState::Unknown => {
+            return text(single_line(title)).size(fs_sm()).fg(t.text_muted);
+        }
+        ApprovalState::Pending => {}
+    }
+    if secret {
+        return col()
+            .bg(t.bg_panel)
+            .radius(radius_lg())
+            .pad(12.0)
+            .with_child(crate::screens::approvals::secret_notice(title, cx));
     }
     let waiting = Session::get(cx)
         .approvals
@@ -473,6 +652,29 @@ fn approval(
         .iter()
         .find(|a| a.message_id == message_id && a.id == id)
         .cloned();
+    if !questions.is_empty() {
+        let interactive = waiting.is_some();
+        let pending = waiting.unwrap_or_else(|| PendingApproval {
+            chat_id: chat_id.to_string(),
+            message_id: message_id.to_string(),
+            id: id.to_string(),
+            title: title.to_string(),
+            detail: detail.to_string(),
+            questions: questions.to_vec(),
+            secret: false,
+            parent_chat_id: None,
+        });
+        return col()
+            .bg(t.bg_panel)
+            .radius(radius_lg())
+            .pad(12.0)
+            .with_child(crate::screens::approvals::questionnaire(
+                shell,
+                &pending,
+                interactive,
+                cx,
+            ));
+    }
     let mut card = col()
         .bg(t.bg_panel)
         .radius(radius_lg())
@@ -494,7 +696,7 @@ fn approval(
                 .lines(8),
         );
     }
-    if let Some(waiting) = waiting.filter(|_| state == ApprovalState::Pending) {
+    if let Some(waiting) = waiting {
         card = card.with_child(crate::screens::approvals::answers(waiting, cx));
     }
     card
@@ -579,8 +781,25 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
                 id,
                 title,
                 detail,
+                questions,
+                answers,
                 state,
-            } => approval(&m.id, id, title, detail, state, cx),
+                secret,
+            } => approval(
+                shell,
+                &m.chat_id,
+                &m.id,
+                ApprovalView {
+                    id,
+                    title,
+                    detail,
+                    questions,
+                    recorded_answers: answers,
+                    state,
+                    secret,
+                },
+                cx,
+            ),
             Rich::Error(message) => col()
                 .gap(4.0)
                 .with_child(text("Error").size(fs_sm()).bold().fg(t.danger))
@@ -634,15 +853,28 @@ fn message_row(
             ),
         );
     }
-    let copied = message_text(m).trim().to_string();
+    let has_text = m
+        .parts
+        .iter()
+        .any(|p| matches!(p, Part::Text { text } if !text.trim().is_empty()));
     let mut content = body(shell, m, cx);
-    if !copied.is_empty() {
+    if has_text {
+        let msg_id = m.id.clone();
         content = content.long_press(move |shell, _| {
-            let copied = copied.clone();
+            let msg_id = msg_id.clone();
             shell.show_menu(Menu {
                 title: None,
-                items: vec![MenuItem::new("copy", "Copy", move |shell, cx| {
-                    shell.copy(&copied, cx);
+                items: vec![MenuItem::new("copy", "Copy", move |_, cx| {
+                    let copied = Session::get(cx)
+                        .messages
+                        .list
+                        .iter()
+                        .find(|m| m.id == msg_id)
+                        .map(|m| message_text(m).trim().to_string())
+                        .unwrap_or_default();
+                    if !copied.is_empty() {
+                        Shell::copy(&copied, cx);
+                    }
                 })],
             });
         });
@@ -697,6 +929,56 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     for ix in range {
         if let Some(row) = message_row(shell, messages, ix, now, cx) {
             rows = rows.with_child(row);
+        }
+    }
+    if let Some(open_chat) = state.chat.as_deref() {
+        let child_approvals: Vec<PendingApproval> = Session::get(cx)
+            .approvals
+            .list
+            .iter()
+            .filter(|a| a.chat_id != open_chat && a.parent_chat_id.as_deref() == Some(open_chat))
+            .cloned()
+            .collect();
+        for waiting in child_approvals {
+            let card = if waiting.secret {
+                col()
+                    .bg(t.bg_panel)
+                    .radius(radius_lg())
+                    .pad(12.0)
+                    .with_child(crate::screens::approvals::secret_notice(&waiting.title, cx))
+            } else if !waiting.questions.is_empty() {
+                col()
+                    .bg(t.bg_panel)
+                    .radius(radius_lg())
+                    .pad(12.0)
+                    .with_child(crate::screens::approvals::questionnaire(
+                        shell, &waiting, true, cx,
+                    ))
+            } else {
+                let mut card = col()
+                    .bg(t.bg_panel)
+                    .radius(radius_lg())
+                    .pad(12.0)
+                    .gap(8.0)
+                    .with_child(
+                        text("Subagent waiting for approval")
+                            .size(fs_sm())
+                            .bold()
+                            .fg(t.warning),
+                    )
+                    .with_child(text(waiting.title.clone()).size(fs_lg()).fg(t.text));
+                if !waiting.detail.trim().is_empty() {
+                    card = card.with_child(
+                        text(waiting.detail.trim().to_string())
+                            .prop("font_family", "mono")
+                            .size(fs_xs())
+                            .fg(t.text_muted)
+                            .lines(8),
+                    );
+                }
+                card.with_child(crate::screens::approvals::answers(waiting.clone(), cx))
+            };
+            rows = rows.with_child(card.with_key(format!("sub-approval:{}", waiting.id)));
         }
     }
     let key = format!(

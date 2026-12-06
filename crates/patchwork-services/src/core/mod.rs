@@ -120,6 +120,7 @@ pub struct Core {
     chat_app_records: std::sync::Mutex<()>,
     /// Whether the person is at Patchwork, for routing notifications.
     presence: notifications::Presence,
+    approvals_version: std::sync::atomic::AtomicU64,
     /// What else hears of every chat event and of each message the window sends, such as the
     /// server phones and browsers connect to.
     observers: std::sync::Mutex<Vec<Arc<events::Observer>>>,
@@ -227,6 +228,7 @@ impl Core {
             chat_app_hooks: std::sync::OnceLock::new(),
             chat_app_records: std::sync::Mutex::default(),
             presence: notifications::Presence::default(),
+            approvals_version: std::sync::atomic::AtomicU64::new(1),
             observers: std::sync::Mutex::default(),
             me: std::sync::Weak::clone(me),
         });
@@ -237,6 +239,17 @@ impl Core {
         core.lock_when_idle();
         core.connect_ready_agents();
         Ok(core)
+    }
+
+    pub(crate) fn approvals_version(&self) -> u64 {
+        self.approvals_version
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn bump_approvals_version(&self) -> u64 {
+        self.approvals_version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
     }
 
     /// Installs, once, what answers the requests that reach the core from outside its calls:
@@ -262,8 +275,8 @@ impl Core {
         let desktop = Arc::downgrade(self);
         let raise = Arc::clone(&self.sink);
         ipc::install(ipc::Handlers {
-            hook: Box::new(move |request| match hook.upgrade() {
-                Some(core) => core.runner.hook_request(&core, request),
+            hook: Box::new(move |request, alive| match hook.upgrade() {
+                Some(core) => core.runner.hook_request(&core, request, alive),
                 None => serde_json::json!({"deny": "Patchwork is closing"}),
             }),
             desktop: Box::new(move |request| match desktop.upgrade() {
@@ -316,6 +329,11 @@ impl Core {
     #[must_use]
     pub fn turn_live(&self, chat_id: &str) -> bool {
         self.runner.is_running(chat_id) || self.runner.is_starting(chat_id)
+    }
+
+    #[must_use]
+    pub fn approval_diagnostics(&self) -> serde_json::Value {
+        orchestration::approvals::diagnostics::snapshot()
     }
 
     /// Tells every observer of a chat event: the log, chat apps, the added observers, desktop

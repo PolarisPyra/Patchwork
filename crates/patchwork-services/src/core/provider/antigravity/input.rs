@@ -406,6 +406,10 @@ pub fn approval_reply(
     } else if reply["question"].is_string() {
         match questions::picked(reply, allow, answers) {
             Some(opt) => json!({"outcome": "selected", "optionId": opt}),
+            None if !allow => match reply["deny_option"].as_str() {
+                Some(opt) => json!({"outcome": "selected", "optionId": opt}),
+                None => json!({"outcome": "cancelled"}),
+            },
             None => json!({"outcome": "cancelled"}),
         }
     } else {

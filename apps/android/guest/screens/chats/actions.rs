@@ -72,9 +72,12 @@ fn confirm_delete(shell: &mut Shell, chat_id: String, title: &str, cx: &mut Cx<'
         }
     })
     .danger();
+    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
     shell.show_menu(Menu {
-        title: Some(format!("Delete \u{201c}{title}\u{201d}?")),
-        items: vec![delete],
+        title: Some(format!(
+            "Delete \u{201c}{title}\u{201d}? This cannot be undone."
+        )),
+        items: vec![delete, cancel],
     });
 }
 
@@ -135,6 +138,90 @@ pub(crate) fn chat_menu(shell: &mut Shell, chat: &Chat) {
     });
 }
 
+fn chats_word(count: usize) -> String {
+    if count == 1 {
+        "1 chat".to_string()
+    } else {
+        format!("{count} chats")
+    }
+}
+
+/// Brings archived chats `ids` back and says so, with Undo archiving them again.
+pub(crate) fn restore_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
+    if ids.is_empty() || !gate(shell, "restore chats", cx) {
+        return;
+    }
+    for id in &ids {
+        Session::unarchive_chat(id.clone(), cx);
+    }
+    let words = format!("{} restored", chats_word(ids.len()));
+    let undo: Action = Rc::new(move |shell, cx| {
+        if gate(shell, "archive chats", cx) {
+            for id in &ids {
+                Session::archive_chat(id.clone(), cx);
+            }
+        }
+    });
+    shell.toast(words, Some(undo), cx);
+}
+
+/// Asks whether to delete chats `ids` for good, deletes them if so, then runs `done`.
+pub(crate) fn confirm_delete_many(
+    shell: &mut Shell,
+    ids: Vec<String>,
+    cx: &mut Cx<'_>,
+    done: impl Fn(&mut Shell) + 'static,
+) {
+    if ids.is_empty() || !gate(shell, "delete chats", cx) {
+        return;
+    }
+    let words = chats_word(ids.len());
+    let title = format!("Delete {words}? This cannot be undone.");
+    let delete = MenuItem::new("trash", "Delete", move |shell, cx| {
+        if gate(shell, "delete chats", cx) {
+            for id in &ids {
+                Session::delete_chat(id.clone(), cx);
+            }
+            done(shell);
+            shell.toast(format!("{words} deleted"), None, cx);
+        }
+    })
+    .danger();
+    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
+    shell.show_menu(Menu {
+        title: Some(title),
+        items: vec![delete, cancel],
+    });
+}
+
+/// Opens the archive's menu: restore all and delete all of archived chats `ids`.
+pub(crate) fn archive_menu(shell: &mut Shell, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let restore = {
+        let ids = ids.to_vec();
+        MenuItem::new(
+            "arrow-counter-clockwise",
+            "Restore all",
+            move |shell, cx| {
+                restore_many(shell, ids.clone(), cx);
+            },
+        )
+    };
+    let delete = {
+        let ids = ids.to_vec();
+        MenuItem::new("trash", "Delete all", move |shell, cx| {
+            confirm_delete_many(shell, ids.clone(), cx, |_| {});
+        })
+        .danger()
+    };
+    shell.show_menu(Menu {
+        title: Some(format!("Archived, {}", chats_word(ids.len()))),
+        items: vec![restore, delete],
+    });
+}
+
 /// Asks whether to remove project `project_id`, named `name`, from Patchwork, and removes it
 /// if so. Its folder stays on the computer.
 fn confirm_remove(shell: &mut Shell, project_id: String, name: &str, cx: &mut Cx<'_>) {
@@ -152,9 +239,12 @@ fn confirm_remove(shell: &mut Shell, project_id: String, name: &str, cx: &mut Cx
         }
     })
     .danger();
+    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
     shell.show_menu(Menu {
-        title: Some(format!("Remove \u{201c}{name}\u{201d}?")),
-        items: vec![remove],
+        title: Some(format!(
+            "Remove \u{201c}{name}\u{201d}? Its folder stays on your computer."
+        )),
+        items: vec![remove, cancel],
     });
 }
 

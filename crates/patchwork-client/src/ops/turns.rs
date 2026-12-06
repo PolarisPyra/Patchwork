@@ -33,7 +33,24 @@ impl Session {
     /// Sends `text` to the open chat, with `files`, each a name and what it holds. While a turn
     /// runs it steers that turn, or with `queue` waits for it to end.
     pub fn send(text: String, files: Vec<(String, Vec<u8>)>, queue: bool, cx: &mut App) {
+        let _ = Self::send_checked(text, files, queue, cx, |_, _| {});
+    }
+
+    pub fn send_checked(
+        text: String,
+        files: Vec<(String, Vec<u8>)>,
+        queue: bool,
+        cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
+    ) -> bool {
         use base64::Engine as _;
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            cx.update_global::<Self, _>(|session, _| {
+                session.connection.error = Some("Not connected".into());
+            });
+            on_fail("Not connected".into(), cx);
+            return false;
+        };
         let uploads = files
             .into_iter()
             .map(|(name, bytes)| Upload {
@@ -44,9 +61,11 @@ impl Session {
         let chats = &Self::get(cx).chats;
         let Some(chat_id) = chats.open.clone() else {
             if let Some(draft) = chats.draft.clone() {
-                Self::send_draft(draft, text, uploads, cx);
+                Self::send_draft(draft, text, uploads, cx, on_fail);
+                return true;
             }
-            return;
+            on_fail("No active chat".into(), cx);
+            return false;
         };
         let params = SendParams {
             chat_id,
@@ -54,15 +73,40 @@ impl Session {
             uploads,
             queue,
         };
-        Self::call::<SendTurn>(params, cx, |_, _| {});
+        let source = Arc::downgrade(&transport);
+        let task = cx.background_spawn(async move { transport.call::<SendTurn>(&params) });
+        cx.spawn(async move |cx| {
+            let answer = task.await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                if let Err(e) = answer {
+                    let message = e.to_string();
+                    cx.update_global::<Self, _>(|session, _| {
+                        session.connection.error = Some(message.clone());
+                    });
+                    on_fail(message, cx);
+                }
+            });
+        })
+        .detach();
+        true
     }
 
     /// Makes the chat `draft` began and sends `text` with `uploads` as its first message.
     ///
     /// The made chat opens unless another was opened meanwhile. When the Patchwork can't make
     /// it, the draft stays, so the next send tries again.
-    fn send_draft(draft: Draft, text: String, uploads: Vec<Upload>, cx: &mut App) {
+    fn send_draft(
+        draft: Draft,
+        text: String,
+        uploads: Vec<Upload>,
+        cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
+    ) {
         let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            on_fail("Not connected".into(), cx);
             return;
         };
         // Taken now, so a second send while the first is on its way makes no second chat.
@@ -74,7 +118,8 @@ impl Session {
             ..NewChatParams::default()
         };
         let source = Arc::downgrade(&transport);
-        let task = cx.background_spawn(async move { transport.call::<CreateChat>(&params) });
+        let create_transport = Arc::clone(&transport);
+        let task = cx.background_spawn(async move { create_transport.call::<CreateChat>(&params) });
         cx.spawn(async move |cx| {
             let answer = task.await;
             cx.update(|cx| {
@@ -93,14 +138,35 @@ impl Session {
                             uploads,
                             queue: false,
                         };
-                        Self::call::<SendTurn>(params, cx, |_, _| {});
+                        let send_task =
+                            cx.background_spawn(async move { transport.call::<SendTurn>(&params) });
+                        cx.spawn(async move |cx| {
+                            let sent = send_task.await;
+                            cx.update(|cx| {
+                                if !Self::get(cx).connection.is_through(&source) {
+                                    return;
+                                }
+                                if let Err(e) = sent {
+                                    let message = e.to_string();
+                                    cx.update_global::<Self, _>(|session, _| {
+                                        session.connection.error = Some(message.clone());
+                                    });
+                                    on_fail(message, cx);
+                                }
+                            });
+                        })
+                        .detach();
                     }
-                    Err(e) => cx.update_global::<Self, _>(|session, _| {
-                        session.connection.error = Some(e.to_string());
-                        if session.chats.open.is_none() {
-                            session.chats.draft.get_or_insert(draft);
-                        }
-                    }),
+                    Err(e) => {
+                        let message = e.to_string();
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.connection.error = Some(message.clone());
+                            if session.chats.open.is_none() {
+                                session.chats.draft.get_or_insert(draft);
+                            }
+                        });
+                        on_fail(message, cx);
+                    }
                 }
             });
         })

@@ -29,40 +29,45 @@ fn claims(target: &Target, root: &Path) -> Vec<Claim> {
 }
 
 impl Runner {
-    /// The hook's answer to a call the rules let run: to let it, with what it writes now leased to
-    /// the chat, or to refuse it while another chat writes there.
-    pub(super) fn claim(
+    fn has_running_child(&self, core: &Core, chat_id: &str) -> bool {
+        core.store.chats().iter().any(|chat| {
+            chat.parent
+                .as_ref()
+                .is_some_and(|parent| parent.chat_id == chat_id)
+                && (self.is_running(&chat.id) || self.is_starting(&chat.id))
+        })
+    }
+
+    pub(in crate::core::orchestration) fn try_lease(
         &self,
         core: &Core,
         chat_id: &str,
         root: &Path,
-        title: &str,
         target: &Target,
-    ) -> Value {
-        let run = json!({"deny": null});
+    ) -> Result<(), (String, String, String)> {
         let claims = claims(target, root);
         if claims.is_empty() {
-            return run;
+            return Ok(());
         }
-        // A sub agent works for the chat that started it, so they share their leases.
         let owner = core
             .store
             .chat(chat_id)
             .and_then(|chat| chat.parent)
             .map_or_else(|| chat_id.to_owned(), |parent| parent.chat_id);
         let Some(reply) = reply_id(core, &owner) else {
-            return run;
+            return Ok(());
         };
         let holder = Holder {
             chat_id: owner,
             reply_id: reply,
         };
         let live = |by: &Holder| {
-            (self.is_running(&by.chat_id) || self.is_starting(&by.chat_id))
-                && reply_id(core, &by.chat_id).as_deref() == Some(by.reply_id.as_str())
+            self.has_running_child(core, &by.chat_id)
+                || ((self.is_running(&by.chat_id) || self.is_starting(&by.chat_id))
+                    && reply_id(core, &by.chat_id).as_deref() == Some(by.reply_id.as_str()))
         };
         let Err((by, lease)) = core.leases.take(&holder, claims, live) else {
-            return run;
+            return Ok(());
         };
         let other = core
             .store
@@ -73,6 +78,21 @@ impl Runner {
                 .file_name()
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             Claim::Folder(_) => "this folder".to_owned(),
+        };
+        Err((by.chat_id, other, what))
+    }
+
+    pub(super) fn claim(
+        &self,
+        core: &Core,
+        chat_id: &str,
+        root: &Path,
+        title: &str,
+        target: &Target,
+    ) -> Value {
+        let run = json!({"deny": null});
+        let Err((other_id, other, what)) = self.try_lease(core, chat_id, root, target) else {
+            return run;
         };
         if let Some(message_id) = reply_id(core, chat_id) {
             let approval = Approval {
@@ -94,11 +114,10 @@ impl Runner {
             );
         }
         json!({"deny": format!(
-            "Another chat, \"{other}\" ({}), is working on {what}, so this call was not run. Nothing \
+            "Another chat, \"{other}\" ({other_id}), is working on {what}, so this call was not run. Nothing \
              is wrong with the call. Do work that doesn't touch it and try again later in this \
              reply; if there is none, end your reply and say what is left and which chat it waits \
-             for. Don't work around this with another tool.",
-            by.chat_id
+             for. Don't work around this with another tool."
         )})
     }
 }

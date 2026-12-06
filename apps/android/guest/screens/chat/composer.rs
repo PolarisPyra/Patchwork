@@ -7,7 +7,7 @@ use gpui::{App, Hsla};
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::text::full_elapsed;
-use patchwork_design_theme::{fs_lg, fs_sm, fs_xs, radius_lg, radius_sm, theme};
+use patchwork_design_theme::{fs_lg, fs_sm, fs_xs, radius_sm, theme};
 use patchwork_mobile::shared::time::now_ms;
 use patchwork_mobile::shared::{Haptic, TOUCH, count, haptic, model_name};
 use patchwork_model::provider::Logo;
@@ -17,7 +17,7 @@ use patchwork_protocol::messages::{
 
 use super::messages::{is_image_name, single_line, tool_label};
 use super::chips::with_chips;
-use super::{Picked, State, commands, gate, mention, models, running};
+use super::{Picked, Sheet, State, commands, gate, mention, models, running};
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, spacer, text};
 
@@ -26,7 +26,7 @@ const PLACEHOLDER: &str = "Ask anything";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
-const DISC: f32 = 38.0;
+const DISC: f32 = TOUCH;
 /// How tall the row of buttons is: a touch target and a little room around it.
 const ROW: f32 = TOUCH + 2.0 * INSET;
 /// The room between the box's edge and a button's touch target.
@@ -35,6 +35,9 @@ const INSET: f32 = 5.0;
 const SIDE: f32 = INSET + (TOUCH - DISC) / 2.0;
 /// How round the composer's box is: half a row.
 const COMPOSER_RADIUS: f32 = ROW / 2.0;
+const FRAME_INSET: f32 = 3.0;
+const FRAME_RADIUS: f32 = COMPOSER_RADIUS + FRAME_INSET;
+const STRIP_PAD: f32 = 18.0;
 /// The room at the sides of a draft on its own line.
 const FIELD_PAD: f32 = 16.0;
 /// The room between the add button and the draft in the idle pill.
@@ -54,7 +57,7 @@ const FIELD_MOST: f32 = 200.0;
 /// The size of a picked picture's preview.
 const PREVIEW: f32 = 36.0;
 /// The size of a small button in the dock.
-const SMALL: f32 = 32.0;
+const SMALL: f32 = TOUCH;
 /// The tallest the plan grows before it scrolls, in dp.
 const PLAN_MOST: f32 = 240.0;
 
@@ -82,7 +85,6 @@ pub(super) struct WorkItem {
     pub(super) elapsed: Option<String>,
 }
 
-/// The newest message that is not waiting its turn.
 fn latest(messages: &[Message]) -> Option<&Message> {
     messages
         .iter()
@@ -90,91 +92,139 @@ fn latest(messages: &[Message]) -> Option<&Message> {
         .find(|m| m.status != MessageStatus::Queued)
 }
 
-/// What the agent is doing at `now`, from `messages`.
-pub(super) fn working_activity(messages: &[Message], now: u64) -> Activity {
-    let latest = latest(messages);
-    let started_at = latest
+fn live_reply(messages: &[Message]) -> Option<&Message> {
+    messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Assistant && m.status == MessageStatus::Streaming)
+}
+
+fn pending_approval_label(m: &Message) -> Option<&'static str> {
+    let (has_questions, is_secret) = m.parts.iter().rev().find_map(|p| match p {
+        Part::Approval {
+            state: ApprovalState::Pending,
+            questions,
+            secret,
+            ..
+        } => Some((!questions.is_empty(), *secret)),
+        _ => None,
+    })?;
+    Some(if is_secret {
+        "Waiting for secret\u{2026}"
+    } else if has_questions {
+        "Waiting for answer\u{2026}"
+    } else {
+        "Waiting for approval\u{2026}"
+    })
+}
+
+fn waiting_activity(messages: &[Message]) -> Option<Activity> {
+    let m = latest(messages).filter(|m| m.role == Role::Assistant)?;
+    let label = pending_approval_label(m)?;
+    Some(Activity {
+        label: label.to_string(),
+        tone: Tone::Waiting,
+        elapsed: None,
+    })
+}
+
+pub(super) fn working_activity(messages: &[Message], busy: bool, now: u64) -> Activity {
+    if !busy {
+        let mut waiting = false;
+        let mut oldest: Option<u64> = None;
+        for task in messages
+            .iter()
+            .filter(|m| m.status != MessageStatus::Queued)
+            .flat_map(|m| &m.background)
+        {
+            waiting |= task.waiting;
+            if task.started_at > 0 {
+                oldest = Some(oldest.map_or(task.started_at, |ts| ts.min(task.started_at)));
+            }
+        }
+        let elapsed = oldest
+            .filter(|&ts| now >= ts)
+            .map(|ts| full_elapsed(now - ts));
+        let (label, tone) = if waiting {
+            ("Waiting\u{2026}", Tone::Waiting)
+        } else {
+            ("Background tasks", Tone::Working)
+        };
+        return Activity {
+            label: label.to_string(),
+            tone,
+            elapsed,
+        };
+    }
+    if let Some(reply) = live_reply(messages) {
+        let elapsed = (reply.created_at > 0 && now >= reply.created_at)
+            .then(|| full_elapsed(now - reply.created_at));
+        let (label, tone) = if let Some(label) = pending_approval_label(reply) {
+            (label, Tone::Waiting)
+        } else if reply.parts.iter().any(|p| {
+            matches!(
+                p,
+                Part::Tool {
+                    status: ToolStatus::Running,
+                    ..
+                }
+            )
+        }) {
+            ("Working\u{2026}", Tone::Working)
+        } else {
+            let label = match reply.parts.last() {
+                Some(Part::Reasoning { .. }) => "Thinking\u{2026}",
+                Some(Part::Text { text }) if !text.trim().is_empty() => "Responding\u{2026}",
+                _ => "Working\u{2026}",
+            };
+            (label, Tone::Working)
+        };
+        return Activity {
+            label: label.to_string(),
+            tone,
+            elapsed,
+        };
+    }
+    let started_at = latest(messages)
+        .filter(|m| m.role == Role::User)
         .map(|m| m.created_at)
-        .filter(|&ts| ts > 0)
-        .or_else(|| {
-            messages
-                .iter()
-                .rev()
-                .find(|m| m.status != MessageStatus::Queued && m.created_at > 0)
-                .map(|m| m.created_at)
-        });
+        .filter(|&ts| ts > 0);
     let elapsed = started_at
         .filter(|&ts| now >= ts)
         .map(|ts| full_elapsed(now - ts));
-    let (label, tone) = match latest {
-        Some(m) if m.role == Role::Assistant => {
-            if let Some(questions) = m.parts.iter().rev().find_map(|p| match p {
-                Part::Approval {
-                    state: ApprovalState::Pending,
-                    questions,
-                    ..
-                } => Some(!questions.is_empty()),
-                _ => None,
-            }) {
-                let label = if questions {
-                    "Waiting for answer\u{2026}"
-                } else {
-                    "Waiting for approval\u{2026}"
-                };
-                (label, Tone::Waiting)
-            } else if m.parts.iter().any(|p| {
-                matches!(
-                    p,
-                    Part::Tool {
-                        status: ToolStatus::Running,
-                        ..
-                    }
-                )
-            }) {
-                ("Working\u{2026}", Tone::Working)
-            } else {
-                let label = match m.parts.last() {
-                    Some(Part::Reasoning { .. }) => "Thinking\u{2026}",
-                    Some(Part::Text { text }) if !text.trim().is_empty() => "Responding\u{2026}",
-                    _ => "Working\u{2026}",
-                };
-                (label, Tone::Working)
-            }
-        }
-        Some(_) => ("Thinking\u{2026}", Tone::Working),
-        None => ("Working\u{2026}", Tone::Working),
-    };
     Activity {
-        label: label.to_string(),
-        tone,
+        label: "Working\u{2026}".to_string(),
+        tone: Tone::Working,
         elapsed,
     }
 }
 
-/// The tools the newest reply runs now, then every task left running in the background.
-pub(super) fn working_items(messages: &[Message], now: u64) -> Vec<WorkItem> {
-    let mut items: Vec<WorkItem> = latest(messages)
-        .filter(|m| m.role == Role::Assistant)
-        .map(|m| {
-            m.parts
-                .iter()
-                .filter_map(|p| match p {
-                    Part::Tool {
-                        status: ToolStatus::Running,
-                        name,
-                        summary,
-                        ..
-                    } => Some(WorkItem {
-                        label: tool_label(name, summary),
-                        detail: None,
-                        tone: Tone::Working,
-                        elapsed: None,
-                    }),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+pub(super) fn working_items(messages: &[Message], busy: bool, now: u64) -> Vec<WorkItem> {
+    let mut items: Vec<WorkItem> = if busy {
+        live_reply(messages)
+            .map(|m| {
+                m.parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Tool {
+                            status: ToolStatus::Running,
+                            name,
+                            summary,
+                            ..
+                        } => Some(WorkItem {
+                            label: tool_label(name, summary),
+                            detail: None,
+                            tone: Tone::Working,
+                            elapsed: None,
+                        }),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     items.extend(
         messages
             .iter()
@@ -220,20 +270,22 @@ pub(super) fn queued_display(m: &Message) -> (String, usize) {
     (text, m.attachments.len())
 }
 
-/// The plan of the newest reply, when it has one with steps.
-pub(super) fn plan_of(messages: &[Message]) -> Option<&[PlanStep]> {
-    let last = latest(messages)?;
-    if last.role != Role::Assistant {
+pub(super) fn plan_of(messages: &[Message], busy: bool) -> Option<&[PlanStep]> {
+    if !busy || live_reply(messages).is_none() {
         return None;
     }
-    last.parts
+    messages
         .iter()
         .rev()
-        .find_map(|p| match p {
-            Part::Plan { steps } => Some(steps.as_slice()),
-            _ => None,
+        .filter(|m| m.status != MessageStatus::Queued)
+        .take_while(|m| m.role != Role::User)
+        .filter(|m| m.role == Role::Assistant)
+        .find_map(|m| {
+            m.parts.iter().rev().find_map(|p| match p {
+                Part::Plan { steps } if !steps.is_empty() => Some(steps.as_slice()),
+                _ => None,
+            })
         })
-        .filter(|steps| !steps.is_empty())
 }
 
 /// How many of `steps` are done.
@@ -242,15 +294,6 @@ pub(super) fn plan_done(steps: &[PlanStep]) -> usize {
         .iter()
         .filter(|s| s.status == PlanStepStatus::Completed)
         .count()
-}
-
-/// The step being worked on, else the first left to do.
-pub(super) fn plan_current(steps: &[PlanStep]) -> Option<&PlanStep> {
-    steps
-        .iter()
-        .rev()
-        .find(|s| s.status == PlanStepStatus::InProgress)
-        .or_else(|| steps.iter().find(|s| s.status == PlanStepStatus::Pending))
 }
 
 /// `bytes` as a short size, such as `2.4 MB` or `812 KB`.
@@ -316,6 +359,31 @@ fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     if text.is_empty() && !ready {
         return;
     }
+    if !ready {
+        match text.to_ascii_lowercase().as_str() {
+            "/new" | "/clear" => {
+                haptic(Haptic::VirtualKey, cx);
+                let project = Session::get(cx)
+                    .chats
+                    .open_chat()
+                    .and_then(|chat| chat.project_id.clone());
+                let state = &mut shell.screens.chat;
+                state.draft.clear();
+                state.seq += 1;
+                shell.new_chat(project, false, cx);
+                return;
+            }
+            "/model" => {
+                haptic(Haptic::VirtualKey, cx);
+                let state = &mut shell.screens.chat;
+                state.draft.clear();
+                state.seq += 1;
+                models::open(shell, cx);
+                return;
+            }
+            _ => {}
+        }
+    }
     let queuing = running(cx);
     let mut required = Features::CHATS | Features::STREAMING;
     if ready {
@@ -331,25 +399,59 @@ fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     } else {
         "send messages"
     };
+    if !Session::get(cx).connection.is_online() {
+        shell.toast("Not connected to Patchwork", None, cx);
+        return;
+    }
     if !gate(shell, action, required, cx) {
         return;
     }
     haptic(Haptic::VirtualKey, cx);
     let state = &mut shell.screens.chat;
+    let raw_draft = state.draft.clone();
     let (ready, kept): (Vec<Picked>, Vec<Picked>) = std::mem::take(&mut state.files)
         .into_iter()
         .partition(|file| file.data.is_ok());
     state.files = kept;
-    let mut files: Vec<(String, Vec<u8>)> = ready
-        .into_iter()
-        .filter_map(|file| file.data.ok().map(|data| (file.name, data)))
+    let restore_picked = ready;
+    let mut files: Vec<(String, Vec<u8>)> = restore_picked
+        .iter()
+        .filter_map(|file| {
+            file.data
+                .as_ref()
+                .ok()
+                .map(|data| (file.name.clone(), data.clone()))
+        })
         .collect();
     files.extend(context);
+    let restore_chats = std::mem::take(&mut state.picked_chats);
+    let weak = cx.entity().downgrade();
+    let sent = Session::send_checked(text, files, queuing, cx, move |err, cx| {
+        let _ = weak.update(cx, |shell, cx| {
+            let state = &mut shell.screens.chat;
+            if state.draft.trim().is_empty() && !raw_draft.trim().is_empty() {
+                state.draft = raw_draft;
+                state.seq += 1;
+            }
+            if state.picked_chats.is_empty() {
+                state.picked_chats = restore_chats;
+            }
+            if !restore_picked.is_empty() {
+                let mut merged = restore_picked;
+                merged.append(&mut state.files);
+                state.files = merged;
+            }
+            shell.toast(format!("Couldn't send: {err}"), None, cx);
+            shell.refresh();
+        });
+    });
+    if !sent {
+        return;
+    }
+    let state = &mut shell.screens.chat;
     state.draft.clear();
-    state.picked_chats.clear();
     state.seq += 1;
     state.show_newest();
-    Session::send(text, files, queuing, cx);
     shell.refresh();
 }
 
@@ -394,50 +496,99 @@ fn small_button(
         .tap(act)
 }
 
-/// What the agent is doing and for how long, opening to the tools and tasks running.
-fn working_bar(shell: &Shell, messages: &[Message], now: u64, cx: &App) -> Element {
+fn working_bar(
+    shell: &Shell,
+    activity: Activity,
+    items: Vec<WorkItem>,
+    plan: Option<&[PlanStep]>,
+    goal: bool,
+    cx: &App,
+) -> Element {
     let t = theme(cx);
-    let activity = working_activity(messages, now);
-    let items = working_items(messages, now);
     let open = shell.screens.chat.working_open && !items.is_empty();
     let tint = match activity.tone {
         Tone::Working => t.text_muted,
         Tone::Waiting => t.warning,
     };
-    let mut bar = row().min_h(36.0).pad_h(12.0).gap(8.0).with_child(
+    let mut bar = row()
+        .with_key("working-bar")
+        .min_h(TOUCH)
+        .pad_h(STRIP_PAD)
+        .gap(8.0)
+        .align("center");
+    if goal {
+        bar = bar.with_child(icon("target", 13.0, t.text_muted).with_key("working-goal"));
+    }
+    bar = bar.with_child(
         text(activity.label)
+            .with_key("working-label")
             .size(fs_sm())
             .fg(tint)
             .lines(1)
             .grow(1.0),
     );
     if let Some(elapsed) = activity.elapsed {
-        bar = bar.with_child(text(elapsed).size(fs_xs()).fg(t.text_subtle));
+        bar = bar.with_child(
+            text(elapsed)
+                .with_key("working-elapsed")
+                .size(fs_xs())
+                .fg(t.text_subtle),
+        );
+    }
+    if let Some(steps) = plan {
+        let plan_open = shell.screens.chat.plan_open;
+        let plan_tint = if plan_open { t.text } else { t.text_muted };
+        bar = bar.with_child(
+            row()
+                .with_key("plan-toggle")
+                .min_h(TOUCH)
+                .gap(4.0)
+                .align("center")
+                .label(if plan_open { "Hide plan" } else { "Show plan" })
+                .with_child(icon("list-checks", 13.0, plan_tint))
+                .with_child(
+                    text(format!("{}/{}", plan_done(steps), steps.len()))
+                        .size(fs_xs())
+                        .fg(plan_tint),
+                )
+                .tap(|shell, _| {
+                    let state = &mut shell.screens.chat;
+                    state.plan_open = !state.plan_open;
+                    shell.refresh();
+                }),
+        );
     }
     if !items.is_empty() {
-        bar = bar
-            .with_child(
-                text(count(items.len(), "task", "tasks"))
-                    .size(fs_xs())
-                    .fg(t.text_subtle),
-            )
-            .with_child(icon(
-                if open { "caret-down" } else { "caret-up" },
-                13.0,
-                t.text_muted,
-            ))
-            .label(if open { "Hide tasks" } else { "Show tasks" })
-            .tap(|shell, _| {
-                let state = &mut shell.screens.chat;
-                state.working_open = !state.working_open;
-                shell.refresh();
-            });
+        bar = bar.with_child(
+            row()
+                .with_key("tasks-toggle")
+                .min_h(TOUCH)
+                .gap(4.0)
+                .align("center")
+                .label(if open { "Hide tasks" } else { "Show tasks" })
+                .with_child(
+                    text(count(items.len(), "task", "tasks"))
+                        .size(fs_xs())
+                        .fg(t.text_subtle),
+                )
+                .with_child(icon(
+                    if open { "caret-down" } else { "caret-up" },
+                    13.0,
+                    t.text_muted,
+                ))
+                .tap(|shell, _| {
+                    let state = &mut shell.screens.chat;
+                    state.working_open = !state.working_open;
+                    shell.refresh();
+                }),
+        );
     }
     let mut block = col().with_key("working").with_child(bar);
     if open {
         for (ix, item) in items.into_iter().enumerate() {
-            let mut lines = col().grow(1.0).with_child(
+            let mut lines = col().with_key("work-text").grow(1.0).with_child(
                 text(item.label)
+                    .with_key("work-label")
                     .prop("font_family", "mono")
                     .size(fs_xs())
                     .fg(if item.tone == Tone::Waiting {
@@ -448,16 +599,27 @@ fn working_bar(shell: &Shell, messages: &[Message], now: u64, cx: &App) -> Eleme
                     .lines(1),
             );
             if let Some(detail) = item.detail {
-                lines = lines.with_child(text(detail).size(fs_xs()).fg(t.text_muted).lines(2));
+                lines = lines.with_child(
+                    text(detail)
+                        .with_key("work-detail")
+                        .size(fs_xs())
+                        .fg(t.text_muted)
+                        .lines(2),
+                );
             }
             let mut line = row()
                 .with_key(format!("work-{ix}"))
-                .pad_h(12.0)
+                .pad_h(STRIP_PAD)
                 .pad_v(4.0)
                 .gap(8.0)
                 .with_child(lines);
             if let Some(elapsed) = item.elapsed {
-                line = line.with_child(text(elapsed).size(fs_xs()).fg(t.text_subtle));
+                line = line.with_child(
+                    text(elapsed)
+                        .with_key("work-elapsed")
+                        .size(fs_xs())
+                        .fg(t.text_subtle),
+                );
             }
             block = block.with_child(line);
         }
@@ -465,76 +627,46 @@ fn working_bar(shell: &Shell, messages: &[Message], now: u64, cx: &App) -> Eleme
     block
 }
 
-/// The plan of the reply running now: how far along it is and the step at hand, opening to
-/// every step.
-fn plan_tray(shell: &Shell, steps: &[PlanStep], cx: &App) -> Element {
+fn plan_steps_list(steps: &[PlanStep], cx: &App) -> Element {
     let t = theme(cx);
-    let open = shell.screens.chat.plan_open;
-    let mut bar = row()
-        .min_h(36.0)
-        .pad_h(12.0)
-        .gap(8.0)
-        .label(if open { "Hide plan" } else { "Show plan" })
-        .with_child(
-            text(format!("Plan {} of {}", plan_done(steps), steps.len()))
-                .size(fs_sm())
-                .bold()
-                .fg(t.text_muted),
-        );
-    if !open && let Some(current) = plan_current(steps) {
-        bar = bar.with_child(
-            text(single_line(&current.text))
-                .size(fs_sm())
-                .fg(t.text)
-                .lines(1)
-                .grow(1.0),
-        );
-    } else {
-        bar = bar.with_child(spacer());
-    }
-    bar = bar
-        .with_child(icon(
-            if open { "caret-down" } else { "caret-up" },
-            13.0,
-            t.text_muted,
-        ))
-        .tap(|shell, _| {
-            let state = &mut shell.screens.chat;
-            state.plan_open = !state.plan_open;
-            shell.refresh();
-        });
-    let mut block = col().with_key("plan").with_child(bar);
-    if open {
-        let mut list = col().pad_h(12.0).pad_bottom(8.0).gap(6.0);
-        for (ix, step) in steps.iter().enumerate() {
-            let (glyph, tint, fg) = match step.status {
-                PlanStepStatus::Completed => ("check", t.text_subtle, t.text_muted),
-                PlanStepStatus::InProgress => ("circle", t.accent_text, t.text),
-                _ => ("circle", t.text_subtle, t.text),
-            };
-            list = list.with_child(
-                row()
-                    .with_key(format!("step-{ix}"))
-                    .align("start")
-                    .gap(8.0)
-                    .with_child(icon(glyph, 14.0, tint))
-                    .with_child(
-                        text(step.text.trim().to_string())
-                            .size(fs_sm())
-                            .fg(fg)
-                            .grow(1.0),
-                    ),
-            );
-        }
-        block = block.with_child(
-            crate::ui::scroll()
-                .with_key("plan-steps")
-                .prop("grow", 0.0_f32)
-                .max_h(PLAN_MOST)
-                .with_child(list),
+    let mut list = col().pad_h(STRIP_PAD).pad_bottom(8.0).gap(6.0);
+    for (ix, step) in steps.iter().enumerate() {
+        let (glyph, tint, fg) = match step.status {
+            PlanStepStatus::Completed => ("check", t.text_subtle, t.text_muted),
+            PlanStepStatus::InProgress => ("circle", t.accent_text, t.text),
+            _ => ("circle", t.text_subtle, t.text),
+        };
+        list = list.with_child(
+            row()
+                .with_key(format!("step-{ix}"))
+                .align("start")
+                .gap(8.0)
+                .with_child(icon(glyph, 14.0, tint))
+                .with_child(
+                    text(step.text.trim().to_string())
+                        .size(fs_sm())
+                        .fg(fg)
+                        .grow(1.0),
+                ),
         );
     }
-    block
+    crate::ui::scroll()
+        .with_key("plan-steps")
+        .prop("grow", 0.0_f32)
+        .max_h(PLAN_MOST)
+        .with_child(list)
+}
+
+fn goal_row(cx: &App) -> Element {
+    let t = theme(cx);
+    row()
+        .with_key("goal-status")
+        .min_h(34.0)
+        .pad_h(STRIP_PAD)
+        .gap(6.0)
+        .align("center")
+        .with_child(icon("target", 13.0, t.text_muted))
+        .with_child(text("Goal").size(fs_xs()).fg(t.text_muted))
 }
 
 /// The messages waiting their turn: each can be steered into the running turn while one runs,
@@ -547,8 +679,9 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
     if multi {
         tray = tray.with_child(
             row()
-                .min_h(32.0)
-                .pad_h(12.0)
+                .with_key("queued-header")
+                .min_h(TOUCH)
+                .pad_h(STRIP_PAD)
                 .gap(8.0)
                 .label(if collapsed {
                     "Show queued"
@@ -577,16 +710,28 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
     let shown = if collapsed { &waiting[..1] } else { waiting };
     for m in shown {
         let (words, files) = queued_display(m);
-        let mut body = col().grow(1.0).gap(2.0);
+        let mut body = col().with_key("queued-body").grow(1.0).gap(2.0);
         if !multi {
-            body = body.with_child(text("Up next").size(fs_xs()).fg(t.text_subtle));
+            body = body.with_child(
+                text("Up next")
+                    .with_key("queued-up-next")
+                    .size(fs_xs())
+                    .fg(t.text_subtle),
+            );
         }
         if !words.is_empty() {
-            body = body.with_child(text(words.clone()).size(fs_sm()).fg(t.text).lines(2));
+            body = body.with_child(
+                text(words.clone())
+                    .with_key("queued-words")
+                    .size(fs_sm())
+                    .fg(t.text)
+                    .lines(2),
+            );
         }
         if files > 0 {
             body = body.with_child(
                 row()
+                    .with_key("queued-files")
                     .gap(4.0)
                     .with_child(icon("paperclip", 12.0, t.text_subtle))
                     .with_child(
@@ -597,11 +742,16 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
             );
         }
         if words.is_empty() && files == 0 {
-            body = body.with_child(text("Queued message").size(fs_sm()).fg(t.text_muted));
+            body = body.with_child(
+                text("Queued message")
+                    .with_key("queued-empty")
+                    .size(fs_sm())
+                    .fg(t.text_muted),
+            );
         }
         let mut line = row()
             .with_key(format!("q:{}", m.id))
-            .pad_h(12.0)
+            .pad_h(STRIP_PAD)
             .pad_v(8.0)
             .gap(6.0)
             .with_child(body);
@@ -651,30 +801,36 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
     tray
 }
 
-/// What sits over the field: the agent at work, its plan and the queue; `None` with none.
-fn dock(shell: &Shell, cx: &App) -> Option<Element> {
-    let t = theme(cx);
+fn frame_head(shell: &Shell, goal: bool, cx: &App) -> Vec<Element> {
     let messages = &Session::get(cx).messages.list;
     let busy = running(cx);
+    let now = now_ms();
     let waiting: Vec<&Message> = messages
         .iter()
         .filter(|m| m.status == MessageStatus::Queued)
         .collect();
-    let plan = plan_of(messages).filter(|_| busy);
-    if !busy && waiting.is_empty() {
-        return None;
-    }
-    let mut dock = col().bg(t.bg_panel).radius(radius_lg()).clip().pad_v(4.0);
-    if busy {
-        dock = dock.with_child(working_bar(shell, messages, now_ms(), cx));
-    }
-    if let Some(steps) = plan {
-        dock = dock.with_child(plan_tray(shell, steps, cx));
+    let items = working_items(messages, busy, now);
+    let plan = plan_of(messages, busy);
+    let mut rows = Vec::new();
+    if busy || !items.is_empty() {
+        let activity = working_activity(messages, busy, now);
+        rows.push(working_bar(shell, activity, items, plan, goal, cx));
+        if let Some(steps) = plan
+            && shell.screens.chat.plan_open
+        {
+            rows.push(plan_steps_list(steps, cx));
+        }
+    } else if goal {
+        if let Some(activity) = waiting_activity(messages) {
+            rows.push(working_bar(shell, activity, items, None, true, cx));
+        } else {
+            rows.push(goal_row(cx));
+        }
     }
     if !waiting.is_empty() {
-        dock = dock.with_child(queued_tray(shell, &waiting, busy, cx));
+        rows.push(queued_tray(shell, &waiting, busy, cx));
     }
-    Some(dock.with_key("dock"))
+    rows
 }
 
 /// The files picked for the next message, each with its size or why it can't go, and a way to
@@ -687,12 +843,25 @@ fn files(state: &State, cx: &App) -> Option<Element> {
     let mut list = col().pad_h(8.0).pad_top(8.0).gap(4.0).with_key("files");
     for file in &state.files {
         let lead = match &file.preview {
-            Some(key) => Element::new(ElementKind::Image)
-                .with_prop("src", format!("data:{key}"))
-                .w(PREVIEW)
-                .h(PREVIEW)
-                .radius(radius_sm())
-                .clip(),
+            Some(key) => {
+                let preview_key = key.clone();
+                let preview_name = file.name.clone();
+                Element::new(ElementKind::Image)
+                    .with_prop("src", format!("data:{key}"))
+                    .w(PREVIEW)
+                    .h(PREVIEW)
+                    .radius(radius_sm())
+                    .clip()
+                    .label("Preview image")
+                    .tap(move |shell, _| {
+                        loom_android::call("keyboard_hide", "");
+                        shell.screens.chat.sheet = Some(Sheet::Image {
+                            key: preview_key.clone(),
+                            name: preview_name.clone(),
+                        });
+                        shell.refresh();
+                    })
+            }
             None => row()
                 .w(PREVIEW)
                 .h(PREVIEW)
@@ -740,7 +909,7 @@ fn files(state: &State, cx: &App) -> Option<Element> {
 
 /// The button at the composer's right: send, stop while a turn runs with nothing to send, or
 /// nothing to do.
-fn send_button(state: &State, cx: &App) -> Element {
+fn send_button(state: &State, goal: bool, cx: &App) -> Element {
     let t = theme(cx);
     let has = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
     let busy = running(cx);
@@ -753,13 +922,14 @@ fn send_button(state: &State, cx: &App) -> Element {
     if has {
         disc.bg(t.text)
             .label(if busy { "Queue" } else { "Send message" })
-            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.bg_editor))
+            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
             .tap(send)
-    } else if busy {
+    } else if busy || goal {
         disc.bg(t.text)
-            .label("Stop")
+            .label(if busy { "Stop" } else { "Stop goal" })
             .with_child(
                 col()
+                    .with_key("stop-square")
                     .w(STOP_SQUARE)
                     .h(STOP_SQUARE)
                     .radius(2.0)
@@ -774,7 +944,7 @@ fn send_button(state: &State, cx: &App) -> Element {
     } else {
         disc.bg(t.bg_selected_muted)
             .label("Send message")
-            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.text_subtle))
+            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
     }
 }
 
@@ -867,10 +1037,8 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if let Some(menu) = commands::menu(shell, cx) {
         out = out.with_child(menu);
     }
-    if let Some(dock) = dock(shell, cx) {
-        out = out.with_child(dock);
-    }
     let field = input(&state.draft, state.seq)
+        .prop("caret_color", color(t.accent))
         .with_key("draft")
         .prop("multiline", true)
         .prop("placeholder", PLACEHOLDER)
@@ -900,7 +1068,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .collect();
     let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
-        let beside = SIDE + DISC + 8.0;
+        let beside = SIDE + DISC * 2.0 + 16.0;
         let above = ((ROW - LINE) / 2.0).max(0.0);
         field
             .min_h(ROW)
@@ -915,6 +1083,13 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             .pad_top(10.0)
             .pad_bottom(4.0)
     };
+    let session = Session::get(cx);
+    let goal = session
+        .chats
+        .open
+        .as_deref()
+        .and_then(|id| session.chats.find(id))
+        .is_some_and(|chat| chat.goal_running);
     let mut controls = row()
         .with_key("controls")
         .min_h(ROW)
@@ -926,8 +1101,8 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         controls = controls.with_child(chip);
     }
     controls = controls
-        .with_child(spacer())
-        .with_child(send_button(state, cx));
+        .with_child(spacer().with_key("controls-spacer"))
+        .with_child(send_button(state, goal, cx));
     if pill {
         controls = controls
             .absolute()
@@ -936,13 +1111,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             .prop("right", 0.0_f32)
             .prop("bottom", 0.0_f32);
     }
-    let session = Session::get(cx);
-    let goal = session
-        .chats
-        .open
-        .as_deref()
-        .and_then(|id| session.chats.find(id))
-        .is_some_and(|chat| chat.goal_running);
     let mut card = col()
         .with_key("box")
         .prop("morph", pill)
@@ -953,7 +1121,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             if state.focused {
                 t.border_strong
             } else {
-                t.border_tint()
+                t.text.opacity(0.055)
             },
         )
         .radius(COMPOSER_RADIUS)
@@ -961,5 +1129,18 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if let Some(files) = files(state, cx) {
         card = card.with_child(files);
     }
-    out.with_child(card.with_child(field).with_child(controls))
+    let card = card.with_child(field).with_child(controls);
+    let head = frame_head(shell, goal, cx);
+    let frame = col()
+        .with_key("composer-frame")
+        .bg(t.text.opacity(0.025))
+        .border(1.0, t.border_tint())
+        .radius(FRAME_RADIUS)
+        .pad_h(FRAME_INSET)
+        .pad_top(if head.is_empty() { FRAME_INSET } else { 4.0 })
+        .pad_bottom(FRAME_INSET)
+        .clip()
+        .with_children(head)
+        .with_child(card);
+    out.with_child(frame)
 }

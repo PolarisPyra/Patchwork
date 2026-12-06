@@ -27,6 +27,8 @@ pub(super) fn handle_server_request(v: &Value, spec: &TurnSpec) -> Parsed {
         );
     }
     if v["method"].as_str() != Some("session/request_permission") {
+        let method = v["method"].as_str().unwrap_or("<missing>");
+        crate::core::orchestration::approvals::diagnostics::note_unmapped_method("acp", method);
         return Parsed::Send(
             json!({
                 "jsonrpc": "2.0",
@@ -53,7 +55,6 @@ pub(super) fn handle_server_request(v: &Value, spec: &TurnSpec) -> Parsed {
             .find(move |o| o["kind"].as_str() == Some(kind))
     };
     let allow_option = kind("allow_once")
-        .or_else(|| kind("allow_always"))
         .or_else(|| {
             options
                 .iter()
@@ -61,7 +62,6 @@ pub(super) fn handle_server_request(v: &Value, spec: &TurnSpec) -> Parsed {
         })
         .and_then(|o| o["optionId"].as_str());
     let deny_option = kind("reject_once")
-        .or_else(|| kind("reject_always"))
         .or_else(|| {
             options
                 .iter()

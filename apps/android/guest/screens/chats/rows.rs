@@ -21,7 +21,11 @@ use crate::ui::{Cx, Ui as _, col, color, icon, input, row, text};
 pub(crate) fn approval_counts(approvals: &[PendingApproval]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for approval in approvals {
-        *counts.entry(approval.chat_id.clone()).or_insert(0) += 1;
+        let key = approval
+            .parent_chat_id
+            .as_deref()
+            .unwrap_or(&approval.chat_id);
+        *counts.entry(key.to_string()).or_insert(0) += 1;
     }
     counts
 }
@@ -186,6 +190,7 @@ pub(crate) fn search_field(
         .with_child(icon("magnifying-glass", 18.0, t.text_muted))
         .with_child(
             input(query, seq)
+                .prop("caret_color", color(t.accent))
                 .grow(1.0)
                 .size(fs_md())
                 .fg(t.text)

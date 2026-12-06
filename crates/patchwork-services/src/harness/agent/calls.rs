@@ -13,7 +13,14 @@ use super::request::Call;
 use super::{Agent, ImageIn, emit};
 
 const DENIED: &str = "The user denied this. Do not retry it; ask what they would like instead, or carry on another way.";
+const CANCELLED: &str = "The turn was stopped.";
 const NO_RESULT: &str = "The turn ended before the tool finished";
+
+pub(super) enum ApprovalOutcome {
+    Allowed,
+    Denied,
+    Cancelled,
+}
 const PLAN_SHOWN: &str = "The plan is shown to the user. Call update_plan again with the whole list each time a step starts or finishes.";
 
 impl Agent {
@@ -93,23 +100,24 @@ impl Agent {
                     let approval =
                         crate::harness::tools::approval(name, &args, self.request.mode, &self.root)
                             .filter(|_| stale.is_none() && !self.reads_saved_output(name, &args));
-                    let allowed = match approval {
+                    let outcome = match approval {
                         Some((title, detail, target, asks)) => {
-                            self.approve(&call.id, &title, &detail, target, asks)
+                            self.approve_outcome(&call.id, &title, &detail, target, asks)
                         }
-                        None => true,
+                        None => ApprovalOutcome::Allowed,
                     };
                     if let Some(stale) = stale {
                         Err(stale.into())
-                    } else if allowed
+                    } else if matches!(outcome, ApprovalOutcome::Cancelled) {
+                        Err(CANCELLED.into())
+                    } else if matches!(outcome, ApprovalOutcome::Allowed)
                         && name == "read_file"
                         && let Some(image) = self.read_image(&args)
                     {
                         image
-                    } else if allowed && name == "bash" {
-                        // Patchwork runs it, so it can carry on as a job past its time limit.
+                    } else if matches!(outcome, ApprovalOutcome::Allowed) && name == "bash" {
                         self.call_own(&call.id, name, &args, NO_RESULT)
-                    } else if allowed {
+                    } else if matches!(outcome, ApprovalOutcome::Allowed) {
                         let result = self
                             .prefetched
                             .remove(&call.id)
@@ -351,15 +359,19 @@ impl Agent {
             _ => !tool.read_only,
         };
         let (server, name) = (tool.server.clone(), tool.tool.clone());
-        if !self.approve(
+        match self.approve_outcome(
             id,
             &format!("Use {name} from {server}"),
             &args.to_string(),
             Target::new(PermissionKind::Mcp, [format!("{server}/{name}")]),
             asks,
         ) {
-            self.denied = true;
-            return Err(DENIED.into());
+            ApprovalOutcome::Allowed => {}
+            ApprovalOutcome::Cancelled => return Err(CANCELLED.into()),
+            ApprovalOutcome::Denied => {
+                self.denied = true;
+                return Err(DENIED.into());
+            }
         }
         emit(
             &json!({"type": "api.mcp_call", "id": id, "server": server, "tool": name, "arguments": args}),
@@ -408,22 +420,25 @@ impl Agent {
         }
     }
 
-    /// Asks Patchwork for an approval, or with `asks` false for the permission rules' answer to a
-    /// call the access mode runs without asking, and waits for the answer.
-    pub(super) fn approve(
+    pub(super) fn approve_outcome(
         &mut self,
         id: &str,
         title: &str,
         detail: &str,
         target: Target,
         asks: bool,
-    ) -> bool {
+    ) -> ApprovalOutcome {
         let Target { kind, resources } = target;
         emit(&json!({
             "type": if asks { "api.approval" } else { "api.check" }, "id": id, "title": title, "detail": detail,
             "kind": kind, "resources": resources,
         }));
-        self.wait(id).is_some_and(|reply| reply["allow"] == true)
+        match self.wait(id) {
+            Some(reply) if reply["allow"] == true => ApprovalOutcome::Allowed,
+            Some(reply) if reply["cancel"] == true => ApprovalOutcome::Cancelled,
+            None => ApprovalOutcome::Cancelled,
+            Some(_) => ApprovalOutcome::Denied,
+        }
     }
 
     pub(super) fn ask(&mut self, id: &str, args: &Value) -> Result<String, Error> {
@@ -450,6 +465,9 @@ impl Agent {
         let reply = self
             .wait(id)
             .ok_or("The turn ended before the user answered")?;
+        if reply["cancel"] == true {
+            return Err(CANCELLED.into());
+        }
         if reply["allow"] != true {
             return Err(
                 "The user dismissed the questions. Carry on with your best judgment.".into(),

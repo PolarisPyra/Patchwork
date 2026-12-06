@@ -44,6 +44,10 @@ pub(super) fn question(v: &Value) -> Option<Parsed> {
             description: String::new(),
         });
     }
+    let deny_option = options
+        .iter()
+        .find(|o| o["kind"].as_str() == Some("reject_once"))
+        .and_then(|o| o["optionId"].as_str());
     let text = params["toolCall"]["title"]
         .as_str()
         .map(str::trim)
@@ -52,7 +56,7 @@ pub(super) fn question(v: &Value) -> Option<Parsed> {
     Some(Parsed::Approval {
         title: "Question".into(),
         detail: text.into(),
-        reply: json!({"id": v["id"], "question": id, "picks": picks}),
+        reply: json!({"id": v["id"], "question": id, "picks": picks, "deny_option": deny_option}),
         questions: vec![Question {
             id: id.into(),
             header: "Question".into(),

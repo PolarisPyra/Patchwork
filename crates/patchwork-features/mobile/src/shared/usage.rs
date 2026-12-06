@@ -129,7 +129,7 @@ fn header_bar(t: &Theme, cx: &mut Context<'_, Overlay>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .text_size(px(fs_md()))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text)
                 .child("Usage"),
         )
@@ -273,7 +273,7 @@ fn agent_section(agent: &AgentUsage, state: SectionState, now: u64, t: &Theme) -
         Button::new(SharedString::from(format!("usage-refresh-{}", agent.id)))
             .ghost()
             .accessibility_label(refresh_label)
-            .size(px(36.))
+            .size(px(crate::shared::TOUCH))
             .p_0()
             .mr_neg_2()
             .flex_none()
@@ -333,7 +333,7 @@ fn agent_section(agent: &AgentUsage, state: SectionState, now: u64, t: &Theme) -
                                 .truncate()
                                 .text_size(px(fs_sm()))
                                 .line_height(px(name_line))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight::BOLD)
                                 .child(agent.name.clone()),
                         )
                         .children(refresh),
@@ -449,7 +449,7 @@ fn limit_row(agent_id: &str, window: &UsageWindow, now: u64, t: &Theme) -> AnyEl
                     div()
                         .ml_auto()
                         .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(if share >= RUNNING_LOW {
                             colour
                         } else {

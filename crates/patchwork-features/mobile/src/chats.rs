@@ -191,7 +191,11 @@ impl Focusable for ChatsScreen {
 pub(crate) fn approval_counts(approvals: &[PendingApproval]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for approval in approvals {
-        *counts.entry(approval.chat_id.clone()).or_insert(0) += 1;
+        let key = approval
+            .parent_chat_id
+            .as_deref()
+            .unwrap_or(&approval.chat_id);
+        *counts.entry(key.to_string()).or_insert(0) += 1;
     }
     counts
 }
@@ -208,7 +212,7 @@ pub(crate) fn approval_badge(count: usize, t: &Theme) -> gpui::Div {
         .bg(t.warning_soft)
         .text_color(t.warning)
         .text_size(px(fs_xs()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::BOLD)
         .font_features(tabular_figures())
         .child(icon(IconName::Bell, 11.))
         .child(count.to_string())

@@ -11,6 +11,7 @@
 use crate::harness::Error;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -33,25 +34,116 @@ pub fn run() -> i32 {
         _ => AgentKind::Antigravity,
     };
     let _ = std::io::stdin().read_to_string(&mut input);
-    let call: Value = serde_json::from_str(&input).unwrap_or_default();
+    let call: Value = match serde_json::from_str(&input) {
+        Ok(value) => value,
+        Err(error) => {
+            report_diagnostic(agent, "parse_failure", &error.to_string());
+            let refusal = Some(
+                "Patchwork could not read this tool call to check it against its rules".to_string(),
+            );
+            let answer = crate::harness::permission_hook::answer(agent, refusal);
+            let mut stdout = std::io::stdout();
+            let _ = stdout
+                .write_all(answer.as_bytes())
+                .and_then(|()| stdout.flush());
+            return 0;
+        }
+    };
     let request = match agent {
         AgentKind::Codex => codex_call(&call),
-        // A rule resolves the paths a call names by the folder the turn works in.
         AgentKind::Claude => claude_call(&call, &root_of_env()),
         _ => antigravity_call(&call),
     };
-    let refusal = match request {
-        Some((title, detail, target)) => {
-            ask(&title, &detail, &target).unwrap_or_else(|e| Some(e.to_string()))
+    let (checked, refusal) = if let Some((title, detail, target)) = request {
+        (
+            true,
+            ask(&title, &detail, &target).unwrap_or_else(|e| Some(e.to_string())),
+        )
+    } else {
+        if let Some(tool) = unmapped_tool_name(agent, &call) {
+            report_diagnostic(agent, "unmapped_tool", tool);
         }
-        None => None,
+        (false, None)
     };
-    let answer = crate::harness::permission_hook::answer(agent, refusal);
+    let answer = if !checked && refusal.is_none() && agent == AgentKind::Antigravity {
+        String::new()
+    } else {
+        crate::harness::permission_hook::answer(agent, refusal)
+    };
     let mut stdout = std::io::stdout();
     let _ = stdout
         .write_all(answer.as_bytes())
         .and_then(|()| stdout.flush());
     0
+}
+
+fn unmapped_tool_name(agent: AgentKind, call: &Value) -> Option<&str> {
+    let tool = match agent {
+        AgentKind::Antigravity => call["toolCall"]["name"].as_str()?,
+        _ => call["tool_name"].as_str()?,
+    };
+    let known_benign = matches!(
+        tool,
+        "TodoWrite"
+            | "TaskCreate"
+            | "TaskUpdate"
+            | "TaskList"
+            | "TaskGet"
+            | "AskUserQuestion"
+            | "ExitPlanMode"
+            | "EnterPlanMode"
+            | "update_plan"
+            | "ask_question"
+            | "ask_user"
+            | "update_steps"
+            | "notify_user"
+    );
+    (!tool.is_empty() && !known_benign).then_some(tool)
+}
+
+fn report_diagnostic(agent: AgentKind, event: &str, detail: &str) {
+    let Some(context) = std::env::var(ENV)
+        .ok()
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+    else {
+        return;
+    };
+    let relay = match context["port"].as_u64() {
+        Some(_) => context,
+        None => match context["relay"]
+            .as_str()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        {
+            Some(relay) => relay,
+            None => return,
+        },
+    };
+    let Some(port) = relay["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p != 0)
+    else {
+        return;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(200),
+    ) else {
+        return;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let payload = json!({
+        "token": relay["token"],
+        "hook_diagnostic": {
+            "event": event,
+            "agent": format!("{agent:?}"),
+            "detail": detail,
+        }
+    });
+    let _ = writeln!(stream, "{payload}");
+    let _ = stream.flush();
 }
 
 /// Asks Patchwork about a call; the answer is why it is refused, or None to let it run.
@@ -76,24 +168,36 @@ fn ask(title: &str, detail: &str, target: &Target) -> Result<Option<String>, Err
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .ok_or(UNREACHABLE)?,
     };
-    let port = u16::try_from(relay["port"].as_u64().unwrap_or_default())
-        .map_err(|_discarded| UNREACHABLE)?;
+    let port = relay["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p != 0)
+        .ok_or(UNREACHABLE)?;
     let mut stream = connect(port).map_err(|_discarded| UNREACHABLE)?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let hello = json!({"token": relay["token"], "hook": {
         "chat": context["chat"], "root": context["root"],
         "title": title, "detail": detail, "kind": target.kind, "resources": target.resources,
     }});
     writeln!(stream, "{hello}").map_err(|_| UNREACHABLE)?;
+    let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    BufReader::new(stream)
-        .read_line(&mut line)
-        .map_err(|_discarded| UNREACHABLE)?;
-    let answer: Value = serde_json::from_str(&line).map_err(|_discarded| UNREACHABLE)?;
-    Ok(answer["deny"].as_str().map(String::from))
+    loop {
+        line.clear();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|_discarded| UNREACHABLE)?;
+        if read == 0 {
+            return Err(UNREACHABLE.into());
+        }
+        let answer: Value = serde_json::from_str(&line).map_err(|_discarded| UNREACHABLE)?;
+        if answer["keepalive"] == true {
+            continue;
+        }
+        return Ok(answer["deny"].as_str().map(String::from));
+    }
 }
 
-/// Connects to the relay, trying once more after a moment: it accepts one client at a time here,
-/// and may be busy answering another call.
 fn connect(port: u16) -> std::io::Result<std::net::TcpStream> {
     let mut attempt = 0;
     loop {

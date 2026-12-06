@@ -25,6 +25,8 @@ pub(crate) struct Screens {
     pub(crate) drawer: drawer::State,
     pub(crate) chats: chats::State,
     pub(crate) chat: chat::State,
+    pub(crate) approvals: approvals::State,
+    pub(crate) archived: archived::State,
     pub(crate) settings: settings::State,
 }
 
@@ -86,7 +88,7 @@ pub(crate) fn swipes_back(shell: &Shell) -> bool {
     }
 }
 
-/// What a swipe back from the shown screen uncovers, drawn beneath it as the swipe goes.
+/// What a swipe back from the shown screen uncovers, kept drawn beneath it so a swipe starts at once.
 pub(crate) fn beneath(shell: &Shell, cx: &App) -> Option<Element> {
     if has_back(shell) {
         return (shell.nav.shown == Screen::Settings)
@@ -94,7 +96,12 @@ pub(crate) fn beneath(shell: &Shell, cx: &App) -> Option<Element> {
     }
     let previous = *shell.nav.history.last()?;
     shell.nav.beneath.set(true);
-    let under = view_of(shell, previous, cx).with_key(previous.key());
+    let key = if previous == shell.nav.shown {
+        "beneath"
+    } else {
+        previous.key()
+    };
+    let under = view_of(shell, previous, cx).with_key(key);
     shell.nav.beneath.set(false);
     Some(under)
 }

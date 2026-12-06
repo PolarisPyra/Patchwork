@@ -124,8 +124,9 @@ impl ChatAppHooks for Hooks {
         dispatcher: &str,
         chat_id: &str,
         text: &str,
+        approval_id: Option<&str>,
     ) -> Result<String, Error> {
-        watch::Watch::answer_for_dispatcher(core, dispatcher, chat_id, text)
+        watch::Watch::answer_for_dispatcher(core, dispatcher, chat_id, text, approval_id)
     }
 }
 

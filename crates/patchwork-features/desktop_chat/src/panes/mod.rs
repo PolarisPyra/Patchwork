@@ -151,11 +151,10 @@ pub trait PanesExt: ChatWindow {
         let key = project.map(str::to_owned);
         if !self.layouts.contains_key(&key) {
             let id = self.next_pane();
-            self.layouts.insert(key.clone(), Layout::new(id));
+            return self.layouts.entry(key).or_insert_with(|| Layout::new(id));
         }
-        self.layouts
-            .get_mut(&key)
-            .expect("the layout was just made")
+        let id = self.pane_seq + 1;
+        self.layouts.entry(key).or_insert_with(|| Layout::new(id))
     }
 
     /// The layout whose panes show: that of the open chat's project, or of the project picked

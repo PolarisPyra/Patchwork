@@ -6,7 +6,6 @@
 
 use crate::core::chats::{ApprovalExt};
 use crate::core::Error;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -35,7 +34,7 @@ impl Runner {
     ) -> Result<String, Error> {
         let ask = SecretAsk::parse(args)?;
         let message_id = reply_id(core, chat_id).ok_or("This turn is no longer running")?;
-        let flags = self.turn_flags(chat_id)?;
+        let turn_stopped = self.turn_stop_check(chat_id)?;
         let approval = Approval {
             secret: Some(Secret {
                 placeholder: ask.placeholder,
@@ -58,7 +57,7 @@ impl Runner {
             match answers.recv_timeout(POLL) {
                 Ok(file) => break Ok(file),
                 Err(RecvTimeoutError::Timeout) => {
-                    let status = if stopped() || flags.iter().any(|f| f.load(Ordering::SeqCst)) {
+                    let status = if stopped() || turn_stopped() {
                         SecretStatus::Cancelled
                     } else if Instant::now() >= deadline {
                         SecretStatus::TimedOut

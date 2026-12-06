@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Build
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -161,6 +162,11 @@ class Drawer(context: Context) : FrameLayout(context) {
             tracking = false
         }
         predictive = false
+        quick(false)
+        if (view === peek) {
+            peek = null
+            view.visibility = View.VISIBLE
+        }
         page = view
         pageMove = move
         offset(0f)
@@ -176,11 +182,16 @@ class Drawer(context: Context) : FrameLayout(context) {
     /** Takes `view` as the screen a swipe back uncovers, or lets it go. */
     fun peek(view: View, shown: Boolean) {
         if (shown) {
+            if (view === page) {
+                return
+            }
             peek = view
             view.translationX = beneath(gone)
+            view.visibility = if (gone > 0f) View.VISIBLE else View.INVISIBLE
         } else if (view === peek) {
             peek = null
             view.translationX = 0f
+            view.visibility = View.VISIBLE
         }
     }
 
@@ -191,6 +202,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         }
         stopBack()
         predictive = true
+        quick(true)
         Loom.send(0L, Loom.SWIPE, null, 1f, 0f)
         return true
     }
@@ -231,7 +243,23 @@ class Drawer(context: Context) : FrameLayout(context) {
     private fun offset(x: Float) {
         gone = x
         page?.translationX = x
-        peek?.translationX = beneath(x)
+        val under = peek ?: return
+        under.translationX = beneath(x)
+        val visibility = if (x > 0f) View.VISIBLE else View.INVISIBLE
+        if (under.visibility != visibility) {
+            under.visibility = visibility
+        }
+    }
+
+    private fun quick(on: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            return
+        }
+        val rate =
+            if (on) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        setRequestedFrameRate(rate)
+        page?.setRequestedFrameRate(rate)
+        peek?.setRequestedFrameRate(rate)
     }
 
     private fun stopBack() {
@@ -247,7 +275,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         val target = if (leave) w else 0f
         val animator = ValueAnimator.ofFloat(gone, target)
         animator.duration = if (w > 0) (SETTLE_MS * abs(target - gone) / w).toLong() else 0L
-        animator.interpolator = DecelerateInterpolator()
+        animator.interpolator = DecelerateInterpolator(1.5f)
         animator.addUpdateListener { a -> offset(a.animatedValue as Float) }
         animator.addListener(
             object : AnimatorListenerAdapter() {
@@ -262,6 +290,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                         return
                     }
                     backSettle = null
+                    quick(false)
                     if (leave) {
                         Loom.send(0L, Loom.BACK, null, 0f, 0f)
                     } else {
@@ -465,6 +494,7 @@ class Drawer(context: Context) : FrameLayout(context) {
             return false
         }
         stopBack()
+        quick(true)
         dragging = true
         backing = true
         startX = x

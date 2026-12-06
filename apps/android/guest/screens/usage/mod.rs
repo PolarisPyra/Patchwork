@@ -7,6 +7,7 @@ use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Session, UsageStore};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_lg, theme};
+use patchwork_mobile::shared::TOUCH;
 use patchwork_mobile::shared::time::{ago_ms, now_ms};
 use patchwork_protocol::usage::{AgentUsage, UsageWindow};
 
@@ -72,7 +73,7 @@ fn empty(usage: &UsageStore, t: &Theme) -> Vec<Element> {
         quiet("Unable to get usage stats", t),
         row().with_key("retry").with_child(
             row()
-                .h(36.0)
+                .h(TOUCH)
                 .pad_h(14.0)
                 .justify("center")
                 .radius(radius_lg())

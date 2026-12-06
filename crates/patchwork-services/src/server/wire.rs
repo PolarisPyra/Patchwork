@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use patchwork_protocol::chats as client;
@@ -134,7 +134,7 @@ const OUTPUT_MAX: usize = 4000;
 const MESSAGE_OUTPUTS: usize = 256 * 1024;
 
 /// The most bytes of tool output a chat's messages are listed with.
-const LIST_OUTPUTS: usize = 4 * 1024 * 1024;
+const LIST_OUTPUTS: usize = 512 * 1024;
 
 fn clip_output(output: &str) -> String {
     let trimmed = output.trim();
@@ -163,46 +163,64 @@ pub(super) fn parts(m: &Message, left: &mut usize) -> Vec<wire::Part> {
         *left -= size;
         with_output.insert(call.id.as_str());
     }
-    let tool = |id: &str| {
+    let tool_map: Option<HashMap<&str, usize>> = (m.tools.len() > 8).then(|| {
         m.tools
             .iter()
-            .find(|t| t.id == id)
-            .map(|t| wire::Part::Tool {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                summary: t.summary.clone(),
-                status: match t.status {
-                    StepStatus::Pending | StepStatus::Running => ToolStatus::Running,
-                    StepStatus::Done => ToolStatus::Done,
-                    StepStatus::Error => ToolStatus::Failed,
-                },
-                output: if with_output.contains(id) {
-                    clip_output(t.output.as_deref().unwrap_or_default())
-                } else {
-                    String::new()
-                },
-            })
-    };
-    let approval = |id: &str| {
+            .enumerate()
+            .map(|(i, t)| (t.id.as_str(), i))
+            .collect()
+    });
+    let approval_map: Option<HashMap<&str, usize>> = (m.approvals.len() > 8).then(|| {
         m.approvals
             .iter()
-            .find(|a| a.id == id)
-            .map(|a| wire::Part::Approval {
-                id: a.id.clone(),
-                title: a.title.clone(),
-                detail: a.detail.clone(),
-                questions: a.questions.clone(),
-                state: match a.status {
-                    ApprovalStatus::Pending => ApprovalState::Pending,
-                    ApprovalStatus::Allowed => ApprovalState::Allowed,
-                    ApprovalStatus::Denied => ApprovalState::Denied,
-                },
-                answers: a
-                    .answers
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect::<BTreeMap<_, _>>(),
-            })
+            .enumerate()
+            .map(|(i, a)| (a.id.as_str(), i))
+            .collect()
+    });
+    let tool = |id: &str| {
+        let found = match &tool_map {
+            Some(map) => map.get(id).and_then(|&i| m.tools.get(i)),
+            None => m.tools.iter().find(|t| t.id == id),
+        };
+        found.map(|t| wire::Part::Tool {
+            id: t.id.clone(),
+            name: t.name.clone(),
+            summary: t.summary.clone(),
+            status: match t.status {
+                StepStatus::Pending | StepStatus::Running => ToolStatus::Running,
+                StepStatus::Done => ToolStatus::Done,
+                StepStatus::Error => ToolStatus::Failed,
+            },
+            output: if with_output.contains(id) {
+                clip_output(t.output.as_deref().unwrap_or_default())
+            } else {
+                String::new()
+            },
+        })
+    };
+    let approval = |id: &str| {
+        let found = match &approval_map {
+            Some(map) => map.get(id).and_then(|&i| m.approvals.get(i)),
+            None => m.approvals.iter().find(|a| a.id == id),
+        };
+        found.map(|a| wire::Part::Approval {
+            id: a.id.clone(),
+            title: a.title.clone(),
+            detail: a.detail.clone(),
+            questions: a.questions.clone(),
+            state: match a.status {
+                ApprovalStatus::Pending => ApprovalState::Pending,
+                ApprovalStatus::Allowed => ApprovalState::Allowed,
+                ApprovalStatus::Denied => ApprovalState::Denied,
+                ApprovalStatus::Expired => ApprovalState::Expired,
+            },
+            answers: a
+                .answers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect::<BTreeMap<_, _>>(),
+            secret: a.secret.is_some(),
+        })
     };
     let mut parts = Vec::new();
     if m.parts.is_empty() {

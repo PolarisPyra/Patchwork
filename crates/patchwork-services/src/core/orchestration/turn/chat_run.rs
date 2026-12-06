@@ -4,6 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::core::orchestration) enum HookDecision {
+    Allowed,
+    Declined,
+    Lapsed,
+}
 
 use crate::core::orchestration::capabilities::Ran;
 use crate::core::orchestration::tasks::delegate::Called;
@@ -27,10 +35,10 @@ pub(in crate::core::orchestration) struct ChatRun {
     /// queue, so a withdrawal sees both in the same order.
     pub(in crate::core::orchestration) handed_over: HashSet<String>,
     /// Permission hooks waiting for the user, by approval id.
-    pub(in crate::core::orchestration) hooks: HashMap<String, Sender<bool>>,
+    pub(in crate::core::orchestration) hooks: HashMap<String, Sender<HookDecision>>,
     /// Calls the user allowed through a hook, so the agent's own request for them is not asked
     /// again.
-    pub(in crate::core::orchestration) grants: Vec<Target>,
+    pub(in crate::core::orchestration) grants: Vec<(Target, Instant)>,
     /// Calls that start a sub agent on another agent, from when the reply shows one until the
     /// sub agent it starts takes it up.
     pub(in crate::core::orchestration) delegated: Vec<Called>,

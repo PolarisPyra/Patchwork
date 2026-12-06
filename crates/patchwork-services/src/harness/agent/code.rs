@@ -401,24 +401,31 @@ impl Agent {
             };
             let shown = crate::harness::tools::shown(&revert.path, &self.root);
             let args = json!({"path": revert.path});
-            let allowed = match crate::harness::tools::approval(
+            let outcome = match crate::harness::tools::approval(
                 "write_file",
                 &args,
                 self.request.mode,
                 &self.root,
             ) {
-                Some((_, detail, target, asks)) => self.approve(
+                Some((_, detail, target, asks)) => self.approve_outcome(
                     &format!("{call_id}-undo-{}", i + 1),
                     "Undo a file change",
                     &detail,
                     target,
                     asks,
                 ),
-                None => true,
+                None => super::calls::ApprovalOutcome::Allowed,
             };
-            if !allowed {
-                failed.push(format!("{shown}: the user denied it"));
-                continue;
+            match outcome {
+                super::calls::ApprovalOutcome::Allowed => {}
+                super::calls::ApprovalOutcome::Denied => {
+                    failed.push(format!("{shown}: the user denied it"));
+                    continue;
+                }
+                super::calls::ApprovalOutcome::Cancelled => {
+                    store.save(&mut execution)?;
+                    return Err("The turn was stopped.".into());
+                }
             }
             match revert.apply() {
                 Ok(()) => {

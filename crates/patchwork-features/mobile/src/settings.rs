@@ -655,44 +655,36 @@ impl SettingsScreen {
         };
         let reconnecting = session.connection.error.as_deref() == Some("Reconnecting");
         let update = Update::now(cx);
-        let (pill_surface, pill_ink, pill_label) = if reconnecting {
-            (t.bg_hover, t.text_muted, "Reconnecting")
+        let (status_ink, status_label) = if reconnecting {
+            (t.text_muted, "Reconnecting")
         } else if !crate::shared::DEV_BUILD && matches!(update, Update::Required { .. }) {
-            (t.warning_soft, t.warning, "Update required")
+            (t.warning, "Update required")
         } else if !crate::shared::DEV_BUILD && matches!(update, Update::DesktopTooOld(_)) {
-            (t.warning_soft, t.warning, "Computer too old")
+            (t.warning, "Computer too old")
         } else {
-            (t.success_soft(), t.success, "Connected")
+            (t.success, "Connected")
         };
         let avatar = div()
             .flex_none()
             .size(px(40.))
             .rounded_full()
             .bg(t.bg_hover)
-            .border_1()
-            .border_color(t.border)
             .flex()
             .items_center()
             .justify_center()
             .child(icon(IconName::Desktop, 20.).text_color(t.text));
-        let pill = div()
+        let status = div()
             .flex_none()
-            .px_2p5()
-            .py_1()
-            .rounded_full()
-            .bg(pill_surface)
             .text_size(px(fs_xs()))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(pill_ink)
-            .child(pill_label);
+            .font_weight(FontWeight::BOLD)
+            .text_color(status_ink)
+            .child(status_label);
         h_flex()
             .w_full()
             .min_w_0()
             .gap_3()
             .p_4()
             .rounded(px(CARD_RADIUS))
-            .border_1()
-            .border_color(t.border)
             .bg(t.bg_panel)
             .child(avatar)
             .child(
@@ -704,13 +696,13 @@ impl SettingsScreen {
                         div()
                             .truncate()
                             .text_size(px(fs_md()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(t.text)
                             .child(title),
                     )
                     .children((!subtitle.is_empty()).then(|| note(subtitle, t).truncate())),
             )
-            .child(pill)
+            .child(status)
     }
 
     /// The Connection group: Paired devices sub-page, Capabilities & protocol sub-page, and
@@ -724,7 +716,7 @@ impl SettingsScreen {
         let devices_sub = if let Some(error) = &session.devices.error {
             explain(error)
         } else {
-            "Manage phones, browsers, and computers".to_string()
+            String::new()
         };
         let devices_row = interactive_row(
             "settings.nav.devices",
@@ -794,7 +786,7 @@ impl SettingsScreen {
             "settings.refresh",
             IconName::ArrowsClockwise,
             "Refresh connection",
-            "Re-check capabilities, projects, and devices",
+            "",
             div(),
             t,
         )
@@ -827,7 +819,7 @@ impl SettingsScreen {
             .child(
                 div()
                     .text_size(px(fs_md()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.text)
                     .child("Color mode"),
             )
@@ -866,21 +858,13 @@ impl SettingsScreen {
                     );
                 }),
         );
-        let oled_row = row(
-            IconName::Moon,
-            "True black (OLED)",
-            "Pure black surfaces in dark mode",
-            oled_switch,
-            t,
-        );
+        let oled_row = row(IconName::Moon, "True black", "", oled_switch, t);
 
         let size_picker = h_flex()
             .gap_1()
             .p_0p5()
             .rounded_full()
             .bg(t.bg_app)
-            .border_1()
-            .border_color(t.border)
             .children(
                 [
                     (TextSize::Small, "S", "settings.text-size.small"),
@@ -894,8 +878,8 @@ impl SettingsScreen {
                         .id(id)
                         .debug_selector(move || id.to_string())
                         .cursor_pointer()
-                        .h(px(34.))
-                        .min_w(px(36.))
+                        .h(px(TOUCH))
+                        .min_w(px(TOUCH))
                         .px_2p5()
                         .rounded_full()
                         .flex()
@@ -903,7 +887,7 @@ impl SettingsScreen {
                         .justify_center()
                         .text_size(px(fs_sm()))
                         .font_weight(if selected {
-                            FontWeight::SEMIBOLD
+                            FontWeight::BOLD
                         } else {
                             FontWeight::NORMAL
                         })
@@ -934,13 +918,7 @@ impl SettingsScreen {
                         .child(label)
                 }),
             );
-        let text_size_row = row(
-            IconName::TextB,
-            "Text size",
-            "Interface and chat text",
-            size_picker,
-            t,
-        );
+        let text_size_row = row(IconName::TextB, "Text size", "", size_picker, t);
 
         group(
             Some("Appearance"),
@@ -976,13 +954,7 @@ impl SettingsScreen {
                     }
                 }),
         );
-        let haptics_row = row(
-            IconName::Sparkle,
-            "Haptic feedback",
-            "Vibrate on send and controls",
-            haptics_switch,
-            t,
-        );
+        let haptics_row = row(IconName::Sparkle, "Haptic feedback", "", haptics_switch, t);
 
         let hud = Hud::get(cx);
         let fps_switch = div().debug_selector(|| "settings.frame-rate".into()).child(
@@ -1009,13 +981,7 @@ impl SettingsScreen {
                     );
                 }),
         );
-        let fps_row = row(
-            IconName::Gauge,
-            "Framerate",
-            "Show an FPS overlay",
-            fps_switch,
-            t,
-        );
+        let fps_row = row(IconName::Gauge, "Framerate", "", fps_switch, t);
 
         group(
             Some("App"),
@@ -1242,7 +1208,7 @@ impl SettingsScreen {
                     .child(
                         div()
                             .text_size(px(fs_md()))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(t.danger)
                             .child("Unpair this phone"),
                     ),
@@ -1267,12 +1233,8 @@ impl SettingsScreen {
         for (device, this) in store.list.iter().zip(mine) {
             let trailing: AnyElement = if this {
                 div()
-                    .px_2p5()
-                    .py_1()
-                    .rounded_full()
-                    .bg(t.bg_hover)
                     .text_size(px(fs_xs()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.text_muted)
                     .child("This phone")
                     .into_any_element()
@@ -1289,7 +1251,7 @@ impl SettingsScreen {
                     .items_center()
                     .justify_center()
                     .text_size(px(fs_sm()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.danger)
                     .active(|b| b.opacity(0.6))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1321,7 +1283,7 @@ impl SettingsScreen {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(fs_md()))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(t.text)
                                     .child(device.name.clone()),
                             )
@@ -1388,19 +1350,14 @@ impl SettingsScreen {
         let server = Session::get(cx).server.as_ref();
         let local_bits = local.effective_features();
 
-        let (peer_value, verdict_label, verdict_surface, verdict_ink, negotiated_hex) = match server
-        {
+        let (peer_value, verdict_label, verdict_ink, negotiated_hex) = match server {
             Some(info) => {
                 let peer_bits = info.capabilities.effective_features();
                 let negotiated = local.negotiated_features(info.capabilities);
-                let (label, surface, ink) = match local.check(info.capabilities) {
-                    Compatibility::Compatible => ("Compatible", t.success_soft(), t.success),
-                    Compatibility::LocalTooOld { .. } => {
-                        ("App update required", t.warning_soft, t.warning)
-                    }
-                    Compatibility::PeerTooOld { .. } => {
-                        ("Computer too old", t.warning_soft, t.warning)
-                    }
+                let (label, ink) = match local.check(info.capabilities) {
+                    Compatibility::Compatible => ("Compatible", t.success),
+                    Compatibility::LocalTooOld { .. } => ("App update required", t.warning),
+                    Compatibility::PeerTooOld { .. } => ("Computer too old", t.warning),
                 };
                 (
                     format!(
@@ -1411,7 +1368,6 @@ impl SettingsScreen {
                         peer_bits.bits(),
                     ),
                     label,
-                    surface,
                     ink,
                     format!("{:#x}", negotiated.bits()),
                 )
@@ -1419,9 +1375,8 @@ impl SettingsScreen {
             None => (
                 "Not loaded".to_string(),
                 "Checking",
-                t.bg_hover,
                 t.text_muted,
-                "\u{2014}".to_string(),
+                "\u{2026}".to_string(),
             ),
         };
 
@@ -1445,12 +1400,8 @@ impl SettingsScreen {
                 "Negotiated bitmask",
                 format!("Active mask {negotiated_hex}"),
                 div()
-                    .px_2p5()
-                    .py_1()
-                    .rounded_full()
-                    .bg(verdict_surface)
                     .text_size(px(fs_xs()))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(verdict_ink)
                     .child(verdict_label),
                 t,
@@ -1464,12 +1415,12 @@ impl SettingsScreen {
             .map(|(idx, (bit, name))| {
                 let local_has = local_bits.contains(*bit);
                 let peer_has = server.map(|info| info.has_feature(*bit));
-                let (status, bg, fg) = match (local_has, peer_has) {
-                    (true, Some(true)) => ("Active", t.success_soft(), t.success),
-                    (true, Some(false)) => ("Phone only", t.warning_soft, t.warning),
-                    (false, Some(true)) => ("Computer only", t.bg_hover, t.text_muted),
-                    (false, Some(false)) => ("Unavailable", t.bg_hover, t.text_muted),
-                    (_, None) => ("Unknown", t.bg_hover, t.text_muted),
+                let (status, fg) = match (local_has, peer_has) {
+                    (true, Some(true)) => ("Active", t.success),
+                    (true, Some(false)) => ("Phone only", t.warning),
+                    (false, Some(true)) => ("Computer only", t.text_muted),
+                    (false, Some(false)) => ("Unavailable", t.text_muted),
+                    (_, None) => ("Unknown", t.text_muted),
                 };
                 h_flex()
                     .w_full()
@@ -1495,12 +1446,8 @@ impl SettingsScreen {
                     .child(
                         div()
                             .flex_none()
-                            .px_2p5()
-                            .py_1()
-                            .rounded_full()
-                            .bg(bg)
                             .text_size(px(fs_xs()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(fg)
                             .child(status),
                     )
@@ -1698,7 +1645,7 @@ fn top_bar(left: impl IntoElement, title: &'static str, t: &Theme) -> Div {
                 .truncate()
                 .text_center()
                 .text_size(px(BAR_TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text)
                 .child(title),
         )
@@ -1709,19 +1656,11 @@ fn top_bar(left: impl IntoElement, title: &'static str, t: &Theme) -> Div {
 /// A grouped section: optional quiet label, then a 16dp rounded card with a 1px hairline border
 /// and 1px hairline separators between rows, matching Claude's settings cards.
 fn group(label: Option<&'static str>, rows: Vec<AnyElement>, t: &Theme) -> Div {
-    let mut items = Vec::with_capacity(rows.len() * 2);
-    for (idx, row) in rows.into_iter().enumerate() {
-        if idx > 0 {
-            items.push(div().w_full().h(px(1.)).bg(t.border).into_any_element());
-        }
-        items.push(row);
-    }
     let card = v_flex()
+        .gap_1()
         .rounded(px(CARD_RADIUS))
-        .border_1()
-        .border_color(t.border)
         .bg(t.bg_panel)
-        .children(items);
+        .children(rows);
     v_flex()
         .gap_2()
         .children(label.map(|label| section_label(label, t)))
@@ -1733,7 +1672,7 @@ fn section_label(text: &'static str, t: &Theme) -> Div {
     div()
         .px_3()
         .text_size(px(fs_sm()))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::BOLD)
         .text_color(t.text_muted)
         .child(text)
 }
@@ -1797,7 +1736,7 @@ fn chevron_trailing(value: Option<String>, tint: Hsla, t: &Theme) -> Div {
         .children(value.map(|v| {
             div()
                 .text_size(px(fs_sm()))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::BOLD)
                 .text_color(tint)
                 .child(v)
         }))
@@ -1832,19 +1771,6 @@ fn color_mode_tile(mode: ColorMode, prefs: MobilePrefs, t: &Theme) -> gpui::Stat
             .h(px(58.))
             .child(mini_preview(&dark, false).rounded(inner_radius)),
     };
-    let badge = selected.then(|| {
-        div()
-            .absolute()
-            .right(px(5.))
-            .bottom(px(5.))
-            .size(px(18.))
-            .rounded_full()
-            .bg(t.accent)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(IconName::Check, 11.).text_color(t.text_on_accent))
-    });
     let id = match mode {
         ColorMode::System => "settings.theme.system",
         ColorMode::Light => "settings.theme.light",
@@ -1877,28 +1803,17 @@ fn color_mode_tile(mode: ColorMode, prefs: MobilePrefs, t: &Theme) -> gpui::Stat
                 .items_center()
                 .child(
                     div()
-                        .relative()
                         .w_full()
                         .rounded(px(12.))
                         .p(px(2.))
                         .border_2()
                         .border_color(if selected { t.accent } else { t.border })
-                        .child(preview)
-                        .children(badge),
+                        .child(preview),
                 )
                 .child(
                     div()
                         .text_size(px(fs_xs()))
-                        .font_weight(if selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if selected {
-                            t.accent_text
-                        } else {
-                            t.text_muted
-                        })
+                        .text_color(if selected { t.text } else { t.text_muted })
                         .child(mode.label()),
                 ),
         )

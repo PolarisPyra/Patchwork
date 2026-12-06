@@ -29,9 +29,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// explanation naming what to do, and the release to install when the computer is newer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {
-    pub(crate) title: String,
-    pub(crate) note: String,
-    pub(crate) update: Option<AppRelease>,
+    pub title: String,
+    pub note: String,
+    pub update: Option<AppRelease>,
 }
 
 /// Checks whether `action` (requiring `feature`) can run against the session's Patchwork; returns
@@ -230,7 +230,7 @@ pub fn banner(t: &Theme, cx: &App) -> Option<Div> {
                             .child(
                                 div()
                                     .text_size(px(fs_md()))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(t.text)
                                     .child(gap.title),
                             )

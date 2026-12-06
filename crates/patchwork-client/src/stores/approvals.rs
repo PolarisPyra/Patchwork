@@ -2,7 +2,8 @@
 
 // Rust guideline compliant 2026-10-09
 
-use patchwork_protocol::messages::{ApprovalState, Message, Part};
+use patchwork_protocol::messages::{ApprovalState, Message, Part, Question};
+use patchwork_protocol::turns::PendingApprovals;
 
 /// An approval or a question an agent waits on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,9 @@ pub struct PendingApproval {
     pub title: String,
     /// More of it, such as the command.
     pub detail: String,
+    pub questions: Vec<Question>,
+    pub secret: bool,
+    pub parent_chat_id: Option<String>,
 }
 
 /// Approvals the agents wait on, in every chat a push or a load has shown.
@@ -24,11 +28,18 @@ pub struct PendingApproval {
 pub struct ApprovalsStore {
     /// The approvals, in the order they were seen.
     pub list: Vec<PendingApproval>,
+    pub version: u64,
 }
 
 impl ApprovalsStore {
     /// Keeps `message`'s waiting approvals, in place of what it had before.
     pub fn note(&mut self, message: &Message) {
+        let parents: std::collections::HashMap<String, Option<String>> = self
+            .list
+            .iter()
+            .filter(|a| a.message_id == message.id)
+            .map(|a| (a.id.clone(), a.parent_chat_id.clone()))
+            .collect();
         self.forget_message(&message.id);
         self.list
             .extend(message.parts.iter().filter_map(|part| match part {
@@ -36,7 +47,9 @@ impl ApprovalsStore {
                     id,
                     title,
                     detail,
+                    questions,
                     state: ApprovalState::Pending,
+                    secret,
                     ..
                 } => Some(PendingApproval {
                     chat_id: message.chat_id.clone(),
@@ -44,9 +57,33 @@ impl ApprovalsStore {
                     id: id.clone(),
                     title: title.clone(),
                     detail: detail.clone(),
+                    questions: questions.clone(),
+                    secret: *secret,
+                    parent_chat_id: parents.get(id).cloned().flatten(),
                 }),
                 _ => None,
             }));
+    }
+
+    pub fn replace(&mut self, snapshot: PendingApprovals) {
+        if snapshot.version < self.version {
+            return;
+        }
+        self.version = snapshot.version;
+        self.list = snapshot
+            .items
+            .into_iter()
+            .map(|item| PendingApproval {
+                chat_id: item.chat_id,
+                message_id: item.message_id,
+                id: item.id,
+                title: item.title,
+                detail: item.detail,
+                questions: item.questions,
+                secret: item.secret,
+                parent_chat_id: item.parent_chat_id,
+            })
+            .collect();
     }
 
     /// Drops approval `id`, once it is answered.

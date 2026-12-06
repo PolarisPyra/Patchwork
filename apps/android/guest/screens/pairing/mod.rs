@@ -77,8 +77,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         )
     };
     let body = match &state.scan {
-        Some(scan) => scan_view(scan, t),
-        None => form(state, connecting, reason, t),
+        Some(scan) => scan_view(scan, t).with_key("pairing-scan"),
+        None => form(state, connecting, reason, t).with_key("pairing-form"),
     };
     col().bg(t.bg_app).with_child(
         scroll().with_child(
@@ -111,6 +111,7 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
     let address = field(
         "Address",
         input(&state.address, state.seq)
+            .prop("caret_color", crate::ui::color(t.accent))
             .prop("placeholder", "http://192.168.1.20:7703")
             .prop("input", "uri")
             .prop("action", "next")
@@ -124,6 +125,7 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
     let code = field(
         "Pairing code",
         input(&state.code, state.seq)
+            .prop("caret_color", crate::ui::color(t.accent))
             .prop("input", "text")
             .prop("action", "go")
             .prop("focused", state.focus_code)
@@ -182,6 +184,7 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
     if scan.camera == Camera::Running {
         camera = camera.with_child(
             col()
+                .with_key("camera-frame")
                 .absolute()
                 .prop("top", 40.0_f32)
                 .prop("left", 40.0_f32)
@@ -197,6 +200,7 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
             "Opening the camera"
         };
         let mut waiting = col()
+            .with_key("camera-waiting")
             .absolute()
             .prop("top", 0.0_f32)
             .prop("left", 0.0_f32)
@@ -216,11 +220,13 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
             waiting = waiting
                 .with_child(
                     button("Allow camera", None, false, t)
+                        .with_key("camera-allow")
                         .pad_h(16.0)
                         .tap(|shell, _| retry_camera(shell)),
                 )
                 .with_child(
                     plain_button("Open Android settings", t)
+                        .with_key("camera-settings")
                         .tap(|_, _| loom_android::call("camera_settings", "")),
                 );
         }
@@ -229,13 +235,18 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
     col()
         .pad_top(32.0)
         .gap(16.0)
-        .with_child(camera)
+        .with_child(camera.with_key("camera-box"))
         .with_children(scan.stray.then(|| {
             text("That QR code is not a Patchwork pairing code")
+                .with_key("camera-stray")
                 .size(fs_sm())
                 .fg(t.text_muted)
         }))
-        .with_child(plain_button("Type the address instead", t).tap(|shell, _| end_scan(shell)))
+        .with_child(
+            plain_button("Type the address instead", t)
+                .with_key("type-address")
+                .tap(|shell, _| end_scan(shell)),
+        )
 }
 
 /// `field` under its `label`.

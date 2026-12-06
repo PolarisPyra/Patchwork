@@ -238,6 +238,10 @@ fn codex_server_request(v: &Value) -> Parsed {
             };
         }
         _ => {
+            let method = v["method"].as_str().unwrap_or("<missing>");
+            crate::core::orchestration::approvals::diagnostics::note_unmapped_method(
+                "codex", method,
+            );
             return Parsed::Send(
                 json!({"id": v["id"], "error": {"code": -32601, "message": "Not supported by Patchwork"}})
                     .to_string(),

@@ -23,6 +23,7 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
@@ -78,6 +79,9 @@ class PatchworkActivity : Activity() {
             "copy" -> {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Patchwork", arg))
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+                }
             }
             "speech_start" -> speechStart()
             "speech_stop" -> speechStop()

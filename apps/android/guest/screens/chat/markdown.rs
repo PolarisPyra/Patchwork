@@ -47,21 +47,19 @@ pub(crate) struct Prose {
     pub(crate) runs: Vec<Run>,
     /// The addresses of its links, in the order of their runs.
     pub(crate) links: Vec<String>,
+    pub(crate) runs_prop: String,
+    pub(crate) links_prop: String,
 }
 
 impl Prose {
     /// The runs as Java reads them: `start,end,style` joined by `;`.
-    pub(crate) fn runs_prop(&self) -> String {
-        self.runs
-            .iter()
-            .map(|run| format!("{},{},{}", run.start, run.end, run.style))
-            .collect::<Vec<_>>()
-            .join(";")
+    pub(crate) fn runs_prop(&self) -> &str {
+        &self.runs_prop
     }
 
     /// The link addresses as Java reads them: one per line.
-    pub(crate) fn links_prop(&self) -> String {
-        self.links.join("\n")
+    pub(crate) fn links_prop(&self) -> &str {
+        &self.links_prop
     }
 }
 
@@ -144,6 +142,8 @@ impl Builder {
                 text: String::new(),
                 runs: Vec::new(),
                 links: Vec::new(),
+                runs_prop: String::new(),
+                links_prop: String::new(),
             },
             len: 0,
         })
@@ -191,6 +191,15 @@ impl Builder {
             }
         }
         prose.links = kept_links;
+        if !prose.runs.is_empty() {
+            prose.runs_prop = prose
+                .runs
+                .iter()
+                .map(|run| format!("{},{},{}", run.start, run.end, run.style))
+                .collect::<Vec<_>>()
+                .join(";");
+            prose.links_prop = prose.links.join("\n");
+        }
         self.blocks.push(Block::Prose(prose));
     }
 

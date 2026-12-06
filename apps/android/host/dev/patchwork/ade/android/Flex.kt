@@ -28,6 +28,7 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphFrom = 0
     private var morphShare = 1f
     private var morphNatural = 0
+    private var morphWasClipped = false
     @JvmField var sheet: Sheet? = null
 
     init {
@@ -57,6 +58,9 @@ class Flex(context: Context) : ViewGroup(context) {
         if (height == 0) {
             return
         }
+        if (morphing == null) {
+            morphWasClipped = clipToOutline
+        }
         morphing?.cancel()
         morphFrom = height
         morphShare = 0f
@@ -83,7 +87,7 @@ class Flex(context: Context) : ViewGroup(context) {
                     morphing = null
                     morphShare = 1f
                     fadeFields(1f)
-                    clipToOutline = false
+                    clipToOutline = morphWasClipped
                     requestLayout()
                 }
             }
@@ -180,6 +184,7 @@ class Flex(context: Context) : ViewGroup(context) {
             val vertical = axis == VERTICAL
             val mainBounded = if (vertical) hBounded else wBounded
             val crossBounded = if (vertical) wBounded else hBounded
+            val crossMode = MeasureSpec.getMode(if (vertical) widthSpec else heightSpec)
             val availMain = if (vertical) availH else availW
             val availCross = if (vertical) availW else availH
             var used = 0
@@ -207,7 +212,12 @@ class Flex(context: Context) : ViewGroup(context) {
                         mainBounded,
                         mainMax,
                     )
-                val crossSpec = spec(crossWant, availCross, crossBounded, crossMax)
+                val crossSpec =
+                    if (crossMode == MeasureSpec.EXACTLY && alignOf(p) == STRETCH && crossWant < 0) {
+                        exact(Math.min(availCross, crossMax))
+                    } else {
+                        spec(crossWant, availCross, crossBounded, crossMax)
+                    }
                 if (vertical) {
                     measureOne(child, p, crossSpec, mainSpec)
                     used += child.measuredHeight
@@ -237,7 +247,12 @@ class Flex(context: Context) : ViewGroup(context) {
                 weights -= weight
                 val crossWant = if (vertical) p.width else p.height
                 val crossMax = if (vertical) p.maxWidth else p.maxHeight
-                val crossSpec = spec(crossWant, availCross, crossBounded, crossMax)
+                val crossSpec =
+                    if (crossMode == MeasureSpec.EXACTLY && alignOf(p) == STRETCH && crossWant < 0) {
+                        exact(Math.min(availCross, crossMax))
+                    } else {
+                        spec(crossWant, availCross, crossBounded, crossMax)
+                    }
                 if (vertical) {
                     measureOne(child, p, crossSpec, exact(share))
                     used += child.measuredHeight
@@ -254,7 +269,6 @@ class Flex(context: Context) : ViewGroup(context) {
                 }
                 cross = Math.max(cross, if (vertical) child.measuredWidth else child.measuredHeight)
             }
-            val crossMode = MeasureSpec.getMode(if (vertical) widthSpec else heightSpec)
             val crossSize = if (crossMode == MeasureSpec.EXACTLY) availCross else cross
             for (i in 0 until count) {
                 val child = getChildAt(i)
