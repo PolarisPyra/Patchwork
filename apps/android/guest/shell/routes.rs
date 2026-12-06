@@ -26,12 +26,14 @@ pub(crate) enum Place {
     Archived,
     /// Show Settings.
     Settings,
+    /// Show the agents' subscription usage.
+    Usage,
 }
 
 impl Shell {
     /// Goes where the menu's `place` leads. Each place stands first, with the menu's button at
-    /// its top left; a project's chats stand over the project list, and Settings over the shown
-    /// screen.
+    /// its top left; a project's chats stand over the project list, and Settings and Usage over the
+    /// shown screen.
     pub(crate) fn go_to(&mut self, place: Place, cx: &mut Cx<'_>) {
         self.close_drawer();
         match place {
@@ -56,6 +58,11 @@ impl Shell {
                 screens::settings::show(self, cx);
                 if self.nav.shown != Screen::Settings {
                     self.open(Screen::Settings, cx);
+                }
+            }
+            Place::Usage => {
+                if self.nav.shown != Screen::Usage {
+                    self.open(Screen::Usage, cx);
                 }
             }
         }

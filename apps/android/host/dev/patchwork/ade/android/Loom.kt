@@ -176,6 +176,7 @@ object Loom {
         var radius = 0f
         var borderWidth = 0f
         var clip = false
+        var goal = false
         var morph: Any? = null
         var text: String? = ""
         var runs: String? = null
@@ -565,6 +566,11 @@ object Loom {
                 n.dirtyBox = true
                 return
             }
+            "goal_border" -> {
+                n.goal = true == value
+                n.dirtyBox = true
+                return
+            }
             "opacity" -> {
                 view.alpha = if (value == null) 1f else num(value, 1f)
                 return
@@ -868,6 +874,14 @@ object Loom {
             view.clipToOutline = true
         } else {
             view.clipToOutline = false
+        }
+        val border = view.foreground
+        if (n.goal) {
+            if (border !is GoalBorder || border.radius != n.radius) {
+                view.foreground = GoalBorder(n.radius, view.resources.displayMetrics.density)
+            }
+        } else if (border is GoalBorder) {
+            view.foreground = null
         }
     }
 

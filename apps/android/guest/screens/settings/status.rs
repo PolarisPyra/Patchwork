@@ -351,15 +351,26 @@ pub(super) fn version_copy_text(cx: &App) -> String {
         local.min.0,
         local.effective_features().bits(),
     );
-    match Session::get(cx).server.as_ref() {
-        Some(info) => format!(
-            "{phone} \u{b7} Computer {} ({}, cap v{} min v{}, features {:#x})",
+    match computer_version(cx) {
+        Some(computer) => format!("{phone} \u{b7} Computer {computer}"),
+        None => phone,
+    }
+}
+
+/// The diagnostic version line copied when the PC row is tapped.
+pub(super) fn desktop_copy_text(cx: &App) -> Option<String> {
+    computer_version(cx).map(|computer| format!("Patchwork for PC {computer}"))
+}
+
+fn computer_version(cx: &App) -> Option<String> {
+    Session::get(cx).server.as_ref().map(|info| {
+        format!(
+            "{} ({}, cap v{} min v{}, features {:#x})",
             info.version,
             info.platform,
             info.capabilities.current.0,
             info.capabilities.min.0,
             info.capabilities.effective_features().bits(),
-        ),
-        None => phone,
-    }
+        )
+    })
 }

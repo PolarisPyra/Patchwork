@@ -16,7 +16,7 @@ use patchwork_protocol::messages::{
 };
 
 use super::messages::{is_image_name, single_line, tool_label};
-use super::{Picked, State, gate, mention, models, running};
+use super::{Picked, State, commands, gate, mention, models, running};
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, spacer, text};
 
@@ -844,8 +844,8 @@ fn model_chip(cx: &App) -> Option<Element> {
     )
 }
 
-/// The composer: the mention offer and the dock over one rounded box holding the files picked,
-/// the field and its buttons.
+/// The composer: the mention and command offers and the dock over one rounded box holding the
+/// files picked, the field and its buttons. While a goal runs, the box's border moves.
 ///
 /// An idle, empty composer is one pill with the field between the add and send buttons; once it
 /// is focused or holds something, the draft takes its own line above a row of buttons. The field
@@ -861,6 +861,9 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .gap(8.0)
         .with_key("composer");
     if let Some(menu) = mention::menu(shell, cx) {
+        out = out.with_child(menu);
+    }
+    if let Some(menu) = commands::menu(shell, cx) {
         out = out.with_child(menu);
     }
     if let Some(dock) = dock(shell, cx) {
@@ -926,9 +929,17 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             .prop("right", 0.0_f32)
             .prop("bottom", 0.0_f32);
     }
+    let session = Session::get(cx);
+    let goal = session
+        .chats
+        .open
+        .as_deref()
+        .and_then(|id| session.chats.find(id))
+        .is_some_and(|chat| chat.goal_running);
     let mut card = col()
         .with_key("box")
         .prop("morph", pill)
+        .prop("goal_border", goal)
         .bg(t.bg_tint())
         .border(
             1.0,

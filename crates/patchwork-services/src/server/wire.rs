@@ -10,7 +10,9 @@ use patchwork_protocol::messages::{self as wire, ApprovalState, PlanStepStatus, 
 use serde_json::Value;
 
 use crate::core::Core;
-use crate::core::chats::{ApprovalStatus, Chat, Message, MessageStatus, Part, StepStatus, TaskStatus};
+use crate::core::chats::{
+    ApprovalStatus, Chat, GoalStatus, Message, MessageStatus, Part, StepStatus, TaskStatus,
+};
 use crate::core::provider::AgentKind;
 
 /// An agent's id as the web client has it: its serde name.
@@ -46,6 +48,10 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
         worktree_path: None,
         branch: None,
         checkpoint_ref: None,
+        goal_running: chat
+            .goal
+            .as_ref()
+            .is_some_and(|goal| goal.status == GoalStatus::Active),
     }
 }
 

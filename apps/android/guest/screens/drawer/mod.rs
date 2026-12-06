@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_client::Session;
+use patchwork_client::{Features, Session};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_mobile::drawer::{GroupKey, groups, search_chats};
 use patchwork_mobile::shared::actions::title_of;
@@ -14,6 +14,7 @@ use patchwork_mobile::shared::time::{ago_ms, now_ms};
 use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, TOUCH, matches};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
+use crate::screens::chat::gate;
 use crate::screens::chats::actions;
 use crate::screens::chats::rows::{approval_badge, approval_counts, live_dot};
 use crate::shell::{Place, Shell};
@@ -338,15 +339,23 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             shell.refresh();
         },
     );
-    let mut footer = row().pad(12.0).gap(8.0).with_child(icon_button(
-        "gear-six",
-        "Settings",
-        t.text,
-        cx,
-        |shell, cx| {
-            shell.go_to(Place::Settings, cx);
-        },
-    ));
+    let mut footer = row()
+        .pad(12.0)
+        .gap(8.0)
+        .with_child(icon_button(
+            "gear-six",
+            "Settings",
+            t.text,
+            cx,
+            |shell, cx| {
+                shell.go_to(Place::Settings, cx);
+            },
+        ))
+        .with_child(icon_button("gauge", "Usage", t.text, cx, |shell, cx| {
+            if gate(shell, "check usage limits", Features::USAGE, cx) {
+                shell.go_to(Place::Usage, cx);
+            }
+        }));
     if DEV_BUILD {
         footer = footer.with_child(text("Dev").size(fs_sm()).fg(t.text_muted));
     }

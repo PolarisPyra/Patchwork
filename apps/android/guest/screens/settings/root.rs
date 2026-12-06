@@ -13,8 +13,8 @@ use patchwork_model::themes::TextSize;
 
 use super::kit::{Segment, chevron, group, ink, item, segmented, small_button, switch};
 use super::status::{
-    Tone, Update, about_detail, about_tone, desktop_action, desktop_detail, explain,
-    version_copy_text,
+    Tone, Update, about_detail, about_tone, desktop_action, desktop_detail, desktop_copy_text,
+    explain, version_copy_text,
 };
 use super::{Page, open};
 use crate::shell::Shell;
@@ -32,11 +32,7 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
         ),
         group("Appearance", appearance(cx, t), t),
         group("App", vec![haptics_row(cx, t)], t),
-        group(
-            "About",
-            vec![desktop_row(cx, t), version_row(cx, t), diagnostics_row(t)],
-            t,
-        ),
+        group("About", vec![desktop_row(cx, t), version_row(cx, t)], t),
     ]
 }
 
@@ -272,7 +268,7 @@ fn haptics_row(cx: &App, t: &Theme) -> Element {
     })
 }
 
-/// Patchwork on the computer, and updating it from here.
+/// Patchwork on the computer, updating it from here, and a tap that copies its version.
 fn desktop_row(cx: &App, t: &Theme) -> Element {
     let session = Session::get(cx);
     let title = session.server.as_ref().map_or_else(
@@ -300,46 +296,23 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
             Session::install_desktop_update(cx);
         })
     });
-    item(
-        "desktop",
-        &title,
-        vec![(detail, ink(tone, t))],
-        button.into_iter().collect(),
-        t,
-    )
-}
-
-/// A tap that copies what helps find a problem: versions, the session, the connection log and
-/// frame times.
-fn diagnostics_row(t: &Theme) -> Element {
-    item(
-        "stethoscope",
-        "Copy diagnostics",
-        Vec::new(),
-        vec![icon("copy", 18.0, t.text_subtle)],
-        t,
-    )
-    .press(t.bg_hover)
-    .tap(|shell, cx| {
-        let crashes = crate::device::crashes::read(cx)
-            .map(|log| format!("\nCrashes\n{log}"))
-            .unwrap_or_default();
-        let text = format!(
-            "{}\n{}{}{crashes}",
-            version_copy_text(cx),
-            Session::get(cx).diagnostics(now_ms()),
-            shell.frames.summary(),
-        );
+    let copyable = session.server.is_some();
+    let mut trailing: Vec<Element> = button.into_iter().collect();
+    if copyable {
+        trailing.push(icon("copy", 18.0, t.text_subtle));
+    }
+    let row = item("desktop", &title, vec![(detail, ink(tone, t))], trailing, t);
+    if !copyable {
+        return row;
+    }
+    row.press(t.bg_hover).tap(|shell, cx| {
+        let Some(text) = desktop_copy_text(cx) else {
+            return;
+        };
         loom_android::call("copy", &text);
         haptic(Haptic::Confirm, cx);
-        shell.toast("Diagnostics copied", None, cx);
+        shell.toast("Version info copied", None, cx);
     })
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// This app's version, its update, and a tap that copies both sides' versions.

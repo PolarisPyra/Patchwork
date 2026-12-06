@@ -1,11 +1,12 @@
 //! The open chat, or the one being begun: its messages, the composer, and the tools it ran.
 //!
 //! Messages sit under day stamps and follow the newest one while the list is at its bottom. The
-//! composer sends, queues while a turn runs, stops it, attaches files, dictates and mentions
-//! other chats. The model picker and the list of turns rise as sheets over the screen.
+//! composer sends, queues while a turn runs, stops it, attaches files, dictates, mentions
+//! other chats and offers `/goal`. The model picker and the list of turns rise as sheets over the screen.
 
 // Rust guideline compliant 2026-10-09
 
+mod commands;
 mod composer;
 mod markdown;
 mod mention;

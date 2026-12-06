@@ -10,6 +10,7 @@ pub(crate) mod drawer;
 pub(crate) mod pairing;
 pub(crate) mod projects;
 pub(crate) mod settings;
+pub(crate) mod usage;
 
 use gpui::{App, Subscription};
 use loom_core::Element;
@@ -37,6 +38,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         Screen::Approvals => approvals::view(shell, cx),
         Screen::Archived => archived::view(shell, cx),
         Screen::Settings => settings::view(shell, cx),
+        Screen::Usage => usage::view(shell, cx),
     }
 }
 
@@ -51,6 +53,7 @@ pub(crate) fn back(shell: &mut Shell, cx: &mut Cx<'_>) -> bool {
         Screen::Approvals => approvals::back(shell, cx),
         Screen::Archived => archived::back(shell, cx),
         Screen::Settings => settings::back(shell, cx),
+        Screen::Usage => usage::back(shell, cx),
     }
 }
 
@@ -64,6 +67,7 @@ pub(crate) fn has_back(shell: &Shell) -> bool {
         Screen::Approvals => approvals::has_back(shell),
         Screen::Archived => archived::has_back(shell),
         Screen::Settings => settings::has_back(shell),
+        Screen::Usage => usage::has_back(shell),
     }
 }
 
@@ -77,6 +81,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         Screen::Approvals => approvals::shown(shell, cx),
         Screen::Archived => archived::shown(shell, cx),
         Screen::Settings => settings::shown(shell, cx),
+        Screen::Usage => usage::shown(shell, cx),
     }
 }
 
