@@ -135,7 +135,7 @@ ureq = { version = "3", default-features = false }
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
-vt100 = { version = "0.16", default-features = false }
+vt100 = { version = "0.18", default-features = false }
 windows-sys = { version = "0.60", default-features = false }
 winreg = { version = "0.56", default-features = false }
 x11rb = { version = "0.13", default-features = false }
