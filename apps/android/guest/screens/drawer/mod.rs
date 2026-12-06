@@ -34,6 +34,10 @@ pub(crate) struct State {
     seq: u64,
     /// The projects whose threads a tap on their heading folded away.
     folded: HashSet<Option<String>>,
+    /// What is being picked, while picking.
+    picking: Option<Pick>,
+    /// The chats or projects picked.
+    picked: HashSet<String>,
 }
 
 impl State {
@@ -47,6 +51,15 @@ impl State {
             self.folded.insert(project);
         }
     }
+}
+
+/// What a pick holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// Chats, to archive or delete.
+    Chats,
+    /// Projects, to remove from Patchwork.
+    Projects,
 }
 
 /// Where a chat's row is listed, which decides the space after its `#`.
@@ -105,8 +118,16 @@ fn place(
     item.tap(move |shell, cx| shell.go_to(to.clone(), cx))
 }
 
-/// Chat `chat`'s row, lit when it is `open`.
-fn chat_row(kind: Kind, chat: &Chat, open: bool, waiting: usize, now: u64, t: &Theme) -> Element {
+/// Chat `chat`'s row, lit when it is `open`, with its check while picking.
+fn chat_row(
+    kind: Kind,
+    chat: &Chat,
+    open: bool,
+    picked: Option<bool>,
+    waiting: usize,
+    now: u64,
+    t: &Theme,
+) -> Element {
     let live = chat.status == ChatStatus::Running;
     let section = match kind {
         Kind::Listed => "chat",
@@ -125,11 +146,17 @@ fn chat_row(kind: Kind, chat: &Chat, open: bool, waiting: usize, now: u64, t: &T
                 .lines(1),
         );
     }
-    let mut item = menu_row(format!("{section}:{}", chat.id), t)
-        .gap(match kind {
-            Kind::Listed => 6.0,
-            Kind::Found => 12.0,
-        })
+    let mut item = menu_row(format!("{section}:{}", chat.id), t).gap(match (kind, picked) {
+        (Kind::Listed, None) => 6.0,
+        _ => 12.0,
+    });
+    if let Some(on) = picked {
+        item = item.with_child(check(on, t));
+    }
+    if chat.pinned {
+        item = item.with_child(icon("push-pin-fill", 14.0, t.text_muted));
+    }
+    item = item
         .with_child(
             text(title_of(chat))
                 .size(fs_md())
@@ -141,33 +168,202 @@ fn chat_row(kind: Kind, chat: &Chat, open: bool, waiting: usize, now: u64, t: &T
     if open {
         item = item.bg(patchwork_mobile::shared::lit(t));
     }
-    let id = chat.id.clone();
-    item.tap(move |shell, cx| shell.go_to(Place::OpenChat(id.clone()), cx))
-        .long_press({
-            let chat = chat.clone();
-            move |shell, _| actions::chat_menu(shell, &chat)
-        })
+    let (tap, hold) = (chat.id.clone(), chat.id.clone());
+    let item = if picked.is_some() {
+        item.tap(move |shell, _| toggle(shell, Pick::Chats, &tap))
+    } else {
+        item.tap(move |shell, cx| shell.go_to(Place::OpenChat(tap.clone()), cx))
+    };
+    item.long_press(move |shell, _| toggle(shell, Pick::Chats, &hold))
 }
 
-/// The menu of project `project`, named `name`, whose new chat comes up first.
-fn hold_project(shell: &mut Shell, project: &str, name: &str) {
-    let chat_in = project.to_string();
-    actions::project_menu(shell, project.to_string(), name, move |shell, cx| {
-        shell.go_to(Place::NewChat(Some(chat_in.clone())), cx);
-    });
+/// The check of a row while picking `on` or not.
+fn check(on: bool, t: &Theme) -> Element {
+    let (glyph, tint) = if on {
+        ("check-circle-fill", t.accent)
+    } else {
+        ("circle", t.text_subtle)
+    };
+    icon(glyph, 20.0, tint)
 }
 
-/// Project `project`'s heading over its threads, `folded` or not; a tap folds them away or
-/// lists them again.
-fn project_heading(project: Option<String>, name: &str, folded: bool, t: &Theme) -> Element {
-    let key = format!("project:{}", project.as_deref().unwrap_or_default());
-    let mut item = menu_row(key, t)
+/// The ids of the chats or projects, by `pick`, the menu shows now.
+fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
+    let session = Session::get(cx);
+    let query = state.query.trim();
+    if pick == Pick::Projects {
+        return session
+            .projects
+            .list
+            .iter()
+            .filter(|project| query.is_empty() || matches(&project.name, query))
+            .map(|project| project.id.clone())
+            .collect();
+    }
+    if !query.is_empty() {
+        return search_chats(&session.chats.list, query)
+            .into_iter()
+            .map(|chat| chat.id.clone())
+            .collect();
+    }
+    let parts = groups(&session.chats.list, &session.projects.list);
+    let mut ids: Vec<String> = parts.chats.iter().map(|chat| chat.id.clone()).collect();
+    for group in &parts.projects {
+        let GroupKey::Project(id) = &group.key;
+        if !state.folded.contains(id) {
+            ids.extend(group.chats.iter().map(|chat| chat.id.clone()));
+        }
+    }
+    ids
+}
+
+/// The chats or projects picked that are still there, archived chats aside.
+fn picked_ids(state: &State, cx: &App) -> Vec<String> {
+    let session = Session::get(cx);
+    match state.picking {
+        None => Vec::new(),
+        Some(Pick::Chats) => session
+            .chats
+            .list
+            .iter()
+            .filter(|chat| chat.archived_at.is_none() && state.picked.contains(&chat.id))
+            .map(|chat| chat.id.clone())
+            .collect(),
+        Some(Pick::Projects) => session
+            .projects
+            .list
+            .iter()
+            .filter(|project| state.picked.contains(&project.id))
+            .map(|project| project.id.clone())
+            .collect(),
+    }
+}
+
+/// Whether `id` is picked while picking `pick`; `None` when not picking `pick`.
+fn picked(state: &State, pick: Pick, id: &str) -> Option<bool> {
+    (state.picking == Some(pick)).then(|| state.picked.contains(id))
+}
+
+/// Picks `id`, or drops it when picked, starting to pick `pick` if not yet.
+fn toggle(shell: &mut Shell, pick: Pick, id: &str) {
+    let state = &mut shell.screens.drawer;
+    if state.picking != Some(pick) {
+        state.picking = Some(pick);
+        state.picked.clear();
+    }
+    if !state.picked.remove(id) {
+        state.picked.insert(id.to_string());
+    }
+    shell.refresh();
+}
+
+/// Stops picking.
+fn stop(shell: &mut Shell) {
+    shell.screens.drawer.picking = None;
+    shell.screens.drawer.picked.clear();
+    shell.refresh();
+}
+
+/// The bar while picking `pick`: close, select all, then pin or unpin,
+/// archive and delete for chats, or remove for projects.
+fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
+    let t = theme(cx);
+    let (glyph, label) = if all {
+        ("check-circle-fill", "Clear selection")
+    } else {
+        ("circle", "Select all")
+    };
+    let tint = if all { t.accent } else { t.text };
+    let mut bar = row()
+        .h(TOUCH)
         .gap(4.0)
-        .with_child(icon(
+        .with_child(icon_button(
+            "x",
+            "Stop selecting",
+            t.text,
+            cx,
+            |shell, _| {
+                stop(shell);
+            },
+        ))
+        .with_child(spacer());
+    bar = bar.with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
+        let ids = if all {
+            HashSet::new()
+        } else {
+            shown_ids(&shell.screens.drawer, pick, cx)
+                .into_iter()
+                .collect()
+        };
+        shell.screens.drawer.picked = ids;
+        shell.refresh();
+    }));
+    match pick {
+        Pick::Chats => bar
+            .with_child(icon_button(
+                if pinned { "push-pin-slash" } else { "push-pin" },
+                if pinned { "Unpin" } else { "Pin" },
+                t.text,
+                cx,
+                move |shell, cx| {
+                    let ids = picked_ids(&shell.screens.drawer, cx);
+                    if !ids.is_empty() {
+                        actions::pin_many(shell, &ids, !pinned, cx);
+                        stop(shell);
+                    }
+                },
+            ))
+            .with_child(icon_button(
+                "archive",
+                "Archive",
+                t.text,
+                cx,
+                |shell, cx| {
+                    let ids = picked_ids(&shell.screens.drawer, cx);
+                    if !ids.is_empty() {
+                        actions::archive_many(shell, ids, cx);
+                        stop(shell);
+                    }
+                },
+            ))
+            .with_child(icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
+                let ids = picked_ids(&shell.screens.drawer, cx);
+                actions::confirm_delete_many(shell, ids, cx, stop);
+            })),
+        Pick::Projects => bar.with_child(icon_button(
+            "minus-circle",
+            "Remove",
+            t.danger,
+            cx,
+            |shell, cx| {
+                let ids = picked_ids(&shell.screens.drawer, cx);
+                actions::confirm_remove_many(shell, ids, cx, stop);
+            },
+        )),
+    }
+}
+
+/// Project `project`'s heading over its threads, `folded` or not, with its check while
+/// `picked`; a tap folds them away or lists them again, or while picking ticks it.
+fn project_heading(
+    project: Option<String>,
+    name: &str,
+    folded: bool,
+    picked: Option<bool>,
+    t: &Theme,
+) -> Element {
+    let key = format!("project:{}", project.as_deref().unwrap_or_default());
+    let mark = match picked {
+        Some(on) => check(on, t),
+        None => icon(
             if folded { "caret-right" } else { "caret-down" },
             12.0,
             t.text_muted,
-        ))
+        ),
+    };
+    let mut item = menu_row(key, t)
+        .gap(if picked.is_some() { 12.0 } else { 4.0 })
+        .with_child(mark)
         .with_child(
             text(name.to_uppercase())
                 .size(fs_sm())
@@ -177,8 +373,13 @@ fn project_heading(project: Option<String>, name: &str, folded: bool, t: &Theme)
                 .grow(1.0),
         );
     if let Some(id) = project.clone() {
-        let name = name.to_string();
-        item = item.long_press(move |shell, _| hold_project(shell, &id, &name));
+        if picked.is_some() {
+            let tap = id.clone();
+            return item
+                .tap(move |shell, _| toggle(shell, Pick::Projects, &tap))
+                .long_press(move |shell, _| toggle(shell, Pick::Projects, &id));
+        }
+        item = item.long_press(move |shell, _| toggle(shell, Pick::Projects, &id));
     }
     item.tap(move |shell, _| {
         shell.screens.drawer.fold(project.clone());
@@ -186,21 +387,24 @@ fn project_heading(project: Option<String>, name: &str, folded: bool, t: &Theme)
     })
 }
 
-/// A project a search found; a tap shows its chats.
-fn found_project(id: String, name: String, t: &Theme) -> Element {
-    let open = id.clone();
-    menu_row(format!("found-project:{id}"), t)
+/// A project a search found, with its check while `picked`; a tap shows its chats, or while
+/// picking ticks it.
+fn found_project(id: String, name: String, picked: Option<bool>, t: &Theme) -> Element {
+    let mark = match picked {
+        Some(on) => check(on, t),
+        None => icon("folder-simple", 20.0, t.text_muted),
+    };
+    let item = menu_row(format!("found-project:{id}"), t)
         .gap(12.0)
-        .with_child(icon("folder-simple", 20.0, t.text_muted))
-        .with_child(
-            text(name.clone())
-                .size(fs_md())
-                .fg(t.text)
-                .lines(1)
-                .grow(1.0),
-        )
-        .tap(move |shell, cx| shell.go_to(Place::OpenProject(Some(open.clone())), cx))
-        .long_press(move |shell, _| hold_project(shell, &id, &name))
+        .with_child(mark)
+        .with_child(text(name).size(fs_md()).fg(t.text).lines(1).grow(1.0));
+    let tap = id.clone();
+    let item = if picked.is_some() {
+        item.tap(move |shell, _| toggle(shell, Pick::Projects, &tap))
+    } else {
+        item.tap(move |shell, cx| shell.go_to(Place::OpenProject(Some(tap.clone())), cx))
+    };
+    item.long_press(move |shell, _| toggle(shell, Pick::Projects, &id))
 }
 
 /// A quiet line saying why the list is empty.
@@ -268,9 +472,11 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
     let row_of = |chat: &Chat| {
         let count = pending.get(&chat.id).copied().unwrap_or(0);
         let lit = open == Some(chat.id.as_str());
-        chat_row(Kind::Listed, chat, lit, count, now, t)
+        let on = picked(state, Pick::Chats, &chat.id);
+        chat_row(Kind::Listed, chat, lit, on, count, now, t)
     };
-    if !parts.chats.is_empty() {
+    let projects_only = state.picking == Some(Pick::Projects);
+    if !parts.chats.is_empty() && !projects_only {
         body.push(heading("Chats", t).with_key("chats-heading"));
         body.extend(parts.chats.iter().map(|chat| row_of(chat)));
     }
@@ -279,8 +485,11 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
         for group in &parts.projects {
             let GroupKey::Project(id) = &group.key;
             let folded = state.folded.contains(id);
-            body.push(project_heading(id.clone(), &group.name, folded, t));
-            if !folded {
+            let on = id
+                .as_deref()
+                .and_then(|id| picked(state, Pick::Projects, id));
+            body.push(project_heading(id.clone(), &group.name, folded, on, t));
+            if !folded && !projects_only {
                 body.extend(group.chats.iter().map(|chat| row_of(chat)));
             }
         }
@@ -292,19 +501,20 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
 }
 
 /// The rows a search for `query` found: chats by title, then projects by name.
-fn found(query: &str, t: &Theme, cx: &App) -> Vec<Element> {
+fn found(state: &State, query: &str, t: &Theme, cx: &App) -> Vec<Element> {
     let session = Session::get(cx);
     let open = session.chats.open.as_deref();
     let pending = approval_counts(&session.approvals.list);
     let now = now_ms();
     let mut body = Vec::new();
     let chats = search_chats(&session.chats.list, query);
-    if !chats.is_empty() {
+    if !chats.is_empty() && state.picking != Some(Pick::Projects) {
         body.push(heading("Chats", t).with_key("chats-heading"));
         for chat in chats {
             let count = pending.get(&chat.id).copied().unwrap_or(0);
             let lit = open == Some(chat.id.as_str());
-            body.push(chat_row(Kind::Found, chat, lit, count, now, t));
+            let on = picked(state, Pick::Chats, &chat.id);
+            body.push(chat_row(Kind::Found, chat, lit, on, count, now, t));
         }
     }
     let projects: Vec<_> = session
@@ -316,7 +526,13 @@ fn found(query: &str, t: &Theme, cx: &App) -> Vec<Element> {
     if !projects.is_empty() {
         body.push(heading("Projects", t).with_key("projects-heading"));
         for project in projects {
-            body.push(found_project(project.id.clone(), project.name.clone(), t));
+            let on = picked(state, Pick::Projects, &project.id);
+            body.push(found_project(
+                project.id.clone(),
+                project.name.clone(),
+                on,
+                t,
+            ));
         }
     }
     if body.is_empty() {
@@ -333,20 +549,27 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let body = if query.is_empty() {
         listed(state, t, cx)
     } else {
-        found(query, t, cx)
+        found(state, query, t, cx)
     };
-    let search = crate::screens::chats::rows::search_field(
-        &state.query,
-        state.seq,
-        "Search chats and projects",
-        false,
-        cx,
-        |shell, query, _| shell.screens.drawer.query = query,
-        |shell, _| {
-            shell.screens.drawer.clear();
-            shell.refresh();
-        },
-    );
+    let top = if let Some(pick) = state.picking {
+        let shown = shown_ids(state, pick, cx);
+        let all = !shown.is_empty() && shown.iter().all(|id| state.picked.contains(id));
+        let pinned = pick == Pick::Chats && actions::all_pinned(&picked_ids(state, cx), cx);
+        picking_bar(pick, all, pinned, cx)
+    } else {
+        crate::screens::chats::rows::search_field(
+            &state.query,
+            state.seq,
+            "Search chats and projects",
+            false,
+            cx,
+            |shell, query, _| shell.screens.drawer.query = query,
+            |shell, _| {
+                shell.screens.drawer.clear();
+                shell.refresh();
+            },
+        )
+    };
     let mut footer = row()
         .pad(12.0)
         .gap(8.0)
@@ -381,7 +604,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     );
     col()
         .pad_top(12.0)
-        .with_child(col().pad_h(12.0).pad_bottom(8.0).with_child(search))
+        .with_child(col().pad_h(12.0).pad_bottom(8.0).with_child(top))
         .with_child(
             scroll().with_child(
                 col()
@@ -394,8 +617,19 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .with_child(footer)
 }
 
-/// The menu just slid out: it starts with the search cleared.
+/// Takes the back gesture to stop picking. Returns whether it did.
+pub(crate) fn back(shell: &mut Shell) -> bool {
+    if shell.screens.drawer.picking.is_none() {
+        return false;
+    }
+    stop(shell);
+    true
+}
+
+/// The menu just slid out: it starts with the search cleared and nothing picked.
 pub(crate) fn opened(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.drawer.clear();
+    shell.screens.drawer.picking = None;
+    shell.screens.drawer.picked.clear();
     Session::prefetch_recent(cx, 4);
 }

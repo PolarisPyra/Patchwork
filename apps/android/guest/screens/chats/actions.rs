@@ -1,15 +1,14 @@
-//! What a long press on a chat or a project offers: pin, rename, archive with Undo, and delete,
-//! or a new chat in the project and remove.
+//! What picked chats or projects offer: pin, archive with Undo, restore and delete chats, and
+//! remove projects.
 
 // Rust guideline compliant 2026-10-09
 
 use std::rc::Rc;
 
+use gpui::App;
 use patchwork_client::{Features, Session};
 use patchwork_mobile::shared::compat;
 
-use patchwork_mobile::shared::actions::title_of;
-use patchwork_protocol::chats::Chat;
 use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};
 
@@ -32,110 +31,24 @@ fn gate(shell: &mut Shell, action: &str, cx: &mut Cx<'_>) -> bool {
     false
 }
 
-/// Archives chat `chat_id` and says so, with Undo bringing it back.
-fn archive(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
-    if !gate(shell, "archive chats", cx) {
-        return;
-    }
-    Session::archive_chat(chat_id.clone(), cx);
-    let undo: Action = Rc::new(move |shell, cx| {
-        if gate(shell, "restore chats", cx) {
-            Session::unarchive_chat(chat_id.clone(), cx);
-        }
-    });
-    shell.toast("Chat archived", Some(undo), cx);
+/// Whether chats `ids` are all pinned, and there is one at least.
+pub(crate) fn all_pinned(ids: &[String], cx: &App) -> bool {
+    let chats = &Session::get(cx).chats.list;
+    !ids.is_empty()
+        && ids
+            .iter()
+            .all(|id| chats.iter().any(|chat| &chat.id == id && chat.pinned))
 }
 
-/// Brings archived chat `chat_id` back and says so, with Undo archiving it again.
-fn restore(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
-    if !gate(shell, "restore chats", cx) {
+/// Pins chats `ids`, or unpins them when `pin` is false.
+pub(crate) fn pin_many(shell: &mut Shell, ids: &[String], pin: bool, cx: &mut Cx<'_>) {
+    let action = if pin { "pin chats" } else { "unpin chats" };
+    if ids.is_empty() || !gate(shell, action, cx) {
         return;
     }
-    Session::unarchive_chat(chat_id.clone(), cx);
-    let undo: Action = Rc::new(move |shell, cx| {
-        if gate(shell, "archive chats", cx) {
-            Session::archive_chat(chat_id.clone(), cx);
-        }
-    });
-    shell.toast("Chat restored", Some(undo), cx);
-}
-
-/// Asks whether to delete chat `chat_id`, titled `title`, for good, and deletes it if so.
-fn confirm_delete(shell: &mut Shell, chat_id: String, title: &str, cx: &mut Cx<'_>) {
-    if !gate(shell, "delete chats", cx) {
-        return;
+    for id in ids {
+        Session::pin_chat(id.clone(), pin, cx);
     }
-    let delete = MenuItem::new("trash", "Delete", move |shell, cx| {
-        if gate(shell, "delete chats", cx) {
-            Session::delete_chat(chat_id.clone(), cx);
-            shell.toast("Chat deleted", None, cx);
-        }
-    })
-    .danger();
-    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
-    shell.show_menu(Menu {
-        title: Some(format!(
-            "Delete \u{201c}{title}\u{201d}? This cannot be undone."
-        )),
-        items: vec![delete, cancel],
-    });
-}
-
-/// Opens chat `chat`'s menu: pin, rename, archive or restore, and delete.
-pub(crate) fn chat_menu(shell: &mut Shell, chat: &Chat) {
-    let shown = title_of(chat);
-    let archived = chat.archived_at.is_some();
-    let mut items = Vec::with_capacity(4);
-    if !archived {
-        let id = chat.id.clone();
-        items.push(if chat.pinned {
-            MenuItem::new("push-pin-slash", "Unpin", move |shell, cx| {
-                if gate(shell, "unpin chats", cx) {
-                    Session::pin_chat(id.clone(), false, cx);
-                }
-            })
-        } else {
-            MenuItem::new("push-pin", "Pin", move |shell, cx| {
-                if gate(shell, "pin chats", cx) {
-                    Session::pin_chat(id.clone(), true, cx);
-                }
-            })
-        });
-    }
-    items.push({
-        let (id, title) = (chat.id.clone(), chat.title.clone());
-        MenuItem::new("pencil-simple", "Rename", move |shell, cx| {
-            if gate(shell, "rename chats", cx) {
-                let id = id.clone();
-                shell.ask("Rename chat", title.clone(), "Save", move |_, title, cx| {
-                    Session::rename_chat(id.clone(), &title, cx);
-                });
-            }
-        })
-    });
-    items.push({
-        let id = chat.id.clone();
-        if archived {
-            MenuItem::new("arrow-counter-clockwise", "Restore", move |shell, cx| {
-                restore(shell, id.clone(), cx);
-            })
-        } else {
-            MenuItem::new("archive", "Archive", move |shell, cx| {
-                archive(shell, id.clone(), cx);
-            })
-        }
-    });
-    items.push({
-        let (id, title) = (chat.id.clone(), shown.clone());
-        MenuItem::new("trash", "Delete", move |shell, cx| {
-            confirm_delete(shell, id.clone(), &title, cx);
-        })
-        .danger()
-    });
-    shell.show_menu(Menu {
-        title: Some(shown),
-        items,
-    });
 }
 
 fn chats_word(count: usize) -> String {
@@ -241,17 +154,36 @@ pub(crate) fn archive_menu(shell: &mut Shell, ids: &[String]) {
     });
 }
 
-/// Asks whether to remove project `project_id`, named `name`, from Patchwork, and removes it
-/// if so. Its folder stays on the computer.
-fn confirm_remove(shell: &mut Shell, project_id: String, name: &str, cx: &mut Cx<'_>) {
-    if !gate(shell, "remove projects", cx) {
+/// Asks whether to remove projects `ids` from Patchwork, removes them if so, then runs `done`.
+/// Their folders stay on the computer.
+pub(crate) fn confirm_remove_many(
+    shell: &mut Shell,
+    ids: Vec<String>,
+    cx: &mut Cx<'_>,
+    done: impl Fn(&mut Shell) + 'static,
+) {
+    if ids.is_empty() || !gate(shell, "remove projects", cx) {
         return;
     }
-    let remove = MenuItem::new("x", "Remove", move |shell, cx| {
+    let words = if ids.len() == 1 {
+        "1 project".to_string()
+    } else {
+        format!("{} projects", ids.len())
+    };
+    let folders = if ids.len() == 1 {
+        "Its folder stays"
+    } else {
+        "Their folders stay"
+    };
+    let title = format!("Remove {words}? {folders} on your computer.");
+    let remove = MenuItem::new("minus-circle", "Remove", move |shell, cx| {
         if gate(shell, "remove projects", cx) {
-            Session::remove_project(project_id.clone(), cx);
+            for id in &ids {
+                Session::remove_project(id.clone(), cx);
+            }
+            done(shell);
             shell.toast(
-                "Project removed. Its folder is still on your computer.",
+                format!("{words} removed. {folders} on your computer."),
                 None,
                 cx,
             );
@@ -260,30 +192,7 @@ fn confirm_remove(shell: &mut Shell, project_id: String, name: &str, cx: &mut Cx
     .danger();
     let cancel = MenuItem::new("x", "Cancel", |_, _| {});
     shell.show_menu(Menu {
-        title: Some(format!(
-            "Remove \u{201c}{name}\u{201d}? Its folder stays on your computer."
-        )),
+        title: Some(title),
         items: vec![remove, cancel],
-    });
-}
-
-/// Opens project `project_id`'s menu: a new chat in it, which `new_chat` starts, and remove.
-pub(crate) fn project_menu(
-    shell: &mut Shell,
-    project_id: String,
-    name: &str,
-    new_chat: impl Fn(&mut Shell, &mut Cx<'_>) + 'static,
-) {
-    let new = MenuItem::new("note-pencil", "New chat", new_chat);
-    let remove = {
-        let name = name.to_string();
-        MenuItem::new("x", "Remove", move |shell, cx| {
-            confirm_remove(shell, project_id.clone(), &name, cx);
-        })
-        .danger()
-    };
-    shell.show_menu(Menu {
-        title: Some(name.to_string()),
-        items: vec![new, remove],
     });
 }
