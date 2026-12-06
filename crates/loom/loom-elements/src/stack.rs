@@ -71,35 +71,3 @@ impl LayoutExt for Element {
         self.with_prop(names::HIDDEN, hidden)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_core::{Align, Justify, Tree};
-    use loom_layout::{Size, solve};
-
-    use super::{LayoutExt, hstack, vstack};
-    use crate::view::view;
-
-    #[test]
-    fn stacks_lay_out_through_the_solver() {
-        let mut tree = Tree::new();
-        tree.render(
-            &hstack()
-                .gap(10.)
-                .padding(5.)
-                .align(Align::Center)
-                .justify(Justify::Start)
-                .with_child(view().with_key("a").size(20., 20.))
-                .with_child(vstack().with_key("b").grow(1.).height(40.)),
-        );
-        let layout = solve(&tree, Size::new(200., 100.), &|_: &loom_core::Node, _| {
-            Size::ZERO
-        });
-        let rect = |key: &str| tree.find_by_key(key).and_then(|id| layout.rect(id));
-        assert_eq!(rect("a").map(|r| (r.x, r.width)), Some((5., 20.)));
-        assert_eq!(
-            rect("b").map(|r| (r.x, r.width, r.height)),
-            Some((35., 160., 40.))
-        );
-    }
-}

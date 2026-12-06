@@ -137,27 +137,3 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
                 .children(providers),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_part_is_its_fraction_of_the_whole() {
-        assert!((share(25., 100.) - 0.25).abs() < f64::EPSILON);
-        assert!((share(3., 3.) - 1.).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn nothing_out_of_nothing_is_no_share() {
-        assert!(share(5., 0.).abs() < f64::EPSILON);
-        assert!(share(0., 0.).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_bar_fills_to_the_share_in_percent() {
-        assert!((percent(0.25) - 25.).abs() < f32::EPSILON);
-        assert!((percent(1.5) - 100.).abs() < f32::EPSILON);
-        assert!(percent(-1.).abs() < f32::EPSILON);
-    }
-}

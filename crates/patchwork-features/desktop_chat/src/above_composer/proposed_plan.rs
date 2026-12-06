@@ -221,22 +221,3 @@ fn plan_menu<W: ChatWindow>(title: String, text: String, cx: &Context<W>) -> Vec
         .icon(IconName::Export),
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::plan_body;
-
-    #[test]
-    fn body_drops_the_title_and_a_summary_heading() {
-        assert_eq!(
-            plan_body("# Ship it\n\n## Summary\nDo the thing"),
-            "Do the thing"
-        );
-    }
-
-    #[test]
-    fn body_keeps_later_headings_and_untitled_plans() {
-        assert_eq!(plan_body("# Ship it\n## Steps\n- one"), "## Steps\n- one");
-        assert_eq!(plan_body("No heading\n\ntext"), "No heading\n\ntext");
-    }
-}

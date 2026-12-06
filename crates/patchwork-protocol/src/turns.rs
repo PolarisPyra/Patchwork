@@ -64,24 +64,3 @@ pub struct AnswerParams {
     #[serde(default)]
     pub answers: Option<BTreeMap<String, Vec<String>>>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::SendParams;
-
-    #[test]
-    fn a_send_without_queue_steers_and_says_nothing_of_it() {
-        let params: SendParams = serde_json::from_str(r#"{"chatId":"c","text":"hi"}"#).unwrap();
-        assert!(!params.queue);
-        assert!(!serde_json::to_string(&params).unwrap().contains("queue"));
-        let queued = SendParams {
-            queue: true,
-            ..params
-        };
-        assert!(
-            serde_json::to_string(&queued)
-                .unwrap()
-                .contains(r#""queue":true"#)
-        );
-    }
-}

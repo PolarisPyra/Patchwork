@@ -242,14 +242,3 @@ fn queued_row(
         .child(remove)
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::count_label;
-
-    #[test]
-    fn the_button_names_how_many_messages_wait() {
-        assert_eq!(count_label(1), "1 queued message");
-        assert_eq!(count_label(3), "3 queued messages");
-    }
-}

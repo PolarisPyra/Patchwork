@@ -15,9 +15,5 @@ categories.workspace = true
 log = { workspace = true, default-features = true }
 polling = { workspace = true, default-features = true }
 tungstenite = { workspace = true }
-
-[dev-dependencies]
-tungstenite = { workspace = true, features = ["handshake"] }
-
 [lints]
 workspace = true

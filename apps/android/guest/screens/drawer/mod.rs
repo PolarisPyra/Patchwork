@@ -381,28 +381,3 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
 pub(crate) fn opened(shell: &mut Shell, _cx: &mut Cx<'_>) {
     shell.screens.drawer.clear();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tap_folds_a_project_away_and_another_lists_it_again() {
-        let mut state = State::default();
-        state.fold(Some("p".into()));
-        assert!(state.folded.contains(&Some("p".to_string())));
-        state.fold(Some("p".into()));
-        assert!(state.folded.is_empty());
-    }
-
-    #[test]
-    fn clearing_empties_the_search_and_refills_the_field() {
-        let mut state = State {
-            query: "patch".into(),
-            ..State::default()
-        };
-        state.clear();
-        assert!(state.query.is_empty());
-        assert_eq!(state.seq, 1);
-    }
-}

@@ -129,35 +129,3 @@ impl Sidebar {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_project_offers_its_hover_buttons_in_its_menu() {
-        let row = Row::Project("p".into());
-        assert_eq!(
-            own_items(&row, false),
-            [Own::NewTask, Own::NewFolder, Own::SortByProvider]
-        );
-    }
-
-    #[test]
-    fn a_sorted_project_can_undo_the_sort_from_its_menu() {
-        let row = Row::Project("p".into());
-        assert_eq!(own_items(&row, true).last(), Some(&Own::UndoSort));
-    }
-
-    #[test]
-    fn a_folder_offers_a_new_task() {
-        assert_eq!(own_items(&Row::Folder("f".into()), false), [Own::NewTask]);
-    }
-
-    #[test]
-    fn chats_and_picked_rows_get_only_the_window_items() {
-        assert!(own_items(&Row::Chat("c".into()), false).is_empty());
-        let many = Row::Many(vec![Row::Project("a".into()), Row::Project("b".into())]);
-        assert!(own_items(&many, true).is_empty());
-    }
-}

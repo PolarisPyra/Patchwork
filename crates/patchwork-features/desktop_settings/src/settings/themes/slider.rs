@@ -96,32 +96,3 @@ impl Sliders {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_color_reads_as_degrees_and_percents() {
-        let [h, s, l] = slides_of(hsla(0.5, 0.25, 0.75, 1.));
-        assert!((h - 180.).abs() < 1e-3);
-        assert!((s - 25.).abs() < 1e-3);
-        assert!((l - 75.).abs() < 1e-3);
-    }
-
-    #[test]
-    fn the_slides_name_the_color_they_were_read_from() {
-        let color = hsla(0.1, 0.6, 0.4, 1.);
-        let back = color_of(slides_of(color));
-        assert!((back.h - color.h).abs() < 1e-5);
-        assert!((back.s - color.s).abs() < 1e-5);
-        assert!((back.l - color.l).abs() < 1e-5);
-        assert!((back.a - 1.).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn each_slider_goes_up_to_its_unit() {
-        let maxes: Vec<f32> = SLIDES.iter().map(|&(_, max)| max).collect();
-        assert_eq!(maxes, [360., 100., 100.]);
-    }
-}

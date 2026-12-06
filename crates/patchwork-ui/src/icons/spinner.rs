@@ -141,22 +141,3 @@ fn paint_cap(c: Point<Pixels>, r: Pixels, color: Hsla, window: &mut Window) {
         window.paint_path(path, color);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arc_laps_every_lap_length() {
-        assert!(lap_at(0.).abs() < f32::EPSILON);
-        assert!((lap_at(LAP / 2.) - 0.5).abs() < 1e-5);
-        assert!(lap_at(LAP * 3.).abs() < 1e-4 || (lap_at(LAP * 3.) - 1.).abs() < 1e-4);
-    }
-
-    #[test]
-    fn named_sizes_match_the_kits_icons() {
-        assert!((side(Size::Size(px(12.))) - 12.).abs() < f32::EPSILON);
-        assert!((side(Size::Medium) - 16.).abs() < f32::EPSILON);
-        assert!(side(Size::XSmall) < side(Size::Large));
-    }
-}

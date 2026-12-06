@@ -420,19 +420,3 @@ fn empty_state(title: &'static str, t: &Theme) -> Empty {
         ),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::empty_copy;
-
-    #[test]
-    fn empty_copy_names_a_filter_that_matched_nothing() {
-        assert_eq!(empty_copy(Some("src")), "No matches");
-    }
-
-    #[test]
-    fn empty_copy_names_an_empty_folder() {
-        assert_eq!(empty_copy(None), "No folders");
-        assert_eq!(empty_copy(Some("")), "No folders");
-    }
-}

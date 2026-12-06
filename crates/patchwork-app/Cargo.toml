@@ -35,10 +35,5 @@ log = { workspace = true, default-features = true }
 # The global allocator: it is faster than the system one on the allocation-heavy paths of
 # layout and text shaping.
 mimalloc = { workspace = true, default-features = true }
-
-
-[dev-dependencies]
-serde_json.workspace = true
-
 [lints]
 workspace = true

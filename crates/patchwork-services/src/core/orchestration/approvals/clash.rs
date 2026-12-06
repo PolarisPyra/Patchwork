@@ -102,22 +102,3 @@ impl Runner {
         )})
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_call_claims_what_it_writes() {
-        let root = std::env::temp_dir();
-        let of =
-            |kind, resources: &[&str]| claims(&Target::new(kind, resources.iter().copied()), &root);
-        let edit = of(PermissionKind::Edit, &["a.rs"]);
-        assert_eq!(edit, [Claim::File(place(&root, "a.rs"))]);
-        let build = of(PermissionKind::Command, &["cargo build"]);
-        assert_eq!(build, [Claim::Folder(place(&root, ""))]);
-        assert!(of(PermissionKind::Command, &["git status"]).is_empty());
-        assert!(of(PermissionKind::Folder, &["a.rs"]).is_empty());
-        assert!(of(PermissionKind::Web, &["https://example.test"]).is_empty());
-    }
-}

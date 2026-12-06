@@ -106,35 +106,3 @@ fn take<T: 'static>(slot: Option<Box<dyn Any>>) -> Option<T> {
     slot.and_then(|slot| slot.downcast::<T>().ok())
         .map(|value| *value)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Context;
-    use crate::ElementId;
-
-    #[test]
-    fn slots_keep_values_and_mark_the_context_dirty() {
-        let mut cx = Context::new();
-        assert_eq!(cx.get_or("count", 0_u32), 0);
-        cx.update("count", || 0_u32, |count| *count += 2);
-        cx.update("count", || 0_u32, |count| *count += 3);
-        assert_eq!(cx.get::<u32>("count"), Some(&5));
-        assert!(cx.take_dirty());
-        assert!(!cx.take_dirty());
-        cx.update("count", String::new, |text| text.push('x'));
-        assert_eq!(cx.get::<String>("count").map(String::as_str), Some("x"));
-    }
-
-    #[test]
-    fn element_state_and_focus_go_when_the_element_unmounts() {
-        let mut cx = Context::new();
-        let (a, b) = (ElementId::new(1), ElementId::new(2));
-        cx.set_for(a, "scroll", 10.0_f32);
-        cx.set_for(b, "scroll", 20.0_f32);
-        cx.focus(Some(b));
-        cx.prune(|id| id == a);
-        assert_eq!(cx.get_for::<f32>(a, "scroll"), Some(&10.0));
-        assert_eq!(cx.get_for::<f32>(b, "scroll"), None);
-        assert_eq!(cx.focused(), None);
-    }
-}

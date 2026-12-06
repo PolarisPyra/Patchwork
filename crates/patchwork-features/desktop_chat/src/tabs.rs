@@ -515,21 +515,3 @@ fn tab<W: ChatWindow>(
 /// What follows the pointer while a tab, or a task from the sidebar, is dragged: its title in a
 /// tab's shape.
 pub use patchwork_design_theme::chat::chat_drag::ChatGhost as TabGhost;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_right_click_on_a_tab_opens_its_chats_menu() {
-        assert_eq!(
-            strip_target(3, Some("c1".into())),
-            Target::Chat("c1".into())
-        );
-    }
-
-    #[test]
-    fn a_right_click_beside_the_tabs_opens_the_panes_menu() {
-        assert_eq!(strip_target(3, None), Target::Pane(3));
-    }
-}

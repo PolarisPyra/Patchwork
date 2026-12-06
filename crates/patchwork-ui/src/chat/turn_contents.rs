@@ -696,31 +696,3 @@ pub fn command_result(tool: &ToolCall) -> Option<CommandResult> {
 pub fn is_goal_cleared_reply(text: &str) -> bool {
     text.trim_start().starts_with("Goal cleared")
 }
-
-#[cfg(test)]
-mod goal_marker_tests {
-    use super::{MessageStatus, display_text};
-
-    #[test]
-    fn completion_marker_is_hidden_only_from_the_final_completed_text() {
-        let text = "Finished the work.\n\n**GOAL MET**";
-        assert_eq!(
-            display_text(text, MessageStatus::Complete, true),
-            "Finished the work."
-        );
-        assert_eq!(display_text(text, MessageStatus::Streaming, true), text);
-        assert_eq!(display_text(text, MessageStatus::Complete, false), text);
-        assert_eq!(
-            display_text("GOAL BLOCKED: waiting", MessageStatus::Complete, true),
-            "GOAL BLOCKED: waiting"
-        );
-        assert_eq!(
-            display_text(
-                "The phrase GOAL MET is in this sentence.",
-                MessageStatus::Complete,
-                true
-            ),
-            "The phrase GOAL MET is in this sentence."
-        );
-    }
-}

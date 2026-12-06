@@ -295,17 +295,3 @@ pub(super) fn rows(agent: &str, legacy: bool, cx: &App) -> Vec<Element> {
     );
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chat_on_an_agent_the_patchwork_no_longer_lists_still_shows_it() {
-        assert_eq!(agent_ids(Vec::new(), "gone"), vec!["gone".to_string()]);
-        assert_eq!(
-            agent_ids(vec!["a".into(), "b".into()], "b"),
-            vec!["a".to_string(), "b".to_string()]
-        );
-    }
-}

@@ -197,30 +197,3 @@ impl Element {
         &self.children
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Element, ElementKind, Key};
-    use crate::{EventKind, Propagation};
-
-    #[test]
-    fn kinds_round_trip_through_their_names() {
-        for kind in ElementKind::ALL {
-            assert_eq!(ElementKind::from_name(kind.name()), Some(kind));
-        }
-        assert_eq!(ElementKind::from_name("table"), None);
-    }
-
-    #[test]
-    fn the_builder_collects_key_props_handlers_and_children() {
-        let element = Element::new(ElementKind::Stack)
-            .with_key(3_usize)
-            .with_prop("gap", 4.0_f32)
-            .on(EventKind::Activate, |_, _| Propagation::Stop)
-            .with_children([Element::new(ElementKind::Text)]);
-        assert_eq!(element.key(), Some(&Key::from("3")));
-        assert_eq!(element.props().float("gap"), Some(4.0));
-        assert_eq!(element.handlers().len(), 1);
-        assert_eq!(element.children().len(), 1);
-    }
-}

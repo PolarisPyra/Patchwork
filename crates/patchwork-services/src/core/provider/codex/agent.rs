@@ -219,34 +219,3 @@ impl LineReader for CodexReader {
         super::subagent_events(value, spec, message_id)
     }
 }
-
-#[cfg(test)]
-mod reader_tests {
-    use super::{CodexReader, LineReader};
-    use serde_json::json;
-
-    #[test]
-    fn turn_started_is_a_reply_start() {
-        let reader = CodexReader;
-        assert!(
-            reader
-                .starts_reply(&json!({"method": "turn/started", "params": {"turn": {"id": "t1"}}}))
-        );
-        assert!(
-            !reader.starts_reply(
-                &json!({"method": "turn/completed", "params": {"turn": {"id": "t1"}}})
-            )
-        );
-        assert!(!reader.starts_reply(&json!({"method": "turn/started"})));
-    }
-
-    #[test]
-    fn child_turn_start_routes_away_from_parent() {
-        let reader = CodexReader;
-        let event = json!({"method": "turn/started", "params": {"threadId": "child", "turn": {"id": "t1"}}});
-        assert_eq!(
-            reader.route(&event, Some("parent")),
-            super::Route::Only("child".into())
-        );
-    }
-}

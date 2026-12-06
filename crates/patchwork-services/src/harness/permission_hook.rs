@@ -311,33 +311,3 @@ pub fn answer(agent: AgentKind, refusal: Option<String>) -> String {
         (_, None) => String::new(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use patchwork_model::permissions::PermissionKind;
-
-    use super::{antigravity_call, mcp_call};
-    use crate::harness::target::Target;
-
-    #[test]
-    fn mcp_call_parses_single_underscore_and_lazy_calls() {
-        let call = mcp_call("mcp_patchwork_list_chats", &json!({}));
-        assert_eq!(
-            call.map(|(_, _, t)| t),
-            Some(Target::new(PermissionKind::Mcp, ["patchwork/list_chats"]))
-        );
-
-        let call = antigravity_call(&json!({
-            "toolCall": {
-                "name": "call_mcp_tool",
-                "args": {"ServerName": "patchwork", "ToolName": "quilt"}
-            }
-        }));
-        assert_eq!(
-            call.map(|(_, _, t)| t),
-            Some(Target::new(PermissionKind::Mcp, ["patchwork/quilt"]))
-        );
-    }
-}

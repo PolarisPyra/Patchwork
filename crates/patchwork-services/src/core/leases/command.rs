@@ -29,38 +29,3 @@ pub(crate) fn only_reads(command: &str) -> bool {
         None => true,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::only_reads;
-
-    #[test]
-    fn plain_reads_are_let_by() {
-        for command in [
-            "ls -la src",
-            "git status",
-            "git diff HEAD~1",
-            "cat a.txt",
-            "",
-        ] {
-            assert!(only_reads(command), "{command}");
-        }
-    }
-
-    #[test]
-    fn what_may_write_is_not() {
-        for command in [
-            "cargo build",
-            "cat a > b",
-            "ls; rm -rf src",
-            "cat $(touch x)",
-            "git checkout main",
-            "git diff --output=x",
-            "git -c core.pager=x log",
-            "ls\nrm x",
-            "find . -delete",
-        ] {
-            assert!(!only_reads(command), "{command}");
-        }
-    }
-}

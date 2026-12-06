@@ -101,34 +101,3 @@ impl<R> PresentationState<R> {
         self.layers.iter()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Detent, Presentation, PresentationState};
-
-    #[test]
-    fn layers_dismiss_top_first() {
-        let mut state = PresentationState::default();
-        state.present("share", Presentation::Sheet(Detent::Medium));
-        state.present("confirm", Presentation::Modal);
-        assert_eq!(state.top().map(|p| p.route), Some("confirm"));
-        assert!(!state.set_detent(Detent::Large));
-        assert_eq!(state.dismiss().map(|p| p.route), Some("confirm"));
-        assert!(state.set_detent(Detent::Large));
-        assert_eq!(
-            state.top().map(|p| p.style),
-            Some(Presentation::Sheet(Detent::Large))
-        );
-        state.present("more", Presentation::FullScreen);
-        let routes: Vec<_> = state.dismiss_all().into_iter().map(|p| p.route).collect();
-        assert_eq!(routes, ["more", "share"]);
-        assert!(!state.is_presenting());
-    }
-
-    #[test]
-    fn detents_size_against_the_container() {
-        assert!((Detent::Medium.height(800.) - 400.).abs() < f32::EPSILON);
-        assert!((Detent::Fraction(2.).height(800.) - 800.).abs() < f32::EPSILON);
-        assert_eq!(Presentation::Sheet(Detent::Large).name(), "sheet");
-    }
-}

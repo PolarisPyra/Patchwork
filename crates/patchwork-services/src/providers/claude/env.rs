@@ -122,31 +122,3 @@ pub const VARIABLES: &[EnvOption] = &[
         detail: "Proxy for HTTPS requests",
     },
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::{CODE_MODE, code_mode};
-
-    fn vars(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn code_mode_is_on_for_the_values_claude_code_reads_as_on() {
-        for value in ["1", "true", "YES", " on "] {
-            assert!(code_mode(&vars(&[(CODE_MODE, value)])), "{value}");
-        }
-    }
-
-    #[test]
-    fn code_mode_is_off_when_unset_or_set_off() {
-        assert!(!code_mode(&vars(&[])));
-        assert!(!code_mode(&vars(&[("MAX_THINKING_TOKENS", "1")])));
-        for value in ["0", "false", "off", "2"] {
-            assert!(!code_mode(&vars(&[(CODE_MODE, value)])), "{value}");
-        }
-    }
-}

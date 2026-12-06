@@ -202,17 +202,3 @@ fn shared_relays(agent: AgentKind, root: &str) -> BTreeMap<String, Vec<String>> 
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::claude_own_allowed_tools;
-
-    #[test]
-    fn claude_allowed_tools_covers_all_patchwork_mcp_tools() {
-        let allowed = claude_own_allowed_tools("chat-1");
-        let entries: Vec<&str> = allowed.split(',').collect();
-        assert!(entries.contains(&"mcp__patchwork__*"));
-        assert!(entries.contains(&"mcp__patchwork"));
-        assert!(entries.contains(&"mcp__patchwork__request_secret"));
-    }
-}

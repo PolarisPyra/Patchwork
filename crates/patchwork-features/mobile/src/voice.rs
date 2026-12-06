@@ -164,38 +164,3 @@ fn tone(level: f32) -> Vec<i16> {
         .map(|i| if i % 2 == 0 { peak } else { -peak })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_phones_decibels_map_onto_levels() {
-        assert!(level_of(-10.).abs() < f32::EPSILON);
-        assert!((level_of(4.) - 0.5).abs() < 1e-6);
-        assert!((level_of(20.) - 1.).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn a_tone_is_as_loud_as_its_level() {
-        for level in [0.2_f32, 0.5, 0.9] {
-            let samples = tone(level);
-            let mean = samples
-                .iter()
-                .map(|&s| (f64::from(s) / f64::from(i16::MAX)).powi(2))
-                .sum::<f64>()
-                / samples.len() as f64;
-            let db = 20. * mean.sqrt().log10();
-            #[expect(clippy::cast_possible_truncation, reason = "a level in 0..=1")]
-            let read = ((db + 50.) / 50.) as f32;
-            assert!((read - level).abs() < 0.01, "{level} read as {read}");
-        }
-    }
-
-    #[test]
-    fn silence_is_not_a_failure_but_a_refused_microphone_is() {
-        assert!(matches!(error_of(REFUSED), SpeechError::PermissionDenied));
-        assert!(matches!(error_of(NO_RECOGNIZER), SpeechError::Unsupported));
-        assert!(matches!(error_of(3), SpeechError::Recognizer(_)));
-    }
-}

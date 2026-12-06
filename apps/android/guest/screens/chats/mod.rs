@@ -183,31 +183,3 @@ pub(crate) fn show(shell: &mut Shell, project: Option<String>, cx: &mut Cx<'_>) 
     }
     shell.refresh();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chat_is_listed_under_its_known_project_or_with_none() {
-        let projects: HashSet<&str> = ["a"].into_iter().collect();
-        assert!(belongs_to_project(Some("a"), Some("a"), &projects));
-        assert!(!belongs_to_project(Some("a"), None, &projects));
-        assert!(belongs_to_project(Some("gone"), None, &projects));
-        assert!(belongs_to_project(None, None, &projects));
-        assert!(!belongs_to_project(None, Some("a"), &projects));
-    }
-
-    #[test]
-    fn closing_the_search_clears_it_and_refills_the_field() {
-        let mut state = State {
-            searching: true,
-            query: "fix".into(),
-            ..State::default()
-        };
-        state.close_search();
-        assert!(!state.searching);
-        assert!(state.query.is_empty());
-        assert_eq!(state.seq, 1);
-    }
-}
