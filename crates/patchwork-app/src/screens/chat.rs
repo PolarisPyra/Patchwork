@@ -44,12 +44,6 @@ impl ChatHost for Host {
             .is_some_and(|w| !w.read(cx).queued().is_empty())
     }
 
-    fn editing_queued(&self, cx: &App) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|w| w.read(cx).editing_queued())
-    }
-
     fn answering(&self, cx: &App) -> bool {
         self.0
             .upgrade()
@@ -135,10 +129,7 @@ impl Workspace {
         match event {
             ChatEvent::Stop => self.stop(cx),
             ChatEvent::SteerFirstQueued => self.steer_first_queued(cx),
-            ChatEvent::EditLatestQueued => self.edit_latest_queued(cx),
-            ChatEvent::UpdateQueued => self.update_queued(cx),
-            ChatEvent::EditQueued(id) => self.edit_queued(id, cx),
-            ChatEvent::CancelQueuedEdit => self.cancel_queued_edit(cx),
+            ChatEvent::SaveQueued { id, text } => self.save_queued(id, text, cx),
             ChatEvent::SteerQueued(id) => self.steer_queued(id, cx),
             ChatEvent::RemoveQueued(id) => self.remove_queued(id, cx),
             ChatEvent::SendQueued => self.resume_queued(cx),

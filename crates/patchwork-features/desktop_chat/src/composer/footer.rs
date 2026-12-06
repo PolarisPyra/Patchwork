@@ -9,8 +9,8 @@ use patchwork_client::AppState;
 use patchwork_design_theme::logos::agent_logo;
 use gpui::base::Popup;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Stateful, Window, div,
-    ease_out_quint, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Div, Role, Stateful, Window, div, ease_out_quint,
+    prelude::*, px,
 };
 use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::{Theme, fs_md};
@@ -46,7 +46,6 @@ pub(super) struct FooterState {
     pub working: bool,
     pub busy: bool,
     pub goal_open: bool,
-    pub editing: bool,
     pub empty: bool,
     pub folder_missing: bool,
     pub queue_next: bool,
@@ -302,7 +301,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown = !(s.working && s.empty && !s.editing);
+        let shown = !(s.working && s.empty);
         if shown && !self.motion.was_send_shown {
             self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);
         }
@@ -311,17 +310,15 @@ impl Composer {
             self.motion.was_split_mode = false;
             return None;
         }
-        let label = if s.editing {
-            "Update queued message"
-        } else if !s.working {
+        let label = if !s.working {
             "Send message"
         } else if s.queue_next {
             "Queue message"
         } else {
             "Steer message"
         };
-        let blocked = s.folder_missing || (s.empty && !s.editing);
-        let split = s.working && !s.editing;
+        let blocked = s.folder_missing || s.empty;
+        let split = s.working;
         let show_mode = split && !s.empty;
         if show_mode && !self.motion.was_split_mode {
             self.motion.send_mode_seq = self.motion.send_mode_seq.wrapping_add(1);
@@ -339,15 +336,8 @@ impl Composer {
             .flex()
             .items_center()
             .justify_center()
-            .child(icon(
-                if s.editing {
-                    IconName::Check
-                } else {
-                    IconName::ArrowUpBold
-                },
-                16.,
-            ));
-        let glyph_el = if !s.editing && self.motion.send_seq > 0 {
+            .child(icon(IconName::ArrowUpBold, 16.));
+        let glyph_el = if self.motion.send_seq > 0 {
             glyph_el
                 .with_animation(
                     ("composer-send-pulse", self.motion.send_seq),
@@ -365,11 +355,7 @@ impl Composer {
             .justify_center()
             .child(glyph_el)
             .with_animation(
-                SharedString::from(if s.editing {
-                    "composer-send-glyph-edit"
-                } else {
-                    "composer-send-glyph-send"
-                }),
+                "composer-send-glyph-send",
                 Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
                 |el, d| el.opacity(d).top(px(3. * (1. - d))),
             );

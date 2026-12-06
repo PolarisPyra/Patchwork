@@ -132,7 +132,6 @@ pub fn focused_chat<W: ChatWindow>(
             .max_w(px(crate::composer::layout::MAX_W))
             .mx_auto()
     };
-    w.settle_queued_edit(cx);
     // The composer shows the worktree's status on the line above it.
     w.load_worktree(cx);
     w.load_worktree_told(cx);

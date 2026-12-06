@@ -19,13 +19,6 @@ use crate::window::{is_working};
 /// What is written and attached in the composer, unsent.
 type Draft = (String, Vec<Attachment>);
 
-/// A queued message being edited in the composer, and the draft the edit set aside.
-pub struct QueuedEdit {
-    chat: String,
-    id: String,
-    saved: Draft,
-}
-
 /// Each chat's draft while another chat is open, so the composer shows only the open chat's.
 #[derive(Default)]
 pub struct ChatDrafts {
@@ -48,10 +41,6 @@ pub trait QueuedMessagesExt: ChatWindow {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    fn editing_queued(&self) -> bool {
-        self.queued_edit.is_some()
     }
 
     /// The composer's draft. The composer's own handlers defer what leads here: it cannot be
@@ -80,10 +69,7 @@ pub trait QueuedMessagesExt: ChatWindow {
                 if this.chat_drafts.shown == now {
                     return;
                 }
-                let left = match this.queued_edit.take() {
-                    Some(edit) => edit.saved,
-                    None => this.composer_draft(cx),
-                };
+                let left = this.composer_draft(cx);
                 let was = std::mem::replace(&mut this.chat_drafts.shown, now.clone());
                 if !left.0.trim().is_empty() || !left.1.is_empty() {
                     this.chat_drafts.kept.insert(was, left);
@@ -96,64 +82,21 @@ pub trait QueuedMessagesExt: ChatWindow {
         .detach();
     }
 
-    /// Editing puts a queued message's text and attachments in the composer, setting the draft
-    /// aside.
-    fn edit_queued(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn save_queued(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
         let Some(chat) = &self.chat else {
             return;
         };
         let Some(message) = chat.messages.iter().find(|m| m.queued && m.id == id) else {
             return;
         };
-        let draft = (message.text.clone(), message.attachments.clone());
-        self.queued_edit = Some(QueuedEdit {
-            chat: chat.id.clone(),
-            id: id.to_string(),
-            saved: self.composer_draft(cx),
-        });
-        self.set_composer_draft(draft, cx);
-        cx.notify();
-    }
-
-    /// Alt+Up in an empty composer edits the latest queued message.
-    fn edit_latest_queued(&mut self, cx: &mut Context<Self>) {
-        let (text, attachments) = self.composer_draft(cx);
-        if self.queued_edit.is_some() || !text.trim().is_empty() || !attachments.is_empty() {
+        if text.is_empty() && message.attachments.is_empty() {
             return;
         }
-        if let Some(id) = self.queued().last().map(|m| m.id.clone()) {
-            self.edit_queued(&id, cx);
-        }
-    }
-
-    /// Puts back the draft the edit set aside.
-    fn cancel_queued_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(edit) = self.queued_edit.take() {
-            self.set_composer_draft(edit.saved, cx);
-            cx.notify();
-        }
-    }
-
-    /// Saves what the composer holds as the edited queued message: its text, and its attachments
-    /// as they now are. The draft the edit set aside comes back.
-    fn update_queued(&mut self, cx: &mut Context<Self>) {
-        let (text, attachments) = self.composer_draft(cx);
-        let text = text.trim().to_string();
-        if text.is_empty() && attachments.is_empty() {
-            return;
-        }
-        let Some(edit) = self.queued_edit.take() else {
-            return;
-        };
-        match self
-            .core
-            .edit_queued(&edit.chat, &edit.id, text, attachments)
+        if let Err(e) =
+            self.core
+                .edit_queued(&chat.id, id, text.to_string(), message.attachments.clone())
         {
-            Ok(()) => self.set_composer_draft(edit.saved, cx),
-            Err(e) => {
-                AppState::set_error(cx, Some(e.to_string()));
-                self.queued_edit = Some(edit);
-            }
+            AppState::set_error(cx, Some(e.to_string()));
         }
         self.reload(cx);
     }
@@ -212,47 +155,6 @@ pub trait QueuedMessagesExt: ChatWindow {
                 this.reload(cx);
             },
         );
-    }
-
-    /// A queued message can be sent while it is being edited: the agent took it, or it was
-    /// steered. What was typed and attached stays in the composer as an ordinary draft, after the
-    /// draft the edit had set aside. Leaving the chat drops the edit, as `sync_chat_draft` does.
-    fn settle_queued_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &self.queued_edit else {
-            return;
-        };
-        let open = self.chat.as_ref().map(|t| t.id.as_str());
-        if open != Some(edit.chat.as_str()) || self.queued().iter().any(|m| m.id == edit.id) {
-            return;
-        }
-        // Deferred: the composer is not changed while the chat is drawn.
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| {
-                let ui: &mut crate::ChatUi = this;
-                let open = ui.chat.as_ref().map(|t| t.id.as_str());
-                let Some(edit) = ui
-                    .queued_edit
-                    .take_if(|edit| open == Some(edit.chat.as_str()))
-                else {
-                    return;
-                };
-                let (typed, attached) = this.composer_draft(cx);
-                let (mut text, mut attachments) = edit.saved;
-                if text.trim().is_empty() {
-                    text = typed;
-                } else {
-                    text = format!("{text}\n\n{typed}");
-                }
-                for attachment in attached {
-                    if !attachments.iter().any(|a| a.path == attachment.path) {
-                        attachments.push(attachment);
-                    }
-                }
-                this.set_composer_draft((text, attachments), cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }
 

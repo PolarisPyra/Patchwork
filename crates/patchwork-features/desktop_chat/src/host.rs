@@ -82,9 +82,6 @@ pub trait ChatHost {
     /// Messages wait for the running turn.
     fn has_queued(&self, cx: &App) -> bool;
 
-    /// A queued message is being edited in the composer.
-    fn editing_queued(&self, cx: &App) -> bool;
-
     /// The composer answers the agent's question.
     fn answering(&self, cx: &App) -> bool;
 
@@ -126,14 +123,10 @@ pub enum ChatEvent {
     Stop,
     /// Steer the running reply with the first queued message.
     SteerFirstQueued,
-    /// Put the last queued message into the composer to edit.
-    EditLatestQueued,
-    /// Save the queued message being edited.
-    UpdateQueued,
-    /// Put this queued message into the composer to edit.
-    EditQueued(String),
-    /// Put back the draft the edit of a queued message set aside.
-    CancelQueuedEdit,
+    SaveQueued {
+        id: String,
+        text: String,
+    },
     /// Steer the running reply with this queued message.
     SteerQueued(String),
     /// Take this queued message back.

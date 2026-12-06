@@ -55,10 +55,6 @@ impl ChatHost for PageHost {
         false
     }
 
-    fn editing_queued(&self, _: &App) -> bool {
-        false
-    }
-
     fn answering(&self, cx: &App) -> bool {
         self.0
             .upgrade()

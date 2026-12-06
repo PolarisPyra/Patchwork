@@ -24,8 +24,6 @@ pub(super) struct WorkspaceState {
     pub goal_seconds: Option<u64>,
     /// The tasks button, while the turn has a plan.
     pub plan: Option<AnyElement>,
-    /// The queued messages button, while messages wait.
-    pub queued: Option<AnyElement>,
 }
 
 impl Composer {
@@ -132,7 +130,6 @@ impl Composer {
                     .gap_2()
                     .children(s.plan)
                     .children(goal)
-                    .children(s.queued)
                     .child(machine),
             )
     }

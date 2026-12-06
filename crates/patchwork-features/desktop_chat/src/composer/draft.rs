@@ -166,8 +166,7 @@ pub struct Composer {
     pub(super) recalled: Option<super::recall::Recall>,
     /// The background tasks chip's state.
     pub(super) tasks: super::background::ChipState,
-    /// The queued messages popover is open.
-    pub(super) queue_open: bool,
+    pub(super) queue_edit: Option<super::queued::QueueEdit>,
     /// The tasks button's state.
     pub(super) plan: super::plan::PlanState,
     pub(super) motion: ComposerMotion,
@@ -273,7 +272,7 @@ impl Composer {
             sigil: sigil_menu::SigilMenu::default(),
             recalled: None,
             tasks: super::background::ChipState::default(),
-            queue_open: false,
+            queue_edit: None,
             plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
             favorites: Vec::new(),
