@@ -62,9 +62,19 @@ enum Confirm {
 
 /// The screen.
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
+    page_view(shell, shell.screens.settings.page, cx)
+}
+
+/// The first page, as a swipe back from another page uncovers it.
+pub(crate) fn first_page(shell: &Shell, cx: &App) -> Element {
+    page_view(shell, Page::Root, cx)
+}
+
+/// Page `page` of the screen.
+fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.settings;
-    let (bar, body) = match state.page {
+    let (bar, body) = match page {
         Page::Root => (
             top_bar(shell, Page::Root.title(), Vec::new(), cx),
             root::view(cx),

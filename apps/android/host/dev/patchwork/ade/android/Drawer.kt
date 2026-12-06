@@ -1,5 +1,7 @@
 package dev.patchwork.ade.android
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.view.MotionEvent
@@ -22,6 +24,10 @@ import kotlin.math.min
  *
  * The menu's layer is the view the guest marks with a `drawer` property: a scrim first, then
  * a row whose first child is the menu itself.
+ *
+ * Where there is no menu and the guest allows it with `swipe_back`, a swipe to the right slides
+ * the screen marked `page` away instead, over the screen it goes back to, marked `peek`, and
+ * the guest hears back once it is gone.
  */
 class Drawer(context: Context) : FrameLayout(context) {
     private val slop: Int = ViewConfiguration.get(context).scaledTouchSlop
@@ -39,6 +45,15 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var dragging = false
     private var typing = false
     private var sliding = 0
+    private var page: View? = null
+    private var pageMove = Float.NaN
+    private var peek: View? = null
+    private var swipeBack = false
+    private var backing = false
+    private var predictive = false
+    private var gone = 0f
+    private var startGone = 0f
+    private var backSettle: ValueAnimator? = null
 
     init {
         viewTreeObserver.addOnGlobalLayoutListener { keyboardMoved() }
@@ -134,8 +149,144 @@ class Drawer(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Forgets `view` when it was the menu's layer. */
+    /** Takes `view` as the shown screen, back in place when it or `move` is new. */
+    fun page(view: View, move: Float) {
+        if (view === page && move == pageMove) {
+            return
+        }
+        stopBack()
+        if (backing) {
+            backing = false
+            dragging = false
+            tracking = false
+        }
+        predictive = false
+        page = view
+        pageMove = move
+        offset(0f)
+    }
+
+    /** Lets a swipe to the right take the screen `view` back, or stops it. */
+    fun swipeBack(view: View, allowed: Boolean) {
+        if (page == null || view === page) {
+            swipeBack = allowed
+        }
+    }
+
+    /** Takes `view` as the screen a swipe back uncovers, or lets it go. */
+    fun peek(view: View, shown: Boolean) {
+        if (shown) {
+            peek = view
+            view.translationX = beneath(gone)
+        } else if (view === peek) {
+            peek = null
+            view.translationX = 0f
+        }
+    }
+
+    /** Starts moving the screen away as the system's back gesture goes. Returns whether it did. */
+    fun backStarted(): Boolean {
+        if (!canSwipeBack() || dragging) {
+            return false
+        }
+        stopBack()
+        predictive = true
+        Loom.send(0L, Loom.SWIPE, null, 1f, 0f)
+        return true
+    }
+
+    /** Moves the screen `progress` of the way out with the system's back gesture. */
+    fun backProgressed(progress: Float) {
+        if (predictive) {
+            offset(width * max(0f, min(1f, progress)))
+        }
+    }
+
+    /** Finishes the system's back gesture. Returns whether the screen was moving with it. */
+    fun backInvoked(): Boolean {
+        if (!predictive) {
+            return false
+        }
+        predictive = false
+        backTo(true)
+        return true
+    }
+
+    /** Puts the screen back in place when the system's back gesture is given up. */
+    fun backCancelled() {
+        if (predictive) {
+            predictive = false
+            backTo(false)
+        }
+    }
+
+    private fun canSwipeBack(): Boolean {
+        return swipeBack && page != null && layer == null
+    }
+
+    private fun beneath(x: Float): Float {
+        return -PARALLAX * max(0f, width - x)
+    }
+
+    private fun offset(x: Float) {
+        gone = x
+        page?.translationX = x
+        peek?.translationX = beneath(x)
+    }
+
+    private fun stopBack() {
+        backSettle?.let {
+            it.cancel()
+            backSettle = null
+        }
+    }
+
+    private fun backTo(leave: Boolean) {
+        stopBack()
+        val w = width.toFloat()
+        val target = if (leave) w else 0f
+        val animator = ValueAnimator.ofFloat(gone, target)
+        animator.duration = if (w > 0) (SETTLE_MS * abs(target - gone) / w).toLong() else 0L
+        animator.interpolator = DecelerateInterpolator()
+        animator.addUpdateListener { a -> offset(a.animatedValue as Float) }
+        animator.addListener(
+            object : AnimatorListenerAdapter() {
+                private var stopped = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    stopped = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (stopped) {
+                        return
+                    }
+                    backSettle = null
+                    if (leave) {
+                        Loom.send(0L, Loom.BACK, null, 0f, 0f)
+                    } else {
+                        Loom.send(0L, Loom.SWIPE, null, 0f, 0f)
+                    }
+                }
+            }
+        )
+        backSettle = animator
+        animator.start()
+    }
+
+    /** Forgets `view` when it was the menu's layer or a screen it moves. */
     fun drop(view: View?) {
+        if (view === page) {
+            stopBack()
+            page = null
+            pageMove = Float.NaN
+            backing = false
+            predictive = false
+            gone = 0f
+        }
+        if (view === peek) {
+            peek = null
+        }
         if (view === layer) {
             stopSettling()
             layer = null
@@ -198,7 +349,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val taken = track(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            return layer != null
+            return layer != null || canSwipeBack()
         }
         return taken || tracking
     }
@@ -214,8 +365,9 @@ class Drawer(context: Context) : FrameLayout(context) {
                 tracker.addMovement(event)
                 downX = x
                 downY = y
-                tracking = layer != null
+                tracking = (layer != null || canSwipeBack()) && !predictive
                 dragging = false
+                backing = false
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
@@ -225,6 +377,10 @@ class Drawer(context: Context) : FrameLayout(context) {
                 velocity?.addMovement(event)
                 if (!dragging && !begin(x, y)) {
                     return false
+                }
+                if (backing) {
+                    offset(max(0f, min(width.toFloat(), startGone + x - startX)))
+                    return true
                 }
                 val reach = reach()
                 if (reach > 0) {
@@ -236,6 +392,18 @@ class Drawer(context: Context) : FrameLayout(context) {
                 if (!dragging) {
                     tracking = false
                     return false
+                }
+                if (backing) {
+                    var leave = false
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val speed = speed(event)
+                        leave = speed > FLING_DP || (speed >= -FLING_DP && gone > width * 0.5f)
+                    }
+                    backing = false
+                    dragging = false
+                    tracking = false
+                    backTo(leave)
+                    return true
                 }
                 var target = open
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
@@ -273,6 +441,9 @@ class Drawer(context: Context) : FrameLayout(context) {
             return false
         }
         val opening = dx > 0
+        if (layer == null) {
+            return beginBack(x, opening)
+        }
         if (opening == open || (opening && scrollsBack(this, downX, downY))) {
             tracking = false
             return false
@@ -288,7 +459,31 @@ class Drawer(context: Context) : FrameLayout(context) {
         return true
     }
 
+    private fun beginBack(x: Float, opening: Boolean): Boolean {
+        if (!opening || !canSwipeBack() || scrollsBack(this, downX, downY)) {
+            tracking = false
+            return false
+        }
+        stopBack()
+        dragging = true
+        backing = true
+        startX = x
+        startGone = gone
+        parent?.requestDisallowInterceptTouchEvent(true)
+        Loom.call("keyboard_hide", "")
+        Loom.send(0L, Loom.SWIPE, null, 1f, 0f)
+        return true
+    }
+
+    private fun speed(event: MotionEvent): Float {
+        val tracker = velocity ?: return 0f
+        tracker.addMovement(event)
+        tracker.computeCurrentVelocity(1000)
+        return tracker.xVelocity / density
+    }
+
     private companion object {
+        private const val PARALLAX = 0.3f
         private const val FLING_DP = 600f
         private const val SETTLE_MS = 240L
         private const val SIDEWAYS = 1.5f

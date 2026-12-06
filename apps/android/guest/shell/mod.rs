@@ -6,6 +6,8 @@
 mod overlays;
 mod routes;
 
+use std::cell::Cell;
+
 use gpui::{App, Subscription, WindowAppearance};
 use loom_android::{FrameTimes, HostEvent, Surface};
 use loom_core::Element;
@@ -34,7 +36,7 @@ pub(crate) enum Screen {
 }
 
 impl Screen {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Pairing => "pairing",
             Self::Projects => "projects",
@@ -57,6 +59,19 @@ pub(crate) struct Nav {
     pub(crate) history: Vec<Screen>,
     /// Whether the app's menu is out.
     pub(crate) drawer: bool,
+    /// Whether a swipe back is under way, so the screen it uncovers is drawn beneath.
+    pub(crate) swiping: bool,
+    /// How many times back was taken, so Java puts a screen it slid away back in place.
+    pub(crate) moves: u16,
+    /// Whether the screen being drawn is the one beneath a swipe back.
+    pub(crate) beneath: Cell<bool>,
+}
+
+impl Nav {
+    /// Whether the screen being drawn is a first screen, with the menu button and not back.
+    pub(crate) fn rooted(&self) -> bool {
+        self.history.len() <= usize::from(self.beneath.get())
+    }
 }
 
 /// The app's root: the screens, what is over them, and the surface Java's views mirror.
@@ -105,6 +120,9 @@ impl Shell {
                 shown: Screen::Pairing,
                 history: Vec::new(),
                 drawer: false,
+                swiping: false,
+                moves: 0,
+                beneath: Cell::new(false),
             },
             screens: Screens::default(),
             menu: None,
@@ -169,6 +187,10 @@ impl Shell {
                 HostEvent::File { name, data } => phone::picked(name, data, cx),
                 HostEvent::Install(step) => phone::installing(step, cx),
                 HostEvent::Camera(picture) => screens::pairing::camera(self, picture, cx),
+                HostEvent::Swipe { going } => {
+                    self.nav.swiping = going;
+                    self.refresh();
+                }
                 HostEvent::Drawer { open } => {
                     if open && !self.nav.drawer {
                         self.open_drawer(cx);
@@ -210,6 +232,8 @@ impl Shell {
     }
 
     fn back(&mut self, cx: &mut Cx<'_>) {
+        self.nav.moves = self.nav.moves.wrapping_add(1);
+        self.nav.swiping = false;
         if self.prompt.take().is_some() || self.menu.take().is_some() {
             return;
         }
@@ -231,12 +255,31 @@ impl Shell {
             && !screens::has_back(self)
     }
 
+    fn swipe_allowed(&self) -> bool {
+        !self.nav.drawer
+            && self.menu.is_none()
+            && self.prompt.is_none()
+            && screens::swipes_back(self)
+    }
+
     fn view(&self, cx: &App) -> Element {
         let t = theme(cx);
         let shown = self.nav.shown;
-        let mut root = depth()
-            .bg(t.bg_app)
-            .with_child(screens::view(self, cx).with_key(shown.key()));
+        let swipe = self.swipe_allowed();
+        let mut root = depth().bg(t.bg_app);
+        if swipe
+            && self.nav.swiping
+            && let Some(under) = screens::beneath(self, cx)
+        {
+            root = root.with_child(under.bg(t.bg_app).prop("peek", 1.0_f32));
+        }
+        root = root.with_child(
+            screens::view(self, cx)
+                .with_key(shown.key())
+                .bg(t.bg_app)
+                .prop("page", f32::from(self.nav.moves))
+                .prop("swipe_back", if swipe { 1.0_f32 } else { 0.0 }),
+        );
         if self.nav.drawer || self.drawer_allowed() {
             root = root.with_child(overlays::drawer(self, cx));
         }

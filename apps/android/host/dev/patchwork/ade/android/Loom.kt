@@ -60,6 +60,7 @@ object Loom {
     const val APPEARANCE = 10
     const val DRAWER = 11
     const val DISMISS = 12
+    const val SWIPE = 13
     private const val MORPH_MS = 330L
 
     private const val L_ACTIVATE = 1
@@ -90,6 +91,10 @@ object Loom {
     private var activity: PatchworkActivity? = null
     private var root: Flex? = null
     private var frame: Drawer? = null
+
+    /** The app's root view, which moves screens and the menu with the finger. */
+    val drawer: Drawer?
+        get() = frame
     private var density = 1f
 
     init {
@@ -598,6 +603,20 @@ object Loom {
             }
             "drawer" -> {
                 frame?.layer(view, num(value, 0f) > 0.5f)
+                return
+            }
+            "page" -> {
+                if (value != null) {
+                    frame?.page(view, num(value, 0f))
+                }
+                return
+            }
+            "swipe_back" -> {
+                frame?.swipeBack(view, num(value, 0f) > 0.5f)
+                return
+            }
+            "peek" -> {
+                frame?.peek(view, value != null)
                 return
             }
             "translate_y" -> {
