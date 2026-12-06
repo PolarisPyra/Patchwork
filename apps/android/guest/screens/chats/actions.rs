@@ -146,6 +146,25 @@ fn chats_word(count: usize) -> String {
     }
 }
 
+/// Archives chats `ids` and says so, with Undo bringing them back.
+pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
+    if ids.is_empty() || !gate(shell, "archive chats", cx) {
+        return;
+    }
+    for id in &ids {
+        Session::archive_chat(id.clone(), cx);
+    }
+    let words = format!("{} archived", chats_word(ids.len()));
+    let undo: Action = Rc::new(move |shell, cx| {
+        if gate(shell, "restore chats", cx) {
+            for id in &ids {
+                Session::unarchive_chat(id.clone(), cx);
+            }
+        }
+    });
+    shell.toast(words, Some(undo), cx);
+}
+
 /// Brings archived chats `ids` back and says so, with Undo archiving them again.
 pub(crate) fn restore_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
     if ids.is_empty() || !gate(shell, "restore chats", cx) {
