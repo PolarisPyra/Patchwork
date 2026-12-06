@@ -68,6 +68,8 @@ object Loom {
     private const val L_KEY = 8
     private const val L_SCROLL = 16
 
+    private const val CHIP = 32
+
     private const val K_TEXT = 3
     private const val K_IMAGE = 4
     private const val K_INPUT = 5
@@ -183,6 +185,7 @@ object Loom {
         var links: String? = null
         var linkColor: Int? = null
         var codeBackground: Int? = null
+        var chipRadius = 0f
         var src: String? = null
         var tint: Int? = null
         var value: String? = null
@@ -638,6 +641,10 @@ object Loom {
                 n.codeBackground = value as? Int
                 n.dirtyText = true
             }
+            "chip_radius" -> {
+                n.chipRadius = px(num(value, 0f)).toFloat()
+                n.dirtyText = true
+            }
             "foreground" -> {
                 view.setTextColor(if (value is Int) value else Color.BLACK)
                 if (view is EditText && value is Int) {
@@ -813,6 +820,11 @@ object Loom {
         if (n.dirtyInput && view is EditText) {
             n.dirtyInput = false
             inputState(view, n)
+            n.dirtyText = true
+        }
+        if (n.dirtyText && view is EditText) {
+            n.dirtyText = false
+            chips(view, n)
         }
         if (n.dirtyText && view is TextView && view !is EditText) {
             n.dirtyText = false
@@ -930,6 +942,13 @@ object Loom {
             if ((style and 16) != 0) {
                 spannable.setSpan(StrikethroughSpan(), start, end, flags)
             }
+            if ((style and CHIP) != 0) {
+                val colors = chipColors(parts)
+                if (colors != null) {
+                    val chip = ChipSpan(colors.first, colors.second, n.chipRadius, n.chipRadius / 2f)
+                    spannable.setSpan(chip, start, end, flags)
+                }
+            }
             if ((style and 8) != 0) {
                 val url = if (link < links.size) links[link] else ""
                 link++
@@ -970,6 +989,49 @@ object Loom {
             view.isLongClickable = false
         }
     }
+
+    private fun chipColors(parts: List<String>): Pair<Int, Int>? {
+        if (parts.size < 5) {
+            return null
+        }
+        val ink = parts[3].toLongOrNull() ?: return null
+        val wash = parts[4].toLongOrNull() ?: return null
+        return Pair(ink.toInt(), wash.toInt())
+    }
+
+    private fun chips(edit: EditText, n: N) {
+        val text = edit.text ?: return
+        for (old in text.getSpans(0, text.length, ChipInk::class.java)) {
+            text.removeSpan(old)
+        }
+        for (old in text.getSpans(0, text.length, ChipWash::class.java)) {
+            text.removeSpan(old)
+        }
+        val runs = n.runs
+        if (runs.isNullOrEmpty()) {
+            return
+        }
+        val len = text.length
+        for (run in runs.split(";")) {
+            val parts = run.split(",")
+            if (parts.size < 3 || ((parts[2].toIntOrNull() ?: 0) and CHIP) == 0) {
+                continue
+            }
+            val colors = chipColors(parts) ?: continue
+            val start = Math.max(0, Math.min(len, parts[0].toIntOrNull() ?: continue))
+            val end = Math.max(start, Math.min(len, parts[1].toIntOrNull() ?: continue))
+            if (start == end) {
+                continue
+            }
+            val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            text.setSpan(ChipInk(colors.first), start, end, flags)
+            text.setSpan(ChipWash(colors.second), start, end, flags)
+        }
+    }
+
+    private class ChipInk(color: Int) : ForegroundColorSpan(color)
+
+    private class ChipWash(color: Int) : BackgroundColorSpan(color)
 
     private fun input(cx: Context, n: N): EditText {
         val edit = EditText(cx)

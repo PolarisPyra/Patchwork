@@ -16,6 +16,7 @@ use patchwork_protocol::messages::{
 };
 
 use super::messages::{is_image_name, single_line, tool_label};
+use super::chips::with_chips;
 use super::{Picked, State, commands, gate, mention, models, running};
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, spacer, text};
@@ -892,6 +893,12 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
                 shell.refresh();
             }
         });
+    let chats: Vec<String> = state
+        .picked_chats
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
         let beside = SIDE + DISC + 8.0;
         let above = ((ROW - LINE) / 2.0).max(0.0);

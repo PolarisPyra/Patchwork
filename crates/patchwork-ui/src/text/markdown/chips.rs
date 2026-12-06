@@ -179,7 +179,8 @@ fn escape(text: &str, out: &mut String) {
 ///
 /// `/goal` counts only as the first word of the message (`at_start`). A `$skill` starts with a
 /// lowercase letter, an `&agent` with a letter, and an `@path` holds a `.` or `/`.
-pub(crate) fn chip_spans(text: &str, at_start: bool) -> Vec<(Range<usize>, char)> {
+#[must_use]
+pub fn chip_spans(text: &str, at_start: bool) -> Vec<(Range<usize>, char)> {
     let mut spans = Vec::new();
     let lead = text.len() - text.trim_start().len();
     if at_start && text[lead..].starts_with("/goal") {
