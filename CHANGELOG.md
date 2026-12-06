@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.25] - 2026-12-06
+
+## What's Changed
+* fix(android): drop the working strip and put the goal icon by the time by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/571
+* feat(android): select chats to archive or delete together by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/570
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.24...26.12.25
+
 ## [26.12.24] - 2026-12-06
 
 ## What's Changed
