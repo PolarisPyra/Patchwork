@@ -1,7 +1,26 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::element::{Element, ElementId, Key};
+use crate::event::{EventKind, Handler};
 use crate::tree::{Commit, Op, Tree};
+
+fn handler_mask(handlers: &[(EventKind, Handler)]) -> u32 {
+    let mut mask = 0u32;
+    for (kind, _) in handlers {
+        mask |= match kind {
+            EventKind::Activate => 1 << 0,
+            EventKind::Text => 1 << 1,
+            EventKind::Focus => 1 << 2,
+            EventKind::Blur => 1 << 3,
+            EventKind::Key => 1 << 4,
+            EventKind::Scroll => 1 << 5,
+            EventKind::PointerDown => 1 << 6,
+            EventKind::PointerMove => 1 << 7,
+            EventKind::PointerUp => 1 << 8,
+        };
+    }
+    mask
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Slot {
@@ -79,7 +98,12 @@ impl Tree {
             return;
         };
         let patch = node.props.diff(element.props());
+        let old_mask = handler_mask(&node.handlers);
+        let new_mask = handler_mask(element.handlers());
         node.handlers = element.handlers().to_vec();
+        if old_mask != new_mask {
+            commit.handlers_changed.push(id);
+        }
         if !patch.is_empty() {
             node.props.apply(&patch);
             commit.ops.push(Op::Update { id, patch });

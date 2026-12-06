@@ -40,6 +40,7 @@ pub struct Commit {
     pub ops: Vec<Op>,
     pub mounted: Vec<ElementId>,
     pub unmounted: Vec<ElementId>,
+    pub handlers_changed: Vec<ElementId>,
 }
 
 /// A mounted element.
