@@ -267,6 +267,7 @@ jobs:
                 [.[] | select(.ref == "refs/heads/main")]
                 | group_by(
                     if (.key | startswith("v0-rust-")) then (.key | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; ""))
+                    elif (.key | startswith("setup-java-")) then (.key | sub("-[0-9a-f]{32,}$"; ""))
                     elif (.key | startswith("gradle-home-")) then (.key | split("|")[0])
                     elif (.key | startswith("setup-gradle-")) then (.key | split("|")[0])
                     else .key

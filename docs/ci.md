@@ -115,8 +115,9 @@ its cache: check the `Swatinem/rust-cache` or `setup-gradle` step log.
 
 ## Automated updates
 
-`.github/dependabot.yml` opens weekly grouped PRs for GitHub Actions, Cargo crates, Android Gradle
-dependencies, and the isolated npm lockfiles under `.github/deploy` and `.github/signer`.
+`.github/dependabot.yml` opens weekly grouped PRs for GitHub Actions, non-breaking Cargo crate
+updates (minor/patch), and Android Gradle dependencies. The isolated npm lockfiles under
+`.github/deploy` and `.github/signer` are updated by hand ([Releasing](release.md#signing)).
 
 ## Secrets
 
