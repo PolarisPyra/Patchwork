@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.26] - 2026-12-06
+
+## What's Changed
+* feat(android): select chats and projects in the side menu, remove projects, pin chats by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/572
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.25...26.12.26
+
 ## [26.12.25] - 2026-12-06
 
 ## What's Changed
