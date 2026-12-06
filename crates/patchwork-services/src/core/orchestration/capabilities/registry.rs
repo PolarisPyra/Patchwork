@@ -48,6 +48,10 @@ enum Standing {
     Done(String),
 }
 
+pub(crate) fn has_tool(name: &str) -> bool {
+    all().any(|c| c.id == name)
+}
+
 /// The message the caller's turn answers.
 fn turn(caller: &Chat) -> String {
     caller

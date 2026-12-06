@@ -17,5 +17,5 @@ pub use client::{
 pub use crate::core::ipc::{own_relay_file, relay_endpoint, relay_file};
 
 pub(crate) use bridge::launched;
-pub(crate) use builtin::{call_own, own_turn_tools};
-pub(crate) use client::restart_changed;
+pub(crate) use builtin::{call_own, is_own_tool, list_own, own_turn_tools};
+pub(crate) use client::{restart_changed, server_names};

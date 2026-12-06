@@ -10,7 +10,8 @@ pub use config::{
     same_server, save, shared_servers,
 };
 pub(crate) use config::{
-    CALL_TIMEOUT, PROTOCOL, REQUEST_TIMEOUT, read_config, resolved, restart_changed, set_dir,
+    CALL_TIMEOUT, PROTOCOL, REQUEST_TIMEOUT, read_config, resolved, restart_changed, server_names,
+    set_dir,
 };
 use config::{MAX_NAME, MAX_TOOLS, POLL, RETRY_AFTER, START_TIMEOUT, STDERR_TAIL};
 use http::HttpServer;

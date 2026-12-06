@@ -2,12 +2,115 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::path::{Path, PathBuf};
-use crate::core::system::files::paths::{real, resolve};
-use crate::core::system::files::paths::home_dir;
+use std::path::{Component, Path, PathBuf};
+use globset::GlobBuilder;
+use crate::core::system::files::paths::{home_dir, real, resolve};
+use crate::core::system::ssh;
 use super::{Effect, PermissionKind, PermissionRule};
 use super::command::{does_more, handed_code, may_run, split_writes};
 use super::{Target, opencode_name};
+
+pub(super) fn is_remote(root: &Path) -> bool {
+    root.to_str().is_some_and(ssh::is_remote)
+}
+
+fn lexical_fold(base: &str, rel: &str) -> String {
+    let joined = if rel.starts_with('/') || ssh::has_drive(rel) {
+        PathBuf::from(rel)
+    } else if rel.is_empty() {
+        PathBuf::from(base)
+    } else {
+        Path::new(base).join(rel)
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    let text = out.to_string_lossy().replace('\\', "/");
+    if text.is_empty() && (base.starts_with('/') || rel.starts_with('/')) {
+        "/".into()
+    } else {
+        text
+    }
+}
+
+pub(super) fn resolve_path(root: &Path, path: &str) -> PathBuf {
+    let trimmed = path.trim();
+    if let Some(remote) = ssh::split(trimmed) {
+        let folded = lexical_fold(remote.path, "");
+        return PathBuf::from(ssh::root(remote.host, &folded));
+    }
+    if let Some(loc) = root.to_str().and_then(ssh::split) {
+        if trimmed == "~" || trimmed.starts_with("~/") {
+            return PathBuf::from(ssh::root(loc.host, &format!("/{trimmed}")));
+        }
+        let folded = lexical_fold(loc.path, trimmed);
+        return PathBuf::from(ssh::root(loc.host, &folded));
+    }
+    resolve(root, trimmed)
+}
+
+pub(super) fn real_path(root: &Path, path: &Path) -> PathBuf {
+    if is_remote(root) {
+        path.to_path_buf()
+    } else {
+        real(path)
+    }
+}
+
+pub(super) fn is_inside_root(root: &Path, resource: &str) -> bool {
+    let target = real_path(root, &folder_of(root, resource));
+    let base = real_path(root, root);
+    target.starts_with(&base)
+}
+
+fn has_glob_syntax(pattern: &str) -> bool {
+    let stripped = pattern.strip_suffix("/*").unwrap_or(pattern);
+    stripped.contains(['*', '?', '[', '{'])
+}
+
+fn matches_glob(pattern: &str, path: &Path, root: &Path) -> bool {
+    let relative_only = pattern.starts_with("./");
+    let normalized = pattern.strip_prefix("./").unwrap_or(pattern);
+    let Ok(glob) = GlobBuilder::new(normalized)
+        .literal_separator(false)
+        .build()
+    else {
+        return false;
+    };
+    let matcher = glob.compile_matcher();
+    let real_root = real_path(root, root);
+    if relative_only {
+        return path
+            .strip_prefix(&real_root)
+            .is_ok_and(|rel| matcher.is_match(rel));
+    }
+    if let Ok(rel) = path.strip_prefix(&real_root)
+        && matcher.is_match(rel)
+    {
+        return true;
+    }
+    if matcher.is_match(path) {
+        return true;
+    }
+    let display = shown(path);
+    if matcher.is_match(Path::new(&display)) {
+        return true;
+    }
+    if !normalized.contains('/')
+        && let Some(name) = path.file_name()
+        && matcher.is_match(Path::new(name))
+    {
+        return true;
+    }
+    false
+}
 
 /// One part of a request a rule has to cover.
 #[derive(Debug, PartialEq)]
@@ -33,19 +136,21 @@ pub(super) fn units(target: &Target, root: &Path) -> (Vec<Unit>, bool, Vec<Strin
         PermissionKind::Edit => target
             .resources
             .iter()
-            // Where the path really is: a link in the project can lead out of it.
-            .map(|r| Unit::Path(real(&resolve(root, r))))
+            .map(|r| Unit::Path(real_path(root, &resolve_path(root, r))))
             .collect(),
         PermissionKind::Folder => target
             .resources
             .iter()
-            .map(|r| Unit::Path(real(&folder_of(root, r))))
+            .map(|r| Unit::Path(real_path(root, &folder_of(root, r))))
             .collect(),
         PermissionKind::Command => target
             .resources
             .iter()
             .flat_map(|line| {
                 let (segments, safe, written) = split_writes(line);
+                if segments.is_empty() && !line.trim().is_empty() {
+                    allowable = false;
+                }
                 allowable &= safe;
                 writes.extend(written);
                 let code: Vec<Unit> = segments
@@ -86,9 +191,23 @@ pub(super) fn covers(rule: &PermissionRule, unit: &Unit, root: &Path) -> bool {
     }
     match unit {
         Unit::Path(path) => match pattern {
-            "." => path.starts_with(real(root)),
-            "~" => home_dir().is_some_and(|home| path.starts_with(real(&home))),
-            _ => path.starts_with(real(&resolve(root, pattern.trim_end_matches(['*', '/'])))),
+            "." | "./" | "./*" => path.starts_with(real_path(root, root)),
+            "/" | "/*" => {
+                if let Some(loc) = root.to_str().and_then(ssh::split) {
+                    path.starts_with(Path::new(&ssh::root(loc.host, "/")))
+                } else {
+                    path.starts_with(Path::new("/"))
+                }
+            }
+            "~" | "~/" | "~/*" => {
+                if is_remote(root) {
+                    path.starts_with(resolve_path(root, "~"))
+                } else {
+                    home_dir().is_some_and(|home| path.starts_with(real(&home)))
+                }
+            }
+            _ if has_glob_syntax(pattern) => matches_glob(pattern, path, root),
+            _ => path.starts_with(real_path(root, &folder_of(root, pattern))),
         },
         Unit::Command(words) => {
             let wanted: Vec<&str> = pattern.split_whitespace().collect();
@@ -99,21 +218,20 @@ pub(super) fn covers(rule: &PermissionRule, unit: &Unit, root: &Path) -> bool {
                     .zip(words)
                     .enumerate()
                     .all(|(i, (want, word))| {
-                        // The program may be named by its path, which a rule that refuses or
-                        // asks still covers. One that allows does not: `./ls` is not `ls`.
+                        let want = if i == 0 && rule.effect != Effect::Allow {
+                            want.rsplit('/').next().unwrap_or(want)
+                        } else {
+                            *want
+                        };
                         let word = if i == 0 && rule.effect != Effect::Allow {
                             word.rsplit('/').next().unwrap_or(word)
                         } else {
-                            word
+                            word.as_str()
                         };
-                        *want == word
+                        want == word
                     })
-                // Past the words the rule names, the command must still only do what it says.
-                && (rule.effect != Effect::Allow
-                    || !does_more(&words[0], &words[wanted.len()..]))
+                && (rule.effect != Effect::Allow || !does_more(&words[0], &words[wanted.len()..]))
         }
-        // A rule that allows the interpreter allows what it is handed. One that refuses or asks
-        // about a command answers for code that may run that command.
         Unit::Code(code) => {
             rule.effect == Effect::Allow
                 || pattern
@@ -121,9 +239,13 @@ pub(super) fn covers(rule: &PermissionRule, unit: &Unit, root: &Path) -> bool {
                     .next()
                     .is_some_and(|program| may_run(code, program))
         }
-        Unit::Host(host) => {
-            let pattern = pattern.trim_start_matches("*.").to_ascii_lowercase();
-            !host.is_empty() && (*host == pattern || host.ends_with(&format!(".{pattern}")))
+        Unit::Host(req_host) => {
+            let trimmed = pattern.trim();
+            let without_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+            let cleaned = host(without_scheme.trim_start_matches("*."));
+            !req_host.is_empty()
+                && !cleaned.is_empty()
+                && (*req_host == cleaned || req_host.ends_with(&format!(".{cleaned}")))
         }
         Unit::Tool(tool) => {
             let opencode_id = match pattern.split_once('/') {
@@ -136,7 +258,6 @@ pub(super) fn covers(rule: &PermissionRule, unit: &Unit, root: &Path) -> bool {
                 || tool
                     .strip_prefix(pattern)
                     .is_some_and(|rest| rest.starts_with('/'))
-                // OpenCode names a tool `<server>_<tool>`.
                 || !tool.contains('/')
                     && (*tool == opencode_id
                         || (!pattern.contains('/')
@@ -144,42 +265,66 @@ pub(super) fn covers(rule: &PermissionRule, unit: &Unit, root: &Path) -> bool {
                                 .strip_prefix(&opencode_id)
                                 .is_some_and(|rest| rest.starts_with('_'))))
         }
-        Unit::Unknown => false,
+        Unit::Unknown => {
+            rule.effect != Effect::Allow
+                && matches!(rule.kind, PermissionKind::Edit | PermissionKind::Folder)
+                && matches!(
+                    pattern,
+                    "." | "./" | "./*" | "/" | "/*" | "~" | "~/" | "~/*"
+                )
+        }
     }
 }
 
-/// The folder a folder request names: OpenCode asks for `dir/*`.
 pub(super) fn folder_of(root: &Path, resource: &str) -> PathBuf {
-    let trimmed = resource.trim().trim_end_matches('*').trim_end_matches('/');
+    let raw = resource.trim();
+    let trimmed = raw.trim_end_matches('*').trim_end_matches('/');
     match trimmed {
-        "" if resource.trim().starts_with('/') => PathBuf::from("/"),
-        "~" => home_dir().unwrap_or_default(),
-        _ => resolve(root, trimmed),
+        "" if raw.starts_with('/') => resolve_path(root, "/"),
+        "~" => {
+            if is_remote(root) {
+                resolve_path(root, "~")
+            } else {
+                home_dir().unwrap_or_default()
+            }
+        }
+        _ => resolve_path(root, trimmed),
     }
 }
 
-/// `path` with the home folder as `~`.
 pub(super) fn shown(path: &Path) -> String {
-    match home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
+    if path.to_str().is_some_and(ssh::is_remote) {
+        return path.display().to_string();
+    }
+    let rest = home_dir().and_then(|home| {
+        path.strip_prefix(&home)
+            .ok()
+            .or_else(|| path.strip_prefix(real(&home)).ok())
+            .map(Path::to_path_buf)
+    });
+    match rest {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
     }
 }
 
-/// The lowercase host of a URL or a bare host name.
 pub(super) fn host(resource: &str) -> String {
     let rest = resource
         .trim()
         .split_once("://")
         .map_or(resource.trim(), |(_, rest)| rest);
-    // Clients disagree on where the host ends in a URL with a backslash or a blank in it, so
-    // such a URL names no host a rule can answer for.
     if rest.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control()) {
         return String::new();
     }
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let host = host.split(':').next().unwrap_or_default();
-    host.to_ascii_lowercase()
+    let host = if let Some(bracketed) = host.strip_prefix('[') {
+        bracketed.split_once(']').map_or("", |(ip, _)| ip)
+    } else if host.parse::<std::net::IpAddr>().is_ok() {
+        host
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    host.trim_end_matches('.').to_ascii_lowercase()
 }

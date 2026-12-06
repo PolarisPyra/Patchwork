@@ -10,10 +10,10 @@
 
 mod command;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::core::system::Locked;
+use crate::core::system::{Locked, ssh};
 
 pub(crate) use command::only_reads;
 
@@ -32,7 +32,6 @@ impl Claim {
         }
     }
 
-    /// Whether the two can't be held by different chats at once.
     fn meets(&self, other: &Self) -> bool {
         let touch = match (self, other) {
             (Self::File(a), Self::File(b)) => a == b,
@@ -41,10 +40,19 @@ impl Claim {
             }
             (Self::Folder(a), Self::Folder(b)) => a.starts_with(b) || b.starts_with(a),
         };
-        // A worktree is inside its project's folder, and apart from it.
-        touch
-            && crate::core::worktree::top_of(self.path())
-                == crate::core::worktree::top_of(other.path())
+        if !touch {
+            return false;
+        }
+        let a_remote = self.path().to_str().and_then(ssh::split);
+        let b_remote = other.path().to_str().and_then(ssh::split);
+        match (a_remote, b_remote) {
+            (Some(a), Some(b)) => a.host == b.host,
+            (None, None) => {
+                crate::core::worktree::top_of(self.path())
+                    == crate::core::worktree::top_of(other.path())
+            }
+            _ => false,
+        }
     }
 }
 
@@ -89,9 +97,35 @@ impl Leases {
     }
 }
 
-/// The one name of the file or folder `named`, as a call in `root` writes it: links followed as far
-/// as it exists, and in one case on Windows, where names differ only by case for the eye.
 pub(crate) fn place(root: &Path, named: &str) -> PathBuf {
+    let target = if let Some(remote) = ssh::split(named) {
+        Some((remote.host, PathBuf::from(remote.path)))
+    } else if let Some(loc) = root.to_str().and_then(ssh::split) {
+        let joined = if named.is_empty() {
+            PathBuf::from(loc.path)
+        } else if named.starts_with('/') || ssh::has_drive(named) {
+            PathBuf::from(named)
+        } else {
+            Path::new(loc.path).join(named)
+        };
+        Some((loc.host, joined))
+    } else {
+        None
+    };
+    if let Some((host, joined)) = target {
+        let mut folded = PathBuf::new();
+        for part in joined.components() {
+            match part {
+                Component::ParentDir => {
+                    folded.pop();
+                }
+                Component::CurDir => {}
+                other => folded.push(other),
+            }
+        }
+        let text = folded.to_string_lossy().replace('\\', "/");
+        return PathBuf::from(ssh::root(host, &text));
+    }
     let full = root.join(named);
     let mut rest = Vec::new();
     let mut at = full.as_path();

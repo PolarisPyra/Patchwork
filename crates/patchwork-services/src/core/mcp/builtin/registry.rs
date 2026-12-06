@@ -72,6 +72,14 @@ impl BuiltinRegistry {
     }
 }
 
+pub(crate) fn is_own_tool(tool: &str) -> bool {
+    tool == vault::requests::TOOL
+        || chats::tools::is_tool(tool)
+        || board::is_tool(tool)
+        || matches!(tool, chats::delegate::TOOL | chats::delegate::RESULT)
+        || orchestration::capabilities::has_tool(tool)
+}
+
 struct VaultTools;
 
 impl BuiltinToolSet for VaultTools {

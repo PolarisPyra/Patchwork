@@ -93,9 +93,9 @@ pub fn opencode_wildcard(server: &str) -> String {
 #[must_use]
 pub fn is_own_resource(resource: &str) -> bool {
     resource == OWN_SERVER
-        || resource.strip_prefix(OWN_SERVER).is_some_and(|rest| {
-            rest.starts_with('/') || (!resource.contains('/') && rest.starts_with('_'))
-        })
+        || resource
+            .strip_prefix(OWN_SERVER)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 #[must_use]

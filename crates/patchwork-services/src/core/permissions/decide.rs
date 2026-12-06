@@ -8,7 +8,7 @@ pub use crate::harness::target::Target;
 
 use crate::core::system::files::paths::real;
 use super::command::{command_prefix, split_writes};
-use super::matching::{Unit, covers, folder_of, host, shown, units};
+use super::matching::{Unit, covers, folder_of, host, is_inside_root, is_remote, shown, units};
 use super::{
     Effect, PermissionKind, PermissionRule, PermissionScope, PermissionSettings, RuleRef,
     ScopeRules,
@@ -73,6 +73,9 @@ pub fn unasked(
     skills: &[PathBuf],
     asks: bool,
 ) -> Unasked {
+    if root.as_os_str().is_empty() {
+        return Unasked::Ask;
+    }
     match answer(settings, project, root, target, skills) {
         Answer::Given(decision) if !decision.allow => Unasked::Refuse(decision),
         Answer::AskRule if asks => Unasked::Ask,
@@ -181,6 +184,9 @@ fn answer(
     target: &Target,
     skills: &[PathBuf],
 ) -> Answer {
+    if root.as_os_str().is_empty() {
+        return Answer::AskRule;
+    }
     let empty = ScopeRules::default();
     let (local_scope, local) = match project {
         Some(id) => (
@@ -193,16 +199,6 @@ fn answer(
         (&local_scope, local),
         (&PermissionScope::Everywhere, &settings.everywhere),
     ];
-    // Reading in its own folder is not working outside it.
-    if target.kind == PermissionKind::Folder
-        && !target.resources.is_empty()
-        && target
-            .resources
-            .iter()
-            .all(|r| real(&folder_of(root, r)).starts_with(real(root)))
-    {
-        return Answer::Open;
-    }
     let (units, mut allowable, writes) = units(target, root);
     let found = |scope: &PermissionScope, rule: &PermissionRule| RuleRef {
         scope: scope.clone(),
@@ -217,6 +213,13 @@ fn answer(
                 .filter(|r| r.kind == target.kind && r.effect == effect)
                 .find(|r| units.iter().any(|u| covers(r, u, root)));
             if let Some(rule) = hit {
+                log::debug!(
+                    kind:? = target.kind,
+                    effect:? = effect,
+                    pattern:% = rule.pattern,
+                    rule_id:% = rule.id;
+                    "permission rule matched"
+                );
                 if effect == Effect::Ask {
                     return Answer::AskRule;
                 }
@@ -228,10 +231,6 @@ fn answer(
         }
     }
 
-    // A file a command writes by redirection is an edit: a rule that refuses the edit refuses the
-    // command, and allow rules answer for the command only where the edit is allowed. The edit's
-    // deny and ask rules hold whatever else the command does: a subshell or a substitution beside
-    // the redirect does not make the file any less written.
     if !writes.is_empty() {
         let edit = Target::new(PermissionKind::Edit, writes);
         match answer(settings, project, root, &edit, skills) {
@@ -244,10 +243,17 @@ fn answer(
         }
     }
 
+    if target.kind == PermissionKind::Folder
+        && !target.resources.is_empty()
+        && target.resources.iter().all(|r| is_inside_root(root, r))
+    {
+        return Answer::Open;
+    }
+
     if allowable {
         let allowing = |unit: &Unit| {
-            // Agents read their skills without asking.
             if target.kind == PermissionKind::Folder
+                && !is_remote(root)
                 && let Unit::Path(path) = unit
                 && skills.iter().any(|folder| path.starts_with(real(folder)))
             {
@@ -375,7 +381,30 @@ pub fn opencode_name(name: &str) -> String {
 }
 
 fn is_own_mcp_resource(tool: &str) -> bool {
-    crate::core::mcp::naming::is_own_resource(tool)
+    if tool == crate::core::mcp::OWN_SERVER {
+        return true;
+    }
+    if let Some(rest) = tool
+        .strip_prefix(crate::core::mcp::OWN_SERVER)
+        .and_then(|r| r.strip_prefix('/'))
+    {
+        return crate::core::mcp::is_own_tool(rest);
+    }
+    if !tool.contains('/')
+        && let Some(rest) = tool
+            .strip_prefix(crate::core::mcp::OWN_SERVER)
+            .and_then(|r| r.strip_prefix('_'))
+    {
+        let shadowed_by_user = crate::core::mcp::server_names().into_iter().any(|server| {
+            let prefix = crate::core::mcp::naming::opencode_name(&server);
+            prefix.len() > crate::core::mcp::OWN_SERVER.len()
+                && tool
+                    .strip_prefix(&prefix)
+                    .is_some_and(|r| r.starts_with('_'))
+        });
+        return !shadowed_by_user && crate::core::mcp::is_own_tool(rest);
+    }
+    false
 }
 
 #[must_use]

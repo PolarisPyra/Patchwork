@@ -285,13 +285,41 @@ pub(super) fn permission_target(action: &str, resources: &[&str]) -> Option<Targ
         "shell" | "bash" => PermissionKind::Command,
         "external_directory" => PermissionKind::Folder,
         "webfetch" => PermissionKind::Web,
-        // An MCP tool asks under its id, `<server>_<tool>`.
         _ if action.contains('_') && action != "doom_loop" => {
-            return Some(Target::new(PermissionKind::Mcp, [action]));
+            return Some(Target::new(
+                PermissionKind::Mcp,
+                [resolve_opencode_mcp(action)],
+            ));
         }
         _ => return None,
     };
     Some(Target::new(kind, resources.iter().copied()))
+}
+
+fn resolve_opencode_mcp(action: &str) -> String {
+    let mut best: Option<(String, String, usize)> = None;
+    for server in crate::core::mcp::server_names() {
+        let prefix = crate::core::mcp::naming::opencode_name(&server);
+        if let Some(rest) = action
+            .strip_prefix(&prefix)
+            .and_then(|r| r.strip_prefix('_'))
+            && !rest.is_empty()
+            && best.as_ref().is_none_or(|(_, _, len)| prefix.len() > *len)
+        {
+            best = Some((server, rest.to_string(), prefix.len()));
+        }
+    }
+    let own = crate::core::mcp::OWN_SERVER;
+    if let Some(rest) = action.strip_prefix(own).and_then(|r| r.strip_prefix('_'))
+        && crate::core::mcp::is_own_tool(rest)
+        && best.as_ref().is_none_or(|(_, _, len)| own.len() > *len)
+    {
+        return crate::core::mcp::naming::resource_id(own, rest);
+    }
+    match best {
+        Some((server, tool, _)) => crate::core::mcp::naming::resource_id(&server, &tool),
+        None => action.to_string(),
+    }
 }
 
 /// What a permission request asks to do, as an approval title.
