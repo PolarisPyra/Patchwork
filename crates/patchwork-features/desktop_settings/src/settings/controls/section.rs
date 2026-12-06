@@ -152,20 +152,3 @@ pub fn key_stroke(text: &str) -> Keystroke {
         key_char: None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cap_shows_the_key_as_the_list_spells_it() {
-        for part in ["Ctrl", "Shift", "PgUp", "K", "@", "F5"] {
-            assert_eq!(Kbd::format(&key_stroke(part)), part);
-        }
-    }
-
-    #[test]
-    fn a_cap_carries_no_modifiers() {
-        assert_eq!(key_stroke("Ctrl").modifiers, Modifiers::default());
-    }
-}

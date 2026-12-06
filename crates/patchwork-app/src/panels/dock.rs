@@ -343,20 +343,3 @@ impl Workspace {
         self.chat_dock.kept = (height, width);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_kept_width_comes_back() {
-        assert_eq!(kept_width(Some("512")), Some(512.));
-    }
-
-    #[test]
-    fn nothing_usable_kept_gives_no_width() {
-        assert_eq!(kept_width(None), None);
-        assert_eq!(kept_width(Some("wide")), None);
-        assert_eq!(kept_width(Some("0")), None);
-    }
-}

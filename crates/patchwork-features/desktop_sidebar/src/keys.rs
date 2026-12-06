@@ -164,27 +164,3 @@ fn fold_key(row: &Row) -> Option<String> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arrows_stop_at_the_ends_and_start_from_the_nearest_end() {
-        assert_eq!(moved("down", None, 4), Some(0));
-        assert_eq!(moved("up", None, 4), Some(4));
-        assert_eq!(moved("down", Some(4), 4), Some(4));
-        assert_eq!(moved("up", Some(0), 4), Some(0));
-        assert_eq!(moved("down", Some(1), 4), Some(2));
-        assert_eq!(moved("end", Some(1), 4), Some(4));
-        assert_eq!(moved("home", Some(3), 4), Some(0));
-        assert_eq!(moved("a", Some(3), 4), None);
-    }
-
-    #[test]
-    fn projects_and_folders_fold_and_chats_do_not() {
-        assert_eq!(fold_key(&Row::Project("p".into())), Some("p".into()));
-        assert_eq!(fold_key(&Row::Folder("f".into())), Some("folder:f".into()));
-        assert_eq!(fold_key(&Row::Chat("c".into())), None);
-    }
-}

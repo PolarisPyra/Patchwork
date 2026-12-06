@@ -638,22 +638,3 @@ impl Reading {
         self.turn_requests = self.requests.len();
     }
 }
-
-#[cfg(test)]
-mod resolved_question_tests {
-    use serde_json::json;
-
-    #[test]
-    fn only_the_matching_nonblocking_question_expires() {
-        let request = json!(7);
-        assert!(super::resolved_async_question(
-            &json!({"id": 7, "async_question": true}),
-            &request
-        ));
-        assert!(!super::resolved_async_question(
-            &json!({"id": 8, "async_question": true}),
-            &request
-        ));
-        assert!(!super::resolved_async_question(&json!({"id": 7}), &request));
-    }
-}

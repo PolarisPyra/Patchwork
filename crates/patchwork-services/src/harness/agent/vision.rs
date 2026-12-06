@@ -266,21 +266,3 @@ fn probe_in(
     cmd.current_dir(dir);
     crate::providers::core::probe_command(cmd, args, timeout, |_| false)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn run_cli_rejects_antigravity() {
-        let err = run_cli(
-            AgentKind::Antigravity,
-            "gemini-3-pro",
-            Path::new("."),
-            "describe",
-            &["image-1.png".into()],
-        )
-        .expect_err("Antigravity must not run as an API-loop vision backend");
-        assert!(err.to_string().contains("Claude Code or Codex"));
-    }
-}

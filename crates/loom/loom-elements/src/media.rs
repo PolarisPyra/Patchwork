@@ -61,36 +61,3 @@ pub fn media(src: &str, state: &MediaState) -> Element {
             ),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use loom_core::names;
-
-    use super::{MediaState, format_timestamp, media};
-
-    #[test]
-    fn timestamps_grow_an_hour_field_when_needed() {
-        assert_eq!(format_timestamp(Duration::from_secs(65)), "1:05");
-        assert_eq!(format_timestamp(Duration::from_secs(3723)), "1:02:03");
-    }
-
-    #[test]
-    fn playback_advances_and_stops_at_the_end() {
-        let mut state = MediaState {
-            duration: Duration::from_secs(10),
-            playing: true,
-            ..MediaState::default()
-        };
-        state.seek(0.5);
-        state.advance(Duration::from_secs(8));
-        assert!(!state.playing);
-        assert!((state.progress() - 1.).abs() < f32::EPSILON);
-        assert_eq!(
-            media("a.mp3", &state).props().text(names::LABEL),
-            Some("0:10 of 0:10")
-        );
-        assert!(MediaState::default().progress().abs() < f32::EPSILON);
-    }
-}

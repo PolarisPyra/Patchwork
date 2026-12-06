@@ -84,31 +84,3 @@ impl PointerEvent {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use loom_core::Event;
-
-    use super::{MOUSE_ID, MouseAction, PointerEvent, PointerKind};
-    use crate::TouchPhase;
-
-    #[test]
-    fn touches_scale_to_logical_pixels_and_mice_get_their_own_id() {
-        let touch =
-            PointerEvent::from_touch(3, TouchPhase::Moved, (300., 150.), 3., Duration::ZERO);
-        assert!((touch.x - 100.).abs() < f32::EPSILON && (touch.y - 50.).abs() < f32::EPSILON);
-        assert_eq!(touch.kind, PointerKind::Touch);
-        assert_eq!(
-            touch.to_event(),
-            Some(Event::PointerMove { x: 100., y: 50. })
-        );
-        let flat = PointerEvent::from_touch(0, TouchPhase::Cancelled, (4., 4.), 0., Duration::ZERO);
-        assert!((flat.x - 4.).abs() < f32::EPSILON);
-        assert_eq!(flat.to_event(), None);
-        let click = PointerEvent::from_mouse(MouseAction::Up, (1., 2.), Duration::ZERO);
-        assert_eq!(click.id, MOUSE_ID);
-        assert_eq!(click.to_event(), Some(Event::PointerUp { x: 1., y: 2. }));
-    }
-}

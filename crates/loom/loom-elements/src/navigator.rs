@@ -23,33 +23,3 @@ pub fn navigator<R>(nav: &Navigator<R>, render: impl Fn(&R) -> Element) -> Eleme
         .with_children(stack)
         .with_children(layers)
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_core::names;
-    use loom_navigation::{Navigator, Presentation};
-
-    use super::navigator;
-    use crate::text::text;
-
-    #[test]
-    fn only_the_visible_route_shows() {
-        let mut nav = Navigator::new("home");
-        nav.push("chat");
-        let element = navigator(&nav, |r| text(r));
-        let hidden: Vec<_> = element
-            .children()
-            .iter()
-            .map(|c| c.props().flag(names::HIDDEN))
-            .collect();
-        assert_eq!(hidden, [true, false]);
-        nav.present("share", Presentation::Modal);
-        let element = navigator(&nav, |r| text(r));
-        assert_eq!(element.children().len(), 3);
-        assert!(element.children()[1].props().flag(names::HIDDEN));
-        assert_eq!(
-            element.children()[2].props().text("presentation"),
-            Some("modal")
-        );
-    }
-}

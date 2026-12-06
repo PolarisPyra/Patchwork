@@ -29,9 +29,5 @@ unicode-segmentation = { workspace = true, default-features = true }
 
 [build-dependencies]
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
-
-[dev-dependencies]
-gpui = { workspace = true, default-features = true, features = ["test-support"] }
-
 [lints]
 workspace = true

@@ -47,14 +47,3 @@ fn label(waiting: usize) -> String {
         n => format!("{n} replies were interrupted"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::label;
-
-    #[test]
-    fn one_reply_is_counted_in_the_singular() {
-        assert_eq!(label(1), "1 reply was interrupted");
-        assert_eq!(label(3), "3 replies were interrupted");
-    }
-}

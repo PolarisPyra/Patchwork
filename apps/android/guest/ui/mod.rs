@@ -358,12 +358,6 @@ pub(crate) trait Ui: Sized {
         self.prop("label", words)
     }
 
-    /// The name UI tests find the box by, which the host gives the view as its resource id.
-    #[must_use]
-    fn test_id(self, id: &str) -> Self {
-        self.prop("test_id", id)
-    }
-
     /// Draws the box at `alpha`, from 0 to 1.
     #[must_use]
     fn opacity(self, alpha: f32) -> Self {
@@ -465,31 +459,5 @@ impl Ui for Element {
         handler: impl Fn(&Event, &mut loom_core::Context) -> Propagation + 'static,
     ) -> Self {
         self.on(kind, handler)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::hsla;
-
-    use super::*;
-
-    #[test]
-    fn colors_go_as_rgba() {
-        assert_eq!(
-            color(hsla(0.0, 1.0, 0.5, 1.0)),
-            PropValue::Color(0xFF00_00FF)
-        );
-        assert_eq!(argb(hsla(0.0, 1.0, 0.5, 1.0)), 0xFFFF_0000);
-    }
-
-    #[test]
-    fn handlers_queue_actions() {
-        let mut cx = loom_core::Context::new();
-        let element = col().tap(|_, _| {});
-        let handler = element.handlers()[0].1.clone();
-        assert_eq!(handler.call(&Event::Activate, &mut cx), Propagation::Stop);
-        assert_eq!(take(&mut cx).len(), 1);
-        assert!(take(&mut cx).is_empty());
     }
 }

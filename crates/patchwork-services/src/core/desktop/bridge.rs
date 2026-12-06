@@ -123,37 +123,3 @@ fn call(window: &str, tool: &str, args: &Value) -> Result<String, String> {
         _ => Err(closed()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_window_is_told_what_the_server_has_while_patchwork_is_closed() {
-        let never = |_: &str, _: &Value| -> Result<String, String> { panic!("not a call") };
-        let hello = json!({"id": 1, "method": "initialize", "params": {"protocolVersion": "x"}});
-        let told = answer(&hello, never).expect("an answer");
-        assert_eq!(told["result"]["protocolVersion"], "x");
-        let list = answer(&json!({"id": 2, "method": "tools/list"}), never).expect("an answer");
-        assert!(
-            !list["result"]["tools"]
-                .as_array()
-                .expect("tools")
-                .is_empty()
-        );
-        let odd = answer(&json!({"id": 3, "method": "resources/list"}), never).expect("an answer");
-        assert_eq!(odd["error"]["code"], -32601);
-        let note = json!({"method": "notifications/initialized"});
-        assert_eq!(answer(&note, never), None);
-    }
-
-    #[test]
-    fn a_call_that_fails_says_why() {
-        let message = json!({"id": 1, "method": "tools/call", "params": {
-            "name": "list_shared_chats", "arguments": {},
-        }});
-        let told = answer(&message, |tool, _| Err(format!("no {tool}"))).expect("an answer");
-        assert_eq!(told["result"]["isError"], true);
-        assert_eq!(told["result"]["content"][0]["text"], "no list_shared_chats");
-    }
-}

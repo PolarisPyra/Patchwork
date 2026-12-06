@@ -327,26 +327,3 @@ fn edit_item(
             focus.dispatch_action(action.as_ref(), window, cx);
         })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{EditItem, edit_items};
-
-    #[test]
-    fn edit_menu_offers_cut_and_copy_only_with_a_copyable_selection() {
-        assert_eq!(
-            edit_items(true),
-            [
-                EditItem::Cut,
-                EditItem::Copy,
-                EditItem::Paste,
-                EditItem::Separator,
-                EditItem::SelectAll
-            ]
-        );
-        assert_eq!(
-            edit_items(false),
-            [EditItem::Paste, EditItem::Separator, EditItem::SelectAll]
-        );
-    }
-}

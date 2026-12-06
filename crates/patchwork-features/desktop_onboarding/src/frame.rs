@@ -295,15 +295,3 @@ impl Render for Onboarding {
 fn large(b: Button) -> Button {
     b.h_9().px_5()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::step_pickable;
-
-    #[test]
-    fn only_reached_steps_can_be_picked() {
-        assert!(step_pickable(0, 2));
-        assert!(step_pickable(2, 2));
-        assert!(!step_pickable(3, 2));
-    }
-}

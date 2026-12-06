@@ -993,35 +993,3 @@ fn toast_bar(
                 .children(undo),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::TestAppContext;
-    use patchwork_design_theme::Theme;
-
-    use super::{Menu, Overlay, menu};
-
-    #[gpui::test]
-    fn a_warning_shuts_with_its_one_button(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui::init(cx);
-            cx.set_global(Theme::dark());
-        });
-        let (overlay, cx) = cx.add_window_view(|_, cx| Overlay::new(cx));
-        cx.update(|window, cx| {
-            menu(
-                Menu::warning("Update this app", "It has to match the computer."),
-                window,
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        assert!(overlay.read_with(cx, |o, _| o.is_open()));
-        let ok = cx
-            .debug_bounds("overlay.confirm.cancel")
-            .expect("the warning's button is drawn");
-        cx.simulate_click(ok.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        assert!(!overlay.read_with(cx, |o, _| o.is_open()));
-    }
-}

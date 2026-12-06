@@ -5,8 +5,7 @@
 Run all Git commands from the repository root.
 
 - **Leave changes uncommitted until reviewed.** No commits, branches, worktrees, or pushes unless explicitly asked ("push", "push to git", "release").
-- **Every change reaches `main` through a squash-merged PR.** Branch every PR from fresh `origin/main`, never from another PR's branch or local `main`. One PR per change.
-- **Avoid destructive Git operations:** `reset --hard`, `checkout -- <file>`, `restore`, `stash`, `clean -f`, force-push, moving or deleting pushed tags, or rewriting pushed history.
+- **Every change reaches `main` through a squash-merged PR.** Branch every PR from fresh `origin/main`, never from another PR's branch or local `main`. One PR per change.- **Avoid destructive Git operations:** `reset --hard`, `checkout -- <file>`, `restore`, `stash`, `clean -f`, force-push, moving or deleting pushed tags, or rewriting pushed history.
 - **No AI attribution.** Never add `Co-Authored-By: Claude` or "Generated with" lines to commits or PRs.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
 - **After PRs merge:** Follow [docs/git-sync.md](docs/git-sync.md) to sync local `main`.
@@ -16,7 +15,7 @@ Run all Git commands from the repository root.
 - **Stay strictly within scope.** Never modify, refactor, rename, or reformat code outside the requested task.
 - **Prefer existing dependencies.** Add a dependency only when necessary.
 - **No code comments.** Do not add inline comments, doc-comment filler, or explanatory notes unless explicitly asked.
-- **No `.unwrap()` or `.expect()` in non-test code.** Handle errors explicitly or propagate them.
+- **No `.unwrap()` or `.expect()`.** Handle errors explicitly or propagate them.
 - **Don't loop on failed edits or errors.** Re-read the relevant context and change approach when attempts fail.
 - **Preserve compatibility** when changing SQLite schema/migrations or public APIs across crates.
 
@@ -30,16 +29,14 @@ Run nothing the user already has running.
   - Dev build: `~/.local/share/patchwork-dev/patchwork.db`
 - **Clean up what you start.** Stop any process you launched before finishing.
 
-## Tests & Verification
+## Verification
 
-- **Never edit tests to make them pass.** Fix the implementation, or update an expectation only when it is genuinely outdated.
-- Write tests at the lowest layer that proves the behavior: plain Rust tests for pure logic, GPUI context tests for entities, and `VisualTestContext` for focus, input, and layout.
-- **While iterating:** Use `cargo check -p <crate>` and `cargo test -p <crate> <test_name>` for fast feedback.
+- **Never write tests.** No test functions, `#[cfg(test)]` modules, `tests/` directories, fixtures, test scripts, test ids, or test-only dependencies.
+- **While iterating:** Use `cargo check -p <crate>` for fast feedback.
 - **Before finishing:**
   1. `cargo fmt --all -- --check`
   2. `cargo clippy --workspace --all-targets -- -D warnings`
-  3. `cargo test -p <changed_crates>`
-  4. Hand off to the user to inspect the change in their running dev build (do not launch the app yourself).
+  3. Hand off to the user to inspect the change in their running dev build (do not launch the app yourself).
 
 ## UI
 

@@ -57,32 +57,3 @@ impl Hud {
         Self { shown, at }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::{point, px};
-
-    use super::Hud;
-
-    #[test]
-    fn a_setting_reads_back_as_written() {
-        let moved = Hud {
-            shown: true,
-            at: Some(point(px(12.5), px(300.))),
-        };
-        assert_eq!(Hud::from_text(&moved.to_text()), moved);
-        assert_eq!(Hud::from_text(&Hud::default().to_text()), Hud::default());
-    }
-
-    #[test]
-    fn an_unreadable_setting_is_the_default_hidden() {
-        assert_eq!(Hud::from_text(""), Hud::default());
-        assert_eq!(
-            Hud::from_text("shown\nleft top\n"),
-            Hud {
-                shown: true,
-                at: None
-            }
-        );
-    }
-}

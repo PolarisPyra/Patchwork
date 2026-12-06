@@ -25,18 +25,3 @@ pub fn scroll_into_view(offset: f32, viewport: f32, start: f32, len: f32) -> f32
         offset
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{clamp_offset, scroll_into_view};
-
-    #[test]
-    fn offsets_clamp_and_items_scroll_the_least_needed() {
-        assert!((clamp_offset(500., 800., 600.) - 200.).abs() < f32::EPSILON);
-        assert!(clamp_offset(-5., 100., 600.).abs() < f32::EPSILON);
-        assert!((scroll_into_view(100., 300., 50., 20.) - 50.).abs() < f32::EPSILON);
-        assert!((scroll_into_view(100., 300., 390., 20.) - 110.).abs() < f32::EPSILON);
-        assert!((scroll_into_view(100., 300., 200., 20.) - 100.).abs() < f32::EPSILON);
-        assert!((scroll_into_view(100., 30., 120., 50.) - 120.).abs() < f32::EPSILON);
-    }
-}

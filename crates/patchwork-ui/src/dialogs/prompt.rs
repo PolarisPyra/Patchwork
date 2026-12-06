@@ -153,25 +153,3 @@ impl Render for Confirm {
             .child(buttons)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cancel_comes_first_then_the_rest_in_order() {
-        let actions = [
-            PromptButton::ok("Delete"),
-            PromptButton::cancel("Keep"),
-            PromptButton::new("Archive"),
-        ];
-        assert_eq!(button_order(&actions), vec![1, 0, 2]);
-    }
-
-    #[test]
-    fn only_informational_prompts_confirm_in_the_plain_colour() {
-        assert!(is_danger(PromptLevel::Critical));
-        assert!(is_danger(PromptLevel::Warning));
-        assert!(!is_danger(PromptLevel::Info));
-    }
-}

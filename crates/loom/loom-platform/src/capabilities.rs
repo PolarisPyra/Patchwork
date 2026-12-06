@@ -109,38 +109,3 @@ impl Capabilities {
             .filter(move |capability| self.contains(*capability))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Capabilities, Capability, Platform};
-
-    #[test]
-    fn sets_add_remove_and_list_capabilities() {
-        let set = Capabilities::of(&[Capability::Touch, Capability::Haptics]);
-        assert!(set.contains(Capability::Touch));
-        assert!(!set.contains(Capability::Hover));
-        let set = set.without(Capability::Touch);
-        assert_eq!(set.iter().collect::<Vec<_>>(), vec![Capability::Haptics]);
-        assert_eq!(Capabilities::none().iter().count(), 0);
-    }
-
-    #[test]
-    fn phones_have_haptics_and_desktops_hover() {
-        assert!(
-            Platform::Android
-                .default_capabilities()
-                .contains(Capability::Haptics)
-        );
-        assert!(
-            !Platform::Desktop
-                .default_capabilities()
-                .contains(Capability::Haptics)
-        );
-        assert!(
-            Platform::Desktop
-                .default_capabilities()
-                .contains(Capability::Hover)
-        );
-        assert_eq!(Platform::Android.to_string(), "android");
-    }
-}

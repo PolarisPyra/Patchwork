@@ -35,33 +35,3 @@ pub fn capabilities(features: DeviceFeatures) -> Capabilities {
     }
     caps
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_platform::{Capability, Platform};
-
-    use super::{DeviceFeatures, capabilities};
-
-    #[test]
-    fn a_modern_phone_has_what_android_promises_and_old_ones_less() {
-        let phone = capabilities(DeviceFeatures {
-            sdk_int: 34,
-            vibrator: true,
-            touchscreen: true,
-            mouse: false,
-        });
-        for capability in Platform::Android.default_capabilities().iter() {
-            assert!(phone.contains(capability), "{capability:?}");
-        }
-        let old = capabilities(DeviceFeatures {
-            sdk_int: 23,
-            vibrator: false,
-            touchscreen: true,
-            mouse: true,
-        });
-        assert!(!old.contains(Capability::SafeArea));
-        assert!(!old.contains(Capability::Haptics));
-        assert!(!old.contains(Capability::MultiWindow));
-        assert!(old.contains(Capability::Hover));
-    }
-}

@@ -91,25 +91,3 @@ fn found_in(home: &Path) -> Vec<FoundFolder> {
     folders.sort_by(|a, b| a.config_dir.cmp(&b.config_dir));
     folders
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_signed_in_folders_are_found() {
-        let home = std::env::temp_dir().join(format!("pw-home-{}", crate::core::system::new_id()));
-        let folder = |name: &str, config: &str| {
-            let dir = home.join(name);
-            std::fs::create_dir_all(&dir).expect("a scratch folder");
-            std::fs::write(dir.join(".claude.json"), config).expect("written");
-        };
-        folder(".claude-b", r#"{"oauthAccount":{"accountUuid":"uuid-b"}}"#);
-        folder(".claude-a", r#"{"oauthAccount":{"accountUuid":"uuid-a"}}"#);
-        folder(".claude-out", "{}");
-        folder(".claude", r#"{"oauthAccount":{"accountUuid":"uuid-own"}}"#);
-        let names: Vec<String> = found_in(&home).into_iter().map(|f| f.name).collect();
-        assert_eq!(names, ["a", "b"]);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-}

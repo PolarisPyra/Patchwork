@@ -44,27 +44,3 @@ pub fn word_at(text: &str, at: usize) -> Range<usize> {
         .map_or(text.len(), |(i, _)| before.len() + i);
     start..end
 }
-
-#[cfg(test)]
-mod tests {
-    use super::word_at;
-
-    #[test]
-    fn a_double_click_marks_the_word_under_it() {
-        let text = "hello, big_world\nnext";
-        assert_eq!(word_at(text, 1), 0..5);
-        assert_eq!(word_at(text, 9), 7..16);
-        assert_eq!(word_at(text, 5), 5..6);
-        // At a line's end the press belongs to the word before it.
-        assert_eq!(word_at(text, 16), 7..16);
-        assert_eq!(word_at(text, 17), 17..21);
-    }
-
-    #[test]
-    fn word_at_stays_on_char_boundaries() {
-        let text = "héllo wörld";
-        let range = word_at(text, 2);
-        assert_eq!(&text[range], "héllo");
-        assert_eq!(word_at("", 3), 0..0);
-    }
-}

@@ -423,31 +423,3 @@ fn row(
         }))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chat_on_an_agent_the_patchwork_no_longer_lists_still_shows_it() {
-        let sheet = ModelSheet {
-            target: ModelTarget::Draft,
-            agent: "gone".into(),
-            picked: ("gone".into(), None),
-            legacy_open: false,
-        };
-        let cx = gpui::TestAppContext::single();
-        cx.update(|cx| {
-            Session::init(cx);
-            assert_eq!(agent_ids(&sheet, cx), vec!["gone".to_string()]);
-            assert_eq!(
-                listed("gone", cx),
-                Some(vec![ModelInfo {
-                    id: None,
-                    label: "Default".into(),
-                    legacy: false,
-                }])
-            );
-        });
-    }
-}

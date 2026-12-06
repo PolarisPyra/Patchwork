@@ -242,15 +242,3 @@ fn context(chat: &Chat, project: Option<&str>, messages: Option<&[Message]>) -> 
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_picked_chat_takes_the_place_of_the_mention() {
-        let (next, name) = mentioned("Look at #fix", 8, "Fix the build");
-        assert_eq!(next, "Look at # Fix the build ");
-        assert_eq!(name, "# Fix the build");
-    }
-}

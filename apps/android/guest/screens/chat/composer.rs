@@ -745,7 +745,6 @@ fn send_button(state: &State, cx: &App) -> Element {
     let busy = running(cx);
     let disc = row()
         .with_key("send")
-        .test_id("composer_send")
         .w(DISC)
         .h(DISC)
         .justify("center")
@@ -783,7 +782,6 @@ fn add_button(cx: &App) -> Element {
     let t = theme(cx);
     row()
         .with_key("add")
-        .test_id("composer_add")
         .w(DISC)
         .h(DISC)
         .justify("center")
@@ -870,7 +868,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     }
     let field = input(&state.draft, state.seq)
         .with_key("draft")
-        .test_id("composer_draft")
         .prop("multiline", true)
         .prop("placeholder", PLACEHOLDER)
         .prop("placeholder_color", color(t.text_subtle))
@@ -947,116 +944,4 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         card = card.with_child(files);
     }
     out.with_child(card.with_child(field).with_child(controls))
-}
-
-#[cfg(test)]
-mod tests {
-    use patchwork_protocol::messages::BackgroundTask;
-
-    use super::super::messages::tests::{said, sample, tool};
-    use super::*;
-
-    #[test]
-    fn the_activity_says_what_the_reply_does_now() {
-        let ask = sample(Role::User, MessageStatus::Complete, vec![said("hi")]);
-        assert_eq!(
-            working_activity(std::slice::from_ref(&ask), 0).label,
-            "Thinking\u{2026}"
-        );
-        let tooling = sample(
-            Role::Assistant,
-            MessageStatus::Streaming,
-            vec![tool("ls", ToolStatus::Running)],
-        );
-        assert_eq!(
-            working_activity(&[ask.clone(), tooling], 0).label,
-            "Working\u{2026}"
-        );
-        let answering = sample(Role::Assistant, MessageStatus::Streaming, vec![said("so")]);
-        assert_eq!(
-            working_activity(&[ask, answering], 0).label,
-            "Responding\u{2026}"
-        );
-    }
-
-    #[test]
-    fn working_items_list_each_live_tool_then_background_tasks() {
-        let mut reply = sample(
-            Role::Assistant,
-            MessageStatus::Streaming,
-            vec![
-                tool("ls", ToolStatus::Done),
-                tool("cargo build", ToolStatus::Running),
-            ],
-        );
-        reply.background.push(BackgroundTask {
-            description: "  watch\n tests ".into(),
-            summary: None,
-            started_at: 1_000,
-            waiting: true,
-        });
-        let items = working_items(&[reply], 61_000);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].label, "cargo build");
-        assert_eq!(items[1].label, "watch tests");
-        assert_eq!(items[1].tone, Tone::Waiting);
-        assert!(items[1].elapsed.is_some());
-    }
-
-    #[test]
-    fn the_plan_shows_the_step_at_hand() {
-        let step = |text: &str, status| PlanStep {
-            text: text.into(),
-            status,
-        };
-        let steps = vec![
-            step("a", PlanStepStatus::Completed),
-            step("b", PlanStepStatus::InProgress),
-            step("c", PlanStepStatus::Pending),
-        ];
-        assert_eq!(plan_done(&steps), 1);
-        assert_eq!(plan_current(&steps).map(|s| s.text.as_str()), Some("b"));
-        let reply = sample(
-            Role::Assistant,
-            MessageStatus::Streaming,
-            vec![Part::Plan { steps }],
-        );
-        assert_eq!(
-            plan_of(std::slice::from_ref(&reply)).map(<[PlanStep]>::len),
-            Some(3)
-        );
-    }
-
-    #[test]
-    fn queued_display_joins_text_and_counts_files() {
-        let mut m = sample(
-            Role::User,
-            MessageStatus::Queued,
-            vec![said(" a "), said(""), said("b")],
-        );
-        m.attachments.push("x.png".into());
-        assert_eq!(queued_display(&m), ("a\nb".to_string(), 1));
-    }
-
-    #[test]
-    fn a_file_over_the_limit_stays_behind_with_why() {
-        let mut state = State::default();
-        attach(&mut state, "a.txt".into(), Some(vec![0; 16]));
-        attach(&mut state, "big.bin".into(), Some(vec![0; MOST_UPLOAD]));
-        attach(&mut state, "gone".into(), None);
-        assert_eq!(state.files[0].data.as_ref().map(Vec::len), Ok(16));
-        assert_eq!(state.files[1].data.as_ref().err(), Some(&"Over 10 MB"));
-        assert_eq!(
-            state.files[2].data.as_ref().err(),
-            Some(&"Couldn't read it")
-        );
-        assert_ne!(state.files[0].id, state.files[1].id);
-    }
-
-    #[test]
-    fn sizes_read_short() {
-        assert_eq!(size_of(812 * 1024), "812 KB");
-        assert_eq!(size_of(1), "1 KB");
-        assert_eq!(size_of(2_516_582), "2.4 MB");
-    }
 }

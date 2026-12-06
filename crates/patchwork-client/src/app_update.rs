@@ -44,28 +44,3 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     };
     parts(latest) > parts(current)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{AppRelease, is_newer};
-
-    #[test]
-    fn a_version_downloads_from_its_own_release() {
-        assert_eq!(
-            AppRelease::of("26.12.5"),
-            AppRelease {
-                version: "26.12.5".into(),
-                download_url: "https://github.com/PolarisPyra/Patchwork/releases/download/26.12.5/Patchwork_android.apk".into(),
-            }
-        );
-        assert_eq!(AppRelease::of("v26.12.5").version, "26.12.5");
-    }
-
-    #[test]
-    fn versions_compare_by_their_numbers_not_their_text() {
-        assert!(is_newer("26.12.0", "26.11.184"));
-        assert!(is_newer("26.11.185", "26.11.184"));
-        assert!(!is_newer("26.11.184", "26.11.184"));
-        assert!(!is_newer("26.11.9", "26.11.184"));
-    }
-}

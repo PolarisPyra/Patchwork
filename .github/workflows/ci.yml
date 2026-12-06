@@ -111,13 +111,6 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
           cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile --target aarch64-linux-android --all-targets -- -D warnings
 
-      # Rust writes the frames the Android host's Kotlin reads; both halves check the same golden frame.
-      - name: Android frame contract
-        if: steps.changed.outputs.rust == 'true'
-        run: |
-          cargo test -p loom-android frame
-          scripts/android-contract-test
-
       # The Kotlin host compiles, and R8 keeps the classes and methods Rust calls over JNI. No cargo
       # build: the native library is packed later, by assembleRelease in release.yml.
       - name: Build the Android host

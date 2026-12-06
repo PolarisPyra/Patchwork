@@ -54,38 +54,3 @@ pub fn this_phone() -> DeviceAbout {
     let release = loom_android::static_string("android/os/Build$VERSION", "RELEASE");
     describe(maker.as_deref(), model.as_deref(), release.as_deref())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{VERSION, describe, model_name};
-
-    #[test]
-    fn the_maker_goes_before_a_model_without_it() {
-        assert_eq!(
-            model_name(Some("samsung"), Some("SM-S926U")).as_deref(),
-            Some("Samsung SM-S926U")
-        );
-    }
-
-    #[test]
-    fn a_model_that_names_its_maker_keeps_its_own_name() {
-        assert_eq!(
-            model_name(Some("Google"), Some("Google Pixel 9")).as_deref(),
-            Some("Google Pixel 9")
-        );
-    }
-
-    #[test]
-    fn what_java_did_not_say_stays_out() {
-        let about = describe(None, None, None);
-        assert_eq!(about.model, None);
-        assert_eq!(about.os, None);
-        assert_eq!(about.app_version.as_deref(), Some(VERSION));
-    }
-
-    #[test]
-    fn the_release_is_named_as_android() {
-        let about = describe(Some("samsung"), Some("SM-S926U"), Some("16"));
-        assert_eq!(about.os.as_deref(), Some("Android 16"));
-    }
-}

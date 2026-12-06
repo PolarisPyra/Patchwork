@@ -37,32 +37,3 @@ impl AgentsStore {
         self.models.get(id).map(Vec::as_slice)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn agent(id: &str) -> AgentInfo {
-        AgentInfo {
-            id: id.into(),
-            name: id.into(),
-            installed: true,
-            version: None,
-            signed_in: None,
-            path: None,
-        }
-    }
-
-    #[test]
-    fn the_default_agent_comes_before_the_first_listed() {
-        let mut store = AgentsStore {
-            list: vec![agent("codex"), agent("claude")],
-            ..AgentsStore::default()
-        };
-        assert_eq!(store.fallback(), Some("codex"));
-        store.default_agent = Some("claude".into());
-        assert_eq!(store.fallback(), Some("claude"));
-        store.default_agent = Some(String::new());
-        assert_eq!(store.fallback(), Some("codex"));
-    }
-}

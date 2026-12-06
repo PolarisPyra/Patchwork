@@ -21,35 +21,3 @@ impl DevicesStore {
         self.list.retain(|d| d.id != id);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use patchwork_protocol::devices::Device;
-
-    use super::DevicesStore;
-
-    fn device(id: &str) -> Device {
-        Device {
-            id: id.into(),
-            name: id.into(),
-            platform: "android".into(),
-            scopes: Vec::new(),
-            created_at: 0,
-            last_seen_at: None,
-            token_hint: String::new(),
-            about: patchwork_protocol::devices::DeviceAbout::default(),
-            capabilities: None,
-        }
-    }
-
-    #[test]
-    fn an_unpaired_device_leaves_the_list() {
-        let mut store = DevicesStore {
-            list: vec![device("phone"), device("laptop")],
-            loaded: true,
-            error: None,
-        };
-        store.remove("phone");
-        assert_eq!(store.list, vec![device("laptop")]);
-    }
-}

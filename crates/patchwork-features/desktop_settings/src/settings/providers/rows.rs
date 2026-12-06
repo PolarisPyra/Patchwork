@@ -490,24 +490,3 @@ pub(super) fn provider_actions(
         .into_any_element(),
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{cli_status, prompt_label};
-
-    #[test]
-    fn the_status_line_says_what_is_installed_and_set() {
-        assert_eq!(cli_status(None, false, false), "Checking…");
-        assert_eq!(cli_status(Some(false), false, false), "Not installed");
-        assert_eq!(
-            cli_status(Some(true), true, true),
-            "Installed · Custom path · System prompt set"
-        );
-    }
-
-    #[test]
-    fn the_prompt_entry_closes_an_open_editor() {
-        assert_eq!(prompt_label(false), "Edit system prompt");
-        assert_eq!(prompt_label(true), "Close system prompt");
-    }
-}

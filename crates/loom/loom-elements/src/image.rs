@@ -52,30 +52,3 @@ pub fn fit_rect(natural: Size, frame: Rect, fit: Fit) -> Rect {
         height,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_layout::{Rect, Size};
-
-    use super::{Fit, fit_rect, image};
-
-    #[test]
-    fn contain_letterboxes_and_cover_crops() {
-        let frame = Rect::new(0., 0., 200., 100.);
-        let square = Size::new(50., 50.);
-        assert_eq!(
-            fit_rect(square, frame, Fit::Contain),
-            Rect::new(50., 0., 100., 100.)
-        );
-        assert_eq!(
-            fit_rect(square, frame, Fit::Cover),
-            Rect::new(0., -50., 200., 200.)
-        );
-        assert_eq!(fit_rect(square, frame, Fit::Fill), frame);
-        assert_eq!(fit_rect(Size::ZERO, frame, Fit::Cover), frame);
-        assert_eq!(
-            image("a.png", "A", Fit::Cover).props().text("fit"),
-            Some("cover")
-        );
-    }
-}

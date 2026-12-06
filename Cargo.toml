@@ -13,7 +13,6 @@ members = [
   "crates/loom/loom-style",
   "crates/loom/loom-accessibility",
   "crates/loom/loom-platform",
-  "crates/loom/loom-testing",
   "crates/patchwork-ui",
   "crates/patchwork-features/desktop_settings",
   "crates/patchwork-features/desktop_search",
@@ -65,7 +64,6 @@ loom-layout = { path = "crates/loom/loom-layout" }
 loom-style = { path = "crates/loom/loom-style" }
 loom-accessibility = { path = "crates/loom/loom-accessibility" }
 loom-platform = { path = "crates/loom/loom-platform" }
-loom-testing = { path = "crates/loom/loom-testing" }
 patchwork-model = { package = "patchwork-domain", path = "crates/patchwork-domain" }
 patchwork-desktop-dialogs = { path = "crates/patchwork-features/desktop_dialogs" }
 patchwork-desktop-canvas = { path = "crates/patchwork-features/desktop_canvas" }

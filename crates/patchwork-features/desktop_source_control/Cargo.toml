@@ -18,9 +18,5 @@ patchwork-model.workspace = true
 
 gpui = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
-
-[dev-dependencies]
-gpui = { workspace = true, default-features = true, features = ["test-support"] }
-
 [lints]
 workspace = true

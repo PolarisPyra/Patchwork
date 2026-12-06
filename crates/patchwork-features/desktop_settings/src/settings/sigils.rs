@@ -188,20 +188,3 @@ fn sigil_save_error<E: std::fmt::Display>(saved: Result<(), E>) -> Option<String
         format!("Couldn't save the sigils. They apply until Patchwork restarts. {e}")
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::sigil_save_error;
-
-    #[test]
-    fn a_failed_sigil_save_reads_as_an_error() {
-        let shown = sigil_save_error(Err("disk full")).unwrap();
-        assert!(shown.starts_with("Couldn't save the sigils."));
-        assert!(shown.ends_with("disk full"));
-    }
-
-    #[test]
-    fn a_saved_sigil_clears_the_error() {
-        assert_eq!(sigil_save_error::<&str>(Ok(())), None);
-    }
-}

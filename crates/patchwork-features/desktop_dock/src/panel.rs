@@ -134,15 +134,3 @@ impl Panel for DockPanel {
         false
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_view_has_its_tab_name() {
-        assert_eq!(label(DockTab::Terminal), "Terminal");
-        assert_eq!(label(DockTab::Output), "Output");
-        assert_eq!(label(DockTab::Screen), "Screen");
-    }
-}

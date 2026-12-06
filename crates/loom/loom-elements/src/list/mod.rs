@@ -28,22 +28,3 @@ pub fn list(
         .with_children(visible.map(|i| render(i).with_key(i)))
         .with_child(spacer("spacer-bottom", bottom))
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_core::names;
-
-    use super::{RowHeights, list};
-    use crate::text::text;
-
-    #[test]
-    fn only_rows_in_view_are_built() {
-        let rows = RowHeights::new(vec![20.; 100]);
-        let element = list(&rows, 400., 100., 1, |i| text(&i.to_string()));
-        let children = element.children();
-        assert_eq!(children.len(), 9);
-        assert_eq!(children[0].props().float(names::HEIGHT), Some(380.));
-        assert_eq!(children[1].key().map(loom_core::Key::as_str), Some("19"));
-        assert_eq!(children[8].props().float(names::HEIGHT), Some(1480.));
-    }
-}

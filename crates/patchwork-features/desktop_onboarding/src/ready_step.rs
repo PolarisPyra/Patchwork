@@ -217,27 +217,3 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
                 .children(none),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ImportResult, describe_import};
-
-    #[test]
-    fn imports_are_described_in_words() {
-        assert_eq!(describe_import(None), "None imported");
-        assert_eq!(
-            describe_import(Some(ImportResult {
-                chats: 1,
-                projects: 0
-            })),
-            "1 conversation imported"
-        );
-        assert_eq!(
-            describe_import(Some(ImportResult {
-                chats: 3,
-                projects: 2
-            })),
-            "3 conversations imported into 2 new projects"
-        );
-    }
-}

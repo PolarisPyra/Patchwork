@@ -26,7 +26,5 @@ mod steps;
 pub(crate) use cleanup::ignored_only_here;
 pub(crate) use queued::{Doing, Queued};
 pub(crate) use home::{make_home, top_of};
-#[cfg(test)]
-pub(crate) use home::home;
 #[doc(inline)]
 pub use state::{BranchCompare, Worktree, WorktreeMark, WorktreeState};

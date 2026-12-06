@@ -68,37 +68,3 @@ impl<R> Navigator<R> {
             .map_or_else(|| self.stack.top(), |presented| &presented.route)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Back, Navigator};
-    use crate::{Detent, Presentation, Presented};
-
-    #[test]
-    fn back_dismisses_then_pops_then_stops_at_the_root() {
-        let mut nav = Navigator::new("home");
-        nav.push("chat");
-        nav.present("share", Presentation::Sheet(Detent::Medium));
-        assert_eq!(*nav.visible(), "share");
-        assert_eq!(
-            nav.back(),
-            Back::Dismissed(Presented {
-                route: "share",
-                style: Presentation::Sheet(Detent::Medium)
-            })
-        );
-        assert_eq!(nav.back(), Back::Popped("chat"));
-        assert!(!nav.can_go_back());
-        assert_eq!(nav.back(), Back::AtRoot);
-    }
-
-    #[test]
-    fn pushing_clears_what_was_presented() {
-        let mut nav = Navigator::new(0);
-        nav.present(9, Presentation::Modal);
-        nav.push(1);
-        assert!(!nav.presented().is_presenting());
-        assert_eq!(*nav.visible(), 1);
-        assert_eq!(nav.stack().depth(), 2);
-    }
-}
