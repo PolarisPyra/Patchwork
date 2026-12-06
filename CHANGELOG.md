@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.22] - 2026-12-06
+
+## What's Changed
+* fix(goals): decide goals by review, not a GOAL MET line by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/560
+* feat(android): offer /goal, border a running goal, and add a Usage screen by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/561
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.21...26.12.22
+
 ## [26.12.21] - 2026-12-06
 
 ## What's Changed
