@@ -6,8 +6,8 @@ fails, the caches and secrets they use, and how long they take.
 ## The pipeline
 
 ```text
-Pull request ──► CI (check + audit)
-Push to main ──► CI (check + audit)
+Pull request ──► CI (fmt, clippy, clippy-android, android-host, audit ──► check)
+Push to main ──► CI (fmt, clippy, clippy-android, android-host, audit ──► check)
              └─► Site (when site/ changes: check, deploy to Cloudflare Pages)
 
 Push tag YY.M.N (or workflow_dispatch)
@@ -22,7 +22,7 @@ Push tag YY.M.N (or workflow_dispatch)
 
 | Workflow | Starts on | Jobs |
 | --- | --- | --- |
-| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `check`: rustfmt and clippy with `-D warnings`. `audit`: `cargo audit` against the RustSec advisories |
+| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | Side by side: `fmt` (rustfmt), `clippy` (the workspace, `-D warnings`), `clippy-android` (the Android app for `aarch64-linux-android`), `android-host` (the Kotlin host through R8), `audit` (`cargo audit` against the RustSec advisories). Then `check`, which passes when the others but `audit` passed or were skipped |
 | Site (`site.yml`) | A PR or a push to `main` that changes `site/`, `.github/deploy/` or the workflow | Checks the pages; on `main`, deploys `site/` to Cloudflare Pages and checks the deployed page |
 | Release (`release.yml`), run "Release YY.M.N" | `gh workflow run release.yml` on `main`, or a pushed tag `YY.M.N` | `notes`, then `linux`, `windows`, `macos` side by side, then `publish` ([Releasing](release.md)) |
 | Release (`release.yml`), run "Release build check" | `gh workflow run release.yml -f mode=check` | The three builds alone, to refresh their Rust caches and catch a broken release build before a release; publishes nothing |
@@ -30,10 +30,11 @@ Push tag YY.M.N (or workflow_dispatch)
 
 ## A pull request
 
-CI runs `check` and `audit`. The ruleset on `main` requires a PR, squash merging and the `check`
-check, so `audit` reports an advisory without blocking a merge. A PR that changes the website runs
-Site's checks too. Nothing is deployed or published, and no secret is read: a PR from a fork gets
-none.
+CI runs its jobs side by side, so a run takes as long as the slowest one. The ruleset on `main`
+requires a PR, squash merging and the `check` check, which passes only when `fmt`, `clippy`,
+`clippy-android` and `android-host` passed or were skipped; `audit` reports an advisory without
+blocking a merge. A PR that changes the website runs Site's checks too. Nothing is deployed or
+published, and no secret is read: a PR from a fork gets none.
 
 GitHub offers merge queues only for repositories an organization owns, and this one belongs to a
 user account, so there is none. A PR's checks run on its merge with `main` as it was at the last
@@ -83,10 +84,11 @@ safe too, but rebuilds every app.
 
 ## Caches
 
-- CI restores one Rust cache (`shared-key: ci`, about 1.3 GB of compiled dependencies), saved only
-  by runs on `main`. PRs read it. The workspace crates are compiled when Rust inputs (`apps/`,
-  `crates/`, `assets/`, `scripts/`, `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, or
-  `.github/workflows/ci.yml`) change; docs-only PRs skip the Rust build.
+- CI restores two Rust caches of compiled dependencies, saved only by runs on `main`:
+  `shared-key: ci-desktop` for `clippy` and `shared-key: ci-android` for `clippy-android`. PRs
+  read them. The workspace crates are compiled when Rust inputs (`apps/`, `crates/`, `assets/`,
+  `scripts/`, `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, or `.github/workflows/ci.yml`)
+  change; docs-only PRs skip the Rust jobs.
 - Each Release build job (`linux`, `windows`, `macos`) has its own Rust cache of 1.5 to 1.8 GB,
   also saved only by runs on `main`. A tag's run reads the newest one `main` saved. GitHub keeps
   10 GB per repository and lets a tag's run read only caches saved from `main` or from that tag.

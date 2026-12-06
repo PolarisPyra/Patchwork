@@ -1,11 +1,12 @@
 name: CI
 
-# Checks every PR, every push to main, a run started by hand and a weekly run on main. Two jobs
-# side by side: check (rustfmt, clippy, clippy on the Android app for the phone's target, and the
-# Kotlin host built through R8) and audit (Cargo.lock against the RustSec
-# advisories, so an advisory on something the app ships is seen without anyone having to look).
-# On a PR that touches no Rust inputs (docs, site, other workflows), check skips the Rust build and
-# finishes in seconds while still satisfying the ruleset on main.
+# Checks every PR, every push to main, a run started by hand and a weekly run on main. The checks
+# run as jobs side by side, so a run takes as long as the slowest of them: fmt (rustfmt), clippy
+# (the workspace), clippy-android (the Android app for the phone's target), android-host (the Kotlin
+# host built through R8) and audit (Cargo.lock against the RustSec advisories, so an advisory on
+# something the app ships is seen without anyone having to look). check passes when every other
+# job passed or was skipped; it is the one the ruleset on main requires. On a PR that touches no
+# Rust inputs (docs, site, other workflows), the Rust jobs are skipped and check passes in seconds.
 #
 # Actions are pinned to commits; the comment after each names the version it was.
 
@@ -37,9 +38,11 @@ env:
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
 
 jobs:
-  check:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changed.outputs.rust }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -58,17 +61,39 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
-            echo "No Rust inputs changed; skipping fmt and clippy."
+            echo "No Rust inputs changed; skipping the Rust jobs."
           fi
+
+  fmt:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # The runner's Azure apt mirror is sometimes throttled, so use archive.ubuntu.com directly.
       - name: Use archive.ubuntu.com
-        if: steps.changed.outputs.rust == 'true'
         run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
 
       # What GPUI links against on Linux (X11/Wayland input, fonts, D-Bus) plus clang for mold.
       - name: Install the Linux packages
-        if: steps.changed.outputs.rust == 'true'
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
           packages: >-
@@ -76,36 +101,62 @@ jobs:
             libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        if: steps.changed.outputs.rust == 'true'
         with:
           tool: mold@3.0.0
 
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        if: steps.changed.outputs.rust == 'true'
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: rustfmt, clippy
+          components: clippy
+
+      # Saved only from main, so a run by hand on another branch starts from main's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # The Android app and its platform build only for Android, where much of their code is. The
+  # runner image has the NDK, whose clang compiles their C.
+  clippy-android:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The runner's Azure apt mirror is sometimes throttled, so use archive.ubuntu.com directly.
+      - name: Use archive.ubuntu.com
+        run: sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+
+      # What GPUI links against on Linux (X11/Wayland input, fonts, D-Bus) plus clang for mold.
+      - name: Install the Linux packages
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: >-
+            clang libdbus-1-dev libfontconfig-dev
+            libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: mold@3.0.0
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
           targets: aarch64-linux-android
 
       # Saved only from main, so a run by hand on another branch starts from main's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.changed.outputs.rust == 'true'
         with:
-          shared-key: ci
+          shared-key: ci-android
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Format
-        if: steps.changed.outputs.rust == 'true'
-        run: cargo fmt --all -- --check
-
-      - name: Lint
-        if: steps.changed.outputs.rust == 'true'
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      # The Android app and its platform build only for Android, where much of their code is. The
-      # runner image has the NDK, whose clang compiles their C.
       - name: Lint Android
-        if: steps.changed.outputs.rust == 'true'
         run: |
           ndk=$ANDROID_NDK_LATEST_HOME
           bin=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
@@ -116,10 +167,17 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
           cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile --target aarch64-linux-android --all-targets -- -D warnings
 
-      # The Kotlin host compiles, and R8 keeps the classes and methods Rust calls over JNI. No cargo
-      # build: the native library is packed later, by assembleRelease in release.yml.
+  # The Kotlin host compiles, and R8 keeps the classes and methods Rust calls over JNI. No cargo
+  # build: the native library is packed later, by assembleRelease in release.yml.
+  android-host:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       - name: Build the Android host
-        if: steps.changed.outputs.rust == 'true'
         run: |
           export JAVA_HOME=$JAVA_HOME_21_X64
           cd apps/android && ./gradlew minifyReleaseWithR8 --console=plain
@@ -136,3 +194,18 @@ jobs:
 
       - name: Check Cargo.lock for advisories
         run: cargo audit
+
+  # The check the ruleset on main requires: every job above passed, or was skipped because the PR
+  # touches no Rust inputs. audit reports an advisory without blocking a merge, so it is left out.
+  check:
+    needs: [changes, fmt, clippy, clippy-android, android-host]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed
+        run: |
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            echo "A check failed or was cancelled."
+            exit 1
+          fi
