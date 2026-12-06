@@ -496,7 +496,12 @@ fn card(shell: &Shell, approval: &PendingApproval, cx: &App) -> Element {
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let waiting = &Session::get(cx).approvals.list;
-    let mut list = col().pad_h(16.0).pad_top(8.0).pad_bottom(16.0).gap(12.0);
+    let mut list = col()
+        .prop("animate_rows", true)
+        .pad_h(16.0)
+        .pad_top(8.0)
+        .pad_bottom(16.0)
+        .gap(12.0);
     if waiting.is_empty() {
         list = list.with_child(
             text("Nothing waiting. Agents that ask before they act show here.")

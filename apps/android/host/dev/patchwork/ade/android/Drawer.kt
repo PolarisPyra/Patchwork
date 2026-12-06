@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import kotlin.math.abs
 import kotlin.math.max
@@ -155,6 +156,8 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (view === page && move == pageMove) {
             return
         }
+        val arriving = page != null && view !== peek && !backing
+        page?.let { settled(it) }
         stopBack()
         if (backing) {
             backing = false
@@ -170,6 +173,21 @@ class Drawer(context: Context) : FrameLayout(context) {
         page = view
         pageMove = move
         offset(0f)
+        if (arriving) {
+            view.alpha = 0f
+            view.translationX = ARRIVE_DP * density
+            view.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(ARRIVE_MS)
+                .setInterpolator(ARRIVE)
+                .start()
+        }
+    }
+
+    private fun settled(view: View) {
+        view.animate().cancel()
+        view.alpha = 1f
     }
 
     /** Lets a swipe to the right take the screen `view` back, or stops it. */
@@ -494,6 +512,7 @@ class Drawer(context: Context) : FrameLayout(context) {
             return false
         }
         stopBack()
+        page?.let { settled(it) }
         quick(true)
         dragging = true
         backing = true
@@ -517,6 +536,9 @@ class Drawer(context: Context) : FrameLayout(context) {
         private const val FLING_DP = 600f
         private const val SETTLE_MS = 240L
         private const val SIDEWAYS = 1.5f
+        private const val ARRIVE_DP = 24f
+        private const val ARRIVE_MS = 220L
+        private val ARRIVE = PathInterpolator(0.2f, 0f, 0f, 1f)
 
         private fun keyboardAnimation(animation: WindowInsetsAnimation): Boolean {
             return (animation.typeMask and WindowInsets.Type.ime()) != 0

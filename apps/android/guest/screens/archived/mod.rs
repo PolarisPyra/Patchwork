@@ -13,9 +13,11 @@ use patchwork_mobile::archived::archived;
 use patchwork_mobile::shared::time::now_ms;
 
 use crate::screens::chats::actions;
-use crate::screens::chats::rows::{chat_row, empty_state, list_item};
+use crate::screens::chats::rows::{chat_row, empty_state, list_item, placeholder_rows};
 use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, top_bar};
+use crate::ui::{
+    Cx, Ui as _, col, icon, icon_button, picked_haptic, row, scroll, selection_bar, top_bar,
+};
 
 /// What the archive keeps between frames.
 #[derive(Debug, Default)]
@@ -44,7 +46,8 @@ fn picked_ids(shell: &Shell, cx: &App) -> Vec<String> {
 }
 
 /// Picks chat `id`, or drops it when picked, starting to pick if not yet.
-fn toggle(shell: &mut Shell, id: &str) {
+fn toggle(shell: &mut Shell, id: &str, cx: &App) {
+    picked_haptic(shell.screens.archived.picked.is_some(), cx);
     let picked = shell
         .screens
         .archived
@@ -62,38 +65,11 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking: close, select all, restore and delete.
+/// The bar while picking: restore and delete.
 fn picking_bar(all: bool, cx: &App) -> Element {
     let t = theme(cx);
-    let (glyph, label) = if all {
-        ("check-circle-fill", "Clear selection")
-    } else {
-        ("circle", "Select all")
-    };
-    let tint = if all { t.accent } else { t.text };
-    row()
-        .h(56.0)
-        .pad_h(4.0)
-        .gap(4.0)
-        .with_child(icon_button(
-            "x",
-            "Stop selecting",
-            t.text,
-            cx,
-            |shell, _| {
-                stop(shell);
-            },
-        ))
-        .with_child(spacer())
-        .with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
-            shell.screens.archived.picked = Some(if all {
-                HashSet::new()
-            } else {
-                archived_ids(cx).into_iter().collect()
-            });
-            shell.refresh();
-        }))
-        .with_child(icon_button(
+    let actions = vec![
+        icon_button(
             "arrow-counter-clockwise",
             "Restore",
             t.text,
@@ -105,11 +81,26 @@ fn picking_bar(all: bool, cx: &App) -> Element {
                     stop(shell);
                 }
             },
-        ))
-        .with_child(icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
+        ),
+        icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
             let ids = picked_ids(shell, cx);
             actions::confirm_delete_many(shell, ids, cx, stop);
-        }))
+        }),
+    ];
+    selection_bar(
+        56.0,
+        all,
+        stop,
+        |shell, all, cx| {
+            shell.screens.archived.picked = Some(if all {
+                archived_ids(cx).into_iter().collect()
+            } else {
+                HashSet::new()
+            });
+        },
+        actions,
+        cx,
+    )
 }
 
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
@@ -118,8 +109,10 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let now = now_ms();
     let chats: Vec<_> = archived(&session.chats.list).into_iter().cloned().collect();
     let picked = shell.screens.archived.picked.as_ref();
-    let mut list = col();
-    if chats.is_empty() && session.projects.loaded {
+    let mut list = col().prop("animate_rows", true);
+    if chats.is_empty() && !session.projects.loaded {
+        list = list.with_child(placeholder_rows(t));
+    } else if chats.is_empty() {
         list = list.with_child(empty_state(
             "No archived chats. Hold a chat and tap Archive to put it here.",
             t,
@@ -146,17 +139,17 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 format!("chat:{tap}"),
                 row()
                     .gap(12.0)
-                    .with_child(icon(glyph, 22.0, tint))
+                    .with_child(icon(glyph, 22.0, tint).prop("appear", true))
                     .with_child(content.grow(1.0)),
                 t,
             )
-            .tap(move |shell, _| toggle(shell, &tap))
-            .long_press(move |shell, _| toggle(shell, &hold))
+            .tap(move |shell, cx| toggle(shell, &tap, cx))
+            .long_press(move |shell, cx| toggle(shell, &hold, cx))
         } else {
             let (open, hold) = (id.clone(), id.clone());
             list_item(format!("chat:{id}"), content, t)
                 .tap(move |shell, cx| shell.open_chat(open.clone(), cx))
-                .long_press(move |shell, _| toggle(shell, &hold))
+                .long_press(move |shell, cx| toggle(shell, &hold, cx))
         };
         list = list.with_child(item);
     }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::App;
 use patchwork_client::{Features, Session};
-use patchwork_mobile::shared::compat;
+use patchwork_mobile::shared::{Haptic, compat, haptic};
 
 use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};
@@ -49,6 +49,7 @@ pub(crate) fn pin_many(shell: &mut Shell, ids: &[String], pin: bool, cx: &mut Cx
     for id in ids {
         Session::pin_chat(id.clone(), pin, cx);
     }
+    haptic(Haptic::Confirm, cx);
 }
 
 fn chats_word(count: usize) -> String {
@@ -67,6 +68,7 @@ pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>)
     for id in &ids {
         Session::archive_chat(id.clone(), cx);
     }
+    haptic(Haptic::Confirm, cx);
     let words = format!("{} archived", chats_word(ids.len()));
     let undo: Action = Rc::new(move |shell, cx| {
         if gate(shell, "restore chats", cx) {
@@ -86,6 +88,7 @@ pub(crate) fn restore_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>)
     for id in &ids {
         Session::unarchive_chat(id.clone(), cx);
     }
+    haptic(Haptic::Confirm, cx);
     let words = format!("{} restored", chats_word(ids.len()));
     let undo: Action = Rc::new(move |shell, cx| {
         if gate(shell, "archive chats", cx) {
@@ -114,6 +117,7 @@ pub(crate) fn confirm_delete_many(
             for id in &ids {
                 Session::delete_chat(id.clone(), cx);
             }
+            haptic(Haptic::EffectHeavyClick, cx);
             done(shell);
             shell.toast(format!("{words} deleted"), None, cx);
         }
@@ -181,6 +185,7 @@ pub(crate) fn confirm_remove_many(
             for id in &ids {
                 Session::remove_project(id.clone(), cx);
             }
+            haptic(Haptic::EffectHeavyClick, cx);
             done(shell);
             shell.toast(
                 format!("{words} removed. {folders} on your computer."),

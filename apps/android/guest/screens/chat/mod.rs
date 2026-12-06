@@ -441,11 +441,9 @@ fn header(shell: &Shell, cx: &App) -> Element {
         .min_h(TOUCH)
         .justify("center")
         .with_child(text(title).size(fs_lg()).bold().fg(t.text).lines(1));
+    let choosing = subtitle.as_ref().is_some_and(|s| !s.is_empty());
     if let Some(subtitle) = subtitle.filter(|s| !s.is_empty()) {
-        middle = middle
-            .label("Choose model")
-            .with_child(text(subtitle).size(fs_sm()).fg(t.text_muted).lines(1))
-            .tap(models::open);
+        middle = middle.with_child(text(subtitle).size(fs_sm()).fg(t.text_muted).lines(1));
     }
     let mut bar = row()
         .h(56.0)
@@ -453,6 +451,12 @@ fn header(shell: &Shell, cx: &App) -> Element {
         .gap(4.0)
         .with_child(lead)
         .with_child(middle);
+    if choosing {
+        bar = bar
+            .press(t.bg_hover)
+            .label("Choose model")
+            .tap(models::open);
+    }
     if rail::has_turns(&session.messages.list) {
         bar = bar.with_child(icon_button(
             "list-numbers",

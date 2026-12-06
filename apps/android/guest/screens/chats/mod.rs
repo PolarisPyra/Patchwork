@@ -15,9 +15,11 @@ use patchwork_mobile::shared::matches;
 use patchwork_mobile::shared::time::now_ms;
 
 use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, top_bar};
+use crate::ui::{
+    Cx, Ui as _, col, icon, icon_button, picked_haptic, row, scroll, selection_bar, top_bar,
+};
 use patchwork_protocol::chats::Chat;
-use rows::{approval_counts, chat_row, empty_state, list_item, search_field};
+use rows::{approval_counts, chat_row, empty_state, list_item, placeholder_rows, search_field};
 
 /// How many chats at the top of a project's list fetch their messages when the list opens.
 const PREFETCH: usize = 6;
@@ -101,7 +103,8 @@ fn picked_ids(shell: &Shell, cx: &App) -> Vec<String> {
 }
 
 /// Picks chat `id`, or drops it when picked, starting to pick if not yet.
-fn toggle(shell: &mut Shell, id: &str) {
+fn toggle(shell: &mut Shell, id: &str, cx: &App) {
+    picked_haptic(shell.screens.chats.picked.is_some(), cx);
     let picked = shell.screens.chats.picked.get_or_insert_with(HashSet::new);
     if !picked.remove(id) {
         picked.insert(id.to_string());
@@ -115,69 +118,50 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking: close, select all, pin or unpin, archive and
-/// delete.
+/// The bar while picking: pin or unpin, archive and delete.
 fn picking_bar(all: bool, pinned: bool, cx: &App) -> Element {
     let t = theme(cx);
-    let (glyph, label) = if all {
-        ("check-circle-fill", "Clear selection")
-    } else {
-        ("circle", "Select all")
-    };
-    let tint = if all { t.accent } else { t.text };
-    let bar = row()
-        .h(56.0)
-        .pad_h(4.0)
-        .gap(4.0)
-        .with_child(icon_button(
-            "x",
-            "Stop selecting",
+    let actions = vec![
+        icon_button(
+            if pinned { "push-pin-slash" } else { "push-pin" },
+            if pinned { "Unpin" } else { "Pin" },
             t.text,
             cx,
-            |shell, _| {
-                stop(shell);
+            move |shell, cx| {
+                let ids = picked_ids(shell, cx);
+                if !ids.is_empty() {
+                    actions::pin_many(shell, &ids, !pinned, cx);
+                    stop(shell);
+                }
             },
-        ))
-        .with_child(spacer());
-    bar.with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
-        let ids = if all {
-            HashSet::new()
-        } else {
-            listed_ids(shell, cx).into_iter().collect()
-        };
-        shell.screens.chats.picked = Some(ids);
-        shell.refresh();
-    }))
-    .with_child(icon_button(
-        if pinned { "push-pin-slash" } else { "push-pin" },
-        if pinned { "Unpin" } else { "Pin" },
-        t.text,
-        cx,
-        move |shell, cx| {
-            let ids = picked_ids(shell, cx);
-            if !ids.is_empty() {
-                actions::pin_many(shell, &ids, !pinned, cx);
-                stop(shell);
-            }
-        },
-    ))
-    .with_child(icon_button(
-        "archive",
-        "Archive",
-        t.text,
-        cx,
-        |shell, cx| {
+        ),
+        icon_button("archive", "Archive", t.text, cx, |shell, cx| {
             let ids = picked_ids(shell, cx);
             if !ids.is_empty() {
                 actions::archive_many(shell, ids, cx);
                 stop(shell);
             }
+        }),
+        icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
+            let ids = picked_ids(shell, cx);
+            actions::confirm_delete_many(shell, ids, cx, stop);
+        }),
+    ];
+    selection_bar(
+        56.0,
+        all,
+        stop,
+        |shell, all, cx| {
+            let ids = if all {
+                listed_ids(shell, cx).into_iter().collect()
+            } else {
+                HashSet::new()
+            };
+            shell.screens.chats.picked = Some(ids);
         },
-    ))
-    .with_child(icon_button("trash", "Delete", t.danger, cx, |shell, cx| {
-        let ids = picked_ids(shell, cx);
-        actions::confirm_delete_many(shell, ids, cx, stop);
-    }))
+        actions,
+        cx,
+    )
 }
 
 /// The screen.
@@ -245,8 +229,10 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 )),
         );
     }
-    let mut list = col();
-    if chats.is_empty() {
+    let mut list = col().prop("animate_rows", true);
+    if chats.is_empty() && query.is_empty() && !session.projects.loaded {
+        list = list.with_child(placeholder_rows(t));
+    } else if chats.is_empty() {
         list = list.with_child(empty_state(
             if query.is_empty() {
                 "No chats here yet. Tap + to start one."
@@ -272,17 +258,17 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 format!("chat:{tap}"),
                 row()
                     .gap(12.0)
-                    .with_child(icon(glyph, 22.0, tint))
+                    .with_child(icon(glyph, 22.0, tint).prop("appear", true))
                     .with_child(content.grow(1.0)),
                 t,
             )
-            .tap(move |shell, _| toggle(shell, &tap))
-            .long_press(move |shell, _| toggle(shell, &hold))
+            .tap(move |shell, cx| toggle(shell, &tap, cx))
+            .long_press(move |shell, cx| toggle(shell, &hold, cx))
         } else {
             let (open, hold) = (id.clone(), id.clone());
             list_item(format!("chat:{id}"), content, t)
                 .tap(move |shell, cx| shell.open_chat(open.clone(), cx))
-                .long_press(move |shell, _| toggle(shell, &hold))
+                .long_press(move |shell, cx| toggle(shell, &hold, cx))
         };
         list = list.with_child(item);
     }

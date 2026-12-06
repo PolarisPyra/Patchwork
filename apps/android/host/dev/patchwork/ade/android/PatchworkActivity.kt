@@ -20,7 +20,10 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
-import android.view.HapticFeedbackConstants
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -211,9 +214,22 @@ class PatchworkActivity : Activity() {
 
     /** Plays the haptic numbered `kind`, in the order of the app's haptic kinds. */
     fun haptic(kind: Int) {
-        val constant = hapticConstant(kind)
-        runOnUiThread { window.decorView.performHapticFeedback(constant) }
+        val effect = VibrationEffect.createPredefined(hapticEffect(kind))
+        val vibrator = vibrator() ?: return
+        if (!vibrator.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
+        } else {
+            vibrator.vibrate(effect)
+        }
     }
+
+    private fun vibrator(): Vibrator? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            getSystemService(Vibrator::class.java)
+        }
 
     /** The system's animator duration scale and transition animation scale. */
     fun animationScales(): FloatArray {
@@ -554,49 +570,14 @@ class PatchworkActivity : Activity() {
                 0
             }
 
-        /** The haptic feedback constant for the app's haptic `kind`, or a near one on older phones. */
-        private fun hapticConstant(kind: Int): Int {
-            val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-            return when (kind) {
-                0, 5, 28 -> HapticFeedbackConstants.CLOCK_TICK
-                1, 29 -> HapticFeedbackConstants.VIRTUAL_KEY
-                2, 9, 32 -> HapticFeedbackConstants.LONG_PRESS
-                3, 11 -> HapticFeedbackConstants.KEYBOARD_TAP
-                4, 10 -> HapticFeedbackConstants.CONTEXT_CLICK
-                6, 19, 30 -> HapticFeedbackConstants.CONFIRM
-                7, 8, 20 -> HapticFeedbackConstants.REJECT
-                12 -> HapticFeedbackConstants.KEYBOARD_PRESS
-                13 -> HapticFeedbackConstants.KEYBOARD_RELEASE
-                14 -> HapticFeedbackConstants.VIRTUAL_KEY
-                15 -> HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
-                16 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
-                17 ->
-                    if (modern) HapticFeedbackConstants.TOGGLE_ON
-                    else HapticFeedbackConstants.VIRTUAL_KEY
-                18 ->
-                    if (modern) HapticFeedbackConstants.TOGGLE_OFF
-                    else HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
-                21 -> HapticFeedbackConstants.GESTURE_START
-                22 -> HapticFeedbackConstants.GESTURE_END
-                23 ->
-                    if (modern) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
-                    else HapticFeedbackConstants.CONTEXT_CLICK
-                24 ->
-                    if (modern) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
-                    else HapticFeedbackConstants.CLOCK_TICK
-                25 ->
-                    if (modern) HapticFeedbackConstants.DRAG_START
-                    else HapticFeedbackConstants.LONG_PRESS
-                26 ->
-                    if (modern) HapticFeedbackConstants.SEGMENT_TICK
-                    else HapticFeedbackConstants.CLOCK_TICK
-                27 ->
-                    if (modern) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
-                    else HapticFeedbackConstants.TEXT_HANDLE_MOVE
-                31 -> HapticFeedbackConstants.CLOCK_TICK
-                else -> HapticFeedbackConstants.VIRTUAL_KEY
+        /** The predefined vibration for the app's haptic `kind`. */
+        private fun hapticEffect(kind: Int): Int =
+            when (kind) {
+                1, 4, 6, 10, 17, 19, 21, 22, 23, 25, 29 -> VibrationEffect.EFFECT_CLICK
+                2, 9, 32 -> VibrationEffect.EFFECT_HEAVY_CLICK
+                7, 8, 20, 30 -> VibrationEffect.EFFECT_DOUBLE_CLICK
+                else -> VibrationEffect.EFFECT_TICK
             }
-        }
 
         /** The name the picker shows for `uri`, or "file". */
         private fun nameOf(resolver: ContentResolver, uri: Uri): String {
