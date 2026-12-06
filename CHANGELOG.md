@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.23] - 2026-12-06
+
+## What's Changed
+* feat(android): color sigil chips like desktop by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/562
+* feat(android): swipe right to go back by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/563
+* feat(android): revamp Settings and standardize the copied toast by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/564
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.22...26.12.23
+
 ## [26.12.22] - 2026-12-06
 
 ## What's Changed
