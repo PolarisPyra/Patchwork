@@ -384,6 +384,11 @@ pub(crate) fn restart_changed() {
     });
 }
 
+#[must_use]
+pub(crate) fn server_names() -> Vec<String> {
+    read_config().mcp_servers.into_keys().collect()
+}
+
 /// Patchwork's enabled servers set to be shared that run as a command, as they run, for a
 /// CLI's servers to be matched against.
 #[must_use]

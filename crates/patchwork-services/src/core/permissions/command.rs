@@ -45,9 +45,9 @@ pub(super) fn command_prefix(words: &[String]) -> String {
 
 /// Words the shell reads before a command without their being one: `{ rm x; }`, `then rm x`,
 /// `done`.
-const RESERVED: [&str; 18] = [
+const RESERVED: [&str; 17] = [
     "{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "for", "select", "do",
-    "done", "case", "esac", "time", "function",
+    "done", "case", "esac", "function",
 ];
 
 /// Whether the shell reads `word` before a command without its being one.
@@ -75,10 +75,40 @@ const HARMLESS_VARIABLES: [&str; 14] = [
 ];
 
 /// Programs that run the command named after them, so a rule for that command covers them too.
-const WRAPPERS: [&str; 20] = [
-    "env", "command", "builtin", "exec", "eval", "nohup", "nice", "xargs", "sudo", "doas",
-    "timeout", "setsid", "stdbuf", "ionice", "chrt", "taskset", "flock", "watch", "unbuffer",
+const WRAPPERS: [&str; 33] = [
+    "env",
+    "command",
+    "builtin",
+    "exec",
+    "eval",
+    "nohup",
+    "nice",
+    "xargs",
+    "sudo",
+    "doas",
+    "timeout",
+    "setsid",
+    "stdbuf",
+    "ionice",
+    "chrt",
+    "taskset",
+    "flock",
+    "watch",
+    "unbuffer",
     "busybox",
+    "pkexec",
+    "su",
+    "run0",
+    "chroot",
+    "nsenter",
+    "unshare",
+    "systemd-run",
+    "script",
+    "parallel",
+    "ssh",
+    "strace",
+    "ltrace",
+    "time",
 ];
 
 /// Whether a word after a wrapper is one of its own settings and not the command it runs: a
@@ -94,7 +124,7 @@ fn is_setting(word: &str) -> bool {
 
 /// The flags of a wrapper that are followed by a value of their own, which is then not the command
 /// it runs: `sudo -u bob rm`, `env -u HOME rm`, `timeout -s KILL 5 rm`, `xargs -I {} rm {}`.
-const VALUE_FLAGS: [(&str, &[&str]); 8] = [
+const VALUE_FLAGS: [(&str, &[&str]); 20] = [
     (
         "sudo",
         &[
@@ -123,7 +153,10 @@ const VALUE_FLAGS: [(&str, &[&str]); 8] = [
         ],
     ),
     ("doas", &["-u", "-C"]),
-    ("env", &["-u", "-C", "--unset", "--chdir"]),
+    (
+        "env",
+        &["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+    ),
     ("timeout", &["-s", "-k", "--signal", "--kill-after"]),
     (
         "xargs",
@@ -146,7 +179,117 @@ const VALUE_FLAGS: [(&str, &[&str]); 8] = [
     ),
     ("stdbuf", &["-i", "-o", "-e"]),
     ("exec", &["-a"]),
-    ("flock", &["-w", "-E", "--timeout", "--conflict-exit-code"]),
+    (
+        "flock",
+        &[
+            "-w",
+            "-E",
+            "-c",
+            "--timeout",
+            "--conflict-exit-code",
+            "--command",
+        ],
+    ),
+    ("pkexec", &["--user"]),
+    (
+        "su",
+        &[
+            "-u",
+            "-s",
+            "-g",
+            "-G",
+            "-c",
+            "--shell",
+            "--group",
+            "--supp-group",
+            "--command",
+        ],
+    ),
+    (
+        "run0",
+        &[
+            "-u",
+            "--user",
+            "-g",
+            "--group",
+            "--unit",
+            "--description",
+            "--slice",
+            "--chdir",
+            "--setenv",
+            "--background",
+        ],
+    ),
+    ("chroot", &["--userspec", "--groups"]),
+    (
+        "nsenter",
+        &["-t", "--target", "-S", "--setuid", "-G", "--setgid"],
+    ),
+    ("time", &["-o", "--output", "-f", "--format"]),
+    (
+        "unshare",
+        &[
+            "-R",
+            "--root",
+            "-w",
+            "--wd",
+            "-S",
+            "-G",
+            "--map-user",
+            "--map-group",
+        ],
+    ),
+    (
+        "systemd-run",
+        &[
+            "-u",
+            "--unit",
+            "-p",
+            "--property",
+            "-d",
+            "--description",
+            "--slice",
+            "--uid",
+            "--gid",
+            "--working-directory",
+            "-E",
+            "--setenv",
+        ],
+    ),
+    (
+        "script",
+        &[
+            "-c",
+            "--command",
+            "-t",
+            "--timing",
+            "-T",
+            "--log-timing",
+            "-I",
+            "--log-in",
+            "-O",
+            "--log-out",
+            "-B",
+            "--log-io",
+        ],
+    ),
+    (
+        "ssh",
+        &[
+            "-i", "-l", "-p", "-o", "-F", "-J", "-L", "-R", "-D", "-W", "-c", "-b", "-E", "-S",
+            "-w",
+        ],
+    ),
+    (
+        "strace",
+        &[
+            "-e", "-o", "-p", "-P", "-s", "-u", "-E", "-S", "-O", "-a", "-I",
+        ],
+    ),
+    (
+        "ltrace",
+        &["-e", "-o", "-p", "-s", "-u", "-x", "-l", "-F", "-S"],
+    ),
 ];
 
 /// How many of the words after the wrapper `program` are its own settings and their values.
@@ -156,13 +299,26 @@ fn own_words(program: &str, rest: &[String]) -> usize {
         .find(|(wrapper, _)| *wrapper == program)
         .map_or(&[][..], |(_, flags)| *flags);
     let takes_value = |word: &str| {
-        valued.contains(&word)
-            // Short flags written together, the last of which takes the value: `sudo -Eu bob`.
-            || (word.len() > 2
-                && !word.starts_with("--")
-                && valued.iter().any(|flag| {
-                    flag.len() == 2 && word.ends_with(flag.trim_start_matches('-'))
-                }))
+        if valued.contains(&word) {
+            return true;
+        }
+        if word.len() <= 2 || word.starts_with("--") || !word.starts_with('-') {
+            return false;
+        }
+        let body = &word[1..];
+        if !body.chars().all(char::is_alphanumeric) {
+            return false;
+        }
+        let Some(last) = body.chars().last() else {
+            return false;
+        };
+        let prefix = &body[..body.len() - last.len_utf8()];
+        let is_short_valued = |ch: char| {
+            valued
+                .iter()
+                .any(|flag| flag.len() == 2 && flag.starts_with('-') && flag.ends_with(ch))
+        };
+        is_short_valued(last) && !prefix.chars().any(is_short_valued)
     };
     let mut own = 0;
     while let Some(word) = rest.get(own).filter(|word| is_setting(word)) {
@@ -203,22 +359,151 @@ fn git_without_options(words: &[String]) -> Option<Vec<String>> {
     })
 }
 
-/// A shell line as its simple commands' words, split at `&&`, `||`, `;`, `|`, `&`, new lines and
-/// the ends of a subshell or substitution, with comments, reserved words and leading `NAME=value`
-/// assignments dropped, `sh -c '…'` unwrapped, and the command a wrapper such as `env` or `xargs`
-/// runs added as one of its own. The flag is false when the line does more than its commands
-/// show: a substitution, a subshell, an assignment that may change what runs, a quote that never
-/// closes, or a redirect other than to /dev/null or another descriptor.
-pub(super) fn split_command(line: &str) -> (Vec<Vec<String>>, bool) {
-    let (segments, safe, writes) = split_writes(line);
-    (segments, safe && writes.is_empty())
-}
-
 /// `split_command`, with the files the line writes by `>` and `>>` apart, rather than counting
 /// against it: an Edit rule, not a command rule, answers for them.
 pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) {
+    split_writes_depth(line, 0)
+}
+
+fn extract_balanced_parens(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> (String, bool) {
+    let mut inner = String::new();
+    let mut depth: usize = 1;
+    let mut in_single = false;
+    let mut in_ansi_single = false;
+    let mut in_double = false;
+    while let Some(c) = chars.next() {
+        if in_ansi_single {
+            if c == '\\' {
+                inner.push(c);
+                if let Some(next) = chars.next() {
+                    inner.push(next);
+                }
+                continue;
+            }
+            if c == '\'' {
+                in_ansi_single = false;
+            }
+            inner.push(c);
+            continue;
+        }
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            inner.push(c);
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                inner.push(c);
+                if let Some(next) = chars.next() {
+                    inner.push(next);
+                }
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            inner.push(c);
+            continue;
+        }
+        match c {
+            '\\' => {
+                inner.push(c);
+                if let Some(next) = chars.next() {
+                    inner.push(next);
+                }
+            }
+            '$' if chars.peek() == Some(&'\'') => {
+                in_ansi_single = true;
+                inner.push(c);
+                if let Some(q) = chars.next() {
+                    inner.push(q);
+                }
+            }
+            '\'' => {
+                in_single = true;
+                inner.push(c);
+            }
+            '"' => {
+                in_double = true;
+                inner.push(c);
+            }
+            '(' => {
+                depth += 1;
+                inner.push(c);
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (inner, true);
+                }
+                inner.push(c);
+            }
+            _ => inner.push(c),
+        }
+    }
+    (inner, false)
+}
+
+fn extract_backtick(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> (String, bool) {
+    let mut inner = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    if !matches!(next, '`' | '\\' | '$' | '"') {
+                        inner.push('\\');
+                    }
+                    inner.push(next);
+                }
+            }
+            '`' => return (inner, true),
+            _ => inner.push(c),
+        }
+    }
+    (inner, false)
+}
+
+fn clean_redirect_target(raw: &str) -> Option<String> {
+    if raw.is_empty() {
+        return None;
+    }
+    let unquoted = if raw.len() >= 2 && raw.starts_with('\'') && raw.ends_with('\'') {
+        let inner = &raw[1..raw.len() - 1];
+        if inner.contains('\'') {
+            return None;
+        }
+        inner
+    } else if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        let inner = &raw[1..raw.len() - 1];
+        if inner.contains(['"', '$', '`', '\\']) {
+            return None;
+        }
+        inner
+    } else {
+        if raw.contains(['\'', '"', '$', '`', '*', '?', '[', '{', '(', '\\']) {
+            return None;
+        }
+        raw
+    };
+    if unquoted.is_empty() {
+        return None;
+    }
+    let tilde_ok = match unquoted.strip_prefix("~/") {
+        Some(rest) => !rest.contains('~'),
+        None => !unquoted.contains('~'),
+    };
+    tilde_ok.then(|| unquoted.to_string())
+}
+
+fn split_writes_depth(line: &str, depth: u8) -> (Vec<Vec<String>>, bool, Vec<String>) {
+    if depth > 8 {
+        return (Vec::new(), false, Vec::new());
+    }
     let mut writes: Vec<String> = Vec::new();
     let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut extra_out: Vec<Vec<String>> = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -232,8 +517,6 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
     };
     while let Some(c) = chars.next() {
         match c {
-            // A comment runs to the end of its line. Read as words, a quote inside it would
-            // swallow the lines after it, which the shell runs.
             '#' if !in_word => {
                 while chars.peek().is_some_and(|c| *c != '\n') {
                     chars.next();
@@ -260,18 +543,28 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
                             closed = true;
                             break;
                         }
-                        // The shell drops a backslash and the new line after it.
                         '\\' if chars.peek() == Some(&'\n') => {
                             chars.next();
                         }
                         '\\' => word.extend(chars.next()),
                         '`' => {
                             safe = false;
-                            word.push(c);
+                            let (inner, ok) = extract_backtick(&mut chars);
+                            safe &= ok;
+                            let (sub, _, sub_writes) = split_writes_depth(&inner, depth + 1);
+                            extra_out.extend(sub);
+                            writes.extend(sub_writes);
+                            word.push('`');
                         }
                         '$' if chars.peek() == Some(&'(') => {
+                            chars.next();
                             safe = false;
-                            word.push(c);
+                            let (inner, ok) = extract_balanced_parens(&mut chars);
+                            safe &= ok;
+                            let (sub, _, sub_writes) = split_writes_depth(&inner, depth + 1);
+                            extra_out.extend(sub);
+                            writes.extend(sub_writes);
+                            word.push_str("$(");
                         }
                         _ => word.push(c),
                     }
@@ -285,21 +578,50 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
                 in_word = true;
                 word.extend(chars.next());
             }
-            // What a subshell or substitution runs is a command of its own, so a rule for it
-            // still sees it.
             '`' | '(' | ')' => {
                 safe = false;
                 end_word(&mut word, &mut in_word, &mut words);
                 segments.push(std::mem::take(&mut words));
             }
-            // `$(…)` substitutes, and `$'…'` spells its text in escapes this does not read.
-            '$' if matches!(chars.peek(), Some('(' | '\'')) => {
+            '$' if chars.peek() == Some(&'\'') => {
+                chars.next();
+                safe = false;
+                in_word = true;
+                word.push_str("$'");
+                let mut closed = false;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\'' => {
+                            word.push(c);
+                            closed = true;
+                            break;
+                        }
+                        '\\' => {
+                            word.push(c);
+                            word.extend(chars.next());
+                        }
+                        _ => word.push(c),
+                    }
+                }
+                safe &= closed;
+            }
+            '$' if chars.peek() == Some(&'(') => {
                 safe = false;
                 in_word = true;
                 word.push(c);
             }
             '>' | '<' => {
-                // `2>` names a descriptor, not a word.
+                if chars.peek() == Some(&'(') {
+                    chars.next();
+                    safe = false;
+                    end_word(&mut word, &mut in_word, &mut words);
+                    let (inner, ok) = extract_balanced_parens(&mut chars);
+                    safe &= ok;
+                    let (sub, _, sub_writes) = split_writes_depth(&inner, depth + 1);
+                    extra_out.extend(sub);
+                    writes.extend(sub_writes);
+                    continue;
+                }
                 if in_word && word.chars().all(|c| c.is_ascii_digit()) {
                     word.clear();
                     in_word = false;
@@ -309,16 +631,19 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
                     safe = false;
                     continue;
                 }
-                if chars.peek() == Some(&'>') {
+                if matches!(chars.peek(), Some('>' | '|')) {
                     chars.next();
                 }
                 if chars.peek() == Some(&'&') {
                     chars.next();
-                    if chars
-                        .peek()
-                        .is_some_and(|c| c.is_ascii_digit() || *c == '-')
-                    {
+                    if chars.peek() == Some(&'-') {
                         chars.next();
+                        continue;
+                    }
+                    if chars.peek().is_some_and(char::is_ascii_digit) {
+                        while chars.peek().is_some_and(char::is_ascii_digit) {
+                            chars.next();
+                        }
                         continue;
                     }
                 }
@@ -326,21 +651,35 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
                     chars.next();
                 }
                 let mut file = String::new();
+                let mut quote: Option<char> = None;
                 while let Some(&c) = chars.peek() {
+                    if let Some(q) = quote {
+                        file.push(c);
+                        chars.next();
+                        if c == q {
+                            quote = None;
+                        }
+                        continue;
+                    }
                     if c.is_whitespace() || matches!(c, ';' | '&' | '|') {
                         break;
+                    }
+                    if matches!(c, '\'' | '"') && file.is_empty() {
+                        quote = Some(c);
                     }
                     file.push(c);
                     chars.next();
                 }
-                // A name the shell would expand or quote is not the file it names, so it is not
-                // asked about as an edit; the command's own rules answer for the line.
-                if file.is_empty() {
+                if quote.is_some() || file.is_empty() {
                     safe = false;
-                } else if file != "/dev/null"
-                    && !file.contains(['\'', '"', '$', '`', '~', '*', '?', '[', '{', '(', '\\'])
-                {
-                    writes.push(file);
+                } else if file != "/dev/null" {
+                    if let Some(cleaned) = clean_redirect_target(&file) {
+                        if cleaned != "/dev/null" {
+                            writes.push(cleaned);
+                        }
+                    } else {
+                        safe = false;
+                    }
                 }
             }
             ';' | '&' | '|' | '\n' => {
@@ -362,17 +701,50 @@ pub(super) fn split_writes(line: &str) -> (Vec<Vec<String>>, bool, Vec<String>) 
 
     let mut out = Vec::new();
     for words in &segments {
-        safe &= add_command(words, &mut out);
+        safe &= add_command_depth(words, &mut out, &mut writes, depth);
     }
+    out.extend(extra_out);
     (out, safe, writes)
 }
 
-/// Adds the command `words` spell to `out`, and the commands it runs in turn. False when it does
-/// more than they show.
-fn add_command(words: &[String], out: &mut Vec<Vec<String>>) -> bool {
+fn flag_value<'a>(words: &'a [String], short: &str, long: &str) -> Option<&'a str> {
+    let short_ch = short.strip_prefix('-').and_then(|s| s.chars().next());
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i].as_str();
+        if w == short || w == long {
+            return words.get(i + 1).map(String::as_str);
+        }
+        if let Some(rest) = w.strip_prefix(long).and_then(|r| r.strip_prefix('=')) {
+            return Some(rest);
+        }
+        if let Some(ch) = short_ch
+            && w.starts_with('-')
+            && !w.starts_with("--")
+            && w.len() > 2
+            && let Some(pos) = w[1..].find(ch)
+        {
+            let after = &w[1 + pos + ch.len_utf8()..];
+            if after.is_empty() {
+                return words.get(i + 1).map(String::as_str);
+            }
+            return Some(after);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn add_command_depth(
+    words: &[String],
+    out: &mut Vec<Vec<String>>,
+    writes: &mut Vec<String>,
+    depth: u8,
+) -> bool {
+    if depth > 8 {
+        return false;
+    }
     let reserved = words.iter().take_while(|w| is_reserved(w)).count();
-    // `for f in a b`, `select f in a b` and `case x in` name a variable and list words; none of
-    // them is a program.
     if words[..reserved]
         .last()
         .is_some_and(|w| matches!(w.as_str(), "for" | "select" | "case"))
@@ -380,54 +752,102 @@ fn add_command(words: &[String], out: &mut Vec<Vec<String>>) -> bool {
         return true;
     }
     let words = &words[reserved..];
-    // An assignment can change which program a name runs (`PATH`, `LD_PRELOAD`), or have it run
-    // other code (`GIT_SSH_COMMAND`, `NODE_OPTIONS`), so a rule for the command answers only for
-    // the ones that only change its output.
     let assignments = words.iter().take_while(|w| is_assignment(w)).count();
     let mut safe = words[..assignments].iter().all(|w| {
         w.split_once('=')
             .is_some_and(|(name, _)| HARMLESS_VARIABLES.contains(&name))
     });
     let words = &words[assignments..];
-    let Some(program) = words.first() else {
+    let Some(raw_program) = words.first() else {
         return safe;
     };
-    let program = program.rsplit('/').next().unwrap_or_default();
+    if raw_program.contains(['$', '`', '*', '?', '[', '{', '\n']) {
+        safe = false;
+    }
+    let program = raw_program.rsplit('/').next().unwrap_or_default();
     if matches!(
         program,
         "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "fish"
     ) {
-        // `-c`, and the forms that carry other flags with it: `-lc`, `-ec`.
         let flag = words[1..]
             .iter()
             .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'));
         if let Some((at, script)) = flag.and_then(|at| Some((at, words.get(at + 2)?))) {
-            // Past a word that is not a flag, as in `bash -o pipefail -c …`, the `-c` may be the
-            // shell's or a script's own, so the command stands as written as well.
             if !words[1..=at].iter().all(|w| w.starts_with('-')) {
                 out.push(words.to_vec());
             }
-            let (inner, inner_safe) = split_command(script);
+            let (inner, inner_safe, inner_writes) = split_writes_depth(script, depth + 1);
             out.extend(inner);
+            writes.extend(inner_writes);
             return safe && inner_safe;
         }
     }
     out.push(words.to_vec());
     if WRAPPERS.contains(&program) {
-        // Past the wrapper's own flags and their values: `nice -n 5 rm`, `timeout 5s rm`.
         let mut own = own_words(program, &words[1..]);
-        // `flock` names the file it locks before the command.
-        if program == "flock" && own + 1 < words.len() {
-            own += 1;
+        match program {
+            "eval" => {
+                safe = false;
+                if 1 + own < words.len() {
+                    let joined = words[1 + own..].join(" ");
+                    let (inner, _, inner_writes) = split_writes_depth(&joined, depth + 1);
+                    out.extend(inner);
+                    writes.extend(inner_writes);
+                }
+            }
+            "env" => {
+                if let Some(split_str) = flag_value(&words[1..=own], "-S", "--split-string") {
+                    safe = false;
+                    let (inner, _, inner_writes) = split_writes_depth(split_str, depth + 1);
+                    out.extend(inner);
+                    writes.extend(inner_writes);
+                }
+                safe &= add_command_depth(&words[1 + own..], out, writes, depth + 1);
+            }
+            "flock" | "su" | "script" => {
+                if let Some(script) = flag_value(&words[1..=own], "-c", "--command") {
+                    safe = false;
+                    let (inner, _, inner_writes) = split_writes_depth(script, depth + 1);
+                    out.extend(inner);
+                    writes.extend(inner_writes);
+                }
+                if program == "flock" && own + 1 < words.len() {
+                    own += 1;
+                }
+                if 1 + own < words.len() {
+                    safe &= add_command_depth(&words[1 + own..], out, writes, depth + 1);
+                }
+            }
+            "ssh" => {
+                safe = false;
+                if own + 1 < words.len() {
+                    own += 1;
+                }
+                if 1 + own < words.len() {
+                    let joined = words[1 + own..].join(" ");
+                    let (inner, _, inner_writes) = split_writes_depth(&joined, depth + 1);
+                    out.extend(inner);
+                    writes.extend(inner_writes);
+                }
+            }
+            "chroot" => {
+                if own + 1 < words.len() {
+                    own += 1;
+                }
+                if 1 + own < words.len() {
+                    safe &= add_command_depth(&words[1 + own..], out, writes, depth + 1);
+                }
+            }
+            _ => {
+                safe &= add_command_depth(&words[1 + own..], out, writes, depth + 1);
+            }
         }
-        safe &= add_command(&words[1 + own..], out);
     }
     if program == "git"
         && let Some(plain) = git_without_options(words)
     {
         out.push(plain);
     }
-    // `find … -exec rm {} ;` runs the command it names for each file it finds.
     if program == "find" {
         for (at, word) in words.iter().enumerate() {
             if matches!(word.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
@@ -436,7 +856,7 @@ fn add_command(words: &[String], out: &mut Vec<Vec<String>>) -> bool {
                     .take_while(|w| !matches!(w.as_str(), ";" | "+"))
                     .cloned()
                     .collect();
-                safe &= add_command(&run, out);
+                safe &= add_command_depth(&run, out, writes, depth + 1);
             }
         }
     }
@@ -481,11 +901,65 @@ const INTERPRETERS: [(&str, &[&str]); 22] = [
 pub(super) fn handed_code(words: &[String], line: &str) -> Option<String> {
     let program = words.first()?.rsplit('/').next().unwrap_or_default();
     let name = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    let (_, flags) = INTERPRETERS.iter().find(|(known, _)| *known == name)?;
     let arguments = &words[1..];
+    if matches!(name, "awk" | "gawk" | "mawk" | "nawk") {
+        if arguments.iter().any(|w| w == "-f" || w == "--file") {
+            return None;
+        }
+        if let Some(code) = flag_value(arguments, "-e", "--source") {
+            return Some(code.to_string());
+        }
+        let mut i = 0;
+        while i < arguments.len() {
+            let w = arguments[i].as_str();
+            if matches!(w, "-F" | "-v" | "--field-separator" | "--assign") {
+                i += 2;
+                continue;
+            }
+            if w.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            return Some(w.to_string());
+        }
+        return None;
+    }
+    if name == "sed" {
+        if arguments.iter().any(|w| w == "-f" || w == "--file") {
+            return None;
+        }
+        if let Some(code) = flag_value(arguments, "-e", "--expression") {
+            return Some(code.to_string());
+        }
+        let prog = arguments.iter().find(|w| !w.starts_with('-'))?;
+        return Some(prog.clone());
+    }
+    let (_, flags) = INTERPRETERS.iter().find(|(known, _)| *known == name)?;
     for (at, word) in arguments.iter().enumerate() {
         if flags.contains(&word.as_str()) {
             return Some(arguments[at + 1..].join(" "));
+        }
+        if word.starts_with('-')
+            && !word.starts_with("--")
+            && word.len() > 2
+            && let Some(pos_len) = flags.iter().find_map(|f| {
+                if f.len() == 2 && f.starts_with('-') {
+                    let ch = f.chars().nth(1)?;
+                    word[1..].find(ch).map(|p| (p, ch.len_utf8()))
+                } else {
+                    None
+                }
+            })
+        {
+            let inline = &word[1 + pos_len.0 + pos_len.1..];
+            let tail = arguments[at + 1..].join(" ");
+            if inline.is_empty() {
+                return Some(tail);
+            }
+            if tail.is_empty() {
+                return Some(inline.to_string());
+            }
+            return Some(format!("{inline} {tail}"));
         }
         if let Some((flag, code)) = word.split_once('=')
             && flags.contains(&flag)
@@ -493,7 +967,6 @@ pub(super) fn handed_code(words: &[String], line: &str) -> Option<String> {
             return Some(code.to_string());
         }
     }
-    // With no script named, or `-` for one, the code is whatever reaches the input.
     let script = arguments
         .iter()
         .find(|word| !word.starts_with('-') || *word == "-");
@@ -554,8 +1027,11 @@ pub(super) fn does_more(program: &str, arguments: &[String]) -> bool {
         let flag = word.split_once('=').map_or(word.as_str(), |(flag, _)| flag);
         match program {
             "rg" => matches!(flag, "--pre" | "--hostname-bin"),
-            // git takes any unambiguous start of `--output`.
-            "git" => flag.len() >= 5 && "--output".starts_with(flag),
+            "git" => {
+                (flag.len() >= 5 && "--output".starts_with(flag))
+                    || matches!(flag, "--ext-diff" | "--textconv" | "-c" | "--config-env")
+                    || (word.starts_with("-c") && word.len() > 2 && !word.starts_with("--"))
+            }
             "tree" => flag == "-o",
             _ => false,
         }

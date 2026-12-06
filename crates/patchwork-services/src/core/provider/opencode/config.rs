@@ -67,10 +67,24 @@ pub fn permission_config(spec: &TurnSpec) -> Option<Value> {
                 .any(|p| crate::core::mcp::naming::is_own_pattern(p))
     });
     if !own_guarded {
-        rules.insert(
-            crate::core::mcp::naming::opencode_wildcard(crate::core::mcp::OWN_SERVER),
-            json!("allow"),
-        );
+        let user_prefixes: Vec<String> = crate::core::mcp::server_names()
+            .into_iter()
+            .map(|s| format!("{}_", crate::core::mcp::naming::opencode_name(&s)))
+            .collect();
+        for tool in crate::core::mcp::list_own(spec.chat_id) {
+            if let Some(name) = tool["name"].as_str() {
+                let id = format!(
+                    "{}_{}",
+                    crate::core::mcp::OWN_SERVER,
+                    crate::core::mcp::naming::opencode_name(name)
+                );
+                if !user_prefixes.iter().any(|prefix| {
+                    prefix.len() > crate::core::mcp::OWN_SERVER.len() + 1 && id.starts_with(prefix)
+                }) {
+                    rules.insert(id, json!("allow"));
+                }
+            }
+        }
     }
     (!rules.is_empty()).then(|| json!({ "permission": rules }))
 }

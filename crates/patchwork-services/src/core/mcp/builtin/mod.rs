@@ -8,7 +8,7 @@ use crate::core::Error;
 use crate::core::mcp::client::{PROTOCOL, TurnTool};
 use crate::core::mcp::naming::OWN_SERVER;
 
-pub(crate) use registry::BuiltinRegistry;
+pub(crate) use registry::{BuiltinRegistry, is_own_tool};
 
 type ToolHandler =
     Box<dyn Fn(&str, &str, &Value, &dyn Fn() -> bool) -> Result<String, Error> + Send + Sync>;

@@ -19,4 +19,4 @@ mod table;
 mod tasks;
 mod types;
 
-pub(crate) use registry::{Ran, tools};
+pub(crate) use registry::{Ran, has_tool, tools};
