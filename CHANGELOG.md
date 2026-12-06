@@ -3,6 +3,20 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.21] - 2026-12-06
+
+## What's Changed
+* ci: cache the Linux packages and run CI on pushes to main by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/549
+* ci: speed up CI/CD pipelines, fix cache eviction, and harden workflows by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/551
+* chore(deps): bump the actions group with 2 updates by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/552
+* chore(deps): bump the cargo-minor-patch group with 12 updates by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/553
+* ci: fix dependabot config and prune setup-java caches by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/558
+
+## New Contributors
+* @dependabot[bot] made their first contribution in https://github.com/PolarisPyra/Patchwork/pull/552
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.20...26.12.21
+
 ## [26.12.20] - 2026-12-06
 
 ## What's Changed
