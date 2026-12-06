@@ -1,150 +1,162 @@
-//! The workspace row's button for the messages waiting for the running turn, and the popover
-//! that lists them.
+//! The messages waiting for the running turn, listed right above the composer's text.
 //!
-//! Each message can be taken back to edit, steer the running turn, or be dropped. With no turn
-//! running the popover also sends them on.
+//! Each message can be edited in place, steer the running turn, or be dropped. With no turn
+//! running the list also sends them on.
 
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::popover::Popover;
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::{Anchor, AnyElement, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window,
+    div, prelude::*, px, rems,
+};
 use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_sm, fs_xs, radius};
 
 use super::draft::Composer;
 use crate::host::ChatEvent;
 
-/// The popover's width.
-const POPOVER_W: f32 = 420.;
-/// The popover's greatest height; more messages than fit scroll inside it.
-const POPOVER_MAX_H: f32 = 360.;
-/// The space between the button and the popover above it.
-const GAP: f32 = 8.;
+/// The list's greatest height; more messages than fit scroll inside it.
+const LIST_MAX_H: f32 = 160.;
 /// A row's height, and the side of its icon buttons.
 const ROW_H: f32 = 28.;
+const LINE_H: f32 = 1.25;
 
-/// A queued message, as the popover lists it.
+/// A queued message, as the list shows it.
 #[derive(Debug)]
 pub(super) struct Queued {
     pub id: String,
     pub text: String,
 }
 
-fn count_label(count: usize) -> String {
-    if count == 1 {
-        "1 queued message".to_string()
-    } else {
-        format!("{count} queued messages")
-    }
+pub(super) struct QueueEdit {
+    id: String,
+    field: Entity<TextareaState>,
+    _enter: Subscription,
 }
 
 impl Composer {
-    pub(super) fn queued_chip(
+    pub(super) fn queued_list(
         &mut self,
         queued: &[Queued],
         working: bool,
-        editing: bool,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if queued.is_empty() {
-            self.queue_open = false;
-            return None;
+        if self
+            .queue_edit
+            .as_ref()
+            .is_some_and(|edit| !queued.iter().any(|m| m.id == edit.id))
+        {
+            self.queue_edit = None;
         }
-        let open = self.queue_open;
-        let label = count_label(queued.len());
-        let button = patchwork_design_theme::button("queued")
-            .custom(ButtonCustomVariant::new(cx).foreground(t.text))
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .h_5()
-            .px_0()
-            .text_color(if open { t.text } else { t.text_muted })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(px(fs_xs()))
-                    .line_height(px(16.))
-                    .child(icon(IconName::ListBullets, 13.).flex_none())
-                    .child(queued.len().to_string()),
-            );
-        let body = open.then(|| queued_body(queued, working, editing, t, cx));
-        let composer = cx.entity().downgrade();
-        Some(
-            Popover::new("queued-popover")
-                .anchor(Anchor::BottomRight)
-                .offset(px(GAP))
-                .open(open)
-                .on_open_change(move |&open, _, cx| {
-                    _ = composer.update(cx, |c, cx| {
-                        c.queue_open = open;
-                        cx.notify();
-                    });
-                })
-                .trigger(button)
-                .w(px(POPOVER_W))
-                .p_0()
-                .overflow_hidden()
-                .text_color(t.text)
-                .children(body)
-                .into_any_element(),
-        )
+        let editing = self
+            .queue_edit
+            .as_ref()
+            .map(|edit| (edit.id.clone(), edit.field.clone()));
+        (!queued.is_empty())
+            .then(|| queued_body(queued, working, editing.as_ref(), t, cx).into_any_element())
+    }
+
+    fn edit_queued(&mut self, id: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(true)
+                .default_value(text.to_string())
+        });
+        let enter = cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = event {
+                this.save_queued_edit(window, cx);
+            }
+        });
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        self.queue_edit = Some(QueueEdit {
+            id: id.to_string(),
+            field,
+            _enter: enter,
+        });
+        cx.notify();
+    }
+
+    /// Alt+Up in an empty composer edits the latest queued message.
+    pub(super) fn edit_latest_queued(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.editor.read(cx).content.trim().is_empty() || !self.attachments.is_empty() {
+            return false;
+        }
+        let Some((id, text)) = self.host.chat(cx).and_then(|chat| {
+            chat.messages
+                .iter()
+                .rfind(|m| m.queued)
+                .map(|m| (m.id.clone(), m.text.clone()))
+        }) else {
+            return false;
+        };
+        self.edit_queued(&id, &text, window, cx);
+        true
+    }
+
+    fn save_queued_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.queue_edit.take() else {
+            return;
+        };
+        let text = edit.field.read(cx).value().trim().to_string();
+        cx.emit(ChatEvent::SaveQueued { id: edit.id, text });
+        self.back_to_draft(window, cx);
+    }
+
+    fn cancel_queued_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.queue_edit.take().is_some() {
+            self.back_to_draft(window, cx);
+        }
+    }
+
+    fn back_to_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.editor.focus_handle(cx), cx);
+        cx.notify();
     }
 }
 
 fn queued_body(
     queued: &[Queued],
     working: bool,
-    editing: bool,
+    editing: Option<&(String, Entity<TextareaState>)>,
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> impl IntoElement + use<> {
     let rows: Vec<AnyElement> = queued
         .iter()
-        .map(|m| queued_row(m, working, editing, t, cx))
+        .map(|m| match editing.filter(|(id, _)| *id == m.id) {
+            Some((_, field)) => editing_row(m, field, t, cx),
+            None => queued_row(m, working, t, cx),
+        })
         .collect();
-    let actions = (editing || !working).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_1()
-            .when(editing, |d| {
-                d.child(
-                    patchwork_design_theme::button("queue-cancel-edit")
-                        .ghost()
-                        .xsmall()
-                        .label("Cancel edit")
-                        .text_color(t.text_muted)
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ChatEvent::CancelQueuedEdit);
-                        })),
-                )
-            })
-            .when(!working, |d| {
-                d.child(
-                    patchwork_design_theme::button("queue-send")
-                        .ghost()
-                        .xsmall()
-                        .label("Send")
-                        .accessibility_label("Send the queued messages")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(ChatEvent::SendQueued);
-                        })),
-                )
-            })
+    let send = (!working).then(|| {
+        div().flex().justify_end().child(
+            patchwork_design_theme::button("queue-send")
+                .ghost()
+                .xsmall()
+                .label("Send")
+                .accessibility_label("Send the queued messages")
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ChatEvent::SendQueued);
+                })),
+        )
     });
     div()
         .id("queued-list")
         .flex()
         .flex_col()
         .gap_1()
-        .p_2()
-        .max_h(px(POPOVER_MAX_H))
+        .px_1()
+        .pb_1()
+        .max_h(px(LIST_MAX_H))
         .overflow_y_scrollbar()
         .text_size(px(fs_sm()))
         .child(
@@ -157,43 +169,93 @@ fn queued_body(
                 .gap_1()
                 .children(rows),
         )
-        .children(actions)
+        .children(send)
 }
 
-/// One queued message: its text, and the buttons to edit it, steer with it, or take it back.
-fn queued_row(
+fn icon_button(
+    kind: &str,
+    id: &str,
+    label: &'static str,
+    name: IconName,
+    t: &Theme,
+) -> gpui::component::button::Button {
+    patchwork_design_theme::button(SharedString::from(format!("queue-{kind}-{id}")))
+        .ghost()
+        .small()
+        .size(px(ROW_H))
+        .p_0()
+        .flex_none()
+        .accessibility_label(label)
+        .tooltip(label)
+        .text_color(t.text_muted)
+        .child(icon(name, 14.))
+}
+
+fn row(id: &str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(format!("queued-{id}")))
+        .role(Role::ListItem)
+        .flex()
+        .min_w_0()
+        .min_h(px(ROW_H))
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded(px(radius()))
+}
+
+fn editing_row(
     m: &Queued,
-    working: bool,
-    editing: bool,
+    field: &Entity<TextareaState>,
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> AnyElement {
+    let save = icon_button("save", &m.id, "Save queued message", IconName::Check, t)
+        .on_click(cx.listener(|this, _, window, cx| this.save_queued_edit(window, cx)));
+    let cancel = icon_button("cancel", &m.id, "Cancel edit", IconName::X, t)
+        .on_click(cx.listener(|this, _, window, cx| this.cancel_queued_edit(window, cx)));
+    row(&m.id)
+        .bg(t.bg_editor)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "escape" {
+                        this.cancel_queued_edit(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    Textarea::new(field)
+                        .appearance(false)
+                        .text_size(px(fs_sm()))
+                        .line_height(rems(LINE_H))
+                        .aria_label("Edit queued message"),
+                ),
+        )
+        .child(save)
+        .child(cancel)
+        .into_any_element()
+}
+
+/// One queued message: its text, and the buttons to steer with it, edit it, or take it back.
+fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) -> AnyElement {
     let text = if m.text.trim().is_empty() {
         "Attachments only".to_string()
     } else {
         m.text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let icon_button = |kind: &str, label: &'static str, name: IconName| {
-        patchwork_design_theme::button(SharedString::from(format!("queue-{kind}-{}", m.id)))
-            .ghost()
-            .small()
-            .size(px(ROW_H))
-            .p_0()
-            .flex_none()
-            .accessibility_label(label)
-            .tooltip(label)
-            .text_color(t.text_muted)
-            .child(icon(name, 14.))
-    };
     let edit = {
-        let id = m.id.clone();
-        icon_button("edit", "Edit queued message", IconName::PencilSimple)
-            .disabled(editing)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.queue_open = false;
-                cx.emit(ChatEvent::EditQueued(id.clone()));
-                cx.notify();
-            }))
+        let (id, text) = (m.id.clone(), m.text.clone());
+        icon_button(
+            "edit",
+            &m.id,
+            "Edit queued message",
+            IconName::PencilSimple,
+            t,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(&id, &text, window, cx)))
     };
     let steer = {
         let id = m.id.clone();
@@ -220,36 +282,23 @@ fn queued_row(
     };
     let remove = {
         let id = m.id.clone();
-        icon_button("remove", "Remove queued message", IconName::X).on_click(cx.listener(
+        icon_button("remove", &m.id, "Remove queued message", IconName::X, t).on_click(cx.listener(
             move |_, _, _, cx| {
                 cx.emit(ChatEvent::RemoveQueued(id.clone()));
             },
         ))
     };
-    div()
-        .id(SharedString::from(format!("queued-{}", m.id)))
-        .role(Role::ListItem)
-        .flex()
-        .min_w_0()
-        .min_h(px(ROW_H))
-        .items_center()
-        .gap_1()
-        .px_1()
-        .rounded(px(radius()))
-        .child(div().flex_1().min_w_0().truncate().child(text))
+    row(&m.id)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_height(rems(LINE_H))
+                .truncate()
+                .child(text),
+        )
         .child(steer)
         .child(edit)
         .child(remove)
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::count_label;
-
-    #[test]
-    fn the_button_names_how_many_messages_wait() {
-        assert_eq!(count_label(1), "1 queued message");
-        assert_eq!(count_label(3), "3 queued messages");
-    }
 }

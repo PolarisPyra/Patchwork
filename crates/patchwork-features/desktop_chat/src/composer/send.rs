@@ -27,14 +27,8 @@ impl Composer {
             .chat(cx)
             .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
         // Same as clicking the queued message's Steer button. The draft is not sent.
-        if alternate && working && host.has_queued(cx) && !host.editing_queued(cx) {
+        if alternate && working && host.has_queued(cx) {
             cx.emit(ChatEvent::SteerFirstQueued);
-            return;
-        }
-        // Handled once this update is over: saving the edit reads this composer, which cannot be
-        // read from in here.
-        if host.editing_queued(cx) {
-            cx.emit(ChatEvent::UpdateQueued);
             return;
         }
         if self.attachments.is_empty()

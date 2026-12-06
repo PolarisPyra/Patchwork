@@ -289,7 +289,6 @@ impl Composer {
                 self.menu = None;
             }
         }
-        let editing = host.editing_queued(cx);
         let queue_next = self
             .queue_next
             .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
@@ -324,8 +323,8 @@ impl Composer {
             worktree,
             goal_seconds,
             plan: self.plan_chip(turn_plan, &t, cx),
-            queued: self.queued_chip(&queued, working, editing, &t, cx),
         };
+        let queued = self.queued_list(&queued, working, &t, cx);
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
         let editor_focus = editor.focus_handle(cx);
@@ -375,7 +374,6 @@ impl Composer {
             working,
             busy,
             goal_open: goal_pending,
-            editing,
             empty,
             folder_missing,
             queue_next,
@@ -537,10 +535,13 @@ impl Composer {
                     }
                     return;
                 }
-                if keys.key == "up" && m.alt && !m.control && !m.shift && !m.platform {
-                    // Handled once this update is over: it reads this composer, which cannot be
-                    // read from in here.
-                    cx.emit(ChatEvent::EditLatestQueued);
+                if keys.key == "up"
+                    && m.alt
+                    && !m.control
+                    && !m.shift
+                    && !m.platform
+                    && this.edit_latest_queued(window, cx)
+                {
                     return cx.stop_propagation();
                 }
                 // The web's formatting keys, which the "+" menu lists beside Bold and Italic.
@@ -578,6 +579,7 @@ impl Composer {
                 window.prevent_default();
             })
             .child(row)
+            .children(queued)
             .child(card);
         // The token use, on the line just above the frame.
         let usage = usage.map(|usage| {

@@ -25,7 +25,7 @@ use crate::ChatView;
 use crate::Composer;
 use crate::above_composer::agent_questions::{Answering, ChoiceForm};
 use crate::above_composer::proposed_plan::ProposedPlans;
-use crate::above_composer::queued_messages::{ChatDrafts, QueuedEdit};
+use crate::above_composer::queued_messages::ChatDrafts;
 use crate::above_composer::secret_request::SecretState;
 use crate::above_composer::worktree_status::WorktreeStrip;
 use crate::backdrop::Backgrounds;
@@ -111,7 +111,6 @@ pub struct ChatUi {
     pub worktree_marks_key: Option<u64>,
     /// A redraw is due in a second, for the elapsed times on screen.
     pub ticking: bool,
-    pub queued_edit: Option<QueuedEdit>,
     pub chat_drafts: ChatDrafts,
     pub lineage: Lineage,
     /// Whether the open chat was opened from an orchestrator card, and shows as a peek.
@@ -170,7 +169,6 @@ impl ChatUi {
             worktree_marks: HashMap::new(),
             worktree_marks_key: None,
             ticking: false,
-            queued_edit: None,
             chat_drafts: ChatDrafts::default(),
             lineage: Lineage::default(),
             peeking: false,
