@@ -308,25 +308,6 @@ impl Shell {
         self.refresh();
     }
 
-    /// Asks for a line of text, starting from `value`, and runs `submit` with it.
-    pub(crate) fn ask(
-        &mut self,
-        title: impl Into<String>,
-        value: impl Into<String>,
-        confirm: impl Into<String>,
-        submit: impl Fn(&mut Shell, String, &mut Cx<'_>) + 'static,
-    ) {
-        self.toasts += 1;
-        self.prompt = Some(Prompt {
-            title: title.into(),
-            value: value.into(),
-            seq: self.toasts,
-            confirm: confirm.into(),
-            submit: Rc::new(submit),
-        });
-        self.refresh();
-    }
-
     /// Puts `words` on the clipboard.
     pub(crate) fn copy(words: &str, cx: &mut Cx<'_>) {
         loom_android::call("copy", words);

@@ -234,7 +234,9 @@ impl Shell {
             return;
         }
         if self.nav.drawer {
-            self.close_drawer();
+            if !screens::drawer::back(self) {
+                self.close_drawer();
+            }
             return;
         }
         if screens::back(self, cx) {

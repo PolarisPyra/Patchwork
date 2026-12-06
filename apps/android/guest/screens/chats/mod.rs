@@ -10,12 +10,12 @@ use std::collections::HashSet;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::{fs_lg, theme};
+use patchwork_design_theme::theme;
 use patchwork_mobile::shared::matches;
 use patchwork_mobile::shared::time::now_ms;
 
 use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, text, top_bar};
+use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, top_bar};
 use patchwork_protocol::chats::Chat;
 use rows::{approval_counts, chat_row, empty_state, list_item, search_field};
 
@@ -115,9 +115,9 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking: close, how many are picked, the menu of a lone pick, select all,
-/// archive and delete.
-fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
+/// The bar while picking: close, select all, pin or unpin, archive and
+/// delete.
+fn picking_bar(all: bool, pinned: bool, cx: &App) -> Element {
     let t = theme(cx);
     let (glyph, label) = if all {
         ("check-circle-fill", "Clear selection")
@@ -125,7 +125,7 @@ fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
         ("circle", "Select all")
     };
     let tint = if all { t.accent } else { t.text };
-    let mut bar = row()
+    let bar = row()
         .h(56.0)
         .pad_h(4.0)
         .gap(4.0)
@@ -138,37 +138,7 @@ fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
                 stop(shell);
             },
         ))
-        .with_child(
-            text(format!("{count} selected"))
-                .size(fs_lg())
-                .bold()
-                .fg(t.text)
-                .lines(1)
-                .grow(1.0),
-        );
-    if count == 1 {
-        bar = bar.with_child(icon_button(
-            "dots-three",
-            "More",
-            t.text,
-            cx,
-            |shell, cx| {
-                let ids = picked_ids(shell, cx);
-                let chat = ids.first().and_then(|id| {
-                    Session::get(cx)
-                        .chats
-                        .list
-                        .iter()
-                        .find(|chat| &chat.id == id)
-                        .cloned()
-                });
-                if let Some(chat) = chat {
-                    stop(shell);
-                    actions::chat_menu(shell, &chat);
-                }
-            },
-        ));
-    }
+        .with_child(spacer());
     bar.with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
         let ids = if all {
             HashSet::new()
@@ -178,6 +148,19 @@ fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
         shell.screens.chats.picked = Some(ids);
         shell.refresh();
     }))
+    .with_child(icon_button(
+        if pinned { "push-pin-slash" } else { "push-pin" },
+        if pinned { "Unpin" } else { "Pin" },
+        t.text,
+        cx,
+        move |shell, cx| {
+            let ids = picked_ids(shell, cx);
+            if !ids.is_empty() {
+                actions::pin_many(shell, &ids, !pinned, cx);
+                stop(shell);
+            }
+        },
+    ))
     .with_child(icon_button(
         "archive",
         "Archive",
@@ -234,7 +217,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .count()
     });
     let bar = if picked.is_some() && !chats.is_empty() {
-        picking_bar(count, count == chats.len(), cx)
+        let pinned = actions::all_pinned(&picked_ids(shell, cx), cx);
+        picking_bar(count == chats.len(), pinned, cx)
     } else {
         top_bar(shell, &title, trailing, cx)
     };

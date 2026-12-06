@@ -23,6 +23,7 @@ use crate::ui::Cx;
 pub(crate) struct Screens {
     pub(crate) pairing: pairing::State,
     pub(crate) drawer: drawer::State,
+    pub(crate) projects: projects::State,
     pub(crate) chats: chats::State,
     pub(crate) chat: chat::State,
     pub(crate) approvals: approvals::State,

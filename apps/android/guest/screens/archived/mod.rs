@@ -8,14 +8,14 @@ use std::collections::HashSet;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::{fs_lg, theme};
+use patchwork_design_theme::theme;
 use patchwork_mobile::archived::archived;
 use patchwork_mobile::shared::time::now_ms;
 
 use crate::screens::chats::actions;
 use crate::screens::chats::rows::{chat_row, empty_state, list_item};
 use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, text, top_bar};
+use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, top_bar};
 
 /// What the archive keeps between frames.
 #[derive(Debug, Default)]
@@ -62,8 +62,8 @@ fn stop(shell: &mut Shell) {
     shell.refresh();
 }
 
-/// The bar while picking: close, how many are picked, select all, restore and delete.
-fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
+/// The bar while picking: close, select all, restore and delete.
+fn picking_bar(all: bool, cx: &App) -> Element {
     let t = theme(cx);
     let (glyph, label) = if all {
         ("check-circle-fill", "Clear selection")
@@ -84,14 +84,7 @@ fn picking_bar(count: usize, all: bool, cx: &App) -> Element {
                 stop(shell);
             },
         ))
-        .with_child(
-            text(format!("{count} selected"))
-                .size(fs_lg())
-                .bold()
-                .fg(t.text)
-                .lines(1)
-                .grow(1.0),
-        )
+        .with_child(spacer())
         .with_child(icon_button(glyph, label, tint, cx, move |shell, cx| {
             shell.screens.archived.picked = Some(if all {
                 HashSet::new()
@@ -168,7 +161,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         list = list.with_child(item);
     }
     let bar = if picked.is_some() && !chats.is_empty() {
-        picking_bar(count, count == chats.len(), cx)
+        picking_bar(count == chats.len(), cx)
     } else {
         top_bar(shell, "Archived", Vec::new(), cx)
     };
