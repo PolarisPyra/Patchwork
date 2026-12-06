@@ -48,10 +48,26 @@ pub(crate) fn tree_row(
     picked: bool,
     t: &Theme,
 ) -> Stateful<Div> {
-    let (fill, hover) = if picked {
-        (t.bg_accent_soft, t.tree_selected)
+    let hover = if picked {
+        t.tree_selected
     } else {
-        (gpui::transparent_black(), t.tree_hover)
+        t.tree_hover
+    };
+    plain_tree_row(id, name, level, open, picked, t).hover(move |s| s.bg(hover))
+}
+
+pub(crate) fn plain_tree_row(
+    id: SharedString,
+    name: String,
+    level: usize,
+    open: bool,
+    picked: bool,
+    t: &Theme,
+) -> Stateful<Div> {
+    let fill = if picked {
+        t.bg_accent_soft
+    } else {
+        gpui::transparent_black()
     };
     div()
         .id(id)
@@ -71,7 +87,6 @@ pub(crate) fn tree_row(
         .pr_1p5()
         .text_color(t.text)
         .bg(fill)
-        .hover(move |s| s.bg(hover))
         .cursor_pointer()
 }
 

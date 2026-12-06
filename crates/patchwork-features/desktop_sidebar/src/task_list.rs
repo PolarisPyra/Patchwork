@@ -18,7 +18,9 @@ use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{fs_md, fs_sm, theme};
 
 use crate::chats_section::chats_section;
-use crate::chat_row::{TREE_GUTTER, chat_row, reveal_button, tree_row, waits_for_approval, work_mark};
+use crate::chat_row::{
+    TREE_GUTTER, chat_row, plain_tree_row, reveal_button, tree_row, waits_for_approval, work_mark,
+};
 use crate::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::{Row, Sidebar};
 
@@ -241,7 +243,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let mark_width = if marked { 24. } else { 0. };
         let buttons = if sorted { 2. } else { 1. };
         let clear = buttons * 28. + mark_width;
-        let row = tree_row(key, row_label, 1, open, picked, &t)
+        let row = plain_tree_row(key, row_label, 1, open, picked, &t)
             .group(group.clone())
             .pr(px(28. + mark_width))
             .group_hover(group.clone(), move |s| s.pr(px(clear)))
