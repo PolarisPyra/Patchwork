@@ -6,15 +6,20 @@ fails, the caches and secrets they use, and how long they take.
 ## The pipeline
 
 ```text
-Pull request ──► CI (check + audit)
-Push to main ──► CI (check + audit)
+Pull request ──► CI (changes ─► fmt, clippy, clippy-android, android-host, workflows ─► check; deny)
+             ├─► PR Title (Conventional Commits check)
+             └─► Site (when site/ changes: check pages)
+
+Push to main ──► CI (fmt, clippy, clippy-android, android-host, workflows ─► check; deny; prune-caches)
              └─► Site (when site/ changes: check, deploy to Cloudflare Pages)
 
 Push tag YY.M.N (or workflow_dispatch)
-  └─► Release: notes ──► linux & windows & macos ──► publish
+  └─► Release: notes ──► linux & windows & macos & android ──► publish (+ attestations)
+                                                            └─► prune-caches (on main)
         ├─► GitHub release (marked latest: signed files + latest.json)
         │     ├─► Website download links (releases/latest/download)
         │     └─► App update check (latest.json)
+        ├─► SLSA build provenance attestations
         ├─► Discord announcement
         └─► "Release YY.M.N" commit on main
   (failed, no runner) ──► Retry (re-runs jobs that never started) ──► Release
@@ -22,16 +27,20 @@ Push tag YY.M.N (or workflow_dispatch)
 
 | Workflow | Starts on | Jobs |
 | --- | --- | --- |
-| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `check`: rustfmt and clippy with `-D warnings`. `audit`: `cargo audit` against the RustSec advisories |
-| Site (`site.yml`) | A PR or a push to `main` that changes `site/`, `.github/deploy/` or the workflow | Checks the pages; on `main`, deploys `site/` to Cloudflare Pages and checks the deployed page |
-| Release (`release.yml`), run "Release YY.M.N" | `gh workflow run release.yml` on `main`, or a pushed tag `YY.M.N` | `notes`, then `linux`, `windows`, `macos` side by side, then `publish` ([Releasing](release.md)) |
-| Release (`release.yml`), run "Release build check" | `gh workflow run release.yml -f mode=check` | The three builds alone, to refresh their Rust caches and catch a broken release build before a release; publishes nothing |
-| Retry (`retry.yml`) | A Release run that failed | Re-runs the run's failed jobs when none of them started, at most twice |
+| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `changes` classifies changed files, then runs `fmt`, `clippy` (workspace), `clippy-android` (`aarch64-linux-android`), `android-host` (Kotlin + R8 with cached Gradle) and `workflows` (`actionlint` + `zizmor`) in parallel, skipping untouched areas on PRs. `check` requires all of them. `deny` runs `cargo deny check` (advisories, licenses, bans, sources) without blocking merges. `prune-caches` keeps the cache footprint under 10 GiB on `main`. |
+| PR Title (`pr-title.yml`) | PR opened, edited, synchronized or reopened | Checks that the PR title follows Conventional Commits. |
+| Site (`site.yml`) | A PR or a push to `main` that changes `site/`, `.github/deploy/` or the workflow | Checks the pages; on `main`, deploys `site/` to Cloudflare Pages and checks the deployed page. |
+| Release (`release.yml`), run "Release YY.M.N" | `gh workflow run release.yml` on `main`, or a pushed tag `YY.M.N` | `notes`, then `linux`, `windows`, `macos` and `android` side by side, then `publish` (signs, publishes, attests provenance, announces, commits) and `prune-caches` ([Releasing](release.md)). |
+| Release (`release.yml`), run "Release build check" | `gh workflow run release.yml -f mode=check` | Builds all four platforms to verify release compilation and refresh caches; publishes nothing. |
+| Retry (`retry.yml`) | A Release run that failed | Re-runs the run's failed jobs when the failure was the runner's rather than the code's, at most twice. |
 
 ## A pull request
 
-CI runs `check` and `audit`. The ruleset on `main` requires a PR, squash merging and the `check`
-check, so `audit` reports an advisory without blocking a merge. A PR that changes the website runs
+CI runs its jobs in parallel and skips unchanged areas (`android-host`, `clippy-android`,
+`workflows`, or all Rust jobs on docs-only PRs). The ruleset on `main` requires a PR, squash
+merging and the `check` status, which passes when every required job passed or was skipped. `deny`
+reports advisories or policy issues without blocking unrelated merges. `PR Title` checks the
+Conventional Commits format used for generated release notes. A PR that changes the website runs
 Site's checks too. Nothing is deployed or published, and no secret is read: a PR from a fork gets
 none.
 
@@ -41,9 +50,9 @@ push to the PR, and CI runs once more on `main` after the merge.
 
 ## main
 
-Each push to `main` runs CI again, the release commit included, since it rewrites `Cargo.lock`. A
-push that changes the website deploys it. Nothing on `main` builds the apps or publishes; only a
-tag does.
+Each push to `main` runs every CI job (including `clippy-android`, `android-host` and `workflows`)
+as a full backstop and saves updated Rust, apt and Gradle caches. A push that changes the website
+deploys it. Nothing on `main` builds the release apps or publishes; only a release run does.
 
 ## A release
 
@@ -52,11 +61,12 @@ workflow ([Releasing](release.md)):
 
 1. `notes` writes the notes and the tag's version into `Cargo.toml`, `Cargo.lock` and
    `CHANGELOG.md`, which the builds use.
-2. `linux`, `windows` and `macos` build the apps and the five SSH host helpers.
-3. `publish` starts only when all three succeeded. It signs every file, checks each signature
+2. `linux`, `windows`, `macos` and `android` build the four apps and the five SSH host helpers in
+   parallel.
+3. `publish` starts only when all four succeeded. It signs every file, checks each signature
    against the key the app carries, writes and signs `latest.json`, uploads them to a draft
-   release, and publishes it, so the release is never visible with a file missing. Then it posts to
-   Discord and commits "Release YY.M.N" to `main`.
+   release, publishes it, publishes SLSA build provenance attestations, posts to Discord and commits
+   "Release YY.M.N" to `main`.
 
 The website's download links are `releases/latest/download/<file>`, which GitHub answers with the
 newest published release, and the app reads `releases/latest/download/latest.json`. Both move to a
@@ -67,15 +77,16 @@ no published release has a higher version.
 
 - **A runner never came.** GitHub sometimes has no arm64 Mac free: after about 15 minutes the job
   is cancelled with no steps run, and the run fails before anything was published. Retry sees that
-  every failed job has no steps and re-runs them, which re-runs `publish` after them. It tries twice
-  more; after that, re-run the failed jobs by hand.
+  every failed job has no steps (or that macOS failed outside `Build the app`) and re-runs them,
+  which re-runs `publish` after them. It tries twice more; after that, re-run the failed jobs by
+  hand.
 - **A build or check failed.** Retry leaves it alone, since running it again would hide a real
   failure. Nothing was published. Fix the code and tag the fix as the next version, or re-run the
   failed jobs if the cause was outside the code.
 - **`publish` failed.** Re-run the failed jobs. Each step is safe to run again: a draft left
   behind gets every file uploaded again, a release already published is left as it is and not
-  announced again, and the release commit is skipped when `main` already has the release's
-  changelog section.
+  announced or attested again, and the release commit is skipped when `main` already has the
+  release's changelog section.
 - **The Discord post failed.** It does not fail the release. Post it by hand.
 
 Re-running a release's failed jobs from the Actions page is always safe. Re-running all its jobs is
@@ -83,19 +94,29 @@ safe too, but rebuilds every app.
 
 ## Caches
 
-- CI restores one Rust cache (`shared-key: ci`, about 1.3 GB of compiled dependencies), saved only
-  by runs on `main`. PRs read it. The workspace crates are compiled when Rust inputs (`apps/`,
-  `crates/`, `assets/`, `scripts/`, `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, or
-  `.github/workflows/ci.yml`) change; docs-only PRs skip the Rust build.
-- Each Release build job (`linux`, `windows`, `macos`) has its own Rust cache of 1.5 to 1.8 GB,
-  also saved only by runs on `main`. A tag's run reads the newest one `main` saved. GitHub keeps
-  10 GB per repository and lets a tag's run read only caches saved from `main` or from that tag.
+- CI restores two Rust caches (`shared-key: ci` for workspace `clippy` and `shared-key: ci-android`
+  for `clippy-android`), saved only by runs on `main`. PRs read them.
+- Linux desktop jobs (`clippy` in CI, `linux` in Release) cache their apt packages with
+  `cache-apt-pkgs-action`. `clippy-android` needs no desktop apt packages.
+- Android jobs (`android-host` in CI, `android` in Release) cache Gradle with
+  `gradle/actions/setup-gradle` (`cache-provider: basic`, read-only on PRs and tags, written from
+  `main`).
+- Each Release build job (`linux`, `windows`, `macos`, `android`) has its own Rust cache, saved
+  only by runs on `main`. A tag's run reads the newest one `main` saved.
+- Because every release bumps workspace crate versions in `Cargo.lock`, each release saves a new
+  set of caches (~4.3 GiB). `prune-caches` runs on `main` at the end of both `ci.yml` and
+  `release.yml` to keep only the newest cache per job prefix (and drop non-`main` caches untouched
+  for more than 24 hours), keeping total storage well below GitHub's 10 GiB eviction cap.
 - Each release started on `main` refreshes the Release caches. To refresh them before a release
   after a dependency changes, run a build check on `main` (`gh workflow run release.yml -f mode=check`).
 
-`gh cache list` shows what is stored. A Release build that takes twice as long as usual has
-usually found no cache: look for "No cache found" in its `Swatinem/rust-cache` step, then refresh
-as above.
+`gh cache list` shows what is stored. A build that takes much longer than usual has usually missed
+its cache: check the `Swatinem/rust-cache` or `setup-gradle` step log.
+
+## Automated updates
+
+`.github/dependabot.yml` opens weekly grouped PRs for GitHub Actions, Cargo crates, Android Gradle
+dependencies, and the isolated npm lockfiles under `.github/deploy` and `.github/signer`.
 
 ## Secrets
 
@@ -104,25 +125,5 @@ as above.
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Site | Deploying to the `patchwork-site` Pages project. Without the token the workflow fails. |
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Release (`publish`) | Signing the release's files |
 | `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | Release (`android`) | Signing the APK. The keystore is base64; every release must use the same one, or phones refuse the update. A release without it fails; a build check signs with a throwaway key |
-| `RELEASE_DEPLOY_KEY` | Release | Pushing the release commit to `main` without a PR |
+| `RELEASE_DEPLOY_KEY` | Release | Pushing the release commit and tag to `main` without a PR |
 | `DISCORD_RELEASE_WEBHOOK_URL` | Release | Announcing the release; without it nothing is posted |
-
-## Timings
-
-Measured on 2026-11-16 from the 150 most recent CI runs and the 30 most recent Release runs, in
-seconds. All run on GitHub's standard runners, which are free for a public repository.
-
-| | p50 | p95 |
-| --- | --- | --- |
-| CI, from the push to the result | 104 | 129 |
-| Waiting for a runner | 2 | 3 |
-| Installing the Linux packages | 18 | 33 |
-| Installing the Rust toolchain | 9 | 11 |
-| Restoring the Rust cache | 22 | 29 |
-| Format | 3 | 3 |
-| Lint | 16 | 20 |
-| Release, from the tag to the last job | 618 | 946 |
-| Release build job: Linux / Windows / macOS | 490 / 322 / 504 | 625 / 403 / 924 |
-
-The CI cache was found in each of the 15 runs sampled. Two of the 150 runs compiled every
-dependency, and took 780 and 811 seconds.

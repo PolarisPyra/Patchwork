@@ -1,0 +1,10 @@
+rules:
+  artipacked:
+    ignore:
+      - release.yml:545
+  cache-poisoning:
+    ignore:
+      - release.yml
+  dangerous-triggers:
+    ignore:
+      - retry.yml
