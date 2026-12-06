@@ -50,6 +50,11 @@ pub enum HostEvent {
         /// Whether it is open now.
         open: bool,
     },
+    /// The person began or gave up a swipe back to the screen before.
+    Swipe {
+        /// Whether the swipe is under way.
+        going: bool,
+    },
 }
 
 /// One picture from the camera: its brightness, row by row.

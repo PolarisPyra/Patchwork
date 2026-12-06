@@ -144,7 +144,7 @@ pub(crate) fn icon_button(
 #[must_use]
 pub(crate) fn top_bar(shell: &Shell, title: &str, trailing: Vec<Element>, cx: &App) -> Element {
     let t = theme(cx);
-    let lead = if shell.nav.history.is_empty() {
+    let lead = if shell.nav.rooted() {
         icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
             shell.open_drawer(cx);
         })

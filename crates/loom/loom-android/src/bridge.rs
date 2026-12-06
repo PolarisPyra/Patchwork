@@ -257,6 +257,7 @@ mod android {
             9 => return post(HostEvent::Pause),
             10 => return post(HostEvent::Appearance { dark: x > 0.5 }),
             11 => return post(HostEvent::Drawer { open: x > 0.5 }),
+            13 => return post(HostEvent::Swipe { going: x > 0.5 }),
             _ => return,
         };
         post(HostEvent::Ui {

@@ -23,6 +23,8 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.ByteArrayOutputStream
@@ -138,7 +140,12 @@ class PatchworkActivity : Activity() {
         val dispatcher = onBackInvokedDispatcher
         val current = backCallback
         if (enabled && current == null) {
-            val callback = OnBackInvokedCallback { Loom.send(0, Loom.BACK, null, 0f, 0f) }
+            val callback =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    followingBack()
+                } else {
+                    OnBackInvokedCallback { Loom.send(0, Loom.BACK, null, 0f, 0f) }
+                }
             backCallback = callback
             dispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -151,6 +158,37 @@ class PatchworkActivity : Activity() {
     }
 
     private var backWanted = false
+
+    private fun followingBack(): OnBackInvokedCallback {
+        return object : OnBackAnimationCallback {
+            private var following = false
+
+            override fun onBackStarted(event: BackEvent) {
+                following = Loom.drawer?.backStarted() == true
+            }
+
+            override fun onBackProgressed(event: BackEvent) {
+                if (following) {
+                    Loom.drawer?.backProgressed(event.progress)
+                }
+            }
+
+            override fun onBackInvoked() {
+                val moved = following && Loom.drawer?.backInvoked() == true
+                following = false
+                if (!moved) {
+                    Loom.send(0, Loom.BACK, null, 0f, 0f)
+                }
+            }
+
+            override fun onBackCancelled() {
+                if (following) {
+                    Loom.drawer?.backCancelled()
+                }
+                following = false
+            }
+        }
+    }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {

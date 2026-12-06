@@ -30,7 +30,12 @@ pub(crate) struct Screens {
 
 /// The shown screen's view.
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
-    match shell.nav.shown {
+    view_of(shell, shell.nav.shown, cx)
+}
+
+/// Screen `screen`'s view.
+fn view_of(shell: &Shell, screen: Screen, cx: &App) -> Element {
+    match screen {
         Screen::Pairing => pairing::view(shell, cx),
         Screen::Projects => projects::view(shell, cx),
         Screen::Chats => chats::view(shell, cx),
@@ -69,6 +74,29 @@ pub(crate) fn has_back(shell: &Shell) -> bool {
         Screen::Settings => settings::has_back(shell),
         Screen::Usage => usage::has_back(shell),
     }
+}
+
+/// Whether a swipe to the right takes the shown screen back: to the screen it was opened from,
+/// or from a page of Settings to its first.
+pub(crate) fn swipes_back(shell: &Shell) -> bool {
+    if has_back(shell) {
+        shell.nav.shown == Screen::Settings
+    } else {
+        !shell.nav.history.is_empty()
+    }
+}
+
+/// What a swipe back from the shown screen uncovers, drawn beneath it as the swipe goes.
+pub(crate) fn beneath(shell: &Shell, cx: &App) -> Option<Element> {
+    if has_back(shell) {
+        return (shell.nav.shown == Screen::Settings)
+            .then(|| settings::first_page(shell, cx).with_key("settings-first"));
+    }
+    let previous = *shell.nav.history.last()?;
+    shell.nav.beneath.set(true);
+    let under = view_of(shell, previous, cx).with_key(previous.key());
+    shell.nav.beneath.set(false);
+    Some(under)
 }
 
 /// Tells the screen it just came up.

@@ -410,7 +410,7 @@ fn header(shell: &Shell, cx: &App) -> Element {
     let chat = session.chats.open_chat();
     let title = chat.map_or_else(|| UNTITLED.to_string(), title_of);
     let subtitle = models::choice(cx).map(|(_, agent, model)| model_name(&agent, model.as_deref()));
-    let lead = if shell.nav.history.is_empty() {
+    let lead = if shell.nav.rooted() {
         icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
             shell.open_drawer(cx);
         })
