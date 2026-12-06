@@ -17,6 +17,7 @@ use patchwork_mobile::shared::count;
 use patchwork_mobile::shared::time::{needs_stamp, now_ms, stamp_ms};
 use patchwork_protocol::messages::{ApprovalState, Message, MessageStatus, Part, Role, ToolStatus};
 
+use super::chips::{sent_chats, with_chips};
 use super::markdown::{self, Block, Kind, Prose};
 use super::{AWAY, NEAR_TOP, PAGE, WINDOW, mention, running};
 use crate::shell::{Menu, MenuItem, Shell};
@@ -558,8 +559,11 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
     if m.role == Role::User {
         let shown = without_image_markdown(&message_text(m));
         let mut bubble = col().bg(t.bubble).radius(radius_lg()).pad(12.0).gap(8.0);
-        if !shown.trim().is_empty() {
-            bubble = bubble.with_child(text(shown.trim().to_string()).size(fs_lg()).fg(t.text));
+        let shown = shown.trim();
+        if !shown.is_empty() {
+            let words = text(shown.to_string()).size(fs_lg()).fg(t.text);
+            let chats = sent_chats(m, cx);
+            bubble = bubble.with_child(with_chips(words, shown, &chats, cx));
         }
         if !m.attachments.is_empty() {
             bubble = bubble.with_child(sent_files(&m.attachments, cx));
