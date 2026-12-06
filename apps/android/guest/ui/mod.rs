@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use gpui::{App, Hsla, Rgba};
 use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
-use patchwork_design_theme::theme;
+use patchwork_client::{Features, Session};
+use patchwork_design_theme::{fs_sm, radius_lg, theme};
+use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, TOUCH, compat, haptic, install};
 
 use crate::shell::Shell;
 
@@ -137,6 +139,53 @@ pub(crate) fn icon_button(
         .label(label)
         .with_child(icon(name, 22.0, tint))
         .tap(act)
+}
+
+pub(crate) fn compat_banner(cx: &App) -> Option<Element> {
+    if DEV_BUILD || Session::get(cx).server.is_none() {
+        return None;
+    }
+    let gap = compat::check("keep using Patchwork", Features::EMPTY, cx)?;
+    let t = theme(cx);
+    let mut body = col()
+        .grow(1.0)
+        .gap(2.0)
+        .with_child(text(gap.title).size(fs_sm()).bold().fg(t.text))
+        .with_child(text(gap.note).size(fs_sm()).fg(t.text_muted));
+    if let Some(release) = gap.update {
+        let label = format!("Update to {}", release.version);
+        let url = release.download_url;
+        body = body.with_child(
+            row().pad_top(6.0).with_child(
+                row()
+                    .h(TOUCH)
+                    .pad_h(14.0)
+                    .justify("center")
+                    .align("center")
+                    .radius(CONTROL_RADIUS)
+                    .bg(t.accent)
+                    .press(t.accent_hover)
+                    .label(&label)
+                    .with_child(text(label).size(fs_sm()).bold().fg(t.text_on_accent))
+                    .tap(move |_, cx| {
+                        haptic(Haptic::Confirm, cx);
+                        install::start(&url, cx);
+                    }),
+            ),
+        );
+    }
+    Some(
+        row()
+            .with_key("compat-banner")
+            .fill_w()
+            .pad(12.0)
+            .gap(10.0)
+            .align("start")
+            .bg(t.bg_panel)
+            .radius(radius_lg())
+            .with_child(icon("shield-warning", 18.0, t.warning))
+            .with_child(body),
+    )
 }
 
 /// The bar at the top of a screen: the menu button on a first screen and back on any other,

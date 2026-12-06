@@ -59,8 +59,6 @@ pub(crate) struct Nav {
     pub(crate) history: Vec<Screen>,
     /// Whether the app's menu is out.
     pub(crate) drawer: bool,
-    /// Whether a swipe back is under way, so the screen it uncovers is drawn beneath.
-    pub(crate) swiping: bool,
     /// How many times back was taken, so Java puts a screen it slid away back in place.
     pub(crate) moves: u16,
     /// Whether the screen being drawn is the one beneath a swipe back.
@@ -120,7 +118,6 @@ impl Shell {
                 shown: Screen::Pairing,
                 history: Vec::new(),
                 drawer: false,
-                swiping: false,
                 moves: 0,
                 beneath: Cell::new(false),
             },
@@ -161,6 +158,9 @@ impl Shell {
                 self.restart(Screen::Pairing, cx);
             }
         }
+        self.screens
+            .approvals
+            .prune(&Session::get(cx).approvals.list);
         self.refresh();
     }
 
@@ -176,7 +176,8 @@ impl Shell {
                     }
                 }
                 HostEvent::Back => self.back(cx),
-                HostEvent::Resume | HostEvent::Pause => {}
+                HostEvent::Resume => Session::reload_approvals(cx),
+                HostEvent::Pause | HostEvent::Swipe { .. } => {}
                 HostEvent::Appearance { .. } => patchwork_design_theme::follow(appearance(), cx),
                 HostEvent::Attach => {
                     self.surface.reset();
@@ -187,10 +188,6 @@ impl Shell {
                 HostEvent::File { name, data } => phone::picked(name, data, cx),
                 HostEvent::Install(step) => phone::installing(step, cx),
                 HostEvent::Camera(picture) => screens::pairing::camera(self, picture, cx),
-                HostEvent::Swipe { going } => {
-                    self.nav.swiping = going;
-                    self.refresh();
-                }
                 HostEvent::Drawer { open } => {
                     if open && !self.nav.drawer {
                         self.open_drawer(cx);
@@ -233,7 +230,6 @@ impl Shell {
 
     fn back(&mut self, cx: &mut Cx<'_>) {
         self.nav.moves = self.nav.moves.wrapping_add(1);
-        self.nav.swiping = false;
         if self.prompt.take().is_some() || self.menu.take().is_some() {
             return;
         }
@@ -267,10 +263,7 @@ impl Shell {
         let shown = self.nav.shown;
         let swipe = self.swipe_allowed();
         let mut root = depth().bg(t.bg_app);
-        if swipe
-            && self.nav.swiping
-            && let Some(under) = screens::beneath(self, cx)
-        {
+        if swipe && let Some(under) = screens::beneath(self, cx) {
             root = root.with_child(under.bg(t.bg_app).prop("peek", 1.0_f32));
         }
         root = root.with_child(

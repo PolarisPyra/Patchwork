@@ -44,6 +44,7 @@ pub(super) struct FooterState {
     pub compact: String,
     pub access: (&'static str, IconName),
     pub working: bool,
+    pub answering: bool,
     pub busy: bool,
     pub goal_open: bool,
     pub empty: bool,
@@ -301,7 +302,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown = !(s.working && s.empty);
+        let shown = s.answering || !(s.working && s.empty);
         if shown && !self.motion.was_send_shown {
             self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);
         }
@@ -310,7 +311,9 @@ impl Composer {
             self.motion.was_split_mode = false;
             return None;
         }
-        let label = if !s.working {
+        let label = if s.answering {
+            "Send answer"
+        } else if !s.working {
             "Send message"
         } else if s.queue_next {
             "Queue message"
@@ -318,7 +321,7 @@ impl Composer {
             "Steer message"
         };
         let blocked = s.folder_missing || s.empty;
-        let split = s.working;
+        let split = s.working && !s.answering;
         let show_mode = split && !s.empty;
         if show_mode && !self.motion.was_split_mode {
             self.motion.send_mode_seq = self.motion.send_mode_seq.wrapping_add(1);

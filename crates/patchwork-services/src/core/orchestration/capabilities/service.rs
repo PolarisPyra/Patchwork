@@ -333,6 +333,7 @@ pub(super) fn diagnostics(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
         "chats": chats.len(),
         "replying": replying,
         "chat_apps": platforms,
+        "approvals": crate::core::orchestration::approvals::diagnostics::snapshot(),
         "logs_folder": dirs().logs,
     })
     .to_string())

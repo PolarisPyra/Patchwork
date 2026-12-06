@@ -5,7 +5,7 @@
 // Rust guideline compliant 2026-10-09
 
 use crate::core::chats::{ChatExt};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -175,8 +175,14 @@ impl Runner {
             .ok_or("This chat's sub agents run on its own agent; start one with your own tool")?;
         // Only Patchwork's own agent is offered the background, and the tool that ends it.
         let background = ask.background && parent.agent == AgentKind::Api;
-        let flags = self.turn_flags(chat_id)?;
-        let gone = || stopped() || flags.iter().any(|f| f.load(Ordering::SeqCst));
+        let stop = self.turn_stop_check(chat_id)?;
+        let bg_stop = self.with_turn(chat_id, |turn| {
+            let cancelled = Arc::clone(&turn.cancelled);
+            let cancel_gen = Arc::clone(&turn.cancel_gen);
+            let generation = cancel_gen.load(Ordering::SeqCst);
+            (cancelled, cancel_gen, generation)
+        });
+        let gone = || stopped() || stop();
         let call = self.claim_call(chat_id, &ask.description, &gone);
         let chat = child_chat(parent, pick, &ask, call);
         let child_id = chat.id.clone();
@@ -189,11 +195,17 @@ impl Runner {
         if !background {
             return self.await_child(core, &child_id, &sent.id, &gone);
         }
-        // It outlives the call, and the turn when that ends on its own: only stopping the turn
-        // stops it. Its answer is read from its chat by `sub_agent_result`.
-        let (core, child, [cancelled, _]) = (Arc::clone(core), child_id.clone(), flags);
+        let core = Arc::clone(core);
+        let child = child_id.clone();
         std::thread::spawn(move || {
-            let gone = || cancelled.load(Ordering::SeqCst);
+            let gone = || {
+                bg_stop
+                    .as_ref()
+                    .is_some_and(|(cancelled, cancel_gen, generation)| {
+                        cancelled.load(Ordering::SeqCst)
+                            || cancel_gen.load(Ordering::SeqCst) != *generation
+                    })
+            };
             let _ = core.runner.await_child(&core, &child, &sent.id, &gone);
         });
         Ok(format!(
@@ -224,8 +236,8 @@ impl Runner {
             .chat(id)
             .filter(|t| t.parent.as_ref().is_some_and(|p| p.chat_id == chat_id))
             .ok_or("No sub agent with that id in this chat")?;
-        let flags = self.turn_flags(chat_id)?;
-        let gone = || stopped() || flags.iter().any(|f| f.load(Ordering::SeqCst));
+        let stop = self.turn_stop_check(chat_id)?;
+        let gone = || stopped() || stop();
         self.wait_for_reply(core, &child.id, None, &gone, MAX_RUN)
             .map_err(|why| {
                 Error::from(match why {
@@ -237,13 +249,20 @@ impl Runner {
             .and_then(result)
     }
 
-    /// The flags of the turn running in the chat: stopped by the user, and its agent exited.
-    pub(in crate::core::orchestration) fn turn_flags(
+    pub(in crate::core::orchestration) fn turn_stop_check(
         &self,
         chat_id: &str,
-    ) -> Result<[Arc<AtomicBool>; 2], Error> {
+    ) -> Result<Box<dyn Fn() -> bool + Send + Sync>, Error> {
         self.with_turn(chat_id, |turn| {
-            [Arc::clone(&turn.cancelled), Arc::clone(&turn.exited)]
+            let cancelled = Arc::clone(&turn.cancelled);
+            let exited = Arc::clone(&turn.exited);
+            let cancel_gen = Arc::clone(&turn.cancel_gen);
+            let generation = cancel_gen.load(Ordering::SeqCst);
+            Box::new(move || {
+                cancelled.load(Ordering::SeqCst)
+                    || exited.load(Ordering::SeqCst)
+                    || cancel_gen.load(Ordering::SeqCst) != generation
+            }) as Box<dyn Fn() -> bool + Send + Sync>
         })
         .ok_or_else(|| "This turn is no longer running".into())
     }

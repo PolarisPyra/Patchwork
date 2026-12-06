@@ -623,7 +623,7 @@ pub fn worktree_strip<W: ChatWindow>(
                         .aria_label(label.clone())
                         .flex_none()
                         .whitespace_nowrap()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
                         .child(label),
                 )
@@ -688,6 +688,19 @@ pub fn worktree_strip<W: ChatWindow>(
         // would replace with the bar's.
         .content(toggle)
         .content(more)
+        .when(can_queue && off_branch.is_none() && idle, |d| {
+            d.content(
+                strip_action("worktree-bar-merge", "Merge", t)
+                    .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Merge, cx))),
+            )
+        })
+        .when(can_queue && off_branch.is_none(), |d| {
+            d.content(
+                strip_action("worktree-bar-queue", "Queue merge", t)
+                    .tooltip("Merges it in its turn, once the project's checks pass on it")
+                    .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(true, cx))),
+            )
+        })
         .when(queued.is_some_and(|q| q != MergeStage::Merging), |d| {
             d.content(
                 strip_action("worktree-leave-queue", "Leave queue", t)

@@ -867,7 +867,7 @@ fn card(turn: &Turn<'_>, index: usize, count: usize, t: &Theme) -> AnyElement {
             div()
                 .line_clamp(2)
                 .text_size(px(fs_md()))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::BOLD)
                 .text_color(t.text)
                 .child(preview_text(turn.ask).unwrap_or_else(|| "Message".into())),
         )

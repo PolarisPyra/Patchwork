@@ -35,7 +35,7 @@ use crate::shared::time::{ago_ms, now_ms};
 use crate::shared::{CONTROL_RADIUS, TOUCH, field_box, live_dot, round_button};
 
 /// The height of one row in the menu.
-const ROW: f32 = 36.;
+const ROW: f32 = TOUCH;
 const TRAILING: f32 = 36.;
 
 /// What the menu asks the app for. Each also shuts the menu.
@@ -262,7 +262,7 @@ fn heading(text: &'static str, t: &Theme) -> impl IntoElement {
         .pt_3()
         .pb_1()
         .text_size(px(fs_sm()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::BOLD)
         .text_color(t.text_muted)
         .child(text.to_uppercase())
 }
@@ -279,7 +279,7 @@ fn place(
         div()
             .flex_none()
             .text_size(px(fs_sm()))
-            .when(highlight, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .when(highlight, |d| d.font_weight(FontWeight::BOLD))
             .text_color(if highlight { t.warning } else { t.text_muted })
             .child(count.to_string())
     });
@@ -429,7 +429,7 @@ impl DrawerScreen {
                             .min_w_0()
                             .truncate()
                             .text_size(px(fs_sm()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(t.text_muted)
                             .child(name.to_uppercase()),
                     ),

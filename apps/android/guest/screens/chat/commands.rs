@@ -5,14 +5,21 @@
 
 use gpui::App;
 use loom_core::Element;
+use patchwork_client::Session;
 use patchwork_design_theme::{fs_md, fs_sm, radius_lg, theme};
 use patchwork_mobile::shared::{Haptic, TOUCH, haptic};
 
+use super::models;
 use crate::shell::Shell;
 use crate::ui::{Ui as _, col, row, text};
 
-/// The commands the phone offers, each with what it does.
-const COMMANDS: [(&str, &str); 1] = [("/goal", "Keep working until a condition is met")];
+const COMMANDS: [(&str, &str); 5] = [
+    ("/goal", "Keep working until a condition is met"),
+    ("/compact", "Compact the conversation context"),
+    ("/new", "Start a new chat"),
+    ("/clear", "Start a fresh chat"),
+    ("/model", "Choose model"),
+];
 
 /// The commands the draft `draft` could be the start of, when it is one word starting with `/`.
 fn offered(draft: &str) -> Vec<(&'static str, &'static str)> {
@@ -55,10 +62,36 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
                 )
                 .tap(move |shell, cx| {
                     haptic(Haptic::VirtualKey, cx);
-                    let state = &mut shell.screens.chat;
-                    state.draft = format!("{name} ");
-                    state.seq += 1;
-                    shell.refresh();
+                    match name {
+                        "/new" | "/clear" => {
+                            let project = Session::get(cx)
+                                .chats
+                                .open_chat()
+                                .and_then(|chat| chat.project_id.clone());
+                            let state = &mut shell.screens.chat;
+                            state.draft.clear();
+                            state.seq += 1;
+                            shell.new_chat(project, false, cx);
+                        }
+                        "/model" => {
+                            let state = &mut shell.screens.chat;
+                            state.draft.clear();
+                            state.seq += 1;
+                            models::open(shell, cx);
+                        }
+                        "/compact" => {
+                            let state = &mut shell.screens.chat;
+                            state.draft = "/compact".to_string();
+                            state.seq += 1;
+                            shell.refresh();
+                        }
+                        _ => {
+                            let state = &mut shell.screens.chat;
+                            state.draft = format!("{name} ");
+                            state.seq += 1;
+                            shell.refresh();
+                        }
+                    }
                 }),
         );
     }

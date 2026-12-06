@@ -13,7 +13,7 @@ use crate::app::{
 use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::Message;
-use crate::turns::{AnswerParams, QueuedParams, SendParams, Sent};
+use crate::turns::{AnswerParams, PendingApprovals, QueuedParams, SendParams, Sent};
 use crate::usage::{UsageParams, UsageSnapshot};
 
 /// Declares a method marker and its [`Method`] impl.
@@ -87,6 +87,7 @@ method!(
     /// `approval.answer`: allows or denies an approval, or answers a question.
     AnswerApproval, "approval.answer", AnswerParams, ()
 );
+method!(ListApprovals, "approvals.list", NoParams, PendingApprovals);
 method!(
     /// `settings.get`: the settings a client shows.
     GetSettings, "settings.get", NoParams, Settings

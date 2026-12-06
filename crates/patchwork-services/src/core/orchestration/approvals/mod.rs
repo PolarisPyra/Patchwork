@@ -6,5 +6,6 @@
 
 pub(in crate::core::orchestration) mod answer;
 pub(in crate::core::orchestration) mod clash;
+pub(crate) mod diagnostics;
 mod hooks;
 pub(in crate::core::orchestration) mod secrets;

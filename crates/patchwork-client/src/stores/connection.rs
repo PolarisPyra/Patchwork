@@ -79,6 +79,11 @@ impl ConnectionState {
         self.retry
     }
 
+    #[must_use]
+    pub fn is_online(&self) -> bool {
+        self.transport.is_some() && matches!(self.pairing, Pairing::Connected(_))
+    }
+
     /// Whether `device` is this one: its token starts with the hint the Patchwork keeps of it.
     #[must_use]
     pub fn is_this_device(&self, device: &Device) -> bool {

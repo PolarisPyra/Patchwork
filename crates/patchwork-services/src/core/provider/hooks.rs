@@ -120,8 +120,8 @@ pub fn hooks_json(hooks: &[AgentHook]) -> Value {
 #[must_use]
 pub fn unguarded(agent: AgentKind, args: &[String]) -> Option<&'static str> {
     let relay = relay_running();
-    match agent {
-        AgentKind::Codex | AgentKind::Antigravity if !relay => Some(
+    let blocked = match agent {
+        AgentKind::Codex | AgentKind::Antigravity | AgentKind::Claude if !relay => Some(
             "Patchwork's permission relay is not running, so this turn would run without your \
              permission rules. Restart Patchwork and send the message again.",
         ),
@@ -129,8 +129,28 @@ pub fn unguarded(agent: AgentKind, args: &[String]) -> Option<&'static str> {
             "Codex did not load Patchwork's permission hook, so this turn would run without your \
              permission rules. Update Codex, then send the message again.",
         ),
+        AgentKind::Antigravity if !args.iter().any(|arg| arg.starts_with("--add-dir=")) => Some(
+            "Antigravity did not load Patchwork's permission hook, so this turn would run without \
+             your permission rules. Restart Patchwork and send the message again.",
+        ),
+        AgentKind::Claude
+            if !args
+                .iter()
+                .any(|arg| arg.contains(crate::core::permissions::hook::HOOK_ARG)) =>
+        {
+            Some(
+                "Claude did not load Patchwork's permission hook, so this turn would run without \
+                 your permission rules. Restart Patchwork and send the message again.",
+            )
+        }
         _ => None,
+    };
+    if blocked.is_some() {
+        crate::core::orchestration::approvals::diagnostics::note_unguarded_block(&format!(
+            "{agent:?}"
+        ));
     }
+    blocked
 }
 
 /// Builds the `-c` overrides that install Codex's permission hook and the user's hooks.

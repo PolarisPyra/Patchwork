@@ -249,7 +249,10 @@ impl ProviderKind for AgentKind {
             AgentKind::Antigravity => &ANTIGRAVITY,
             AgentKind::OpenCode => &OPENCODE,
             AgentKind::Api => &API,
-            _ => super::acp::provider(self).expect("every listed ACP agent has a spec"),
+            _ => super::acp::provider(self).unwrap_or_else(|| {
+                log::error!(agent:? = self; "missing ACP provider spec for {{agent:?}}");
+                &ANTIGRAVITY
+            }),
         }
     }
 }

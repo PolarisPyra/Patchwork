@@ -601,7 +601,7 @@ pub fn list_row(
                             .min_w_0()
                             .truncate()
                             .text_size(px(fs_md()))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(t.text)
                             .child(title.into()),
                     )

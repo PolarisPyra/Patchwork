@@ -329,11 +329,15 @@ impl Composer {
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
         let editor_focus = editor.focus_handle(cx);
         let editor_scroll = editor.scroll.clone();
-        // While a turn runs, what is written steers it or waits for it, as the send button says.
-        let placeholder = match (working, queue_next) {
-            (false, _) => PLACEHOLDER,
-            (true, false) => "Steer the reply…",
-            (true, true) => "Queue the next message…",
+        let answering = host.answering(cx);
+        let placeholder = if answering {
+            "Type your answer…"
+        } else {
+            match (working, queue_next) {
+                (false, _) => PLACEHOLDER,
+                (true, false) => "Steer the reply…",
+                (true, true) => "Queue the next message…",
+            }
         };
         if editor.placeholder.as_ref() != placeholder {
             self.editor.update(cx, |e, cx| {
@@ -372,6 +376,7 @@ impl Composer {
             compact: compact_label(effective),
             access,
             working,
+            answering,
             busy,
             goal_open: goal_pending,
             empty,

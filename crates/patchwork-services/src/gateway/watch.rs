@@ -25,14 +25,9 @@ use crate::gateway::hub::HUB;
 /// The most characters of a watched chat's reply a conversation is sent.
 const REPLY_LIMIT: usize = 300;
 
-/// The core's watch methods the gateway calls.
 pub(crate) trait Watch {
-    /// Tells the conversations watching `chat_id` about `event`, and says whether any watch it,
-    /// so the pairings are not told a second time.
-    fn tell_watchers(&self, chat_id: &str, event: &ChatEvent) -> bool;
+    fn tell_watchers(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) -> bool;
 
-    /// Shows the request of `chat`, which `chat` does not continue, in `chat` with buttons that
-    /// answer it, once per request.
     fn show_request(
         &self,
         chat: &Chat,
@@ -41,26 +36,17 @@ pub(crate) trait Watch {
         conversation: &str,
     );
 
-    /// Passes `text` on as the answer to what `chat_id` waits for, for the dispatcher
-    /// `dispatcher`, and returns what to tell its agent.
-    ///
-    /// A question is answered. A request to run or change something can only be denied: to
-    /// allow it is the person's, so it is shown in the dispatcher's conversations instead.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the chat waits for nothing or for a secret, the answer is empty, or
-    /// the chat does not take it.
     fn answer_for_dispatcher(
         self: &Arc<Self>,
         dispatcher: &str,
         chat_id: &str,
         text: &str,
+        approval_id: Option<&str>,
     ) -> Result<String, Error>;
 }
 
 impl Watch for Core {
-    fn tell_watchers(&self, chat_id: &str, event: &ChatEvent) -> bool {
+    fn tell_watchers(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) -> bool {
         if !matches!(
             event,
             ChatEvent::ApprovalRequested { .. }
@@ -69,28 +55,42 @@ impl Watch for Core {
         ) {
             return false;
         }
-        let watchers = self.watchers(chat_id);
+        let Some(chat) = self.store().chat(chat_id) else {
+            return !self.watchers(chat_id).is_empty();
+        };
+        let mut watchers = self.watchers(chat_id);
+        if watchers.is_empty()
+            && matches!(
+                event,
+                ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. }
+            )
+            && let Some(parent) = &chat.parent
+        {
+            watchers = self.watchers(&parent.chat_id);
+        }
         if watchers.is_empty() {
             return false;
         }
-        let Some(chat) = self.store().chat(chat_id) else {
-            return true;
-        };
         match event {
             ChatEvent::ApprovalRequested { approval, .. }
                 if !approval.auto && approval.status == ApprovalStatus::Pending =>
             {
-                for w in &watchers {
-                    self.show_request(&chat, approval, w.platform, &w.conversation);
+                for w in watchers {
+                    let core = Arc::clone(self);
+                    let chat = chat.clone();
+                    let approval = approval.clone();
+                    let platform = w.platform;
+                    let conversation = w.conversation;
+                    HUB.enqueue(platform, move || {
+                        core.show_request(&chat, &approval, platform, &conversation);
+                    });
                 }
             }
-            ChatEvent::ApprovalResolved {
-                approval_id,
-                allowed,
-                answers,
-                auto: false,
-                ..
-            } => self.close_notices(approval_id, *allowed, !answers.is_empty()),
+            ChatEvent::ApprovalResolved { approval_id, .. } => {
+                if let Some(resolution) = super::outbound::Resolution::from_event(event) {
+                    self.close_notices(approval_id, resolution);
+                }
+            }
             ChatEvent::TurnCompleted {
                 message_id,
                 status,
@@ -110,8 +110,14 @@ impl Watch for Core {
                     self.heading(&chat),
                     clip(&reply, REPLY_LIMIT)
                 );
-                for w in &watchers {
-                    self.say(w.platform, &w.conversation, &text);
+                for w in watchers {
+                    let core = Arc::clone(self);
+                    let text = text.clone();
+                    let platform = w.platform;
+                    let conversation = w.conversation;
+                    HUB.enqueue(platform, move || {
+                        core.say(platform, &conversation, &text);
+                    });
                 }
             }
             _ => {}
@@ -126,6 +132,9 @@ impl Watch for Core {
         platform: Platform,
         conversation: &str,
     ) {
+        if self.approval_waiting(&chat.id, &approval.id).is_none() {
+            return;
+        }
         let shown = HUB.lock().notices.iter().any(|n| {
             n.platform == platform && n.conversation == conversation && n.approval_id == approval.id
         });
@@ -141,14 +150,25 @@ impl Watch for Core {
                 reply: format!("/answer {} {}", approval.id, b.reply),
             })
             .collect();
-        self.say_with(platform, conversation, &text, &buttons);
-        if approval.secret.is_none() {
-            HUB.lock().notices.push(Notice {
-                platform,
-                conversation: conversation.to_string(),
-                chat_id: chat.id.clone(),
-                approval_id: approval.id.clone(),
-            });
+        if self
+            .try_say_with(platform, conversation, &text, &buttons)
+            .is_ok()
+            && approval.secret.is_none()
+            && self.approval_waiting(&chat.id, &approval.id).is_some()
+        {
+            let mut state = HUB.lock();
+            if !state.notices.iter().any(|n| {
+                n.platform == platform
+                    && n.conversation == conversation
+                    && n.approval_id == approval.id
+            }) {
+                state.notices.push(Notice {
+                    platform,
+                    conversation: conversation.to_string(),
+                    chat_id: chat.id.clone(),
+                    approval_id: approval.id.clone(),
+                });
+            }
         }
     }
 
@@ -157,38 +177,126 @@ impl Watch for Core {
         dispatcher: &str,
         chat_id: &str,
         text: &str,
+        approval_id: Option<&str>,
     ) -> Result<String, Error> {
-        let approval = self
-            .waiting_approval(chat_id)
-            .ok_or("That chat is not waiting for an answer")?;
+        let chat = self
+            .store()
+            .chat(chat_id)
+            .ok_or("That chat is no longer here")?;
+        let conversations = self.bound_conversations(dispatcher);
+        let watched = {
+            let mut watchers = self.watchers(chat_id);
+            if let Some(parent) = &chat.parent {
+                watchers.extend(self.watchers(&parent.chat_id));
+            }
+            watchers.iter().any(|w| {
+                conversations
+                    .iter()
+                    .any(|b| b.platform == w.platform && b.conversation == w.conversation)
+            })
+        };
+        if !watched {
+            return Err(
+                "Only chats started or watched by this conversation can be answered here. Call notify_when_done first."
+                    .into(),
+            );
+        }
+        let waiting = self.waiting_approvals(chat_id);
+        if waiting.is_empty() {
+            return Err("That chat is not waiting for an answer".into());
+        }
+        let approval = if let Some(target_id) = approval_id {
+            waiting
+                .iter()
+                .find(|a| a.id == target_id)
+                .ok_or("That approval is no longer waiting")?
+        } else if waiting.len() > 1 {
+            if conversations.is_empty() {
+                return Err("Several requests are waiting; answer them in Patchwork".into());
+            }
+            for approval in &waiting {
+                for b in &conversations {
+                    let core = Arc::clone(self);
+                    let chat = chat.clone();
+                    let approval = approval.clone();
+                    let platform = b.platform;
+                    let conversation = b.conversation.clone();
+                    HUB.enqueue(platform, move || {
+                        core.show_request(&chat, &approval, platform, &conversation);
+                    });
+                }
+            }
+            return Ok(
+                "Several requests are waiting. Patchwork has shown each one with buttons for the person to answer."
+                    .into(),
+            );
+        } else {
+            &waiting[0]
+        };
         if approval.secret.is_some() {
             return Err(
                 "It asks for a secret, which the person enters in Patchwork on their computer"
                     .into(),
             );
         }
+        let trimmed = text.trim();
+        let word = trimmed.to_lowercase();
+        let answerer = conversations
+            .first()
+            .map(|b| (b.platform, b.conversation.clone()));
         if !approval.questions.is_empty() {
-            let answers = answers(&approval.questions, text);
-            if text.is_empty() || answers.is_empty() {
-                return Err("Give the person's answer".into());
+            if word == "cancel" {
+                if let Some((platform, conversation)) = &answerer {
+                    HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
+                }
+                if let Err(error) =
+                    self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
+                {
+                    if let Some((platform, conversation)) = &answerer {
+                        HUB.clear_answered_if(&approval.id, *platform, conversation);
+                    }
+                    return Err(error);
+                }
+                return Ok("Dismissed.".into());
             }
-            self.respond_approval(chat_id, &approval.id, true, answers, None)?;
+            let parsed = answers(&approval.questions, trimmed).map_err(Error::from)?;
+            if let Some((platform, conversation)) = &answerer {
+                HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
+            }
+            if let Err(error) = self.respond_approval(chat_id, &approval.id, true, parsed, None) {
+                if let Some((platform, conversation)) = &answerer {
+                    HUB.clear_answered_if(&approval.id, *platform, conversation);
+                }
+                return Err(error);
+            }
             return Ok("Answered. The chat carries on.".into());
         }
-        if DENY.contains(&text.to_lowercase().as_str()) {
-            self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)?;
+        if DENY.contains(&word.as_str()) {
+            if let Some((platform, conversation)) = &answerer {
+                HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
+            }
+            if let Err(error) =
+                self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
+            {
+                if let Some((platform, conversation)) = &answerer {
+                    HUB.clear_answered_if(&approval.id, *platform, conversation);
+                }
+                return Err(error);
+            }
             return Ok("Denied.".into());
         }
-        let chat = self
-            .store()
-            .chat(chat_id)
-            .ok_or("That chat is no longer here")?;
-        let conversations = self.bound_conversations(dispatcher);
         if conversations.is_empty() {
             return Err("Only the person can allow that, in Patchwork on their computer".into());
         }
         for b in &conversations {
-            self.show_request(&chat, &approval, b.platform, &b.conversation);
+            let core = Arc::clone(self);
+            let chat = chat.clone();
+            let approval = approval.clone();
+            let platform = b.platform;
+            let conversation = b.conversation.clone();
+            HUB.enqueue(platform, move || {
+                core.show_request(&chat, &approval, platform, &conversation);
+            });
         }
         Ok(
             "Only the person can allow that. Patchwork has shown them the request with buttons \

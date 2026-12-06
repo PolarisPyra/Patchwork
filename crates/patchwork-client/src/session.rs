@@ -80,13 +80,18 @@ pub(crate) enum Loaded {
     Chats,
     /// One chat's messages.
     Messages(String),
+    Approvals,
 }
 
 impl Loaded {
     /// Whether `push` changes what this list holds.
     fn takes(&self, push: &Push) -> bool {
         match (self, push) {
-            (Self::Chats, Push::ChatUpserted(_) | Push::ChatDeleted(_)) => true,
+            (Self::Chats, Push::ChatUpserted(_) | Push::ChatDeleted(_))
+            | (
+                Self::Approvals,
+                Push::MessageUpserted(_) | Push::MessageDeleted(_) | Push::ChatDeleted(_),
+            ) => true,
             (Self::Messages(chat), Push::MessageUpserted(message)) => *chat == message.chat_id,
             (Self::Messages(chat), Push::MessageAppended(appended)) => *chat == appended.chat_id,
             (Self::Messages(chat), Push::MessageDeleted(gone)) => *chat == gone.chat_id,
@@ -141,6 +146,7 @@ impl Order {
 struct Behind {
     /// Pushes were missed, so every list is.
     everything: bool,
+    approvals: bool,
     /// The chats whose messages are.
     chats: Vec<String>,
 }
@@ -202,6 +208,8 @@ impl Session {
                     let behind = cx.update_global::<Self, _>(|session, _| session.take(round));
                     if behind.everything {
                         Self::reload_lists(cx);
+                    } else if behind.approvals {
+                        Self::reload_approvals(cx);
                     }
                     for chat_id in behind.chats {
                         Self::load_messages(chat_id, cx);
@@ -216,7 +224,7 @@ impl Session {
         cx.update_global::<Self, _>(|session, _| {
             // What was kept came over another connection, and may have changed since.
             session.order = Order::default();
-            session.messages.forget_kept();
+            session.approvals.version = 0;
             session.connection.transport = Some(transport);
             session.connection.token = token;
             session
@@ -385,6 +393,7 @@ impl Session {
             session.projects.loaded = true;
         });
         Self::reload_chats(cx);
+        Self::reload_approvals(cx);
         if let Some(open) = Self::get(cx).chats.open.clone() {
             Self::load_messages(open, cx);
         }
@@ -627,7 +636,7 @@ impl Session {
                 if !Self::get(cx).connection.is_through(&source) {
                     return;
                 }
-                cx.update_global::<Self, _>(|session, _| {
+                let ok = cx.update_global::<Self, _>(|session, _| {
                     let at = answer.as_ref().ok().map(|(_, at)| *at);
                     done(session, answer);
                     if let Some(at) = at {
@@ -637,7 +646,11 @@ impl Session {
                     if session.order.loading == 0 {
                         session.order.since.clear();
                     }
+                    at.is_some()
                 });
+                if ok && matches!(loaded, Loaded::Chats) {
+                    Self::prefetch_recent(cx, 4);
+                }
             });
         })
         .detach();
@@ -661,11 +674,16 @@ impl Session {
             if self.order.loading > 0 {
                 self.order.since.push((at, push.clone()));
             }
-            if let Some(chat_id) = self.apply(push)
-                && !self.order.messages_loading.contains(&chat_id)
-                && !behind.chats.contains(&chat_id)
-            {
-                behind.chats.push(chat_id);
+            if let Some((chat_id, reload_approvals)) = self.apply(push) {
+                if reload_approvals {
+                    behind.approvals = true;
+                }
+                if let Some(chat_id) = chat_id
+                    && !self.order.messages_loading.contains(&chat_id)
+                    && !behind.chats.contains(&chat_id)
+                {
+                    behind.chats.push(chat_id);
+                }
             }
         }
         behind
@@ -695,7 +713,7 @@ impl Session {
 
     /// Takes in one push, handing each part to its store. Returns the chat whose messages the
     /// push showed to be behind, to load again.
-    fn apply(&mut self, push: Push) -> Option<String> {
+    fn apply(&mut self, push: Push) -> Option<(Option<String>, bool)> {
         match push {
             Push::ChatUpserted(chat) => self.chats.upsert(chat),
             Push::ChatDeleted(gone) => {
@@ -706,17 +724,25 @@ impl Session {
                 }
             }
             Push::MessageUpserted(message) => {
+                let unlisted = self.order.chats_at > 0
+                    && !self.chats.list.iter().any(|c| c.id == message.chat_id);
                 self.approvals.note(&message);
                 if self.chats.is_open(&message.chat_id) {
                     self.messages.upsert(message);
-                } else {
+                } else if !unlisted {
                     self.messages.upsert_kept(message);
+                }
+                if unlisted {
+                    return Some((None, true));
                 }
             }
             Push::MessageAppended(appended) => {
                 let open = self.chats.is_open(&appended.chat_id);
-                if self.messages.append(open, &appended) == Appended::Missed {
-                    return Some(appended.chat_id);
+                let stale_kept = !open
+                    && self.messages.has_kept(&appended.chat_id)
+                    && !self.order.messages_at.contains_key(&appended.chat_id);
+                if stale_kept || self.messages.append(open, &appended) == Appended::Missed {
+                    return Some((Some(appended.chat_id), false));
                 }
             }
             Push::MessageDeleted(gone) => {

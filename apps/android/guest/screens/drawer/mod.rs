@@ -21,7 +21,7 @@ use crate::shell::{Place, Shell};
 use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, scroll, spacer, text};
 
 /// The height of one row in the menu.
-const ROW: f32 = 36.0;
+const ROW: f32 = TOUCH;
 /// The width of a chat row's trailing time or count.
 const TRAILING: f32 = 36.0;
 
@@ -254,7 +254,15 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
             false,
             Place::Archived,
             t,
-        ),
+        )
+        .long_press(|shell, cx| {
+            let ids: Vec<String> =
+                patchwork_mobile::archived::archived(&Session::get(cx).chats.list)
+                    .into_iter()
+                    .map(|chat| chat.id.clone())
+                    .collect();
+            actions::archive_menu(shell, &ids);
+        }),
     ];
     let parts = groups(&session.chats.list, &session.projects.list);
     let row_of = |chat: &Chat| {
@@ -387,6 +395,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
 }
 
 /// The menu just slid out: it starts with the search cleared.
-pub(crate) fn opened(shell: &mut Shell, _cx: &mut Cx<'_>) {
+pub(crate) fn opened(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.drawer.clear();
+    Session::prefetch_recent(cx, 4);
 }

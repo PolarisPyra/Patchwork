@@ -339,6 +339,12 @@ pub fn approval_reply(
             .collect();
         return json!({"id": reply["id"], "result": {"answers": answers}}).to_string();
     }
-    let decision = if allow { "accept" } else { "decline" };
+    let decision = if allow {
+        "accept"
+    } else if reply["cancel"].as_bool() == Some(true) {
+        "cancel"
+    } else {
+        "decline"
+    };
     json!({"id": reply["id"], "result": {"decision": decision}}).to_string()
 }

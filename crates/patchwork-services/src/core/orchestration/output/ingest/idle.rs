@@ -18,7 +18,9 @@ use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::turn::end::{hold_unanswered, turn_hooks, record_turn};
 use crate::core::orchestration::goal;
+use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::start::Turn;
+use std::collections::HashMap;
 
 /// Whether Claude, having ended its reply cleanly, can stay up for the next message.
 pub(super) fn can_idle(turn: &Turn, goal: Option<&Goal>, stream_error: Option<&String>) -> bool {
@@ -59,6 +61,32 @@ pub(super) fn go_idle(
         });
     }
     record_turn(turn, &segments[*completed..]);
+    let completed_segments = &segments[*completed..];
+    let lapsed: Vec<(String, String, bool)> = {
+        let mut pending = turn.pending.locked();
+        let mut drained = Vec::new();
+        let keys: Vec<String> = pending
+            .iter()
+            .filter(|(_, p)| stopped || p.reply["async_question"] != true)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in keys {
+            if let Some(p) = pending.remove(&id) {
+                let is_async_question = p.reply["async_question"] == true;
+                drained.push((id, p.message_id, is_async_question));
+            }
+        }
+        drained
+    };
+    let waiters: Vec<_> = turn.core.runner.with_run(&turn.chat_id, |run| {
+        lapsed
+            .iter()
+            .filter_map(|(id, _, _)| run.hooks.remove(id))
+            .collect()
+    });
+    for waiter in waiters {
+        let _ = waiter.send(HookDecision::Lapsed);
+    }
     let last = segments.len().saturating_sub(1);
     segments
         .iter()
@@ -78,20 +106,29 @@ pub(super) fn go_idle(
                 error,
             });
         });
+    for (approval_id, message_id, is_async_question) in lapsed {
+        if is_async_question {
+            continue;
+        }
+        if stopped {
+            crate::core::orchestration::approvals::diagnostics::note_lapsed_stop();
+        } else {
+            crate::core::orchestration::approvals::diagnostics::note_lapsed_idle();
+        }
+        if !completed_segments.contains(&message_id) {
+            turn.publish(ChatEvent::ApprovalResolved {
+                message_id,
+                approval_id,
+                allowed: false,
+                answers: HashMap::new(),
+                rule: None,
+                auto: true,
+                expired: true,
+            });
+        }
+    }
     *completed = segments.len();
     if stopped {
-        // The interrupt ended the requests the agent was waiting on, and the steering messages
-        // it had not taken. A permission hook still holding a call hears it was refused.
-        let lapsed: Vec<String> = turn.pending.locked().drain().map(|(id, _)| id).collect();
-        let waiters: Vec<_> = turn.core.runner.with_run(&turn.chat_id, |run| {
-            lapsed
-                .iter()
-                .filter_map(|id| run.hooks.remove(id))
-                .collect()
-        });
-        for waiter in waiters {
-            let _ = waiter.send(false);
-        }
         // Steers the agent never took are held as queued messages, as the turn's end holds them.
         let unanswered: Vec<String> = turn
             .steers

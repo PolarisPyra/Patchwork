@@ -495,6 +495,16 @@ pub trait AgentQuestionsExt: ChatWindow {
                     });
                 }
                 "enter" => {
+                    if state
+                        .read(cx)
+                        .focused_current_choice(window)
+                        .map(SharedString::as_ref)
+                        == Some(OWN)
+                    {
+                        self.write_own(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     let chosen = selected_indices(&state, cx);
                     if chosen.is_empty() {
                         return;
@@ -582,9 +592,9 @@ pub trait AgentQuestionsExt: ChatWindow {
         prompt: &Prompt,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<QuestionnaireState> {
+    ) -> Option<Entity<QuestionnaireState>> {
         if let Some(form) = self.choice_form.as_ref().filter(|f| f.key == prompt.key) {
-            return form.state.clone();
+            return Some(form.state.clone());
         }
         let rows = prompt.options.len() + 1;
         let mut item = QuestionnaireItemDefinition::new(
@@ -608,21 +618,26 @@ pub trait AgentQuestionsExt: ChatWindow {
             }
             item = item.with_choice(choice);
         }
-        if !prompt.multi_select {
-            item = item.with_choice(QuestionnaireChoiceDefinition::new(OWN, OWN_LABEL));
-        }
-        let state = cx.new(|cx| {
-            QuestionnaireState::new(vec![item], cx)
-                // Its rows are named by their place, so no two share a name.
-                .expect("questionnaire rows have distinct names")
-                .with_shortcuts(QuestionnaireShortcutMode::Numbers)
+        item = item.with_choice(QuestionnaireChoiceDefinition::new(OWN, OWN_LABEL));
+        let state = cx.new(|cx| match QuestionnaireState::new(vec![item], cx) {
+            Ok(state) => state.with_shortcuts(QuestionnaireShortcutMode::Numbers),
+            Err(err) => unreachable!("distinct questionnaire choices failed validation: {err:?}"),
         });
         let (options, multi_select) = (prompt.options.clone(), prompt.multi_select);
         let events = cx.subscribe_in(
             &state,
             window,
             move |w: &mut Self, state, event: &QuestionnaireEvent, window, cx| match event {
-                QuestionnaireEvent::AnswerChanged(_) if !multi_select => {
+                QuestionnaireEvent::AnswerChanged(_) if multi_select => {
+                    let chose_own = state
+                        .read(cx)
+                        .answer(ITEM)
+                        .is_some_and(|a| a.choices().iter().any(|c| c.as_ref() == OWN));
+                    if chose_own {
+                        w.write_own(window, cx);
+                    }
+                }
+                QuestionnaireEvent::AnswerChanged(_) => {
                     let focused = state.read(cx).focused_current_choice(window).cloned();
                     state.update(cx, |s, cx| {
                         let _ = s.set_current_item(ITEM, window, cx);
@@ -660,7 +675,6 @@ pub trait AgentQuestionsExt: ChatWindow {
                 _ => {}
             },
         );
-        // A row picked by a key or click redraws the panel.
         let redraw = cx.observe(&state, |_, _, cx| cx.notify());
         self.choice_form = Some(ChoiceForm {
             key: prompt.key.clone(),
@@ -668,7 +682,7 @@ pub trait AgentQuestionsExt: ChatWindow {
             receipt: None,
             _events: [events, redraw],
         });
-        state
+        Some(state)
     }
 }
 
@@ -730,7 +744,7 @@ fn composer_answering_strip<W: ChatWindow>(
                     div()
                         .flex_none()
                         .text_size(px(fs_sm()))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.accent_text)
                         .child("Answering"),
                 )
@@ -793,7 +807,7 @@ fn answered_receipt_strip(summary: String, t: &Theme) -> Stateful<Div> {
                 .child(
                     div()
                         .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
                         .child("Answered"),
                 )
@@ -816,7 +830,9 @@ pub fn choice_panel<W: ChatWindow>(
     window: &mut Window,
     cx: &mut Context<W>,
 ) -> Stateful<Div> {
-    let state = w.choice_form_for(prompt, window, cx);
+    let Some(state) = w.choice_form_for(prompt, window, cx) else {
+        return div().id("choices-empty");
+    };
     let option_count = prompt.options.len();
     let rows = option_count + 1;
     let multi_select = prompt.multi_select;
@@ -827,7 +843,6 @@ pub fn choice_panel<W: ChatWindow>(
         Vec::new()
     };
 
-    let hairline = t.border.opacity(0.6);
     let footer_bg = t.bg_editor.opacity(0.35);
 
     let title_text = prompt
@@ -854,7 +869,7 @@ pub fn choice_panel<W: ChatWindow>(
             .items_center()
             .gap_1p5()
             .text_size(px(fs_xs()))
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight::BOLD)
             .text_color(t.text_muted)
             .child(format!("{cur} / {total}"))
             .child(div().flex().items_center().gap_1().children(dots))
@@ -873,9 +888,8 @@ pub fn choice_panel<W: ChatWindow>(
 
     let header = div()
         .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(hairline)
+        .pt_3()
+        .pb_2()
         .flex()
         .items_start()
         .justify_between()
@@ -891,7 +905,7 @@ pub fn choice_panel<W: ChatWindow>(
                         .mb_0()
                         .text_size(px(fs_md()))
                         .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
                         .child(title_text),
                 )
@@ -950,49 +964,8 @@ pub fn choice_panel<W: ChatWindow>(
         .collect();
 
     let custom_key = rows.to_string();
-    let custom_row: AnyElement = if multi_select {
-        div()
-            .id("choices-write-own")
-            .role(Role::Button)
-            .aria_label(OWN_LABEL)
-            .cursor_pointer()
-            .w_full()
-            .min_h(px(36.))
-            .px(px(7.))
-            .py(px(7.))
-            .rounded(px(ROW_RADIUS))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .hover({
-                let hover = t.bg_hover.opacity(0.65);
-                move |s| s.bg(hover)
-            })
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .size(px(15.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(IconName::PencilSimple, 13.).text_color(t.text_muted)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(fs_md()))
-                    .line_height(px(20.))
-                    .text_color(t.text_muted)
-                    .child(OWN_LABEL),
-            )
-            .child(keycap_badge(custom_key, &theme_copy))
-            .on_click(cx.listener(|w, _, window, cx| w.write_own(window, cx)))
-            .into_any_element()
-    } else {
-        let is_selected = current_single == Some(rows - 1);
+    let custom_row: AnyElement = {
+        let is_selected = !multi_select && current_single == Some(rows - 1);
         let t_ind = theme_copy;
         let t_sc = theme_copy;
         let own_key = custom_key.clone();
@@ -1006,12 +979,6 @@ pub fn choice_panel<W: ChatWindow>(
             .py(px(7.))
             .gap_3()
             .rounded(px(ROW_RADIUS))
-            .border_1()
-            .border_color(if is_selected {
-                t.accent.opacity(0.45)
-            } else {
-                gpui::transparent_black()
-            })
             .bg(if is_selected {
                 t.bg_accent_soft
             } else {
@@ -1019,7 +986,7 @@ pub fn choice_panel<W: ChatWindow>(
             })
             .content_style(StyleRefinement::default().min_w_0())
             .render_indicator(move |cs, _, _| {
-                let color = if cs.is_selected() {
+                let color = if cs.is_selected() && !multi_select {
                     t_ind.accent_text
                 } else {
                     t_ind.text_muted
@@ -1034,7 +1001,7 @@ pub fn choice_panel<W: ChatWindow>(
                     .into_any_element()
             })
             .render_shortcut(move |cs, _, _| {
-                if cs.is_selected() {
+                if cs.is_selected() && !multi_select {
                     confirm_chip(&t_sc).mb(px(1.)).into_any_element()
                 } else {
                     keycap_badge(own_key.clone(), &t_sc)
@@ -1052,6 +1019,7 @@ pub fn choice_panel<W: ChatWindow>(
                     .child(OWN_LABEL),
             );
         wrap_row_feedback("choices-row-own".into(), choice, is_selected, &theme_copy)
+            .mt_1()
             .capture_any_mouse_down(cx.listener(|w, event: &gpui::MouseDownEvent, window, cx| {
                 if event.button == gpui::MouseButton::Left {
                     w.write_own(window, cx);
@@ -1061,15 +1029,12 @@ pub fn choice_panel<W: ChatWindow>(
             .into_any_element()
     };
 
-    let list_divider = div().h(px(1.)).mx_2().my_1().bg(hairline);
-
     let list = QuestionnaireChoices::new(&state, ITEM)
         .w_full()
         .min_w_0()
         .p_2()
         .gap_1()
         .children(choice_rows)
-        .child(list_divider)
         .child(custom_row);
 
     let show_back = prompt.step.is_some_and(|(cur, _)| cur > 1);
@@ -1142,7 +1107,7 @@ pub fn choice_panel<W: ChatWindow>(
         .child(
             div()
                 .text_size(px(fs_xs()))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::BOLD)
                 .child(primary_label),
         )
         .on_click(move |_, window, cx| {
@@ -1154,8 +1119,6 @@ pub fn choice_panel<W: ChatWindow>(
     let footer = div()
         .px_4()
         .py_3()
-        .border_t_1()
-        .border_color(hairline)
         .bg(footer_bg)
         .flex()
         .items_center()
@@ -1167,7 +1130,7 @@ pub fn choice_panel<W: ChatWindow>(
                 .truncate()
                 .text_size(px(fs_xs()))
                 .font_weight(if hint_emphasized {
-                    FontWeight::MEDIUM
+                    FontWeight::BOLD
                 } else {
                     FontWeight::NORMAL
                 })
@@ -1234,11 +1197,6 @@ fn styled_choice_row(
     let row_id = SharedString::from(format!("choices-row-{val}"));
     let t_ind = *t;
     let t_sc = *t;
-    let border_col = if is_selected {
-        t.accent.opacity(0.45)
-    } else {
-        gpui::transparent_black()
-    };
     let bg_col = if is_selected {
         t.bg_accent_soft
     } else {
@@ -1250,7 +1208,7 @@ fn styled_choice_row(
         .max_w_full()
         .text_size(px(fs_md()))
         .line_height(px(20.))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::NORMAL)
         .text_color(t.text)
         .child(parsed.title);
     let title_row = div()
@@ -1265,13 +1223,9 @@ fn styled_choice_row(
             row.child(
                 div()
                     .flex_none()
-                    .px_1p5()
-                    .py(px(1.))
-                    .rounded(px(4.))
-                    .bg(t.bg_accent_soft)
                     .text_size(px(fs_xs()))
                     .line_height(px(15.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.accent_text)
                     .child("Recommended"),
             )
@@ -1283,12 +1237,10 @@ fn styled_choice_row(
         .cursor_pointer()
         .items_center()
         .min_h(px(36.))
-        .px(px(7.))
-        .py(px(7.))
+        .px(px(8.))
+        .py(px(8.))
         .gap_3()
         .rounded(px(ROW_RADIUS))
-        .border_1()
-        .border_color(border_col)
         .bg(bg_col)
         .content_style(StyleRefinement::default().min_w_0().gap_0p5())
         .render_indicator(move |cs, _, _| {
@@ -1397,7 +1349,7 @@ fn keycap_badge(label: String, t: &Theme) -> Div {
         .justify_center()
         .font_family(font_mono())
         .text_size(px(fs_xs()))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::BOLD)
         .text_color(t.text_muted)
         .child(label)
 }
@@ -1414,7 +1366,7 @@ fn confirm_chip(t: &Theme) -> Div {
         .items_center()
         .justify_center()
         .text_size(px(fs_xs()))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::BOLD)
         .text_color(t.accent_text)
         .child("↵ Enter")
 }

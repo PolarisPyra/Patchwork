@@ -110,20 +110,26 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .bg(t.bg_app)
         .with_child(top_bar(shell, &title, trailing, cx));
     if state.searching {
-        screen = screen.with_child(col().pad_h(16.0).pad_bottom(8.0).with_child(search_field(
-            &state.query,
-            state.seq,
-            "Search chats",
-            true,
-            cx,
-            |shell, query, _| shell.screens.chats.query = query,
-            |shell, _| {
-                let state = &mut shell.screens.chats;
-                state.query.clear();
-                state.seq += 1;
-                shell.refresh();
-            },
-        )));
+        screen = screen.with_child(
+            col()
+                .with_key("chats-search")
+                .pad_h(16.0)
+                .pad_bottom(8.0)
+                .with_child(search_field(
+                    &state.query,
+                    state.seq,
+                    "Search chats",
+                    true,
+                    cx,
+                    |shell, query, _| shell.screens.chats.query = query,
+                    |shell, _| {
+                        let state = &mut shell.screens.chats;
+                        state.query.clear();
+                        state.seq += 1;
+                        shell.refresh();
+                    },
+                )),
+        );
     }
     let mut list = col();
     if chats.is_empty() {
@@ -145,7 +151,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 .long_press(move |shell, _| actions::chat_menu(shell, &chat)),
         );
     }
-    screen.with_child(scroll().with_child(list))
+    screen.with_child(scroll().with_key("chats-scroll").with_child(list))
 }
 
 /// Takes the back gesture to close the search. Returns whether it did.

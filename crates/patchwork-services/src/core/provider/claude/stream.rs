@@ -390,6 +390,11 @@ pub fn parse(v: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
             ));
         }
         Some("control_request") => out.push(claude_control_request(v, root)),
+        Some("control_cancel_request") => {
+            if !v["request_id"].is_null() {
+                out.push(Parsed::CancelRequest(v["request_id"].clone()));
+            }
+        }
         Some("control_response") => {
             if let Some(id) = v["response"]["request_id"].as_str() {
                 out.push(Parsed::ControlResponse(id.into()));

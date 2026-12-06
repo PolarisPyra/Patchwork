@@ -41,8 +41,10 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) core: Arc<Core>,
     pub(in crate::core::orchestration) chat_id: String,
     pub(in crate::core::orchestration) message_id: String,
+    pub(in crate::core::orchestration) active_message: Arc<Mutex<String>>,
     pub(in crate::core::orchestration) agent: AgentKind,
     pub(in crate::core::orchestration) cancelled: Arc<AtomicBool>,
+    pub(in crate::core::orchestration) cancel_gen: Arc<AtomicU64>,
     pub(in crate::core::orchestration) interrupts: Arc<Interrupts>,
     pub(in crate::core::orchestration) exited: Arc<AtomicBool>,
     /// The files this reply changed, as far as they are known yet.
@@ -164,6 +166,8 @@ impl Turn {
         RunningTurn {
             pid,
             cancelled: Arc::clone(&self.cancelled),
+            cancel_gen: Arc::clone(&self.cancel_gen),
+            active_message: Arc::clone(&self.active_message),
             interrupts: Arc::clone(&self.interrupts),
             exited: Arc::clone(&self.exited),
             scope: self.scope.clone(),
@@ -195,6 +199,7 @@ impl Turn {
         self.save_text(unsaved);
         let message = assistant_message();
         self.message_id.clone_from(&message.id);
+        self.active_message.locked().clone_from(&message.id);
         self.publish(ChatEvent::MessageStarted { message });
     }
 

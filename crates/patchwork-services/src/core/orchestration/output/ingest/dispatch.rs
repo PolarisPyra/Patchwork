@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -19,6 +19,7 @@ use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::output::usage::{
     TURN_OUTPUT, clear_context, message_usage, record_request,
 };
+use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::process::{terminate, with_remedy, write_line, write_to};
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::provider::{self, Parsed, Steer, TaskEvent};
@@ -36,8 +37,8 @@ fn send(turn: &Turn, commands: &mut Commands, item: Parsed) {
     }
 }
 
-fn resolved_async_question(reply: &Value, request_id: &Value) -> bool {
-    reply["async_question"] == true && reply.get("id") == Some(request_id)
+fn matches_request_id(reply: &Value, request_id: &Value) -> bool {
+    reply.get("id") == Some(request_id) || reply.get("request_id") == Some(request_id)
 }
 
 /// Sends the steering messages an agent stopped its reply for, as one prompt that starts its
@@ -247,14 +248,13 @@ impl Reading {
             Parsed::TemporaryGoalPause(objective) => self.temporary_goal_pause = Some(objective),
             Parsed::ResumeTemporaryGoal => {
                 if let Some(objective) = self.temporary_goal_pause.take() {
-                    let mut stdin = self.turn.stdin.locked();
                     let current = self
                         .turn
                         .core
                         .store
                         .chat(&self.turn.chat_id)
                         .and_then(|chat| chat.goal);
-                    if super::super::super::goal::native_keeps_up(&self.turn)
+                    let wrote = if super::super::super::goal::native_keeps_up(&self.turn)
                         && current
                             .as_ref()
                             .is_some_and(|goal| goal.objective == objective)
@@ -263,8 +263,12 @@ impl Reading {
                             self.turn.agent,
                             session,
                             provider::GoalRequest::Activate(&objective),
-                        )
-                        && write_to(&mut stdin, &line)
+                        ) {
+                        write_line(&self.turn.stdin, &line)
+                    } else {
+                        false
+                    };
+                    if wrote
                         && let Err(error) = super::super::super::goal::clear_question_pause(
                             &self.turn.core.store,
                             &self.turn.chat_id,
@@ -291,11 +295,11 @@ impl Reading {
                 request_id,
             } => {
                 if self.turn.session_id.as_deref() == Some(&thread_id) {
-                    self.turn
-                        .pending
-                        .locked()
-                        .retain(|_, pending| !resolved_async_question(&pending.reply, &request_id));
+                    self.expire_request(&request_id);
                 }
+            }
+            Parsed::CancelRequest(request_id) => {
+                self.expire_request(&request_id);
             }
             Parsed::SlashCommands(listed) => {
                 self.turn
@@ -414,7 +418,7 @@ impl Reading {
             }
             After::Ends => {}
         }
-        if self.answers_steers() {
+        if !self.turn.cancelled.load(Ordering::SeqCst) && self.answers_steers() {
             // An error from the cancelled prompt does not carry over to the steer.
             self.stream_error = None;
             close_steered_segment(&self.turn, &self.segments, &mut self.completed);
@@ -636,5 +640,44 @@ impl Reading {
             });
         }
         self.turn_requests = self.requests.len();
+    }
+
+    fn expire_request(&mut self, request_id: &Value) {
+        let removed: Vec<(String, String)> = {
+            let mut pending = self.turn.pending.locked();
+            let keys: Vec<String> = pending
+                .iter()
+                .filter(|(_, p)| matches_request_id(&p.reply, request_id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut out = Vec::new();
+            for id in keys {
+                if let Some(p) = pending.remove(&id) {
+                    out.push((id, p.message_id));
+                }
+            }
+            out
+        };
+        let waiters: Vec<_> = self.turn.core.runner.with_run(&self.turn.chat_id, |run| {
+            removed
+                .iter()
+                .filter_map(|(id, _)| run.hooks.remove(id))
+                .collect()
+        });
+        for waiter in waiters {
+            let _ = waiter.send(HookDecision::Lapsed);
+        }
+        for (approval_id, message_id) in removed {
+            crate::core::orchestration::approvals::diagnostics::note_lapsed_withdrawn();
+            self.turn.publish(ChatEvent::ApprovalResolved {
+                message_id,
+                approval_id,
+                allowed: false,
+                answers: HashMap::new(),
+                rule: None,
+                auto: true,
+                expired: true,
+            });
+        }
     }
 }

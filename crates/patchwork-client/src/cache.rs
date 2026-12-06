@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 pub const KEPT_MESSAGES: usize = 40;
 
 /// How many chats keep their messages.
-const KEPT_CHATS: usize = 16;
+const KEPT_CHATS: usize = 24;
 
 /// The tables, made when the file is new.
 const SCHEMA: &str = "
@@ -90,6 +90,7 @@ impl Cache {
     }
 
     fn over(db: Connection) -> Result<Self, CacheError> {
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db })
     }

@@ -8,7 +8,7 @@ use patchwork_protocol::messages::Message;
 use patchwork_protocol::pushes::{Appended, MessageAppended};
 
 /// How many chats besides the open one keep their messages.
-const KEPT: usize = 16;
+const KEPT: usize = 32;
 
 /// The open chat's messages, oldest first, and the messages of the chats opened lately.
 ///
@@ -18,6 +18,7 @@ const KEPT: usize = 16;
 pub struct MessagesStore {
     /// The messages, oldest first.
     pub list: Vec<Message>,
+    pub generation: u64,
     /// The chats opened lately, newest first, each with its messages.
     kept: VecDeque<(String, Vec<Message>)>,
 }
@@ -26,6 +27,14 @@ impl MessagesStore {
     /// Keeps `message` in place of the one with its id, or where its time puts it when it is new.
     pub fn upsert(&mut self, message: Message) {
         upsert(&mut self.list, message);
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub fn replace_open(&mut self, messages: Vec<Message>) {
+        if self.list != messages {
+            self.list = messages;
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     /// Keeps `message` among chat `chat_id`'s kept messages, when that chat has some.
@@ -50,7 +59,13 @@ impl MessagesStore {
         };
         // A streaming message is the last or near it.
         match list.iter_mut().rev().find(|m| m.id == appended.id) {
-            Some(message) => appended.apply(message),
+            Some(message) => {
+                let outcome = appended.apply(message);
+                if open && outcome == Appended::Added {
+                    self.generation = self.generation.wrapping_add(1);
+                }
+                outcome
+            }
             None => Appended::Missed,
         }
     }
@@ -62,7 +77,11 @@ impl MessagesStore {
 
     /// Drops message `id`, from the open chat and from the kept ones.
     pub fn remove(&mut self, id: &str) {
+        let before = self.list.len();
         self.list.retain(|m| m.id != id);
+        if self.list.len() != before {
+            self.generation = self.generation.wrapping_add(1);
+        }
         for (_, list) in &mut self.kept {
             list.retain(|m| m.id != id);
         }
@@ -70,7 +89,10 @@ impl MessagesStore {
 
     /// Drops every message of the open chat.
     pub fn clear(&mut self) {
-        self.list.clear();
+        if !self.list.is_empty() {
+            self.list.clear();
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     /// Puts the open chat's messages away under `chat_id`, the chat that was open, and shows
@@ -86,6 +108,7 @@ impl MessagesStore {
         {
             self.list = list;
         }
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Keeps `messages` as chat `chat_id`'s, the newest kept.

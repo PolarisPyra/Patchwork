@@ -130,6 +130,22 @@ pub fn interrupt() -> String {
     .to_string()
 }
 
+#[must_use]
+pub fn set_permission_mode(mode: AccessMode) -> String {
+    let mode_name = match mode {
+        AccessMode::Supervised => "manual",
+        AccessMode::AutoAcceptEdits => "acceptEdits",
+        AccessMode::Auto => "auto",
+        AccessMode::FullAccess => "bypassPermissions",
+    };
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": crate::core::system::new_id(),
+        "request": {"subtype": "set_permission_mode", "mode": mode_name},
+    })
+    .to_string()
+}
+
 /// Answers go back in the tool's input, each under its question's text, with several picks
 /// joined by commas.
 #[must_use]
@@ -149,7 +165,14 @@ pub fn approval_reply(
         }
         serde_json::json!({"behavior": "allow", "updatedInput": input})
     } else {
-        serde_json::json!({"behavior": "deny", "message": "The user denied this action."})
+        let message = if reply["cancel"].as_bool() == Some(true) {
+            "The turn was stopped."
+        } else {
+            reply["message"]
+                .as_str()
+                .unwrap_or("The user denied this action.")
+        };
+        serde_json::json!({"behavior": "deny", "message": message})
     };
     serde_json::json!({
         "type": "control_response",

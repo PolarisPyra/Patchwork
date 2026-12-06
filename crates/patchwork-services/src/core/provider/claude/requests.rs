@@ -14,6 +14,8 @@ use crate::core::provider::summarize;
 pub(super) fn claude_control_request(v: &Value, root: &str) -> Parsed {
     let request = &v["request"];
     if request["subtype"] != "can_use_tool" {
+        let subtype = request["subtype"].as_str().unwrap_or("<missing>");
+        crate::core::orchestration::approvals::diagnostics::note_unmapped_method("claude", subtype);
         return Parsed::Send(
             serde_json::json!({
                 "type": "control_response",

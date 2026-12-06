@@ -1,8 +1,9 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -13,20 +14,40 @@ pub(crate) const RELAY_FILE: &str = "mcp-relay.json";
 static RELAY_READY: AtomicBool = AtomicBool::new(false);
 static ENDPOINT: OnceLock<Value> = OnceLock::new();
 static HANDLERS: OnceLock<Handlers> = OnceLock::new();
+static DROPPED_CLIENTS: AtomicU64 = AtomicU64::new(0);
+static UNMAPPED_TOOLS: AtomicU64 = AtomicU64::new(0);
+static HOOK_PARSE_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 const HELLO_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
 const HELLO_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_CLIENTS: usize = 512;
 
 type RpcHandler = Box<dyn Fn(&Value) -> Value + Send + Sync>;
+type HookHandler = Box<dyn Fn(&Value, &dyn Fn() -> bool) -> Value + Send + Sync>;
 type McpSessionHandler =
     Box<dyn Fn(TcpStream, BufReader<TcpStream>, &str, Option<&str>) + Send + Sync>;
 
 pub(crate) struct Handlers {
-    pub hook: RpcHandler,
+    pub hook: HookHandler,
     pub desktop: RpcHandler,
     pub raise: Box<dyn Fn() + Send + Sync>,
     pub mcp: McpSessionHandler,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RelayDiagnostics {
+    pub dropped_clients: u64,
+    pub unmapped_tools: u64,
+    pub hook_parse_failures: u64,
+}
+
+pub fn relay_diagnostics() -> RelayDiagnostics {
+    RelayDiagnostics {
+        dropped_clients: DROPPED_CLIENTS.load(Ordering::Relaxed),
+        unmapped_tools: UNMAPPED_TOOLS.load(Ordering::Relaxed),
+        hook_parse_failures: HOOK_PARSE_FAILURES.load(Ordering::Relaxed),
+    }
 }
 
 impl std::fmt::Debug for Handlers {
@@ -122,6 +143,12 @@ fn serve() -> Result<(), Error> {
     for stream in listener.incoming().flatten() {
         if open.fetch_add(1, Ordering::Relaxed) >= MAX_CLIENTS {
             open.fetch_sub(1, Ordering::Relaxed);
+            let dropped = DROPPED_CLIENTS.fetch_add(1, Ordering::Relaxed) + 1;
+            log::warn!(
+                limit = MAX_CLIENTS,
+                dropped;
+                "IPC relay reached client limit ({{limit}}); dropped connection (#{{dropped}})"
+            );
             continue;
         }
         let (token, open) = (token.clone(), Arc::clone(&open));
@@ -166,14 +193,60 @@ fn serve_client(stream: TcpStream, token: &str) {
         let _ = writeln!(stream, "{}", json!({"answer": answer}));
         return;
     }
+    if !hello["hook_diagnostic"].is_null() {
+        let diag = &hello["hook_diagnostic"];
+        let event = diag["event"].as_str().unwrap_or_default();
+        let agent = diag["agent"].as_str().unwrap_or_default();
+        let detail = diag["detail"].as_str().unwrap_or_default();
+        match event {
+            "unmapped_tool" => {
+                UNMAPPED_TOOLS.fetch_add(1, Ordering::Relaxed);
+                log::warn!(agent, tool = detail; "permission hook saw unmapped tool {{tool}} for {{agent}}");
+            }
+            "parse_failure" => {
+                HOOK_PARSE_FAILURES.fetch_add(1, Ordering::Relaxed);
+                log::warn!(agent, error = detail; "permission hook could not parse input for {{agent}}: {{error}}");
+            }
+            _ => {}
+        }
+        let mut stream = stream;
+        let _ = writeln!(stream, "{{}}");
+        return;
+    }
     if !hello["hook"].is_null() {
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
+        let write_state = Mutex::new((stream, Instant::now()));
+        let alive = || {
+            let Ok(mut state) = write_state.lock() else {
+                return false;
+            };
+            let mut buf = [0u8; 1];
+            match state.0.peek(&mut buf) {
+                Ok(0) => return false,
+                Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return false;
+                }
+                _ => {}
+            }
+            if state.1.elapsed() >= KEEPALIVE_EVERY {
+                if writeln!(state.0, "{{\"keepalive\":true}}").is_err() || state.0.flush().is_err()
+                {
+                    return false;
+                }
+                state.1 = Instant::now();
+            }
+            true
+        };
         let answer = HANDLERS
             .get()
             .map_or(json!({"deny": "Patchwork is still starting"}), |h| {
-                (h.hook)(&hello["hook"])
+                (h.hook)(&hello["hook"], &alive)
             });
-        let mut stream = stream;
-        let _ = writeln!(stream, "{answer}");
+        if let Ok(mut state) = write_state.lock() {
+            let _ = writeln!(state.0, "{answer}");
+            let _ = state.0.flush();
+        }
         return;
     }
     if !hello["desktop"].is_null() {

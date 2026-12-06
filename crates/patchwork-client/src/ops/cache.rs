@@ -35,7 +35,7 @@ struct Written {
     pairing: Option<String>,
     chats: Option<Vec<Chat>>,
     projects: Option<Vec<ProjectInfo>>,
-    messages: Option<(String, Vec<Message>)>,
+    messages: Option<(String, u64)>,
 }
 
 impl Written {
@@ -73,14 +73,11 @@ impl Written {
         if let Some(open) = session.chats.open.as_deref()
             && !session.messages.list.is_empty()
         {
-            let list = &session.messages.list;
-            let newest = &list[list.len().saturating_sub(KEPT_MESSAGES)..];
-            let same = self
-                .messages
-                .as_ref()
-                .is_some_and(|(id, kept)| id == open && kept.as_slice() == newest);
-            if !same {
-                self.messages = Some((open.to_string(), newest.to_vec()));
+            let key = (open.to_string(), session.messages.generation);
+            if self.messages.as_ref() != Some(&key) {
+                let list = &session.messages.list;
+                let newest = &list[list.len().saturating_sub(KEPT_MESSAGES)..];
+                self.messages = Some(key);
                 writes.push(Write::Messages(pairing, open.to_string(), newest.to_vec()));
             }
         }

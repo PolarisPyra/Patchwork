@@ -64,23 +64,25 @@ fn device_row(device: &Device, this: bool, confirm: &Confirm, now: u64, t: &Them
         lines,
         vec![trailing],
         t,
-    )
-    .prop("key", format!("device-{}", device.id));
-    if *confirm != Confirm::Device(device.id.clone()) {
-        return row_;
+    );
+    let mut wrap = col()
+        .with_key(format!("device-{}", device.id))
+        .with_child(row_);
+    if *confirm == Confirm::Device(device.id.clone()) {
+        let id = device.id.clone();
+        wrap = wrap.with_child(confirmation(
+            format!(
+                "{} stops reaching this Patchwork at once. To use it again, pair it with a new code",
+                device.name
+            ),
+            t,
+            move |_, cx| {
+                haptic(Haptic::Confirm, cx);
+                Session::unpair_device(id.clone(), cx);
+            },
+        ));
     }
-    let id = device.id.clone();
-    col().with_child(row_).with_child(confirmation(
-        format!(
-            "{} stops reaching this Patchwork at once. To use it again, pair it with a new code",
-            device.name
-        ),
-        t,
-        move |_, cx| {
-            haptic(Haptic::Confirm, cx);
-            Session::unpair_device(id.clone(), cx);
-        },
-    ))
+    wrap
 }
 
 /// Asks to unpair the device with `id`, once the Patchwork can.

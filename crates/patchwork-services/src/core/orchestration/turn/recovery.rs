@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use crate::core::Error;
 use crate::core::persistence::Store;
+use crate::core::chats::ApprovalStatus;
 use crate::core::chats::CheckStatus;
 use crate::core::chats::GoalStatus;
 use crate::core::chats::MessageStatus;
@@ -16,6 +17,7 @@ use crate::core::chats::TaskStatus;
 use crate::core::system::now_ms;
 use crate::core::system::processes::{running, scope};
 use crate::core::orchestration::goal;
+use crate::core::vault::requests::SecretStatus;
 
 /// The kinds of background task that are subagents: Claude's, and Codex's.
 const SUBAGENT_TASKS: [&str; 2] = ["local_agent", "agent"];
@@ -84,7 +86,12 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
             m.background.iter().any(|task| task.status.is_live())
                 || m.tools.iter().any(|t| t.status == StepStatus::Running)
         });
-        if dismissed || goal_active || child_cut_off || checking || running {
+        let pending_approvals = chat.messages.iter().any(|m| {
+            m.approvals
+                .iter()
+                .any(|a| a.status == ApprovalStatus::Pending && !a.by_message)
+        });
+        if dismissed || goal_active || child_cut_off || checking || running || pending_approvals {
             store.update_chat(&chat.id, |t| {
                 if dismissed {
                     t.goal = None;
@@ -100,6 +107,10 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
                             .tools
                             .iter()
                             .any(|t| t.status == StepStatus::Running)
+                        || message
+                            .approvals
+                            .iter()
+                            .any(|a| a.status == ApprovalStatus::Pending && !a.by_message)
                         || message
                             .checks
                             .as_ref()
@@ -124,6 +135,15 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
                         if tool.status == StepStatus::Running {
                             tool.status = StepStatus::Error;
                             tool.ended_at = Some(now_ms());
+                        }
+                    }
+                    for approval in &mut message.approvals {
+                        if approval.status == ApprovalStatus::Pending && !approval.by_message {
+                            approval.status = ApprovalStatus::Expired;
+                            crate::core::orchestration::approvals::diagnostics::note_lapsed_crash();
+                            if let Some(secret) = &mut approval.secret {
+                                secret.status = SecretStatus::Cancelled;
+                            }
                         }
                     }
                     if let Some(checks) = message

@@ -142,9 +142,16 @@ fn describe(event: &ChatEvent) -> Option<(LogLevel, &'static str, Option<&str>, 
             allowed,
             rule,
             auto,
+            expired,
             ..
         } => {
-            let answer = if *allowed { "allowed" } else { "denied" };
+            let answer = if *expired {
+                "expired"
+            } else if *allowed {
+                "allowed"
+            } else {
+                "denied"
+            };
             let by = match (auto, rule) {
                 (true, Some(rule)) => format!(" by rule {rule:?}"),
                 (true, None) => " automatically".into(),

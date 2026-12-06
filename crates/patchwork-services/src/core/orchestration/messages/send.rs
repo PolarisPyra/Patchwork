@@ -36,10 +36,14 @@ fn user_message(text: &str, attachments: Vec<Attachment>) -> Message {
 
 /// Closes the questions in `chat` the agent ended its reply on, which the message being sent
 /// answers instead. Returns each one's message id and approval id.
-fn answer_open_questions(chat: &mut Chat) -> Vec<(String, String)> {
+fn answer_open_questions(chat: &mut Chat, skip_approval_id: Option<&str>) -> Vec<(String, String)> {
     let mut answered = Vec::new();
     for message in &mut chat.messages {
-        let open = |a: &Approval| a.by_message && a.status == ApprovalStatus::Pending;
+        let open = |a: &Approval| {
+            a.by_message
+                && a.status == ApprovalStatus::Pending
+                && skip_approval_id != Some(a.id.as_str())
+        };
         if !message.approvals.iter().any(open) {
             continue;
         }
@@ -55,10 +59,14 @@ fn answer_open_questions(chat: &mut Chat) -> Vec<(String, String)> {
 fn answer_questions_and_resume(
     chat: &mut Chat,
     question_goal: Option<&Goal>,
+    skip_approval_id: Option<&str>,
 ) -> (Vec<(String, String)>, Option<Goal>) {
-    let answered = answer_open_questions(chat);
+    let answered = answer_open_questions(chat, skip_approval_id);
     let resumed = question_goal
-        .filter(|goal| !answered.is_empty() && chat.goal.as_ref() == Some(*goal))
+        .filter(|goal| {
+            (skip_approval_id.is_some() || !answered.is_empty())
+                && chat.goal.as_ref() == Some(*goal)
+        })
         .map(|goal| {
             goal.clone()
                 .with_status(GoalStatus::Active, crate::core::system::now_ms())
@@ -244,37 +252,51 @@ impl Core {
     ) -> Result<Message, Error> {
         self.back_before_sending(&chat_id);
         let msg = self.deliver(
-            chat_id.clone(),
+            &chat_id,
             text,
             attachments,
             queue,
             from.map(|(platform, _)| platform),
+            None,
         )?;
         self.mirror_to_chat_apps(chat_id, &msg, from);
+        Ok(msg)
+    }
+
+    pub(in crate::core::orchestration) fn send_question_answer(
+        self: &Arc<Self>,
+        chat_id: &str,
+        text: String,
+        approval_id: &str,
+    ) -> Result<Message, Error> {
+        self.back_before_sending(chat_id);
+        let msg = self.deliver(chat_id, text, Vec::new(), false, None, Some(approval_id))?;
+        self.mirror_to_chat_apps(chat_id.to_string(), &msg, None);
         Ok(msg)
     }
 
     /// Stores the user message and gives it to the agent; see `send_message`.
     fn deliver(
         self: &Arc<Self>,
-        chat_id: String,
+        chat_id: &str,
         text: String,
         attachments: Vec<Attachment>,
         queue: bool,
         via: Option<Platform>,
+        answering_approval_id: Option<&str>,
     ) -> Result<Message, Error> {
         let mut images = provider::load_images(&attachments)?;
         // Refused before anything is stored: a turn still starting has no agent to write to.
-        if self.runner.is_starting(&chat_id) {
+        if self.runner.is_starting(chat_id) {
             return Err(crate::core::orchestration::turn::start::STILL_STARTING.into());
         }
         // In a shared chat, whoever the message addresses answers it.
-        self.address_room(&chat_id, &text)?;
+        self.address_room(chat_id, &text)?;
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.
-        if !provider::is_goal_command(&text) && self.waits_to_resume(&chat_id) {
-            return self.hold_for_resume(&chat_id, &text, attachments, via);
+        if !provider::is_goal_command(&text) && self.waits_to_resume(chat_id) {
+            return self.hold_for_resume(chat_id, &text, attachments, via);
         }
         // Patchwork runs the goal itself, the same for every agent: a pause or a clear is
         // answered here, and a new goal or a resume is sent as the goal's brief.
@@ -282,17 +304,17 @@ impl Core {
             provider::goal_command(&text),
             Some(provider::GoalCommand::Show)
         ) {
-            let message = self.record_goal_message(&chat_id, &text)?;
-            self.record_goal_status(&chat_id)?;
+            let message = self.record_goal_message(chat_id, &text)?;
+            self.record_goal_status(chat_id)?;
             return Ok(message);
         }
         let goal_local = provider::goal_command(&text).and_then(|command| match command {
-            provider::GoalCommand::Clear => Some(self.stop_goal(&chat_id).map(|()| {
-                self.send_goal(&chat_id, provider::GoalRequest::Clear);
+            provider::GoalCommand::Clear => Some(self.stop_goal(chat_id).map(|()| {
+                self.send_goal(chat_id, provider::GoalRequest::Clear);
             })),
             provider::GoalCommand::Pause => {
-                self.pause_goal(&chat_id);
-                self.send_goal(&chat_id, provider::GoalRequest::Pause);
+                self.pause_goal(chat_id);
+                self.send_goal(chat_id, provider::GoalRequest::Pause);
                 Some(Ok(()))
             }
             provider::GoalCommand::Show
@@ -301,16 +323,16 @@ impl Core {
         });
         if let Some(done) = goal_local {
             done?;
-            orchestration::goal::clear_question_pause(&self.store, &chat_id)?;
-            return self.record_goal_message(&chat_id, &text);
+            orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+            return self.record_goal_message(chat_id, &text);
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
         if let Some(command) = provider::goal_command(&text) {
-            orchestration::goal::clear_question_pause(&self.store, &chat_id)?;
-            orchestration::goal::reset_stall(&self.store, &chat_id)?;
-            orchestration::goal::reset_blocked(&self.store, &chat_id)?;
-            let current = self.store.chat(&chat_id).and_then(|t| t.goal);
+            orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+            orchestration::goal::reset_stall(&self.store, chat_id)?;
+            orchestration::goal::reset_blocked(&self.store, chat_id)?;
+            let current = self.store.chat(chat_id).and_then(|t| t.goal);
             let goal = if let provider::GoalCommand::Set(objective) = command {
                 orchestration::goal::new_goal(current.as_ref(), objective)
             } else {
@@ -318,35 +340,35 @@ impl Core {
                 goal.with_status(GoalStatus::Active, crate::core::system::now_ms())
             };
             // Only an explicit new goal or resume reopens a dismissed goal.
-            orchestration::goal::clear_dismissal(&self.store, &chat_id)?;
+            orchestration::goal::clear_dismissal(&self.store, chat_id)?;
             if let Some(sent) =
-                self.send_goal(&chat_id, provider::GoalRequest::Activate(&goal.objective))
+                self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective))
             {
                 if !sent {
                     return Err("The agent did not take the goal, so it was not set".into());
                 }
-                orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-                return self.record_goal_message(&chat_id, &text);
+                orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+                return self.record_goal_message(chat_id, &text);
             }
-            orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+            orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
         }
         if !orchestration::is_goal_continuation(&text)
             && self
                 .store
-                .chat(&chat_id)
+                .chat(chat_id)
                 .is_some_and(|chat| chat.goal.is_some())
         {
-            orchestration::goal::reset_stall(&self.store, &chat_id)?;
-            orchestration::goal::reset_blocked(&self.store, &chat_id)?;
+            orchestration::goal::reset_stall(&self.store, chat_id)?;
+            orchestration::goal::reset_blocked(&self.store, chat_id)?;
         }
         // Antigravity has no setting for when it compacts, so a chat over its compact window
         // compacts first, and the message waits for it in the queue. A message sent while it
         // compacts waits too: steering would stop the compaction.
-        let queue = if self.compacts_first(&chat_id, &text) {
-            self.deliver(chat_id.clone(), "/compact".into(), Vec::new(), false, None)?;
+        let queue = if self.compacts_first(chat_id, &text) {
+            self.deliver(chat_id, "/compact".into(), Vec::new(), false, None, None)?;
             true
         } else {
-            queue || self.compacting(&chat_id)
+            queue || self.compacting(chat_id)
         };
         // Checked before the message is stored, so a refused message leaves no trace.
         let mut msg = user_message(&text, attachments.clone());
@@ -356,69 +378,38 @@ impl Core {
         let mut session_id = None;
         let mut subagents = Vec::new();
         let mut first_title = None;
-        let mut answered = Vec::new();
-        let mut resumed_goal = None;
-        let question_key = orchestration::goal::question_pause_key(&chat_id);
-        self.store
-            .update_chat_with_state(&chat_id, Some(&question_key), |t, marker| {
-                let question_goal = t
-                    .goal
-                    .as_ref()
-                    .filter(|goal| {
-                        goal.status == GoalStatus::Paused
-                            && marker.as_deref()
-                                == Some(orchestration::goal::signature(goal).as_str())
-                    })
-                    .cloned();
-                (answered, resumed_goal) = answer_questions_and_resume(t, question_goal.as_ref());
-                // A sub agent's chat is named after what it was asked to do when it is made.
-                if t.messages.is_empty() && t.parent.is_none() {
-                    first_title = Some((
-                        t.title.clone(),
-                        t.agent,
-                        t.model.clone(),
-                        t.project_id.clone(),
-                    ));
-                }
-                // Subagents of the running turn still working, which a steer must not cut off.
-                subagents = t
-                    .messages
-                    .iter()
-                    .flat_map(|m| &m.tools)
-                    .filter(|c| {
-                        c.subagent.is_some()
-                            && c.parent.is_none()
-                            && c.status == StepStatus::Running
-                    })
-                    .map(|c| c.id.clone())
-                    .collect();
-                t.messages.push(Arc::new(m));
-                session_id.clone_from(&t.session_id);
-            })?;
-        if let Some(goal) = resumed_goal {
-            self.emit(ChatEventEnvelope {
-                chat_id: chat_id.clone(),
-                event: ChatEvent::GoalUpdated { goal: Some(goal) },
+        let mut has_open_questions = false;
+        let question_key = orchestration::goal::question_pause_key(chat_id);
+        self.store.update_chat(chat_id, |t| {
+            has_open_questions = t.messages.iter().any(|message| {
+                message.approvals.iter().any(|a| {
+                    a.by_message
+                        && a.status == ApprovalStatus::Pending
+                        && answering_approval_id != Some(a.id.as_str())
+                })
             });
-        }
-        // The agent takes this message as the answer to the question it ended its reply on, and
-        // Antigravity refuses images in an answer. The text still names each image's path.
-        if !answered.is_empty() {
+            if t.messages.is_empty() && t.parent.is_none() {
+                first_title = Some((
+                    t.title.clone(),
+                    t.agent,
+                    t.model.clone(),
+                    t.project_id.clone(),
+                ));
+            }
+            subagents = t
+                .messages
+                .iter()
+                .flat_map(|m| &m.tools)
+                .filter(|c| {
+                    c.subagent.is_some() && c.parent.is_none() && c.status == StepStatus::Running
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            t.messages.push(Arc::new(m));
+            session_id.clone_from(&t.session_id);
+        })?;
+        if has_open_questions {
             images.clear();
-        }
-        for (message_id, approval_id) in answered {
-            orchestration::publish(
-                self,
-                &chat_id,
-                ChatEvent::ApprovalResolved {
-                    message_id,
-                    approval_id,
-                    allowed: false,
-                    answers: HashMap::new(),
-                    rule: None,
-                    auto: false,
-                },
-            );
         }
         if let Some((placeholder, agent, model, project_id)) = first_title {
             let root = project_id.and_then(|id| {
@@ -434,20 +425,20 @@ impl Core {
                 attachments.iter().any(|a| a.name == word)
                     || root.as_ref().is_some_and(|root| root.join(word).is_file())
             });
-            self.name_chat(&chat_id, subject, placeholder, agent, model);
+            self.name_chat(chat_id, subject, placeholder, agent, model);
         }
         if !provider::is_goal_command(&text)
-            && let Some(goal) = self.store.chat(&chat_id).and_then(|t| t.goal)
+            && let Some(goal) = self.store.chat(chat_id).and_then(|t| t.goal)
             && goal.status == GoalStatus::Complete
         {
             self.store
-                .dismiss_goal(&chat_id, &orchestration::goal::signature(&goal))?;
-            orchestration::publish(self, &chat_id, ChatEvent::GoalUpdated { goal: None });
+                .dismiss_goal(chat_id, &orchestration::goal::signature(&goal))?;
+            orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: None });
         }
-        self.switch_to_agent_model(&chat_id, &text);
+        self.switch_to_agent_model(chat_id, &text);
         // A /goal runs as a turn of its own, not in an idle agent's process.
         if provider::is_goal_command(&text) {
-            self.runner.retire_idle(&chat_id);
+            self.runner.retire_idle(chat_id);
         }
         // A message that names a skill as "$name" or summons an agent as "&name" anywhere reaches
         // the agent in the form it runs, as `start_turn` sends it too. Only a steer sends it
@@ -458,22 +449,22 @@ impl Core {
             let agent = self
                 .store
                 .with_chats(|chats| chats.iter().find(|t| t.id == chat_id).map(|t| t.agent));
-            let text = orchestration::goal::agent_text(&self.store, &chat_id, text.clone());
+            let text = orchestration::goal::agent_text(&self.store, chat_id, text.clone());
             let text = match (agent, skills::invoked(&text, &skills)) {
                 (Some(agent), Some((skill, rest))) => skills::invocation(agent, &skill, rest),
                 _ => text,
             };
-            let (text, role) = self.summon_agents(&chat_id, text, false);
+            let (text, role) = self.summon_agents(chat_id, text, false);
             switched = Some(role);
-            self.chat_app_context(&chat_id, text)
+            self.chat_app_context(chat_id, text)
         };
         // An idle agent this message resumes counts the files its reply changes from now.
-        self.runner.rebase_idle(&chat_id);
+        self.runner.rebase_idle(chat_id);
         // While a turn runs, the message steers it, or waits for it to end when the
         // agent cannot take it now.
         let delivery = if queue
             && self.runner.enqueue(
-                &chat_id,
+                chat_id,
                 FollowUpInput {
                     message_id: &msg.id,
                     text: &text,
@@ -485,7 +476,7 @@ impl Core {
             Delivery::Queued
         } else {
             self.runner.steer(
-                &chat_id,
+                chat_id,
                 FollowUpInput {
                     message_id: &msg.id,
                     text: &steer_text(),
@@ -501,7 +492,7 @@ impl Core {
         if !matches!(delivery, Delivery::NotRunning)
             && let Some(switched) = switched
         {
-            self.told_role(&chat_id, switched);
+            self.told_role(chat_id, switched);
         }
         let delivered = match delivery {
             Delivery::Steered => "steered into the running reply",
@@ -510,7 +501,7 @@ impl Core {
             Delivery::NotRunning => "starting a reply",
         };
         let source = Source {
-            chat: Some(chat_id.clone()),
+            chat: Some(chat_id.to_string()),
             message: Some(msg.id.clone()),
             ..Source::default()
         };
@@ -519,7 +510,7 @@ impl Core {
         match delivery {
             Delivery::Steered => {
                 msg.steer = true;
-                self.store.update_chat(&chat_id, |t| {
+                self.store.update_chat(chat_id, |t| {
                     if let Some(m) = t
                         .messages
                         .iter_mut()
@@ -531,53 +522,104 @@ impl Core {
                 })?;
             }
             Delivery::Queued => {
-                // Only ever raised here: a turn that took the message from its queue meanwhile
-                // has flagged it itself, and whoever sends it lowers the flag.
-                self.store.update_chat(&chat_id, |t| {
+                let is_queued = self.runner.is_queued(chat_id, &msg.id);
+                self.store.update_chat(chat_id, |t| {
                     if let Some(m) = t
                         .messages
                         .iter_mut()
                         .find(|m| m.id == msg.id)
                         .map(Arc::make_mut)
                     {
-                        m.queued |= self.runner.is_queued(&chat_id, &m.id);
+                        m.queued |= is_queued;
                         msg.queued = m.queued;
                     }
                 })?;
             }
-            Delivery::Resumed => self.capture_checkpoint(&chat_id, &msg.id),
+            Delivery::Resumed => self.capture_checkpoint(chat_id, &msg.id),
             Delivery::NotRunning => {
-                // Another send may have started the turn since the check at the top. This one is
-                // refused then, and its message taken back out, so it leaves no trace.
-                let starting = match Starting::claim(&self.runner, &chat_id) {
+                let restore = |core: &Core| {
+                    let _ = core.store.update_chat(chat_id, |t| {
+                        t.messages.retain(|m| m.id != msg.id);
+                    });
+                };
+                let starting = match Starting::claim(&self.runner, chat_id) {
                     Ok(starting) => starting,
                     Err(e) => {
-                        self.store.update_chat(&chat_id, |t| {
-                            t.messages.retain(|m| m.id != msg.id);
-                        })?;
+                        restore(self);
                         return Err(e);
                     }
                 };
-                // The app adds a message it sent once this returns, but not one the core sends
-                // itself (carrying a goal on), so the chat learns of it before the reply starts.
                 self.emit(ChatEventEnvelope {
-                    chat_id: chat_id.clone(),
+                    chat_id: chat_id.to_string(),
                     event: ChatEvent::MessageStarted {
                         message: msg.clone(),
                     },
                 });
-                self.runner.start_claimed(
+                if let Err(e) = self.runner.start_claimed(
                     self,
                     TurnRequest {
-                        chat_id,
+                        chat_id: chat_id.to_string(),
                         text,
                         attachments,
                         images,
                         resumes: false,
                     },
                     starting,
-                )?;
+                ) {
+                    restore(self);
+                    self.emit(ChatEventEnvelope {
+                        chat_id: chat_id.to_string(),
+                        event: ChatEvent::MessageRemoved {
+                            message_id: msg.id.clone(),
+                        },
+                    });
+                    return Err(e);
+                }
             }
+        }
+        let mut answered = Vec::new();
+        let mut resumed_goal = None;
+        if let Err(e) =
+            self.store
+                .update_chat_with_state(chat_id, Some(&question_key), |t, marker| {
+                    let question_goal = t
+                        .goal
+                        .as_ref()
+                        .filter(|goal| {
+                            goal.status == GoalStatus::Paused
+                                && marker.as_deref()
+                                    == Some(orchestration::goal::signature(goal).as_str())
+                        })
+                        .cloned();
+                    (answered, resumed_goal) = answer_questions_and_resume(
+                        t,
+                        question_goal.as_ref(),
+                        answering_approval_id,
+                    );
+                })
+        {
+            log::warn!(chat = chat_id, error:% = e; "failed to close open questions after delivery: {{error}}");
+        }
+        if let Some(goal) = resumed_goal {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::GoalUpdated { goal: Some(goal) },
+            });
+        }
+        for (message_id, approval_id) in answered {
+            orchestration::publish(
+                self,
+                chat_id,
+                ChatEvent::ApprovalResolved {
+                    message_id,
+                    approval_id,
+                    allowed: false,
+                    answers: HashMap::new(),
+                    rule: None,
+                    auto: false,
+                    expired: false,
+                },
+            );
         }
         Ok(msg)
     }

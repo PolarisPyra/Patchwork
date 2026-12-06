@@ -98,6 +98,15 @@ impl Turn {
 /// Saves `event` onto the stored message, then streams it to the frontend.
 pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
     let event = settle_late(core, chat_id, event);
+    if matches!(
+        event,
+        ChatEvent::ApprovalRequested { .. }
+            | ChatEvent::ApprovalResolved { .. }
+            | ChatEvent::SecretResolved { .. }
+            | ChatEvent::TurnCompleted { .. }
+    ) {
+        core.bump_approvals_version();
+    }
     if let Err(e) = save_event(core, chat_id, &event) {
         log::warn!(error:% = e; "failed to save agent event: {{error}}");
     }
@@ -382,13 +391,16 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
             answers,
             rule,
             auto,
+            expired,
             ..
         } => {
             if let Some(approval) = msg.approvals.iter_mut().find(|a| a.id == *approval_id) {
                 approval.answers.clone_from(answers);
                 approval.rule.clone_from(rule);
                 approval.auto = *auto;
-                approval.status = if *allowed {
+                approval.status = if *expired {
+                    ApprovalStatus::Expired
+                } else if *allowed {
                     ApprovalStatus::Allowed
                 } else {
                     ApprovalStatus::Denied
@@ -423,7 +435,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 .iter_mut()
                 .filter(|a| a.status == ApprovalStatus::Pending && !a.by_message)
                 .for_each(|approval| {
-                    approval.status = ApprovalStatus::Denied;
+                    approval.status = ApprovalStatus::Expired;
                     if let Some(secret) = &mut approval.secret {
                         secret.status = SecretStatus::Cancelled;
                     }

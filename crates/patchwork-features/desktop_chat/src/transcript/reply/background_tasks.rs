@@ -88,11 +88,28 @@ pub trait BackgroundTasksExt: ChatWindow {
         }
     }
 
-    /// Dismisses every task that Patchwork closing ended.
     fn dismiss_all_cut_off(&mut self, cx: &mut Context<Self>) {
-        for task in self.cut_off_tasks() {
-            self.dismiss_cut_off(task.tool_id, cx);
+        let Some(chat) = self.chat.as_ref().map(|t| t.id.clone()) else {
+            return;
+        };
+        let ids: Vec<String> = self
+            .cut_off_tasks()
+            .into_iter()
+            .map(|t| t.tool_id)
+            .collect();
+        if ids.is_empty() {
+            return;
         }
+        self.change(
+            "dismiss stopped background tasks",
+            move |core| {
+                for tool_id in &ids {
+                    core.dismiss_cut_off_task(&chat, tool_id)?;
+                }
+                Ok(())
+            },
+            cx,
+        );
     }
 
     /// The open chat's tasks that Patchwork closing ended.

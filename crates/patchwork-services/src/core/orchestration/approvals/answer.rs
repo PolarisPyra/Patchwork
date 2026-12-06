@@ -7,7 +7,9 @@ use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::process::write_line;
 use crate::core::orchestration::{Runner, publish};
 use crate::core::events::ChatEvent;
@@ -120,8 +122,11 @@ impl Runner {
                 answers: HashMap::new(),
                 rule: Some(rule),
             };
-            // The user may have answered it meanwhile.
-            let _ = self.resolve(core, &chat_id, decision, true);
+            if let Err(e) = self.resolve(core, &chat_id, decision, true)
+                && e.to_string() != "This request was already answered"
+            {
+                log::warn!(chat = chat_id.as_str(), approval = approval_id.as_str(), error:% = e; "apply_rules failed to resolve approval: {{error}}");
+            }
         }
     }
 
@@ -138,7 +143,16 @@ impl Runner {
     ) -> bool {
         let found = self.with_turn(chat_id, |turn| {
             *turn.mode.locked() = mode;
-            let live = turn.agent == provider::AgentKind::Antigravity;
+            let live = match turn.agent {
+                provider::AgentKind::Antigravity => true,
+                provider::AgentKind::Claude => {
+                    write_line(&turn.stdin, &provider::claude::set_permission_mode(mode))
+                }
+                _ => {
+                    turn.stale.store(true, Ordering::SeqCst);
+                    false
+                }
+            };
             if mode != AccessMode::FullAccess {
                 return (Vec::new(), live);
             }
@@ -165,8 +179,11 @@ impl Runner {
                 answers: HashMap::new(),
                 rule: None,
             };
-            // The user may have answered it meanwhile.
-            let _ = self.resolve(core, chat_id, decision, true);
+            if let Err(e) = self.resolve(core, chat_id, decision, true)
+                && e.to_string() != "This request was already answered"
+            {
+                log::warn!(chat = chat_id, approval = approval_id.as_str(), error:% = e; "set_access_mode failed to resolve approval: {{error}}");
+            }
         }
         live
     }
@@ -185,36 +202,164 @@ impl Runner {
             answers,
             rule,
         } = decision;
+        if !self.claim_recent_resolve(approval_id) {
+            super::diagnostics::note_double_resolve();
+            return Err("This request was already answered".into());
+        }
         let waited = self.with_run(chat_id, |run| {
             let turn = run.turn.as_ref()?;
-            let pending = turn.pending.locked().remove(approval_id)?;
+            let mut pending_map = turn.pending.locked();
+            if allow
+                && let Some(entry) = pending_map.get(approval_id)
+                && let Some(qid) = entry.reply["question"].as_str()
+                && entry.reply.get("picks").is_some()
+            {
+                let valid = answers
+                    .get(qid)
+                    .and_then(|v| v.first())
+                    .is_some_and(|label| entry.reply["picks"][label.as_str()].is_string());
+                if !valid {
+                    return Some(Err("Choose one of the listed options"));
+                }
+            }
+            let pending = pending_map.remove(approval_id)?;
+            let cancelled = turn.cancelled.load(Ordering::SeqCst);
             let (agent, stdin) = (turn.agent, Arc::clone(&turn.stdin));
-            // A permission hook holds the call until it hears the answer.
             let hook = pending
                 .reply
                 .get("hook")
                 .is_some()
                 .then(|| run.hooks.remove(approval_id));
-            Some((agent, stdin, pending, hook))
+            Some(Ok((agent, stdin, pending, hook, cancelled)))
         });
-        // No turn is waiting for this one: the app closed under it, or the reply it belonged to
-        // ended. The answer still counts, and a question is answered by asking it again in a new
-        // turn, so a request the person can still read above the composer can still be answered.
-        let Some((agent, stdin, pending, hook)) = waited else {
-            return answer_in_new_turn(core, chat_id, approval_id, allow, &answers, rule, auto);
+        let (agent, stdin, pending, hook, cancelled) = match waited {
+            Some(Ok(found)) => found,
+            Some(Err(reason)) => {
+                self.release_recent_resolve(approval_id);
+                return Err(reason.into());
+            }
+            None => {
+                return answer_in_new_turn(
+                    self,
+                    core,
+                    chat_id,
+                    ApprovalDecision {
+                        approval_id,
+                        allow,
+                        answers,
+                        rule,
+                    },
+                    auto,
+                );
+            }
         };
+        if allow && cancelled {
+            super::diagnostics::note_lapsed_stop();
+            if let Some(Some(sender)) = hook {
+                let _ = sender.send(HookDecision::Lapsed);
+            }
+            publish(
+                core,
+                chat_id,
+                ChatEvent::ApprovalResolved {
+                    message_id: pending.message_id,
+                    approval_id: approval_id.into(),
+                    allowed: false,
+                    answers: HashMap::new(),
+                    rule: None,
+                    auto: true,
+                    expired: true,
+                },
+            );
+            return Err("This turn was stopped".into());
+        }
         match hook {
             Some(Some(sender)) => {
-                let _ = sender.send(allow);
+                let choice = if allow {
+                    HookDecision::Allowed
+                } else {
+                    HookDecision::Declined
+                };
+                if sender.send(choice).is_err() {
+                    super::diagnostics::note_write_failure();
+                    publish(
+                        core,
+                        chat_id,
+                        ChatEvent::ApprovalResolved {
+                            message_id: pending.message_id,
+                            approval_id: approval_id.into(),
+                            allowed: false,
+                            answers: HashMap::new(),
+                            rule: None,
+                            auto: true,
+                            expired: true,
+                        },
+                    );
+                    return Err("This request is no longer waiting".into());
+                }
             }
-            Some(None) => {}
+            Some(None) => {
+                publish(
+                    core,
+                    chat_id,
+                    ChatEvent::ApprovalResolved {
+                        message_id: pending.message_id,
+                        approval_id: approval_id.into(),
+                        allowed: false,
+                        answers: HashMap::new(),
+                        rule: None,
+                        auto: true,
+                        expired: true,
+                    },
+                );
+                return Err("This request is no longer waiting".into());
+            }
             None => {
-                write_line(
+                if allow
+                    && let Some(target) = pending.target.as_ref()
+                    && let Err((_, other, what)) =
+                        self.try_lease(core, chat_id, std::path::Path::new(&pending.root), target)
+                {
+                    log::warn!(chat = chat_id, other:% = other, what:% = what; "non-hook approval allowed despite active lease");
+                }
+                let delivered = write_line(
                     &stdin,
                     &provider::approval_reply(agent, &pending.reply, allow, &answers),
                 );
+                if !delivered {
+                    super::diagnostics::note_write_failure();
+                    if allow && !answers.is_empty() {
+                        return answer_in_new_turn(
+                            self,
+                            core,
+                            chat_id,
+                            ApprovalDecision {
+                                approval_id,
+                                allow,
+                                answers,
+                                rule,
+                            },
+                            auto,
+                        );
+                    }
+                    publish(
+                        core,
+                        chat_id,
+                        ChatEvent::ApprovalResolved {
+                            message_id: pending.message_id,
+                            approval_id: approval_id.into(),
+                            allowed: false,
+                            answers: HashMap::new(),
+                            rule: None,
+                            auto: true,
+                            expired: true,
+                        },
+                    );
+                    return Err("The agent is no longer running".into());
+                }
             }
         }
+        super::diagnostics::note_delivered(approval_id, chat_id, allow, auto);
         publish(
             core,
             chat_id,
@@ -225,47 +370,60 @@ impl Runner {
                 answers,
                 rule,
                 auto,
+                expired: false,
             },
         );
         Ok(())
     }
 }
 
-/// Answers an approval no running turn is waiting for, in `chat_id`: records the answer on the
-/// stored request, and sends what it says as the next turn's message. That is how a question the
-/// app asked before it closed, or the one above the composer after its reply was stopped, can still
-/// be answered: the agent is told, in a message of the user's, rather than nothing happening.
-///
-/// A permission request does not become a message: there is no file to write and no command to run
-/// once the turn that asked is gone, so it is only recorded as answered or denied.
 fn answer_in_new_turn(
+    runner: &Runner,
     core: &Arc<Core>,
     chat_id: &str,
-    approval_id: &str,
-    allow: bool,
-    answers: &HashMap<String, Vec<String>>,
-    rule: Option<RuleRef>,
+    decision: ApprovalDecision<'_>,
     auto: bool,
 ) -> Result<(), Error> {
-    // The request as stored: one already answered, or one this chat never had, is refused rather
-    // than answered a second time.
-    let (message_id, questions) = core
-        .store
-        .chat(chat_id)
-        .and_then(|chat| {
-            chat.messages.iter().find_map(|message| {
-                let approval = message
-                    .approvals
-                    .iter()
-                    .find(|a| a.id == approval_id && a.status == ApprovalStatus::Pending)?;
-                Some((message.id.clone(), approval.questions.clone()))
-            })
+    let ApprovalDecision {
+        approval_id,
+        allow,
+        answers,
+        rule,
+    } = decision;
+    let Some((message_id, questions)) = core.store.chat(chat_id).and_then(|chat| {
+        chat.messages.iter().find_map(|message| {
+            let approval = message
+                .approvals
+                .iter()
+                .find(|a| a.id == approval_id && a.status == ApprovalStatus::Pending)?;
+            Some((message.id.clone(), approval.questions.clone()))
         })
-        .ok_or("This request was already answered")?;
-    // Said before it is recorded, so a turn that cannot start leaves the request waiting for
-    // another try rather than answered and lost.
-    if allow && let Some(text) = answer_message(&questions, answers) {
-        core.send_message(chat_id.to_string(), text, Vec::new(), false)?;
+    }) else {
+        runner.release_recent_resolve(approval_id);
+        return Err("This request was already answered".into());
+    };
+    if allow && questions.is_empty() {
+        publish(
+            core,
+            chat_id,
+            ChatEvent::ApprovalResolved {
+                message_id,
+                approval_id: approval_id.into(),
+                allowed: false,
+                answers: HashMap::new(),
+                rule: None,
+                auto: true,
+                expired: true,
+            },
+        );
+        return Err("This request expired when its turn ended".into());
+    }
+    if allow
+        && let Some(text) = answer_message(&questions, &answers)
+        && let Err(e) = core.send_question_answer(chat_id, text, approval_id)
+    {
+        runner.release_recent_resolve(approval_id);
+        return Err(e);
     }
     let status = if allow {
         ApprovalStatus::Allowed
@@ -286,6 +444,7 @@ fn answer_in_new_turn(
             break;
         }
     })?;
+    super::diagnostics::note_delivered(approval_id, chat_id, allow, auto);
     publish(
         core,
         chat_id,
@@ -296,10 +455,9 @@ fn answer_in_new_turn(
             answers: answers.clone(),
             rule,
             auto,
+            expired: false,
         },
     );
-    // Asked for and dismissed both stay quiet: only an answer the person gave is worth a message,
-    // and that one was sent above.
     Ok(())
 }
 

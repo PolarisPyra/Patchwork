@@ -47,7 +47,20 @@ pub(super) fn turns_of(messages: &[Message]) -> Vec<Turn<'_>> {
 
 /// Whether `messages` hold enough turns to list.
 pub(super) fn has_turns(messages: &[Message]) -> bool {
-    turns_of(messages).len() >= MIN_TURNS
+    let mut count = 0;
+    for m in messages {
+        if m.role != Role::User {
+            continue;
+        }
+        let ask = text_of(m).unwrap_or_default();
+        if !is_goal_upkeep(ask) && ask.trim() != "/compact" {
+            count += 1;
+            if count >= MIN_TURNS {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The sheet's rows: its title, then a row for each turn.

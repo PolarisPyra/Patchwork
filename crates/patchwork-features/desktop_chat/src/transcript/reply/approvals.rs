@@ -114,13 +114,14 @@ pub fn approval<W: ChatWindow>(
     };
     if !a.questions.is_empty() {
         return card().gap_1p5().children(a.questions.iter().map(|q| {
-            let answer = if a.status == ApprovalStatus::Denied {
-                "Not answered".to_string()
-            } else {
-                a.answers
+            let answer = match a.status {
+                ApprovalStatus::Denied => "Not answered".to_string(),
+                ApprovalStatus::Expired => "Expired".to_string(),
+                ApprovalStatus::Allowed | ApprovalStatus::Pending => a
+                    .answers
                     .get(&q.id)
                     .map(|v| v.join(", "))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
             };
             div()
                 .flex()
@@ -135,18 +136,20 @@ pub fn approval<W: ChatWindow>(
                 .child(div().text_color(t.text_muted).child(answer))
         }));
     }
-    let allowed = a.status == ApprovalStatus::Allowed;
-    let mark = if allowed {
-        icon(IconName::CheckCircle, 15.).text_color(t.success)
-    } else {
-        icon(IconName::XCircle, 15.).text_color(t.danger)
+    let mark = match a.status {
+        ApprovalStatus::Allowed => icon(IconName::CheckCircle, 15.).text_color(t.success),
+        ApprovalStatus::Expired => icon(IconName::Clock, 15.).text_color(t.text_muted),
+        ApprovalStatus::Denied | ApprovalStatus::Pending => {
+            icon(IconName::XCircle, 15.).text_color(t.danger)
+        }
     };
-    let outcome = match (a.auto, allowed, a.rule.is_some()) {
-        (true, true, _) => "Auto-allowed",
-        (true, false, _) => "Auto-denied",
-        (false, false, _) => "Denied",
-        (false, true, true) => "Always allowed",
-        (false, true, false) => "Allowed",
+    let outcome = match (a.status, a.auto, a.rule.is_some()) {
+        (ApprovalStatus::Expired, _, _) => "Expired",
+        (ApprovalStatus::Allowed, true, _) => "Auto-allowed",
+        (ApprovalStatus::Allowed, false, true) => "Always allowed",
+        (ApprovalStatus::Allowed, false, false) => "Allowed",
+        (ApprovalStatus::Denied | ApprovalStatus::Pending, true, _) => "Auto-denied",
+        (ApprovalStatus::Denied | ApprovalStatus::Pending, false, _) => "Denied",
     };
     let label = if count > 1 {
         format!("{outcome} ×{count}")

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use patchwork_protocol::devices::{Claimed, Device, DeviceAbout, EventsSince, PairingCode, PairingInfo};
 use patchwork_protocol::methods::{GetServerInfo, ListDevices};
 use patchwork_protocol::pushes::Push;
-use patchwork_protocol::{Capabilities, Compatibility, Method};
+use patchwork_protocol::{Capabilities, Compatibility, Features, Method};
 use crate::platform::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -143,6 +143,7 @@ pub struct Touched {
     pub removed: Vec<String>,
     /// The chat itself was deleted.
     pub deleted: bool,
+    pub approval_changed: bool,
 }
 
 impl Touched {
@@ -160,6 +161,7 @@ impl Touched {
             }
         }
         self.deleted |= other.deleted;
+        self.approval_changed |= other.approval_changed;
     }
 }
 
@@ -332,7 +334,33 @@ pub(crate) fn dispatch(
                 events: Vec::new(),
             })
         }
-        _ => Arc::clone(backend).call(method, params),
+        _ => {
+            let mut result = Arc::clone(backend).call(method, params)?;
+            if method == "messages.list"
+                && peer.is_some_and(|caps| !caps.has_feature(Features::APPROVAL_SYNC))
+            {
+                downgrade_expired_messages(&mut result);
+            }
+            Ok(result)
+        }
+    }
+}
+
+fn downgrade_expired_messages(value: &mut Value) {
+    let Some(messages) = value.as_array_mut() else {
+        return;
+    };
+    for message in messages {
+        let Some(parts) = message.get_mut("parts").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for part in parts {
+            if part.get("kind").and_then(Value::as_str) == Some("approval")
+                && part.get("state").and_then(Value::as_str) == Some("expired")
+            {
+                part["state"] = Value::String("denied".into());
+            }
+        }
     }
 }
 

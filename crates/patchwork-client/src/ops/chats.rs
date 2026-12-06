@@ -31,22 +31,58 @@ impl Session {
     /// Opens chat `chat_id` and loads its messages. Messages kept from an earlier visit, or
     /// fetched ahead, show at once while the Patchwork's answer brings them up to date.
     pub fn open(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
+        let needs_load = cx.update_global::<Self, _>(|session, _| {
             session.chats.draft = None;
             let was = session.chats.open.replace(chat_id.clone());
-            session.messages.switch(was.as_deref(), Some(&chat_id));
+            let already_open = was.as_deref() == Some(chat_id.as_str());
+            let had_kept = already_open || session.messages.has_kept(&chat_id);
+            if !already_open {
+                session.messages.switch(was.as_deref(), Some(&chat_id));
+            }
+            !(had_kept && session.order.messages_at.contains_key(&chat_id))
         });
-        Self::load_messages(chat_id, cx);
+        if needs_load {
+            Self::load_messages(chat_id, cx);
+        }
     }
 
     /// Fetches chat `chat_id`'s messages ahead of its opening, unless they are kept already, so
     /// it opens at once.
     pub fn prefetch(chat_id: String, cx: &mut App) {
         let session = Self::get(cx);
-        if session.chats.is_open(&chat_id) || session.messages.has_kept(&chat_id) {
+        if session.chats.is_open(&chat_id)
+            || (session.messages.has_kept(&chat_id)
+                && session.order.messages_at.contains_key(&chat_id))
+        {
             return;
         }
         Self::load_messages(chat_id, cx);
+    }
+
+    pub fn prefetch_recent(cx: &mut App, count: usize) {
+        let ids: Vec<String> = {
+            let session = Self::get(cx);
+            let mut active: Vec<_> = session
+                .chats
+                .list
+                .iter()
+                .filter(|c| c.archived_at.is_none())
+                .collect();
+            active.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+            active
+                .into_iter()
+                .filter(|c| {
+                    let fresh = session.messages.has_kept(&c.id)
+                        && session.order.messages_at.contains_key(&c.id);
+                    !session.chats.is_open(&c.id) && !fresh
+                })
+                .take(count)
+                .map(|c| c.id.clone())
+                .collect()
+        };
+        for id in ids {
+            Self::load_messages(id, cx);
+        }
     }
 
     /// Makes a chat in project `project_id`, or in none, on the Patchwork's defaults, and opens

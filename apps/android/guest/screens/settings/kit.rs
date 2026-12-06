@@ -5,14 +5,14 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
-use patchwork_mobile::shared::CONTROL_RADIUS;
+use patchwork_mobile::shared::{CONTROL_RADIUS, TOUCH};
 
 use super::Page;
 use super::status::Tone;
 use crate::ui::{Ui as _, col, icon, icon_button, row, text};
 
 /// How tall a small button stands.
-const SMALL_H: f32 = 36.0;
+const SMALL_H: f32 = TOUCH;
 
 /// The bar on a sub-page: back to the list, then `title`.
 pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {

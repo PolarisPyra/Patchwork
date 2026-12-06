@@ -66,7 +66,12 @@ pub(super) fn screen(turn: &Turn, item: Parsed) -> Option<Parsed> {
 /// Runs a call to an MCP tool off the reading thread and writes its result back to the agent.
 pub(super) fn call_tool(turn: &Turn, id: Value, server: String, tool: String, arguments: Value) {
     let stdin = Arc::clone(&turn.stdin);
-    let (cancelled, exited) = (Arc::clone(&turn.cancelled), Arc::clone(&turn.exited));
+    let (cancelled, exited, cancel_gen) = (
+        Arc::clone(&turn.cancelled),
+        Arc::clone(&turn.exited),
+        Arc::clone(&turn.cancel_gen),
+    );
+    let generation = cancel_gen.load(Ordering::SeqCst);
     let chat_id = turn.chat_id.clone();
     // Patchwork's own agent has its commands run here, so they can outlive it.
     let job = (turn.agent.capabilities().patchwork_runs_commands
@@ -84,7 +89,11 @@ pub(super) fn call_tool(turn: &Turn, id: Value, server: String, tool: String, ar
         )
     });
     std::thread::spawn(move || {
-        let stopped = || cancelled.load(Ordering::SeqCst) || exited.load(Ordering::SeqCst);
+        let stopped = || {
+            cancelled.load(Ordering::SeqCst)
+                || exited.load(Ordering::SeqCst)
+                || cancel_gen.load(Ordering::SeqCst) != generation
+        };
         let result = if let Some((app, from)) = job {
             jobs::call(&app, &from, &tool, &arguments, &stopped)
         } else if crate::core::mcp::naming::is_own_server(&server) {
@@ -139,14 +148,20 @@ pub(super) fn request_approval(
     // write back to the agent, so a Stop leaves it unasked.
     if reply.get(antigravity::BY_MESSAGE).is_some() {
         if !turn.cancelled.load(Ordering::SeqCst) {
+            let approval = Approval {
+                questions,
+                by_message: true,
+                ..Approval::pending(title, detail)
+            };
+            crate::core::orchestration::approvals::diagnostics::note_requested(
+                &approval.id,
+                &turn.chat_id,
+                "by_message_question",
+            );
             turn.save_text(unsaved);
             turn.publish(ChatEvent::ApprovalRequested {
                 message_id: turn.message_id.clone(),
-                approval: Approval {
-                    questions,
-                    by_message: true,
-                    ..Approval::pending(title, detail)
-                },
+                approval,
             });
         }
         return;
@@ -172,6 +187,12 @@ pub(super) fn request_approval(
     };
     let refused = target.as_ref().and_then(|t| refused_by_hook(turn, t));
     if let Some(reason) = refused {
+        crate::core::orchestration::approvals::diagnostics::note_decision(
+            &approval.id,
+            &turn.chat_id,
+            "pre_tool_hook_deny",
+            false,
+        );
         let mut reply = reply;
         reply["message"] = Value::from(reason.as_str());
         write_line(
@@ -188,23 +209,91 @@ pub(super) fn request_approval(
         });
         return;
     }
-    // The user already allowed it through a permission hook.
+    let decision = target
+        .as_ref()
+        .and_then(|t| decide(&turn.core, &turn.chat_id, &turn.root, t));
+    if let Some(decision) = &decision
+        && !decision.allow
+    {
+        crate::core::orchestration::approvals::diagnostics::note_decision(
+            &approval.id,
+            &turn.chat_id,
+            "rule_deny",
+            false,
+        );
+        write_line(
+            &turn.stdin,
+            &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
+        );
+        approval.status = ApprovalStatus::Denied;
+        approval.rule = Some(decision.rule.clone());
+        approval.auto = true;
+        turn.save_text(unsaved);
+        turn.publish(ChatEvent::ApprovalRequested {
+            message_id: turn.message_id.clone(),
+            approval,
+        });
+        return;
+    }
     if target.as_ref().is_some_and(|t| {
         turn.core
             .runner
             .take_grant(&turn.chat_id, t, Path::new(&turn.root))
     }) {
+        crate::core::orchestration::approvals::diagnostics::note_decision(
+            &approval.id,
+            &turn.chat_id,
+            "hook_grant",
+            true,
+        );
         write_line(
             &turn.stdin,
             &provider::approval_reply(turn.agent, &reply, true, &HashMap::new()),
         );
         return;
     }
-    // A permission rule answers it without asking.
-    if let Some(decision) = target
-        .as_ref()
-        .and_then(|t| decide(&turn.core, &turn.chat_id, &turn.root, t))
-    {
+    if let Some(decision) = decision {
+        if decision.allow
+            && let Some(target) = target.as_ref()
+            && let Err((other_id, other, what)) =
+                turn.core
+                    .runner
+                    .try_lease(&turn.core, &turn.chat_id, Path::new(&turn.root), target)
+        {
+            crate::core::orchestration::approvals::diagnostics::note_decision(
+                &approval.id,
+                &turn.chat_id,
+                "lease_conflict",
+                false,
+            );
+            let mut reply = reply;
+            reply["message"] = Value::from(format!(
+                "Another chat, \"{other}\" ({other_id}), is working on {what}, so this call was not run."
+            ));
+            write_line(
+                &turn.stdin,
+                &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
+            );
+            approval.detail = format!("\"{other}\" is working on {what}");
+            approval.status = ApprovalStatus::Denied;
+            approval.auto = true;
+            turn.save_text(unsaved);
+            turn.publish(ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            });
+            return;
+        }
+        crate::core::orchestration::approvals::diagnostics::note_decision(
+            &approval.id,
+            &turn.chat_id,
+            if decision.allow {
+                "rule_allow"
+            } else {
+                "rule_deny"
+            },
+            decision.allow,
+        );
         write_line(
             &turn.stdin,
             &provider::approval_reply(turn.agent, &reply, decision.allow, &HashMap::new()),
@@ -223,6 +312,15 @@ pub(super) fn request_approval(
         });
         return;
     }
+    crate::core::orchestration::approvals::diagnostics::note_requested(
+        &approval.id,
+        &turn.chat_id,
+        if approval.questions.is_empty() {
+            "prompt"
+        } else {
+            "question"
+        },
+    );
     turn.pending.locked().insert(
         approval.id.clone(),
         PendingApproval {

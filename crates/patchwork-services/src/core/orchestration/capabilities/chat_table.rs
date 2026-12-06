@@ -155,6 +155,10 @@ pub(super) const CHATS: &[Capability] = &[
                 "The chat's id, from list_chats, read_chat or start_chat.",
             ),
             needed("answer", "The person's answer, in their words, or deny."),
+            text(
+                "approval_id",
+                "The specific approval id to answer when several requests are waiting.",
+            ),
         ],
         returns: "What the chat was told.",
         resources: &["chat"],

@@ -302,7 +302,6 @@ pub(in crate::core::orchestration) fn pause_native_for_question(turn: &Turn) -> 
     else {
         return false;
     };
-    let mut stdin = turn.stdin.locked();
     let mut paused = None;
     let key = question_pause_key(&turn.chat_id);
     let saved =
@@ -329,6 +328,7 @@ pub(in crate::core::orchestration) fn pause_native_for_question(turn: &Turn) -> 
         return false;
     };
     turn.emit(ChatEvent::GoalUpdated { goal: Some(goal) });
+    let mut stdin = turn.stdin.locked();
     write_to(&mut stdin, &line)
 }
 

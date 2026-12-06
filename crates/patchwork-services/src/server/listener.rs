@@ -68,11 +68,13 @@ const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 
 /// The least time between two rounds of pushes: the events of a burst, such as a streaming
 /// reply's text, are gathered into one round. Short enough that a reply still reads as streaming.
-const GATHER: Duration = Duration::from_millis(80);
+const GATHER: Duration = Duration::from_millis(16);
 
 /// How long a change that comes after a quiet spell waits for the changes made with it, so one
 /// action's events go out as one round, and at once.
-const SETTLE: Duration = Duration::from_millis(4);
+const SETTLE: Duration = Duration::from_millis(1);
+
+const MAX_IN_FLIGHT: usize = 8;
 
 /// The most streaming messages whose last push is remembered, to send only what they gained.
 const REMEMBERED: usize = 256;
@@ -148,6 +150,7 @@ struct Socket {
     waker: Waker,
     /// Whether the client takes the text a streaming message gained in place of the message.
     deltas: bool,
+    approval_sync: bool,
 }
 
 impl Socket {
@@ -399,11 +402,24 @@ impl Shared {
     /// what a streaming message gained. Each is written once, however many sockets it goes to.
     fn broadcast(&self, push: &Push, gained: Option<&Push>) {
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let (mut whole, mut part) = (None, None);
+        let (mut whole, mut legacy, mut part) = (None, None, None);
+        let has_expired = matches!(
+            push,
+            Push::MessageUpserted(m) if m.parts.iter().any(|p| matches!(
+                p,
+                patchwork_protocol::messages::Part::Approval {
+                    state: patchwork_protocol::messages::ApprovalState::Expired,
+                    ..
+                }
+            ))
+        );
         for socket in self.sockets.locked().values() {
             let frame = match gained {
                 Some(gained) if socket.deltas => {
                     part.get_or_insert_with(|| push_frame(gained, seq))
+                }
+                _ if has_expired && !socket.approval_sync => {
+                    legacy.get_or_insert_with(|| push_frame(&downgrade_expired(push), seq))
                 }
                 _ => whole.get_or_insert_with(|| push_frame(push, seq)),
             };
@@ -635,7 +651,7 @@ impl Drop for Registered<'_> {
 }
 
 /// Serves a WebSocket: requests in, answers and pushes out, until either side closes it.
-fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
+fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::Request) {
     let Some(key) = request.header("sec-websocket-key") else {
         http::respond(&mut stream, 400, "Bad Request", &[], b"");
         return;
@@ -672,6 +688,9 @@ fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
         return;
     };
     let (out, outgoing) = mpsc::channel();
+    let reply_out = out.clone();
+    let reply_waker = waiter.waker();
+    let in_flight = Arc::new(AtomicUsize::new(0));
     let id = live.shared.next_socket.fetch_add(1, Ordering::SeqCst);
     live.shared.sockets.locked().insert(
         id,
@@ -680,6 +699,7 @@ fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
             out,
             waker: waiter.waker(),
             deltas: peer_caps.is_some_and(|caps| caps.has_feature(Features::DELTAS)),
+            approval_sync: peer_caps.is_some_and(|caps| caps.has_feature(Features::APPROVAL_SYNC)),
         },
     );
     let _registered = Registered {
@@ -747,11 +767,58 @@ fn websocket(live: &Live, mut stream: TcpStream, request: http::Request) {
         });
         heard = Instant::now();
         asked = false;
+        let mut inline_wrote = false;
         for text in requests {
-            let answer = answer(live, &caller, peer_caps, &text);
-            if ws.send(Message::text(answer)).is_err() {
+            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                if ws
+                    .write(Message::text(frame_text(&failure(Value::Null, "Not JSON"))))
+                    .is_err()
+                {
+                    return;
+                }
+                inline_wrote = true;
+                continue;
+            };
+            let method = frame["method"].as_str().unwrap_or_default();
+            if is_concurrent_read(method) && try_acquire_slot(&in_flight) {
+                let worker_live = Arc::clone(live);
+                let worker_caller = caller.clone();
+                let reply_out = reply_out.clone();
+                let reply_waker = reply_waker.clone();
+                let active = Arc::clone(&in_flight);
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("server-rpc".into())
+                        .spawn(move || {
+                            let _counted = InFlight(active);
+                            let reply =
+                                answer_frame(&worker_live, &worker_caller, peer_caps, &frame);
+                            if reply_out
+                                .send(Outgoing::Text(Utf8Bytes::from(reply)))
+                                .is_ok()
+                            {
+                                reply_waker.wake();
+                            }
+                        });
+                if spawned.is_ok() {
+                    continue;
+                }
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                let reply = answer_text(live, &caller, peer_caps, &text);
+                if ws.write(Message::text(reply)).is_err() {
+                    return;
+                }
+                inline_wrote = true;
+                continue;
+            }
+            let reply = answer_frame(live, &caller, peer_caps, &frame);
+            if ws.write(Message::text(reply)).is_err() {
                 return;
             }
+            inline_wrote = true;
+        }
+        if inline_wrote && ws.flush().is_err() {
+            return;
         }
         if closing {
             // Reading on sends the close back and ends with the connection closed.
@@ -794,11 +861,68 @@ fn drain(ws: &mut WebSocket<TcpStream>) {
     }
 }
 
-/// The answer to one frame from a socket.
-fn answer(live: &Live, caller: &Caller, peer_caps: Option<Capabilities>, text: &str) -> String {
+struct InFlight(Arc<AtomicUsize>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn is_concurrent_read(method: &str) -> bool {
+    matches!(
+        method,
+        "messages.list"
+            | "chats.list"
+            | "projects.list"
+            | "approvals.list"
+            | "usage.get"
+            | "models.list"
+            | "update.get"
+            | "auth.devices"
+            | "agents.list"
+            | "settings.get"
+            | "server.info"
+            | "pairing.info"
+            | "events.since"
+    )
+}
+
+fn answer_text(
+    live: &Live,
+    caller: &Caller,
+    peer_caps: Option<Capabilities>,
+    text: &str,
+) -> String {
     let Ok(frame) = serde_json::from_str::<Value>(text) else {
         return frame_text(&failure(Value::Null, "Not JSON"));
     };
+    answer_frame(live, caller, peer_caps, &frame)
+}
+
+fn try_acquire_slot(in_flight: &AtomicUsize) -> bool {
+    let mut current = in_flight.load(Ordering::SeqCst);
+    while current < MAX_IN_FLIGHT {
+        match in_flight.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+    false
+}
+
+/// The answer to one frame from a socket.
+fn answer_frame(
+    live: &Live,
+    caller: &Caller,
+    peer_caps: Option<Capabilities>,
+    frame: &Value,
+) -> String {
     let id = frame.get("id").cloned().unwrap_or(Value::Null);
     let failed = |message: &str| frame_text(&failure(id.clone(), message));
     let Some(backend) = live.backend.upgrade() else {
@@ -823,7 +947,7 @@ fn answer(live: &Live, caller: &Caller, peer_caps: Option<Capabilities>, text: &
         Some(&caller),
         peer_caps,
         method,
-        &params_of(&frame),
+        &params_of(frame),
     ) {
         Ok(result) => frame_text(&Answer { id, result }),
         Err(e) => failed(&e.to_string()),
@@ -929,6 +1053,21 @@ fn push_changes(live: &Live, changes: &Receiver<Touched>) {
         }
         last_round = Some(Instant::now());
     }
+}
+
+fn downgrade_expired(push: &Push) -> Push {
+    let Push::MessageUpserted(message) = push else {
+        return push.clone();
+    };
+    let mut message = message.clone();
+    for part in &mut message.parts {
+        if let patchwork_protocol::messages::Part::Approval { state, .. } = part
+            && *state == patchwork_protocol::messages::ApprovalState::Expired
+        {
+            *state = patchwork_protocol::messages::ApprovalState::Denied;
+        }
+    }
+    Push::MessageUpserted(message)
 }
 
 /// A push's frame as the text sent on a socket: its name, its data and its number, in the order

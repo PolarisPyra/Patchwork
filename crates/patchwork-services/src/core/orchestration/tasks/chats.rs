@@ -4,7 +4,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -116,8 +115,14 @@ impl Runner {
                 Ok("Stopped.".into())
             }
             ANSWER => {
-                let target = target(core, &caller, args)?;
-                core.answer_for_dispatcher(&caller.id, &target.id, text(args, "answer"))
+                let target = resolve_target(core, &caller, args)?;
+                let approval_id = Some(text(args, "approval_id")).filter(|s| !s.is_empty());
+                core.answer_for_dispatcher(
+                    &caller.id,
+                    &target.id,
+                    text(args, "answer"),
+                    approval_id,
+                )
             }
             NOTIFY => {
                 let target = target(core, &caller, args)?;
@@ -376,8 +381,8 @@ impl Runner {
         stopped: &dyn Fn() -> bool,
     ) -> Result<String, Error> {
         let target = target(core, caller, args)?;
-        let flags = self.turn_flags(&caller.id)?;
-        let gone = || stopped() || flags.iter().any(|f| f.load(Ordering::SeqCst));
+        let stop = self.turn_stop_check(&caller.id)?;
+        let gone = || stopped() || stop();
         let asked = target
             .messages
             .iter()
@@ -443,21 +448,26 @@ fn clip_start(text: &str, limit: usize) -> String {
 
 /// The chat `args` names, which must be another chat a person started: in the caller's project,
 /// or in any for a dispatcher.
-fn target(core: &Core, caller: &Chat, args: &Value) -> Result<Chat, Error> {
+fn resolve_target(core: &Core, caller: &Chat, args: &Value) -> Result<Chat, Error> {
     let id = required(args, "chat_id")?;
     if id == caller.id {
         return Err("That is this chat".into());
     }
     let everywhere = core.is_dispatcher(&caller.id);
-    let chat = core
-        .store
+    core.store
         .chat(id)
         .filter(|t| t.parent.is_none() && (everywhere || t.project_id == caller.project_id))
-        .ok_or(if everywhere {
-            "No chat with that id; list_chats lists them"
-        } else {
-            "No chat with that id in this project"
-        })?;
+        .ok_or_else(|| {
+            if everywhere {
+                "No chat with that id; list_chats lists them".into()
+            } else {
+                "No chat with that id in this project".into()
+            }
+        })
+}
+
+fn target(core: &Core, caller: &Chat, args: &Value) -> Result<Chat, Error> {
+    let chat = resolve_target(core, caller, args)?;
     core.chat_app_visits(&caller.id, &chat.id);
     Ok(chat)
 }

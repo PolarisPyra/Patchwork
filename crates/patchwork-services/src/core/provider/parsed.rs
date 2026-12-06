@@ -71,6 +71,7 @@ pub enum Parsed {
         thread_id: String,
         request_id: Value,
     },
+    CancelRequest(Value),
     SlashCommands(Vec<ProviderSlashCommand>),
     /// A task the agent reports on: started, moved to the background, progressing, ended, or the
     /// set of those still running.

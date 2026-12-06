@@ -3,6 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use crate::core::system::Locked;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use serde_json::Value;
@@ -19,6 +20,7 @@ use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::goal;
 use crate::core::orchestration::output::stream::publish;
+use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::start::{Turn, TurnRequest};
 
 /// How an agent's turn ended, as `finish` needs to record it.
@@ -120,29 +122,38 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     // Forget the turn before announcing it. Queued messages remain persisted in the
     // chat until the user explicitly resumes them; unanswered steers were already
     // delivered to the agent and continue automatically if needed.
-    let (mut unanswered, queued) = turn.core.runner.with_run(&turn.chat_id, |run| {
-        // A retired idle turn may already have been replaced by a new one.
-        if run
-            .turn
-            .as_ref()
-            .is_some_and(|t| Arc::ptr_eq(&t.exited, &turn.exited))
-        {
-            run.turn = None;
-            // A call the user allowed through a hook was allowed for this turn only.
-            run.grants.clear();
-        }
-        // Queued messages stay in the chat as queued until the turn has finished.
-        // Steering messages the agent never answered continue automatically unless
-        // the turn was stopped; a stopped turn holds them as queued messages instead.
-        let unanswered = turn.steers.locked().drain(..).collect::<Vec<_>>();
-        let queued = std::mem::take(&mut *turn.queue.locked());
-        for message in &queued {
-            run.handed_over.remove(&message.message_id);
-        }
-        // With no turn left in the chat, nothing it was handed or allowed is kept.
-        run.forget_ended_turn();
-        (unanswered, queued)
-    });
+    let (mut unanswered, queued, lapsed, hook_waiters) =
+        turn.core.runner.with_run(&turn.chat_id, |run| {
+            let drained: Vec<(String, String)> = turn
+                .pending
+                .locked()
+                .drain()
+                .filter(|(_, p)| p.reply["async_question"] != true)
+                .map(|(id, p)| (id, p.message_id))
+                .collect();
+            let waiters: Vec<_> = drained
+                .iter()
+                .filter_map(|(id, _)| run.hooks.remove(id))
+                .collect();
+            if run
+                .turn
+                .as_ref()
+                .is_some_and(|t| Arc::ptr_eq(&t.exited, &turn.exited))
+            {
+                run.turn = None;
+                run.grants.clear();
+            }
+            let unanswered = turn.steers.locked().drain(..).collect::<Vec<_>>();
+            let queued = std::mem::take(&mut *turn.queue.locked());
+            for message in &queued {
+                run.handed_over.remove(&message.message_id);
+            }
+            run.forget_ended_turn();
+            (unanswered, queued, drained, waiters)
+        });
+    for waiter in hook_waiters {
+        let _ = waiter.send(HookDecision::Lapsed);
+    }
     // Taken from the queue, so marked queued here: the sender may not have saved the flag yet.
     hold_unanswered(
         &turn,
@@ -228,6 +239,24 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         // them: a stopped turn, or one that changed nothing, leaves the project as it was.
         if crate::core::checks::worth_checking(&turn.core.store, &turn.chat_id, last, status) {
             turn.core.check_after_turn(&turn.chat_id, last);
+        }
+    }
+    for (approval_id, message_id) in lapsed {
+        if cancelled {
+            crate::core::orchestration::approvals::diagnostics::note_lapsed_stop();
+        } else {
+            crate::core::orchestration::approvals::diagnostics::note_lapsed_crash();
+        }
+        if !segments.contains(&message_id) {
+            turn.publish(ChatEvent::ApprovalResolved {
+                message_id,
+                approval_id,
+                allowed: false,
+                answers: HashMap::new(),
+                rule: None,
+                auto: true,
+                expired: true,
+            });
         }
     }
     // On a thread of its own, so a slow hook does not hold up the next turn.

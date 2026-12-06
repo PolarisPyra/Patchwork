@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::inbound::is_approval_word;
 use super::outbound::outcome;
 use crate::core::provider::clip;
 use super::platform::Platform;
@@ -49,20 +50,15 @@ struct ResetNotice {
     pub message_id: String,
 }
 
-/// The core's notify methods the gateway calls.
 pub(crate) trait Notify {
-    /// Tells the pairings about `event` of a chat no conversation continues, when the
-    /// settings ask for it there and, unless they say always, you are away.
-    fn notify(&self, chat_id: &str, event: &ChatEvent);
+    fn notify(self: &Arc<Self>, chat_id: &str, event: &ChatEvent);
 
-    /// Sends `text` to the pairings, with buttons to mute the chat.
-    fn tell_finished(&self, chat: &Chat, text: &str);
+    fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>);
 
-    /// Answers the request a conversation was told about last with `text`, and says whether
-    /// there was one still waiting.
+    fn tell_finished(self: &Arc<Self>, chat: &Chat, text: &str);
+
     fn answer_notice(self: &Arc<Self>, platform: Platform, conversation: &str, text: &str) -> bool;
 
-    /// Answers the request `approval_id` with `text`, from a notice's button.
     fn answer_by_id(
         self: &Arc<Self>,
         platform: Platform,
@@ -71,40 +67,44 @@ pub(crate) trait Notify {
         text: &str,
     );
 
-    /// The request `approval_id` of `chat_id`, while its agent waits on it.
     fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval>;
 
-    /// Forgets the notices of a request that was answered, and tells their conversations how.
-    fn close_notices(&self, approval_id: &str, allowed: bool, answered: bool);
+    fn close_notices(self: &Arc<Self>, approval_id: &str, resolution: super::outbound::Resolution);
 
-    /// Stops the notices of the chat `rest` names, or of every chat in a project with
-    /// `project <id>`, and returns what to tell the conversation.
     fn mute_notices(&self, rest: &str) -> String;
 
-    /// Sets the chat `chat_id` to continue once its agent's usage limit resets, from a
-    /// notice's button, and returns what to tell the conversation.
     fn resume_at_reset(&self, chat_id: &str) -> String;
 
-    /// Deletes the usage notices of `chat_id` from the chat apps, on a thread of its own, so a
-    /// chat that has moved on shows no button to set it to continue.
     fn drop_reset_notices(&self, chat_id: &str);
 
-    /// The chat's title in quotes, and its project when it has one.
     fn heading(&self, chat: &Chat) -> String;
 }
 
 impl Notify for Core {
-    fn notify(&self, chat_id: &str, event: &ChatEvent) {
-        if let ChatEvent::ApprovalResolved {
-            approval_id,
-            allowed,
-            answers,
-            auto: false,
-            ..
-        } = event
-        {
-            self.close_notices(approval_id, *allowed, !answers.is_empty());
+    fn notify(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) {
+        if let ChatEvent::ApprovalResolved { approval_id, .. } = event {
+            if let Some(resolution) = super::outbound::Resolution::from_event(event) {
+                self.close_notices(approval_id, resolution);
+            }
             return;
+        }
+        if matches!(event, ChatEvent::TurnCompleted { .. }) {
+            let candidate_ids: Vec<String> = HUB
+                .lock()
+                .notices
+                .iter()
+                .filter(|n| n.chat_id == chat_id)
+                .map(|n| n.approval_id.clone())
+                .collect();
+            let mut expired_ids = Vec::new();
+            for id in candidate_ids {
+                if !expired_ids.contains(&id) && self.approval_waiting(chat_id, &id).is_none() {
+                    expired_ids.push(id);
+                }
+            }
+            for id in expired_ids {
+                self.close_notices(&id, super::outbound::Resolution::Expired);
+            }
         }
         let relevant = matches!(
             event,
@@ -125,7 +125,14 @@ impl Notify for Core {
         match event {
             ChatEvent::ApprovalRequested { approval, .. } => {
                 for place in self.chat_places() {
-                    self.show_request(&chat, approval, place.platform, &place.conversation);
+                    let core = Arc::clone(self);
+                    let chat = chat.clone();
+                    let approval = approval.clone();
+                    let platform = place.platform;
+                    let conversation = place.conversation;
+                    HUB.enqueue(platform, move || {
+                        core.show_request(&chat, &approval, platform, &conversation);
+                    });
                 }
             }
             ChatEvent::GoalUpdated { goal: Some(goal) } => {
@@ -147,26 +154,34 @@ impl Notify for Core {
                     reply: format!("/resume {chat_id}"),
                 };
                 for place in self.chat_places() {
-                    let sent = self.say_with(
-                        place.platform,
-                        &place.conversation,
-                        &text,
-                        std::slice::from_ref(&resume),
-                    );
-                    let Some(message_id) = sent else {
-                        continue;
-                    };
-                    let notice = ResetNotice {
-                        platform: place.platform,
-                        conversation: place.conversation,
-                        chat_id: chat_id.to_string(),
-                        message_id,
-                    };
-                    if let Err(error) =
-                        self.change_list(RESETS, |list: &mut Vec<ResetNotice>| list.push(notice))
-                    {
-                        log::warn!(error:% = error; "could not keep a usage notice: {{error}}");
-                    }
+                    let core = Arc::clone(self);
+                    let text = text.clone();
+                    let resume = resume.clone();
+                    let chat_id = chat_id.to_string();
+                    let platform = place.platform;
+                    let conversation = place.conversation;
+                    HUB.enqueue(platform, move || {
+                        let sent = core.say_with(
+                            platform,
+                            &conversation,
+                            &text,
+                            std::slice::from_ref(&resume),
+                        );
+                        let Some(message_id) = sent else {
+                            return;
+                        };
+                        let notice = ResetNotice {
+                            platform,
+                            conversation,
+                            chat_id,
+                            message_id,
+                        };
+                        if let Err(error) = core
+                            .change_list(RESETS, |list: &mut Vec<ResetNotice>| list.push(notice))
+                        {
+                            log::warn!(error:% = error; "could not keep a usage notice: {{error}}");
+                        }
+                    });
                 }
             }
             ChatEvent::TurnCompleted {
@@ -193,7 +208,61 @@ impl Notify for Core {
         }
     }
 
-    fn tell_finished(&self, chat: &Chat, text: &str) {
+    fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
+        let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
+        if !(always || self.away()) {
+            return;
+        }
+        let places: Vec<_> = self
+            .chat_places()
+            .into_iter()
+            .filter(|place| only_platform.is_none_or(|p| place.platform == p))
+            .collect();
+        if places.is_empty() {
+            return;
+        }
+        let chats = self.store().chats();
+        for chat in chats {
+            if chat.archived_at.is_some() {
+                continue;
+            }
+            let bound = !self.bound_conversations(&chat.id).is_empty();
+            let running = self.turn_running(&chat.id);
+            for message in &chat.messages {
+                if bound && self.asked_on_chat_app(&chat.id, &message.id) {
+                    continue;
+                }
+                for approval in &message.approvals {
+                    if approval.status != ApprovalStatus::Pending
+                        || approval.auto
+                        || approval.secret.is_some()
+                        || (!running && !approval.by_message)
+                    {
+                        continue;
+                    }
+                    let event = ChatEvent::ApprovalRequested {
+                        message_id: message.id.clone(),
+                        approval: approval.clone(),
+                    };
+                    if self.notice_kind(Place::ChatApps, &chat, &event).is_none() {
+                        continue;
+                    }
+                    for place in &places {
+                        let core = Arc::clone(self);
+                        let chat = chat.clone();
+                        let approval = approval.clone();
+                        let platform = place.platform;
+                        let conversation = place.conversation.clone();
+                        HUB.enqueue(platform, move || {
+                            core.show_request(&chat, &approval, platform, &conversation);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn tell_finished(self: &Arc<Self>, chat: &Chat, text: &str) {
         let mut buttons = vec![Button {
             label: "Mute this chat".to_string(),
             reply: format!("/mute {}", chat.id),
@@ -205,7 +274,14 @@ impl Notify for Core {
             });
         }
         for place in self.chat_places() {
-            self.say_with(place.platform, &place.conversation, text, &buttons);
+            let core = Arc::clone(self);
+            let text = text.to_string();
+            let buttons = buttons.clone();
+            let platform = place.platform;
+            let conversation = place.conversation;
+            HUB.enqueue(platform, move || {
+                let _ = core.try_say_with(platform, &conversation, &text, &buttons);
+            });
         }
     }
 
@@ -218,17 +294,34 @@ impl Notify for Core {
             .filter(|n| n.platform == platform && n.conversation == conversation)
             .map(|n| (n.chat_id.clone(), n.approval_id.clone()))
             .collect();
+        let mut live: Vec<(String, Approval)> = Vec::new();
         for (chat_id, approval_id) in told {
             match self.approval_waiting(&chat_id, &approval_id) {
-                Some(approval) => {
-                    self.answer(platform, conversation, &chat_id, &approval, text);
-                    return true;
-                }
-                // A request its turn left unanswered is no longer waiting.
+                Some(approval) => live.push((chat_id, approval)),
                 None => HUB.lock().notices.retain(|n| n.approval_id != approval_id),
             }
         }
-        false
+        match live.as_slice() {
+            [] => false,
+            [(chat_id, approval)] => {
+                if approval.questions.is_empty() && !is_approval_word(text) {
+                    return false;
+                }
+                self.answer(platform, conversation, chat_id, approval, text);
+                true
+            }
+            [_, _, ..] => {
+                if is_approval_word(text) {
+                    self.say(
+                        platform,
+                        conversation,
+                        "Several requests are waiting. Press a button on the request you want to answer.",
+                    );
+                    return true;
+                }
+                false
+            }
+        }
     }
 
     fn answer_by_id(
@@ -255,19 +348,21 @@ impl Notify for Core {
     }
 
     fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval> {
-        if !self.turn_running(chat_id) {
-            return None;
-        }
+        let running = self.turn_running(chat_id);
         self.store()
             .chat(chat_id)?
             .messages
             .iter()
             .flat_map(|m| m.approvals.iter())
-            .find(|a| a.id == approval_id && a.status == ApprovalStatus::Pending)
+            .find(|a| {
+                a.id == approval_id
+                    && a.status == ApprovalStatus::Pending
+                    && (running || a.by_message)
+            })
             .cloned()
     }
 
-    fn close_notices(&self, approval_id: &str, allowed: bool, answered: bool) {
+    fn close_notices(self: &Arc<Self>, approval_id: &str, resolution: super::outbound::Resolution) {
         let (closed, from) = {
             let mut state = HUB.lock();
             let (closed, kept) = std::mem::take(&mut state.notices)
@@ -277,19 +372,21 @@ impl Notify for Core {
             let from = if closed.is_empty() {
                 None
             } else {
-                state.answered.remove(approval_id)
+                state
+                    .answered
+                    .remove(approval_id)
+                    .map(|(platform, conversation, _)| (platform, conversation))
             };
             (closed, from)
         };
         for n in closed {
-            let text = outcome(
-                allowed,
-                answered,
-                from.as_ref(),
-                n.platform,
-                &n.conversation,
-            );
-            self.say(n.platform, &n.conversation, &text);
+            let text = outcome(resolution, from.as_ref(), n.platform, &n.conversation);
+            let core = Arc::clone(self);
+            let platform = n.platform;
+            let conversation = n.conversation;
+            HUB.enqueue(platform, move || {
+                core.say(platform, &conversation, &text);
+            });
         }
     }
 

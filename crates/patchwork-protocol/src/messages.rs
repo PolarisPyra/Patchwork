@@ -139,6 +139,7 @@ pub enum Part {
         state: ApprovalState,
         /// The answers by question id.
         answers: BTreeMap<String, Vec<String>>,
+        secret: bool,
     },
     /// The agent's checklist.
     Plan {
@@ -185,6 +186,8 @@ enum KnownPart {
         state: ApprovalState,
         #[serde(default)]
         answers: BTreeMap<String, Vec<String>>,
+        #[serde(default)]
+        secret: bool,
     },
     Plan {
         #[serde(default)]
@@ -219,6 +222,8 @@ enum KnownPartRef<'a> {
         questions: &'a [Question],
         state: ApprovalState,
         answers: &'a BTreeMap<String, Vec<String>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        secret: bool,
     },
     Plan {
         steps: &'a [PlanStep],
@@ -260,6 +265,7 @@ impl Serialize for Part {
                 questions,
                 state,
                 answers,
+                secret,
             } => KnownPartRef::Approval {
                 id,
                 title,
@@ -267,6 +273,7 @@ impl Serialize for Part {
                 questions,
                 state: *state,
                 answers,
+                secret: *secret,
             }
             .serialize(serializer),
             Self::Plan { steps } => KnownPartRef::Plan { steps }.serialize(serializer),
@@ -315,6 +322,7 @@ impl<'de> Deserialize<'de> for Part {
                 questions,
                 state,
                 answers,
+                secret,
             } => Self::Approval {
                 id,
                 title,
@@ -322,6 +330,7 @@ impl<'de> Deserialize<'de> for Part {
                 questions,
                 state,
                 answers,
+                secret,
             },
             KnownPart::Plan { steps } => Self::Plan { steps },
             KnownPart::Error { text } => Self::Error { text },
@@ -349,6 +358,7 @@ pub enum ApprovalState {
     Pending,
     Allowed,
     Denied,
+    Expired,
     /// A state added by a newer build that this one does not know yet.
     #[default]
     #[serde(other)]

@@ -282,7 +282,7 @@ fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) 
     };
     let remove = {
         let id = m.id.clone();
-        icon_button("remove", &m.id, "Remove queued message", IconName::X, t).on_click(cx.listener(
+        icon_button("remove", &m.id, "Move back to draft", IconName::X, t).on_click(cx.listener(
             move |_, _, _, cx| {
                 cx.emit(ChatEvent::RemoveQueued(id.clone()));
             },
