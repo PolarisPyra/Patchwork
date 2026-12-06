@@ -342,7 +342,7 @@ pub(super) fn explain(error: &str) -> String {
     }
 }
 
-/// The diagnostic version line copied when the Version row is tapped.
+/// The diagnostic line Copy diagnostics copies: both sides' versions, protocols and features.
 pub(super) fn version_copy_text(cx: &App) -> String {
     let local = Capabilities::current();
     let phone = format!(
@@ -355,11 +355,6 @@ pub(super) fn version_copy_text(cx: &App) -> String {
         Some(computer) => format!("{phone} \u{b7} Computer {computer}"),
         None => phone,
     }
-}
-
-/// The diagnostic version line copied when the PC row is tapped.
-pub(super) fn desktop_copy_text(cx: &App) -> Option<String> {
-    computer_version(cx).map(|computer| format!("Patchwork for PC {computer}"))
 }
 
 fn computer_version(cx: &App) -> Option<String> {

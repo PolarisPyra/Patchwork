@@ -642,8 +642,7 @@ fn message_row(
             shell.show_menu(Menu {
                 title: None,
                 items: vec![MenuItem::new("copy", "Copy", move |shell, cx| {
-                    loom_android::call("copy", &copied);
-                    shell.toast("Copied", None, cx);
+                    shell.copy(&copied, cx);
                 })],
             });
         });
