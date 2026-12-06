@@ -198,7 +198,8 @@ fn group(
 ) -> Div {
     let t = *theme(cx);
     let open = !w.archived_collapsed.contains(key);
-    let (toggle_key, ids) = (
+    let (toggle_key, key_toggle, ids) = (
+        key.to_string(),
         key.to_string(),
         inside.iter().map(|th| th.id.clone()).collect::<Vec<_>>(),
     );
@@ -216,13 +217,37 @@ fn group(
     .child(if folder {
         label.text_size(px(fs_md()))
     } else {
-        label.font_weight(FontWeight::MEDIUM)
+        label.font_weight(FontWeight::BOLD)
     })
     .on_click(cx.listener(move |this, _, _, cx| {
         if !this.archived_collapsed.remove(&toggle_key) {
             this.archived_collapsed.insert(toggle_key.clone());
         }
         cx.notify();
+    }))
+    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+        match event.keystroke.key.as_str() {
+            "enter" | "space" => {
+                if !this.archived_collapsed.remove(&key_toggle) {
+                    this.archived_collapsed.insert(key_toggle.clone());
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "left" => {
+                if this.archived_collapsed.insert(key_toggle.clone()) {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            "right" => {
+                if this.archived_collapsed.remove(&key_toggle) {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
     }));
     let header = w.with_menu(header, Row::Archived(ids), false, cx);
     div().flex_none().child(header).when(open, |s| {
@@ -255,7 +280,7 @@ fn archived_row(
     } else {
         (gpui::transparent_black(), t.tree_hover)
     };
-    let (id, restore_id) = (th.id.clone(), th.id.clone());
+    let (id, key_id, restore_id) = (th.id.clone(), th.id.clone(), th.id.clone());
     let target = Row::Chat(th.id.clone());
     let row = div()
         .id(SharedString::from(format!("archived-chat:{}", th.id)))
@@ -279,6 +304,7 @@ fn archived_row(
         .text_color(t.text)
         .bg(fill)
         .hover(move |s| s.bg(hover))
+        .focus(move |s| s.bg(hover))
         .cursor_pointer()
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(
@@ -316,6 +342,12 @@ fn archived_row(
                 .aria_label(agent_label(th.agent))
                 .child(agent_logo(th.agent, th.model.as_deref(), 14.)),
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.open_chat(&id, cx)));
+        .on_click(cx.listener(move |this, _, _, cx| this.open_chat(&id, cx)))
+        .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                this.open_chat(&key_id, cx);
+                cx.stop_propagation();
+            }
+        }));
     w.with_menu(row, target, false, cx).into_any_element()
 }

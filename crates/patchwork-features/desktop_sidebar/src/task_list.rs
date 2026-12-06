@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-11-29
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::collections::{HashMap, HashSet};
@@ -181,12 +180,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let task_id = p.id.clone();
         let key = SharedString::from(format!("project:{}", p.id));
         let group = SharedString::from(format!("project-row:{}", p.id));
-        // Shown on hover or focus, and always in the accessibility tree, over the end of the name.
-        let reveal = |b: Button| {
-            b.opacity(0.)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .focus(|s| s.opacity(1.))
-        };
         let hidden_work = if open {
             None
         } else {
@@ -215,18 +208,21 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .gap_1()
             .children(hidden_work)
             .when(sorted, |row| {
-                row.child(reveal(
+                row.child(
                     reveal_button(
                         &format!("undo-sort:{}", p.id),
                         format!("Undo sorting tasks in {} by provider", p.name),
                         IconName::ArrowCounterClockwise,
                         &t,
                     )
+                    .opacity(0.65)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.undo_sort_by_agent(&undo_id, cx);
                     })),
-                ))
+                )
             })
             .child(
                 reveal_button(
@@ -245,8 +241,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let clear = buttons * 28. + mark_width;
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
             .group(group.clone())
-            .pr(px(28. + mark_width))
-            .group_hover(group.clone(), move |s| s.pr(px(clear)))
+            .pr(px(clear))
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
             .pl_1p5()

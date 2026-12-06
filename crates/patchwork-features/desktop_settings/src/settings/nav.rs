@@ -300,7 +300,6 @@ impl SettingsDialog {
             .page_list
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
         let dialog = cx.entity().downgrade();
         let open: Open = Rc::new(move |id, _, cx| {
             // The dialog is gone only while it closes, when the click opens nothing.
@@ -316,7 +315,7 @@ impl SettingsDialog {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .children(page_groups(self.section, keyed, t, &open, window, cx))
+                .children(page_groups(self.section, t, &open, window, cx))
                 .into_any_element(),
         ]
     }
@@ -325,19 +324,14 @@ impl SettingsDialog {
 /// Opens the page with the id it is given, from a click on the page's item.
 type Open = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 
-/// Every group of pages as the kit's sidebar group, its pages as the kit's menu items.
-///
-/// The item of the page `section` is lit and its icon filled, and outlined when `keyed`. The
-/// group at `g` has the id `pages-{g}`, and its page at `p` the id `pages-{g}-0-{p}`.
 fn page_groups(
     section: &str,
-    keyed: bool,
     t: &Theme,
     open: &Open,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let (muted, ring) = (t.text_muted, t.accent);
+    let muted = t.text_muted;
     PAGES
         .chunk_by(|a, b| a.group == b.group)
         .enumerate()
@@ -350,13 +344,6 @@ fn page_groups(
                     .cursor_pointer()
                     .icon(if on { page.icon_on } else { page.icon })
                     .active(on)
-                    // The border is always there, so the outline does not move the item.
-                    .border_1()
-                    .border_color(if on && keyed {
-                        ring
-                    } else {
-                        gpui::transparent_black()
-                    })
                     .when(!on, |item| item.text_color(muted))
                     .on_click(move |_, window, cx| open(id, window, cx))
             });

@@ -5,7 +5,7 @@
 use patchwork_design_theme::logos::{agent_label, agent_logo};
 use gpui::component::Sizable as _;
 use gpui::component::progress::Progress;
-use gpui::{AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_model::provider::AgentKind;
 use patchwork_client::local::core::costs::{ChatCost, CostFilter, ProviderCost, Tally};
 
@@ -215,14 +215,13 @@ pub(super) fn row(id: usize, name: String, tally: &Tally, whole: &Tally, t: &The
 )]
 pub(super) fn series(agent: AgentKind, t: &Theme) -> Hsla {
     match agent {
-        AgentKind::Claude => rgb(0x00d9_7757).into(),
+        AgentKind::Claude => t.hues[0],
         AgentKind::Codex => t.text,
-        AgentKind::Api => rgb(0x004c_8df6).into(),
+        AgentKind::Api => t.accent,
         AgentKind::Antigravity => t.hues[1],
-        AgentKind::OpenCode => t.hues[0],
+        AgentKind::OpenCode => t.hues[2],
         AgentKind::Qwen => t.hues[5],
         AgentKind::Kimi => t.hues[4],
-        // Auggie, and any agent added later until it is given a colour of its own.
         _ => t.hues[3],
     }
 }
@@ -242,7 +241,7 @@ fn per_reply(tally: &Tally) -> String {
 fn mix(tally: &Tally) -> String {
     let prompt = tally.input + tally.cache_read + tally.cache_write;
     let ratio = if tally.output == 0 {
-        "In:out —".to_string()
+        "In:out n/a".to_string()
     } else {
         let r = prompt as f64 / tally.output as f64;
         if r >= 10. {
