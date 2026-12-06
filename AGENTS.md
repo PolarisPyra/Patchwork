@@ -57,6 +57,7 @@ Strip out generic AI-generated clutter and decorative chrome. Every element must
 - **No dividers.** Separate elements with whitespace and alignment rather than horizontal or vertical divider lines.
 - **No pills.** Do not add pill badges or chips for plain metadata; use muted text instead.
 - **No micro text below UI components.** If a label is self-explanatory, do not add helper text or subtitles underneath it.
-- **No animations or complex line art.** Do not add decorative motion or complex line-art illustrations.
+- **Motion explains, never decorates.** Animate only to show what changed or where something went: screens, sheets and menus sliding in and out, rows collapsing when removed or archived, selection checks appearing. Keep it short and use the platform's easing. No looping, pulsing, glowing or attention-seeking motion.
+- **No complex line art.** Do not add complex line-art illustrations.
 - **Don't wrap primitives in custom decoration.** Use native component states and theme tokens instead of floating accent strips, glowing pills, or extra container boxes.
 - **Consistent icons.** Every icon must have a repeatable semantic role. Do not add decorative icons to headings or labels to fill space.
