@@ -9,6 +9,7 @@ use std::time::Duration;
 use gpui::App;
 use loom_core::Element;
 use patchwork_design_theme::{fs_md, fs_lg, radius_lg, theme};
+use patchwork_mobile::shared::{Haptic, haptic};
 
 use super::Shell;
 use crate::screens;
@@ -264,24 +265,21 @@ impl Toast {
     pub(super) fn view(&self, cx: &App) -> Element {
         let t = theme(cx);
         let mut note = row()
-            .absolute()
-            .prop("left", 16.0_f32)
-            .prop("right", 16.0_f32)
-            .prop("bottom", 24.0_f32)
-            .with_key("toast")
-            .bg(t.bg_elevated)
+            .bg(t.text)
             .radius(patchwork_mobile::shared::CONTROL_RADIUS)
             .pad_h(16.0)
             .min_h(48.0)
-            .gap(12.0)
-            .with_child(text(self.text.clone()).size(fs_md()).fg(t.text).grow(1.0));
+            .gap(16.0)
+            .align("center")
+            .justify("center")
+            .with_child(text(self.text.clone()).size(fs_md()).fg(t.bg_app));
         if let Some(undo) = &self.undo {
             let undo = Rc::clone(undo);
             note = note.with_child(
                 text("Undo")
                     .size(fs_md())
                     .bold()
-                    .fg(t.accent_text)
+                    .fg(t.bg_app)
                     .pad_v(12.0)
                     .tap(move |shell, cx| {
                         shell.toast = None;
@@ -290,7 +288,14 @@ impl Toast {
                     }),
             );
         }
-        note
+        row()
+            .absolute()
+            .prop("left", 16.0_f32)
+            .prop("right", 16.0_f32)
+            .prop("bottom", 24.0_f32)
+            .with_key("toast")
+            .justify("center")
+            .with_child(note)
     }
 }
 
@@ -319,6 +324,13 @@ impl Shell {
             submit: Rc::new(submit),
         });
         self.refresh();
+    }
+
+    /// Puts `words` on the clipboard and says so.
+    pub(crate) fn copy(&mut self, words: &str, cx: &mut Cx<'_>) {
+        loom_android::call("copy", words);
+        haptic(Haptic::Confirm, cx);
+        self.toast("Copied", None, cx);
     }
 
     /// Shows `words` at the bottom of the screen for a few seconds, with Undo running `undo`

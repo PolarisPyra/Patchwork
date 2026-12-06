@@ -5,12 +5,11 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
-use patchwork_mobile::shared::{CONTROL_RADIUS, TOUCH};
+use patchwork_mobile::shared::CONTROL_RADIUS;
 
 use super::Page;
 use super::status::Tone;
-use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, icon, icon_button, row, text};
+use crate::ui::{Ui as _, col, icon, icon_button, row, text};
 
 /// How tall a small button stands.
 const SMALL_H: f32 = 36.0;
@@ -103,11 +102,6 @@ pub(super) fn ink(tone: Tone, t: &Theme) -> Hsla {
     }
 }
 
-/// The caret a row that opens a page ends with.
-pub(super) fn chevron(t: &Theme) -> Element {
-    icon("caret-right", 18.0, t.text_subtle)
-}
-
 /// A switch showing `on`.
 pub(super) fn switch(on: bool, t: &Theme) -> Element {
     let (track, knob, side) = if on {
@@ -124,36 +118,6 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
         .justify(side)
         .align("center")
         .with_child(row().w(20.0).h(20.0).radius(10.0).bg(knob))
-}
-
-/// One choice of a segmented control: its words, whether it is chosen, and what picking it does.
-pub(super) type Segment = (String, bool, Box<dyn Fn(&mut Shell, &mut Cx<'_>)>);
-
-/// A row of choices where the chosen one is filled with the accent.
-pub(super) fn segmented(segments: Vec<Segment>, t: &Theme) -> Element {
-    row()
-        .h(TOUCH)
-        .pad(3.0)
-        .gap(3.0)
-        .radius(CONTROL_RADIUS)
-        .bg(t.bg_hover)
-        .with_children(segments.into_iter().map(|(words, chosen, act)| {
-            let (fill, ink) = if chosen {
-                (t.accent, t.text_on_accent)
-            } else {
-                (t.bg_hover, t.text)
-            };
-            let words = text(words).size(fs_sm()).fg(ink);
-            row()
-                .grow(1.0)
-                .fill_h()
-                .justify("center")
-                .align("center")
-                .radius(CONTROL_RADIUS - 2.0)
-                .bg(fill)
-                .with_child(if chosen { words.bold() } else { words })
-                .tap(move |shell, cx| act(shell, cx))
-        }))
 }
 
 /// A small button labeled `words`, filled with the accent when `primary`.
