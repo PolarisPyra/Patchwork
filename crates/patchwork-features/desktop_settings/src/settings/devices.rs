@@ -63,9 +63,9 @@ fn described(device: &Device) -> String {
                 format!("v{}", caps.current)
             }
         }
-        Compatibility::PeerTooOld { .. } => format!("Outdated (v{}) — update app", caps.current),
+        Compatibility::PeerTooOld { .. } => format!("Outdated (v{}) · update app", caps.current),
         Compatibility::LocalTooOld { .. } => {
-            format!("Newer app (v{}) — update Patchwork", caps.current)
+            format!("Newer app (v{}) · update Patchwork", caps.current)
         }
     };
     format!("{base} · {status}")

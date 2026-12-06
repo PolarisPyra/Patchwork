@@ -362,7 +362,10 @@ pub(crate) fn chat_row(
                             .text_color(t.text_muted)
                             .opacity(0.)
                             .group_hover(group, |s| s.opacity(1.))
-                            .focus(|s| s.opacity(1.))
+                            .focus({
+                                let focus_bg = t.tree_hover;
+                                move |s| s.opacity(1.).bg(focus_bg)
+                            })
                             .child(icon(IconName::Archive, 15.))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {

@@ -475,7 +475,7 @@ pub(super) fn chart(
         }));
     let unit = if report.monthly { "month" } else { "day" };
     let peak = report.peak(by_cost).map_or_else(
-        || "—".into(),
+        || "None".into(),
         |b| {
             format!(
                 "{} · {}",

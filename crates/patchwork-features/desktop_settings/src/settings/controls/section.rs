@@ -87,7 +87,7 @@ impl RenderOnce for Section {
             .child(div().min_w_0().flex_1().children(self.title.map(|title| {
                 div()
                     .text_size(px(fs_md()))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(t.text)
                     .child(title)
             })))
@@ -112,20 +112,14 @@ impl RenderOnce for Section {
 
 /// Rows in one rounded, faintly tinted box, a line between each.
 pub fn card(rows: Vec<AnyElement>, t: &Theme) -> Div {
-    let border = t.border;
     div()
         .flex()
         .flex_col()
+        .gap_1()
         .overflow_hidden()
         .rounded(px(radius_lg()))
-        .border_1()
-        .border_color(border)
         .bg(tint(t))
-        .children(rows.into_iter().enumerate().map(move |(i, row)| {
-            div()
-                .when(i > 0, |d| d.border_t_1().border_color(border))
-                .child(row)
-        }))
+        .children(rows)
 }
 
 /// The card's fill: the window's back color showing faintly through the dialog's, so a card
