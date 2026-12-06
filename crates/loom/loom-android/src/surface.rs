@@ -53,7 +53,7 @@ impl Surface {
                 self.masks.insert(*id, mask);
             }
         }
-        for id in self.tree.walk() {
+        for id in commit.handlers_changed {
             let mask = self.mask(id);
             if self.masks.insert(id, mask).is_some_and(|old| old != mask) {
                 ops.push(Op::Update {
