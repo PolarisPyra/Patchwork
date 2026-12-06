@@ -3,6 +3,32 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.20] - 2026-12-06
+
+## What's Changed
+* refactor(client): move per-feature operations into ops/ by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/528
+* feat(client): keep chats, projects and recent messages in a disk cache by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/529
+* feat(chat): tasks in the composer's workspace row, kept across restarts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/531
+* fix(chat): show the goal border and Stop only while the goal runs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/532
+* feat(android): copy diagnostics and frame times from Settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/530
+* refactor(android): fold the mobile_* crates into patchwork-mobile by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/533
+* feat(android): keep a crash log on the phone by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/534
+* refactor(android): rename src to guest and java to host by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/535
+* build(android): build the APK with Gradle by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/536
+* refactor(android): port the host to Kotlin by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/537
+* feat(android): open the cached chats when launched offline by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/538
+* build(android): shrink the release APK with R8 and target SDK 36 by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/539
+* ci(android): compile the Kotlin host through R8 on every PR by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/540
+* refactor(android): give every screen its own folder by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/541
+* test(android): add test ids and an adb UI test by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/542
+* feat(android): keep long chats to a window of three pages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/543
+* test: remove every test and stop writing them by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/546
+* feat(sidebar): brighten a project's name on hover instead of filling its row by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/547
+* feat(chat): list queued messages above the composer and edit them in place by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/548
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.19...26.12.20
+
 ## [26.12.19] - 2026-12-05
 
 ## What's Changed
