@@ -30,6 +30,7 @@ pub(crate) enum Screen {
     Approvals,
     Archived,
     Settings,
+    Usage,
 }
 
 impl Screen {
@@ -42,6 +43,7 @@ impl Screen {
             Self::Approvals => "approvals",
             Self::Archived => "archived",
             Self::Settings => "settings",
+            Self::Usage => "usage",
         }
     }
 }

@@ -96,6 +96,9 @@ pub struct Chat {
     pub branch: Option<String>,
     #[serde(default)]
     pub checkpoint_ref: Option<String>,
+    /// Whether a `/goal` is being pursued, which the composer's moving border shows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_running: bool,
 }
 
 /// Params naming one chat.
