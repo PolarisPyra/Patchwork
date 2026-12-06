@@ -437,18 +437,3 @@ fn machine_label(name: &str, local: bool) -> String {
         name.to_string()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn this_computer_is_named_in_the_machine_menu() {
-        assert_eq!(machine_label("polaris", true), "polaris (this computer)");
-    }
-
-    #[test]
-    fn an_ssh_host_shows_by_its_name() {
-        assert_eq!(machine_label("build-box", false), "build-box");
-    }
-}

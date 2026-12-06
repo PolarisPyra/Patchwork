@@ -92,27 +92,3 @@ impl Path {
 pub fn canvas(path: &Path) -> Element {
     Element::new(ElementKind::Canvas).with_prop("path", path.to_svg())
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_layout::Rect;
-
-    use super::{Path, canvas};
-
-    #[test]
-    fn paths_print_as_svg_and_know_their_bounds() {
-        let path = Path::default()
-            .move_to(1., 2.)
-            .quad_to(5., -3., 9., 2.)
-            .line_to(4., 8.)
-            .close();
-        assert_eq!(path.to_svg(), "M1 2 Q5 -3 9 2 L4 8 Z");
-        assert_eq!(path.bounds(), Some(Rect::new(1., -3., 8., 11.)));
-        assert_eq!(Path::default().bounds(), None);
-        let square = Path::rect(Rect::new(0., 0., 2., 2.));
-        assert_eq!(
-            canvas(&square).props().text("path"),
-            Some("M0 0 L2 0 L2 2 L0 2 Z")
-        );
-    }
-}

@@ -103,11 +103,6 @@ keyring = { workspace = true, optional = true }
 # already builds, since xcap would also build PipeWire, which needs newer headers than the
 # AppImage's build machine has.
 xcap = { workspace = true, optional = true }
-
-[dev-dependencies]
-# Reads back the pairing QR code with the logo over it.
-rqrr = { version = "0.11", default-features = false }
-
 [features]
 default = ["engine", "keychain"]
 # Everything beside the platform, the harness and the providers the harness runs. The helper

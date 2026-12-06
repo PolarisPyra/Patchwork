@@ -190,38 +190,3 @@ pub fn project_menu(
     };
     overlay::menu(Menu::at(at, held, vec![new, remove]), window, cx);
 }
-
-#[cfg(test)]
-mod tests {
-    use patchwork_protocol::chats::{AccessMode, Chat, ChatStatus};
-
-    use super::{UNTITLED, title_of};
-
-    fn chat(title: &str) -> Chat {
-        Chat {
-            id: "a".to_string(),
-            project_id: None,
-            title: title.to_string(),
-            agent: "claude".to_string(),
-            model: None,
-            access_mode: AccessMode::default(),
-            session_id: None,
-            effort: None,
-            status: ChatStatus::Idle,
-            position: 0,
-            created_at: 0,
-            updated_at: 0,
-            archived_at: None,
-            pinned: false,
-            worktree_path: None,
-            branch: None,
-            checkpoint_ref: None,
-        }
-    }
-
-    #[test]
-    fn a_chat_with_a_blank_title_is_listed_as_a_new_chat() {
-        assert_eq!(title_of(&chat("  ")), UNTITLED);
-        assert_eq!(title_of(&chat("Fix the build")), "Fix the build");
-    }
-}

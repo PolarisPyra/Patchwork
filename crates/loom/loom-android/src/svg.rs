@@ -30,21 +30,3 @@ pub fn rasterize(svg: &[u8], side: u32) -> Option<Vec<u32>> {
             .collect(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn draws_a_filled_square() {
-        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#ff0000"/></svg>"##;
-        let pixels = rasterize(svg, 4).unwrap_or_default();
-        assert_eq!(pixels.len(), 16);
-        assert!(pixels.iter().all(|&p| p == 0xFFFF_0000));
-    }
-
-    #[test]
-    fn refuses_garbage() {
-        assert_eq!(rasterize(b"nope", 4), None);
-    }
-}

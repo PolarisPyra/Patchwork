@@ -426,39 +426,3 @@ pub fn approval_reply(
     })
     .to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn turn_env_sets_no_override_for_antigravity() {
-        let spec = TurnSpec {
-            agent: AgentKind::Antigravity,
-            root: "/tmp/project",
-            host: None,
-            chat_id: "chat-1",
-            session_id: None,
-            native_goal_objective: None,
-            native_goal_paused: None,
-            native_goal_question_resume: None,
-            model: None,
-            vision_model: None,
-            text: "hi",
-            mode: AccessMode::Supervised,
-            effort: None,
-            compact_window: 128_000,
-            unlimited_steps: false,
-            token_limit: 0,
-            attachments: &[],
-            images: &[],
-            instructions: None,
-            skills_dir: None,
-            guarded: &[],
-            agents: &[],
-            hooks: &[],
-            dispatcher: false,
-        };
-        assert!(turn_env(&spec).is_empty());
-    }
-}

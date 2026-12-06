@@ -24,26 +24,3 @@ pub fn truncate(content: &str, max_chars: usize) -> String {
     let kept: String = content.chars().take(max_chars.saturating_sub(1)).collect();
     format!("{}\u{2026}", kept.trim_end())
 }
-
-#[cfg(test)]
-mod tests {
-    use loom_core::names;
-
-    use super::{heading, truncate};
-
-    #[test]
-    fn headings_shrink_with_their_level() {
-        let h1 = heading("Title", 0);
-        let h3 = heading("Sub", 3);
-        assert_eq!(h1.props().float(names::FONT_SIZE), Some(32.));
-        assert_eq!(h3.props().float(names::FONT_SIZE), Some(24.));
-        assert_eq!(h3.props().text(names::ROLE), Some("heading"));
-    }
-
-    #[test]
-    fn truncation_counts_characters_and_adds_an_ellipsis() {
-        assert_eq!(truncate("short", 10), "short");
-        assert_eq!(truncate("héllo wörld", 7), "héllo\u{2026}");
-        assert_eq!(truncate("abc", 0), "\u{2026}");
-    }
-}

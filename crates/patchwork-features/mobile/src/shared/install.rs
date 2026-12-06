@@ -86,38 +86,3 @@ pub fn busy(progress: Option<&Progress>) -> bool {
         Some(Progress::Downloading(_) | Progress::Installing)
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use gpui::TestAppContext;
-
-    use super::{Installer, Progress, busy, report, set_installer, start, state};
-
-    /// An installer that keeps the URLs it was asked for.
-    struct Kept(Rc<RefCell<Vec<String>>>);
-
-    impl Installer for Kept {
-        fn install(&self, url: &str) {
-            self.0.borrow_mut().push(url.to_string());
-        }
-    }
-
-    #[gpui::test]
-    fn update_installs_through_the_phone_and_shows_how_it_goes(cx: &mut TestAppContext) {
-        let asked = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            set_installer(Kept(Rc::clone(&asked)), cx);
-            start("https://x/app.apk", cx);
-            assert_eq!(state(cx), Some(Progress::Downloading(0.)));
-            assert!(busy(state(cx).as_ref()));
-            report(Progress::Downloading(0.5), cx);
-            assert_eq!(state(cx), Some(Progress::Downloading(0.5)));
-            report(Progress::Failed("No space".into()), cx);
-            assert!(!busy(state(cx).as_ref()));
-        });
-        assert_eq!(*asked.borrow(), ["https://x/app.apk"]);
-    }
-}

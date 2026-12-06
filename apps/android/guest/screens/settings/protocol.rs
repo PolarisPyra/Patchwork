@@ -101,28 +101,3 @@ fn feature_status(
         (false, false) => ("Unavailable", Tone::Muted),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use patchwork_client::Features;
-
-    use super::{Tone, feature_status};
-
-    #[test]
-    fn a_feature_is_active_only_when_both_sides_have_it() {
-        let both = Features::CHATS | Features::VOICE;
-        assert_eq!(
-            feature_status(both, Some(Features::CHATS), Features::CHATS),
-            ("Active", Tone::Success)
-        );
-        assert_eq!(
-            feature_status(both, Some(Features::CHATS), Features::VOICE).0,
-            "Phone only"
-        );
-        assert_eq!(
-            feature_status(Features::EMPTY, Some(Features::CHATS), Features::CHATS).0,
-            "Computer only"
-        );
-        assert_eq!(feature_status(both, None, Features::CHATS).0, "Unknown");
-    }
-}

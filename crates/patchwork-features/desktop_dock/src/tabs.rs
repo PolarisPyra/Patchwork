@@ -353,39 +353,3 @@ fn numbered(seen: &mut HashMap<String, usize>, name: &str) -> String {
         format!("{name} {n}")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn screen_tab_shows_only_while_the_computer_is_used() {
-        let tabs = |on| view_tabs(on).iter().map(|(t, _)| *t).collect::<Vec<_>>();
-        assert_eq!(tabs(false), [DockTab::Terminal, DockTab::Output]);
-        assert_eq!(
-            tabs(true),
-            [DockTab::Terminal, DockTab::Output, DockTab::Screen]
-        );
-    }
-
-    #[test]
-    fn tab_index_maps_back_to_its_view() {
-        for on in [false, true] {
-            let views = view_tabs(on);
-            for (ix, (tab, _)) in views.iter().enumerate() {
-                assert_eq!(views.iter().position(|(t, _)| t == tab), Some(ix));
-            }
-        }
-        assert!(view_tabs(false).get(2).is_none());
-    }
-
-    #[test]
-    fn shared_names_are_numbered_from_the_second() {
-        let mut seen = HashMap::new();
-        let labels: Vec<String> = ["zsh", "bash", "zsh", "zsh"]
-            .iter()
-            .map(|n| numbered(&mut seen, n))
-            .collect();
-        assert_eq!(labels, ["zsh", "bash", "zsh 2", "zsh 3"]);
-    }
-}

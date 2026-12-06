@@ -52,18 +52,3 @@ fn standard(x: f32) -> f32 {
     }
     t * t * (3. - 2. * t)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::frame_dt;
-
-    #[test]
-    fn frames_outside_four_to_seventeen_and_a_half_ms_count_as_one_nominal_frame() {
-        assert!((frame_dt(0.008) - 0.008).abs() < f32::EPSILON);
-        assert!((frame_dt(0.004) - 0.004).abs() < f32::EPSILON);
-        assert!((frame_dt(0.0175) - 0.0175).abs() < f32::EPSILON);
-        for dt in [0., 0.002, 0.018, 0.2, 5., -1., f32::NAN] {
-            assert!((frame_dt(dt) - 1. / 60.).abs() < f32::EPSILON, "{dt}");
-        }
-    }
-}

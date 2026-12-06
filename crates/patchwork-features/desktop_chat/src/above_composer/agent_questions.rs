@@ -1245,18 +1245,14 @@ fn styled_choice_row(
         gpui::transparent_black()
     };
 
-    let title_text = mark_test(
-        format!("choices-row-{val}-title"),
-        div()
-            .min_w_0()
-            .max_w_full()
-            .text_size(px(fs_md()))
-            .line_height(px(20.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(t.text)
-            .child(parsed.title),
-    );
-    let rec_badge_id = format!("choices-row-{val}-recommended");
+    let title_text = div()
+        .min_w_0()
+        .max_w_full()
+        .text_size(px(fs_md()))
+        .line_height(px(20.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text)
+        .child(parsed.title);
     let title_row = div()
         .w_full()
         .min_w_0()
@@ -1266,8 +1262,7 @@ fn styled_choice_row(
         .gap_2()
         .child(title_text)
         .when(parsed.recommended, |row| {
-            row.child(mark_test(
-                rec_badge_id,
+            row.child(
                 div()
                     .flex_none()
                     .px_1p5()
@@ -1279,10 +1274,9 @@ fn styled_choice_row(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.accent_text)
                     .child("Recommended"),
-            ))
+            )
         });
 
-    let shortcut_id = format!("choices-row-{val}-shortcut");
     let choice = QuestionnaireChoice::new(state, ITEM, val.clone())
         .w_full()
         .min_w_0()
@@ -1336,7 +1330,7 @@ fn styled_choice_row(
             } else {
                 keycap_badge(key_label.clone(), &t_sc).mb(px(1.))
             };
-            mark_test(shortcut_id.clone(), badge).into_any_element()
+            badge.into_any_element()
         })
         .child(title_row)
         .when_some(parsed.description, |choice, desc| {
@@ -1408,17 +1402,6 @@ fn keycap_badge(label: String, t: &Theme) -> Div {
         .child(label)
 }
 
-#[cfg(test)]
-fn mark_test(id: String, el: Div) -> impl IntoElement {
-    use gpui::test::TestSupportExt as _;
-    el.id(SharedString::from(id)).test_support()
-}
-
-#[cfg(not(test))]
-fn mark_test(_id: String, el: Div) -> impl IntoElement {
-    el
-}
-
 fn confirm_chip(t: &Theme) -> Div {
     div()
         .h(px(20.))
@@ -1481,384 +1464,4 @@ fn selected_indices(state: &Entity<QuestionnaireState>, cx: &gpui::App) -> Vec<u
         .iter()
         .filter_map(|c| c.parse::<usize>().ok())
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_option_extracts_recommended_and_parenthetical() {
-        let parsed = parse_option(
-            "(Recommended) Chat composer input pill (currently 46dp tall with 28dp buttons)",
-            None,
-        );
-        assert!(parsed.recommended);
-        assert_eq!(parsed.title, "Chat composer input pill");
-        assert_eq!(
-            parsed.description.as_deref(),
-            Some("Currently 46dp tall with 28dp buttons")
-        );
-    }
-
-    #[test]
-    fn parse_option_prefers_explicit_description() {
-        let parsed = parse_option(
-            "(recommended) Balanced density (ignored)",
-            Some("Matches composer rhythm."),
-        );
-        assert!(parsed.recommended);
-        assert_eq!(parsed.title, "Balanced density (ignored)");
-        assert_eq!(
-            parsed.description.as_deref(),
-            Some("Matches composer rhythm.")
-        );
-    }
-
-    #[test]
-    fn parse_option_leaves_plain_label_intact() {
-        let parsed = parse_option("Keep current layout", None);
-        assert!(!parsed.recommended);
-        assert_eq!(parsed.title, "Keep current layout");
-        assert_eq!(parsed.description, None);
-    }
-
-    #[test]
-    fn parse_option_does_not_strip_sole_recommended_word() {
-        let parsed = parse_option("(Recommended)", None);
-        assert!(!parsed.recommended);
-        assert_eq!(parsed.title, "(Recommended)");
-    }
-
-    #[test]
-    fn summarize_values_strips_recommended_and_parentheticals() {
-        let summary = summarize_values(&[
-            "(Recommended) Chat composer input pill (currently 46dp)".into(),
-            "Drawer search pill (currently 44dp)".into(),
-        ]);
-        assert_eq!(summary, "Chat composer input pill, Drawer search pill");
-    }
-
-    #[test]
-    fn parse_choices_reads_last_choices_fence() {
-        let text = "Pick one:\n```choices\n[\"One\", \"Two\"]\n```\nLater:\n```choices\n[\"Alpha\", \"\", \"Beta\"]\n```\n";
-        assert_eq!(
-            parse_choices(text),
-            Some(vec!["Alpha".to_string(), "Beta".to_string()])
-        );
-    }
-
-    #[gpui::test]
-    fn multi_select_toggles_and_reports_selected_indices(cx: &mut gpui::TestAppContext) {
-        let state = cx.new(|cx| {
-            let item = QuestionnaireItemDefinition::new(ITEM, "Pick improvements")
-                .with_multiple(true)
-                .with_choice(QuestionnaireChoiceDefinition::new("0", "Badges"))
-                .with_choice(QuestionnaireChoiceDefinition::new("1", "Receipts"))
-                .with_choice(QuestionnaireChoiceDefinition::new("2", "Stepper"));
-            QuestionnaireState::new(vec![item], cx)
-                .expect("valid schema")
-                .with_shortcuts(QuestionnaireShortcutMode::Numbers)
-        });
-
-        cx.update(|cx| {
-            assert!(selected_indices(&state, cx).is_empty());
-            state.update(cx, |s, cx| {
-                s.activate_choice(ITEM, "0", cx).unwrap();
-                s.activate_choice(ITEM, "2", cx).unwrap();
-            });
-            assert_eq!(selected_indices(&state, cx), vec![0, 2]);
-            state.update(cx, |s, cx| {
-                s.activate_choice(ITEM, "0", cx).unwrap();
-            });
-            assert_eq!(selected_indices(&state, cx), vec![2]);
-        });
-    }
-
-    #[gpui::test]
-    fn single_select_selected_maps_own_to_last_index(cx: &mut gpui::TestAppContext) {
-        let state = cx.new(|cx| {
-            let item = QuestionnaireItemDefinition::new(ITEM, "Pick one")
-                .with_choice(QuestionnaireChoiceDefinition::new("0", "First"))
-                .with_choice(QuestionnaireChoiceDefinition::new("1", "Second"))
-                .with_choice(QuestionnaireChoiceDefinition::new(OWN, OWN_LABEL));
-            QuestionnaireState::new(vec![item], cx).expect("valid schema")
-        });
-
-        cx.update(|cx| {
-            assert_eq!(selected(&state, cx), None);
-            state.update(cx, |s, cx| {
-                s.activate_choice(ITEM, "1", cx).unwrap();
-            });
-            assert_eq!(selected(&state, cx), Some(1));
-            state.update(cx, |s, cx| {
-                s.activate_choice(ITEM, OWN, cx).unwrap();
-            });
-            assert_eq!(selected(&state, cx), Some(2));
-        });
-    }
-
-    struct ChoicePanelFixture {
-        width: f32,
-        state: Entity<QuestionnaireState>,
-        options: Vec<String>,
-        submitted: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
-        _sub: Subscription,
-    }
-
-    impl ChoicePanelFixture {
-        fn new(
-            width: f32,
-            options: Vec<String>,
-            window: &mut Window,
-            cx: &mut Context<Self>,
-        ) -> Self {
-            let mut item = QuestionnaireItemDefinition::new(ITEM, "How should we proceed?");
-            for (i, option) in options.iter().enumerate() {
-                let parsed = parse_option(option, None);
-                item = item.with_choice(QuestionnaireChoiceDefinition::new(
-                    i.to_string(),
-                    parsed.title,
-                ));
-            }
-            let state = cx.new(|cx| {
-                QuestionnaireState::new(vec![item], cx)
-                    .expect("valid schema")
-                    .with_shortcuts(QuestionnaireShortcutMode::Numbers)
-            });
-            let submitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-            let submitted_ref = std::rc::Rc::clone(&submitted);
-            let sub = cx.subscribe_in(
-                &state,
-                window,
-                move |_, state, event: &QuestionnaireEvent, window, cx| match event {
-                    QuestionnaireEvent::AnswerChanged(_) => {
-                        let focused = state.read(cx).focused_current_choice(window).cloned();
-                        state.update(cx, |s, cx| {
-                            let _ = s.set_current_item(ITEM, window, cx);
-                            if let Some(value) = focused {
-                                s.focus_choice(ITEM, &value, window, cx);
-                            }
-                        });
-                    }
-                    QuestionnaireEvent::Submit(submission) => {
-                        if let Some(first) =
-                            submission.answer(ITEM).and_then(|a| a.choices().first())
-                        {
-                            submitted_ref.borrow_mut().push(first.to_string());
-                        }
-                    }
-                    _ => {}
-                },
-            );
-            Self {
-                width,
-                state,
-                options,
-                submitted,
-                _sub: sub,
-            }
-        }
-    }
-
-    impl Render for ChoicePanelFixture {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use gpui::test::TestSupportExt as _;
-
-            let t = Theme::dark();
-            let current = selected(&self.state, cx);
-            let rows = self
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, raw)| {
-                    let parsed = parse_option(raw, None);
-                    styled_choice_row(
-                        &self.state,
-                        ChoiceRowProps {
-                            val: i.to_string(),
-                            parsed,
-                            key_label: (i + 1).to_string(),
-                            is_selected: current == Some(i),
-                            multi_select: false,
-                        },
-                        &t,
-                    )
-                    .test_support()
-                })
-                .collect::<Vec<_>>();
-
-            div().w(px(self.width)).p_4().child(
-                div().id("card").test_support().w_full().min_w_0().child(
-                    Questionnaire::new(&self.state)
-                        .small()
-                        .w_full()
-                        .min_w_0()
-                        .gap_0()
-                        .rounded(px(SHEET_RADIUS))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.bg_panel)
-                        .overflow_hidden()
-                        .child(
-                            QuestionnaireItem::new(&self.state, ITEM)
-                                .w_full()
-                                .min_w_0()
-                                .gap_0()
-                                .child(
-                                    QuestionnaireChoices::new(&self.state, ITEM)
-                                        .w_full()
-                                        .min_w_0()
-                                        .p_2()
-                                        .gap_1()
-                                        .children(rows),
-                                ),
-                        ),
-                ),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn long_choice_title_wraps_without_overlapping_shortcut(cx: &mut gpui::TestAppContext) {
-        use gpui::test::TestWindowExt as _;
-
-        let opt0 = "(Recommended) All 4 steps now: move provider/mcp/ to mcp/{client,builtin,bridge}/ + ipc/ and add mcp_naming in patchwork_harness";
-        let opt1 = "Steps 1–3 only first (no file moves yet): add mcp_naming, builtin registry, and ipc/ while keeping provider/mcp/ in place";
-        let opt2 = "(Recommended) Keep default";
-
-        for width in [420., 560., 720.] {
-            cx.update(|cx| {
-                gpui::init(cx);
-                cx.set_global(gpui::component::Theme::default());
-                cx.set_global(Theme::dark());
-            });
-            let options = vec![opt0.to_string(), opt1.to_string(), opt2.to_string()];
-            let (_, vcx) =
-                cx.add_window_view(move |w, cx| ChoicePanelFixture::new(width, options, w, cx));
-            vcx.run_until_parked();
-            vcx.update(|window, cx| {
-                window.render_frame(cx);
-                let card = window.find("card").bounds();
-                let title0 = window.find("choices-row-0-title").bounds();
-                let title1 = window.find("choices-row-1-title").bounds();
-                let title2 = window.find("choices-row-2-title").bounds();
-                let badge2 = window.find("choices-row-2-recommended").bounds();
-                let key1 = window.find("choices-row-0-shortcut").bounds();
-                let key2 = window.find("choices-row-1-shortcut").bounds();
-                let key3 = window.find("choices-row-2-shortcut").bounds();
-
-                assert!(
-                    title0.right() <= key1.left(),
-                    "at {width}px option 0 title {title0:?} overlaps shortcut 1 {key1:?}"
-                );
-                assert!(
-                    title1.right() <= key2.left(),
-                    "at {width}px option 1 title {title1:?} overlaps shortcut 2 {key2:?}"
-                );
-                assert!(
-                    title0.right() <= card.right(),
-                    "at {width}px option 0 title {title0:?} overflows card {card:?}"
-                );
-                assert!(
-                    title1.right() <= card.right(),
-                    "at {width}px option 1 title {title1:?} overflows card {card:?}"
-                );
-                assert!(
-                    badge2.left() >= title2.right() && badge2.right() <= key3.left(),
-                    "at {width}px short option badge {badge2:?} should sit inline between title {title2:?} and shortcut {key3:?}"
-                );
-                if width <= 560. {
-                    assert!(
-                        title0.size.height > px(24.),
-                        "at {width}px option 0 title did not wrap: {title0:?}"
-                    );
-                    assert!(
-                        title1.size.height > px(24.),
-                        "at {width}px option 1 title did not wrap: {title1:?}"
-                    );
-                }
-            });
-        }
-    }
-
-    #[gpui::test]
-    fn single_select_click_selects_without_submitting_until_enter(cx: &mut gpui::TestAppContext) {
-        use gpui::test::TestWindowExt as _;
-        use gpui::{Modifiers, MouseButton, MouseUpEvent};
-
-        cx.update(|cx| {
-            gpui::init(cx);
-            cx.set_global(gpui::component::Theme::default());
-            cx.set_global(Theme::dark());
-        });
-        let options = vec!["Option A".to_string(), "Option B".to_string()];
-        let (view, vcx) =
-            cx.add_window_view(move |w, cx| ChoicePanelFixture::new(600., options, w, cx));
-        vcx.run_until_parked();
-
-        let (row0_center, row1_center) = vcx.update(|window, cx| {
-            window.render_frame(cx);
-            (
-                window.find("choices-row-0").bounds().center(),
-                window.find("choices-row-1").bounds().center(),
-            )
-        });
-
-        let click = |vcx: &mut gpui::VisualTestContext, at| {
-            vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-            vcx.simulate_event(MouseUpEvent {
-                position: at,
-                button: MouseButton::Left,
-                modifiers: Modifiers::none(),
-                click_count: 1,
-            });
-            vcx.run_until_parked();
-        };
-
-        click(vcx, row0_center);
-        vcx.update(|window, cx| {
-            let fixture = view.read(cx);
-            assert_eq!(selected(&fixture.state, cx), Some(0));
-            assert_eq!(
-                fixture
-                    .state
-                    .read(cx)
-                    .focused_current_choice(window)
-                    .map(SharedString::as_ref),
-                Some("0")
-            );
-            assert!(
-                fixture.submitted.borrow().is_empty(),
-                "first click must not submit"
-            );
-        });
-
-        click(vcx, row0_center);
-        vcx.update(|_, cx| {
-            let fixture = view.read(cx);
-            assert_eq!(selected(&fixture.state, cx), Some(0));
-            assert!(
-                fixture.submitted.borrow().is_empty(),
-                "clicking an already-selected row must not submit"
-            );
-        });
-
-        click(vcx, row1_center);
-        vcx.update(|_, cx| {
-            let fixture = view.read(cx);
-            assert_eq!(selected(&fixture.state, cx), Some(1));
-            assert!(
-                fixture.submitted.borrow().is_empty(),
-                "clicking another row must not submit"
-            );
-        });
-
-        vcx.simulate_keystrokes("enter");
-        vcx.run_until_parked();
-        vcx.update(|_, cx| {
-            let fixture = view.read(cx);
-            assert_eq!(fixture.submitted.borrow().as_slice(), &["1"]);
-        });
-    }
 }

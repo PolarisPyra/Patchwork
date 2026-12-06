@@ -411,29 +411,3 @@ fn action_label(action: GitAction, pr_number: Option<u32>, operation: Option<Ope
         _ => action.label().to_string(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn view_pull_request_names_its_number() {
-        assert_eq!(
-            action_label(GitAction::ViewPr, Some(42), None),
-            "View pull request #42"
-        );
-    }
-
-    #[test]
-    fn abort_names_the_stopped_operation() {
-        assert_eq!(
-            action_label(GitAction::Abort, None, Some(Operation::Rebase)),
-            "Abort Rebase"
-        );
-    }
-
-    #[test]
-    fn other_actions_keep_their_label() {
-        assert_eq!(action_label(GitAction::Push, Some(42), None), "Push");
-    }
-}

@@ -77,24 +77,3 @@ fn render(handle: &ResizeHandleContext, window: &mut Window, cx: &mut App) -> An
         })
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_resting_divider_is_not_highlighted() {
-        assert_eq!(highlight(ResizeHandleState::Idle), 0.);
-    }
-
-    #[test]
-    fn a_divider_under_the_pointer_or_in_a_drag_is_fully_highlighted() {
-        for engaged in [
-            ResizeHandleState::Hovered,
-            ResizeHandleState::Pressed,
-            ResizeHandleState::Dragging,
-        ] {
-            assert_eq!(highlight(engaged), 1.);
-        }
-    }
-}

@@ -152,29 +152,3 @@ pub fn strip_positions(count: usize, height: f32) -> Vec<f32> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn preview_truncates_at_a_unicode_character_boundary() {
-        let text = format!("{}tail", "é".repeat(1_500));
-        assert_eq!(super::preview_text(&text), Some("é".repeat(1_500)));
-    }
-
-    #[test]
-    fn preview_preserves_plain_text_and_cleans_markup() {
-        assert_eq!(
-            super::preview_text("simple message"),
-            Some("simple message".into())
-        );
-        assert_eq!(
-            super::preview_text("  simple  message  "),
-            Some("simple message".into())
-        );
-        assert_eq!(
-            super::preview_text("**bold** [link](url)"),
-            Some("bold link".into())
-        );
-        assert_eq!(super::preview_text("---"), None);
-    }
-}

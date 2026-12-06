@@ -24,12 +24,5 @@ serde_json.workspace = true
 image = { version = "0.25", default-features = false }
 # Reads the pairing QR code out of a camera picture.
 rqrr = { version = "0.11", default-features = false }
-
-[dev-dependencies]
-# Lays out and draws views in a test window.
-gpui = { workspace = true, default-features = true, features = ["test-support"] }
-# Draws QR codes for the scanner's tests to read.
-qrcodegen.workspace = true
-
 [lints]
 workspace = true

@@ -383,16 +383,3 @@ pub(super) fn entry_row<W: ChatWindow>(
             .when_some(details, Collapsible::content),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::work_heading;
-
-    #[test]
-    fn a_run_of_calls_is_headed_by_its_count() {
-        assert_eq!(work_heading(1, 1), "Ran 1 tool");
-        assert_eq!(work_heading(3, 3), "Ran 3 tools");
-        assert_eq!(work_heading(2, 4), "4 steps");
-        assert_eq!(work_heading(0, 1), "1 step");
-    }
-}

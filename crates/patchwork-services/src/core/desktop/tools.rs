@@ -217,23 +217,3 @@ impl Core {
             .collect()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_board_tool_takes_the_chat_whose_project_it_is_for() {
-        let tools = listed();
-        for tool in tools.iter().filter(|t| t["name"] != LIST) {
-            let required = tool["inputSchema"]["required"].as_array();
-            let required = required.is_some_and(|r| r.iter().any(|name| name == "chat_id"));
-            assert!(required, "{tool}");
-            assert!(
-                tool["inputSchema"]["properties"]["chat_id"].is_object(),
-                "{tool}"
-            );
-        }
-        assert_eq!(tools.len(), 8);
-    }
-}

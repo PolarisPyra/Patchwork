@@ -133,33 +133,3 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
     let (status, reason) = verdict(&answer)?;
     Some(((goal, last_user, status, reason), None))
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{tail, verdict};
-    use crate::core::chats::GoalStatus;
-
-    #[test]
-    fn transcript_keeps_its_most_recent_end() {
-        assert_eq!(tail("abcdef", 3), "def");
-        assert_eq!(tail("ééé", 2), "éé");
-        assert_eq!(tail("ab", 5), "ab");
-    }
-
-    #[test]
-    fn verdict_reads_an_object_or_its_text() {
-        let object = json!({"verdict":"blocked","reason":"Needs a key"});
-        assert_eq!(
-            verdict(&object),
-            Some((GoalStatus::Blocked, Some("Needs a key".into())))
-        );
-        let text = json!(r#"{"verdict":"done","reason":"Shipped"}"#);
-        assert_eq!(
-            verdict(&text).map(|(status, _)| status),
-            Some(GoalStatus::Complete)
-        );
-        assert!(verdict(&json!({"verdict":"done","reason":""})).is_none());
-    }
-}

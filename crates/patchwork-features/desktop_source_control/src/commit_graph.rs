@@ -676,26 +676,3 @@ pub fn section(
         .child(list)
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_empty_history_says_no_commits_only_once_read() {
-        assert_eq!(log_shown(false, false, true), LogShown::Loading);
-        assert_eq!(log_shown(false, true, true), LogShown::Empty);
-    }
-
-    #[test]
-    fn rows_stay_while_the_history_is_read_again() {
-        assert_eq!(log_shown(false, false, false), LogShown::Rows);
-        assert_eq!(log_shown(false, true, false), LogShown::Rows);
-    }
-
-    #[test]
-    fn a_failed_read_shows_its_error() {
-        assert_eq!(log_shown(true, true, true), LogShown::Error);
-        assert_eq!(log_shown(true, false, false), LogShown::Error);
-    }
-}

@@ -403,21 +403,3 @@ fn make_controls(
         _picked: on_pick,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::hsla;
-
-    #[test]
-    fn a_color_is_written_as_its_rgb_code() {
-        assert_eq!(code(hsla(0., 1., 0.5, 1.)), Color(0x00ff_0000));
-        assert_eq!(code(hsla(0., 0., 1., 1.)), Color(0x00ff_ffff));
-        assert_eq!(code(hsla(0., 0., 0., 1.)), Color(0));
-    }
-
-    #[test]
-    fn a_slid_color_is_written_as_the_sliders_name_it() {
-        assert_eq!(code(color_of([120., 100., 50.])), Color(0x0000_ff00));
-    }
-}

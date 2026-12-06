@@ -14,9 +14,5 @@ categories.workspace = true
 gpui = { workspace = true, default-features = true }
 loom-core.workspace = true
 loom-platform.workspace = true
-
-[dev-dependencies]
-gpui = { workspace = true, default-features = true, features = ["test-support"] }
-
 [lints]
 workspace = true

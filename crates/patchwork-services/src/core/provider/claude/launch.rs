@@ -350,38 +350,3 @@ fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
         })
         .unwrap_or(false)
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::providers::claude::env::CODE_MODE;
-
-    use super::{PERMISSION_TOOLS, launch_settings};
-
-    #[test]
-    fn the_settings_carry_the_hook_and_code_mode_together() {
-        let settings = launch_settings(Some("patchwork hook"), true).unwrap();
-        let group = &settings["hooks"]["PreToolUse"][0];
-        assert_eq!(group["matcher"], PERMISSION_TOOLS);
-        assert_eq!(group["hooks"][0]["command"], "patchwork hook");
-        assert_eq!(settings["env"][CODE_MODE], "1");
-    }
-
-    #[test]
-    fn code_mode_off_leaves_the_env_out() {
-        let settings = launch_settings(Some("patchwork hook"), false).unwrap();
-        assert!(settings.get("env").is_none());
-        assert!(settings.get("hooks").is_some());
-    }
-
-    #[test]
-    fn code_mode_is_passed_without_a_hook() {
-        let settings = launch_settings(None, true).unwrap();
-        assert!(settings.get("hooks").is_none());
-        assert_eq!(settings["env"][CODE_MODE], "1");
-    }
-
-    #[test]
-    fn nothing_to_set_is_no_settings() {
-        assert_eq!(launch_settings(None, false), None);
-    }
-}

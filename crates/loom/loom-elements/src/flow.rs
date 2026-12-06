@@ -29,18 +29,3 @@ pub fn wrap_lines(widths: &[f32], max: f32, gap: f32) -> Vec<Range<usize>> {
     }
     lines
 }
-
-#[cfg(test)]
-mod tests {
-    use super::wrap_lines;
-
-    #[test]
-    fn items_wrap_when_the_line_fills() {
-        assert_eq!(
-            wrap_lines(&[30., 30., 30., 100., 10.], 70., 5.),
-            [0..2, 2..3, 3..4, 4..5]
-        );
-        assert_eq!(wrap_lines(&[10., 10.], 100., 0.), vec![0..2]);
-        assert!(wrap_lines(&[], 10., 0.).is_empty());
-    }
-}

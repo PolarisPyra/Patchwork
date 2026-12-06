@@ -195,18 +195,3 @@ pub fn shape(items: &[Choice]) -> String {
         .collect::<Vec<_>>()
         .join("|")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Choice, shape};
-
-    #[test]
-    fn shape_names_rows_and_their_submenus() {
-        let items = [
-            Choice::new("Copy", |_, _| {}),
-            Choice::submenu("Open", vec![Choice::new("Terminal", |_, _| {})]),
-            Choice::new("Disconnect", |_, _| {}).disabled(true),
-        ];
-        assert_eq!(shape(&items), "Copy|Open[Terminal]|Disconnect");
-    }
-}

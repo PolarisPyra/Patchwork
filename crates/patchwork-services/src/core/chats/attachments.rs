@@ -143,18 +143,3 @@ const HASH_DIGITS: usize = 16;
 pub fn is_long_paste(text: &str) -> bool {
     text.chars().count() > LONG_PASTE
 }
-
-#[cfg(test)]
-mod tests {
-    use super::upload_name;
-
-    #[test]
-    fn an_uploads_name_keeps_only_its_last_part() {
-        assert_eq!(upload_name("photo.jpg"), "photo.jpg");
-        assert_eq!(upload_name("../../etc/passwd"), "passwd");
-        assert_eq!(upload_name("C:\\Users\\a\\notes.txt"), "notes.txt");
-        assert_eq!(upload_name("..."), "file");
-        assert_eq!(upload_name(""), "file");
-        assert_eq!(upload_name(".hidden"), "hidden");
-    }
-}

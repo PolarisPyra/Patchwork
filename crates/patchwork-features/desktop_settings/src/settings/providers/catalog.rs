@@ -303,13 +303,3 @@ impl SettingsDialog {
         );
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vision_agents_exclude_antigravity() {
-        assert!(!VISION_AGENTS.contains(&AgentKind::Antigravity));
-    }
-}

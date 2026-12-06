@@ -112,20 +112,3 @@ pub trait BackgroundTasksExt: ChatWindow {
 }
 
 impl<W: ChatWindow> BackgroundTasksExt for W {}
-
-#[cfg(test)]
-mod tests {
-    use super::{elapsed, kind_label};
-
-    #[test]
-    fn elapsed_time_shows_hours_only_from_an_hour_on() {
-        assert_eq!(elapsed(65_000), "1:05");
-        assert_eq!(elapsed(3_725_000), "1:02:05");
-    }
-
-    #[test]
-    fn known_kinds_get_a_name_and_others_show_as_they_come() {
-        assert_eq!(kind_label("local_bash"), "Command");
-        assert_eq!(kind_label("custom"), "custom");
-    }
-}

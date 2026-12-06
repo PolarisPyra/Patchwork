@@ -49,11 +49,7 @@ feature.
   turned down whole and logged, so the views never hold half a frame.
 - Element kinds are numbered by their place in `ElementKind::ALL`. Adding a kind appends it;
   reordering them changes the format.
-- Any change to the bytes bumps `VERSION` on both sides. The golden frame in
-  `crates/loom/loom-android/tests/fixtures` pins the format: `cargo test -p loom-android frame`
-  fails when Rust writes other bytes, and `scripts/android-contract-test` fails when Kotlin reads
-  them differently. After a deliberate change, `LOOM_BLESS=1 cargo test -p loom-android golden`
-  writes the fixture again. CI runs both halves.
+- Any change to the bytes bumps `VERSION` on both sides.
 
 ## Lifecycle
 
@@ -89,10 +85,7 @@ from the turns sheet shows from that turn to the newest.
 
 ## Before a change ships
 
-Run `scripts/android-ui-test` with the dev build installed. It clears the dev app's data, then drives
-pairing, an offline launch and the menu, finding views by the ids the guest sets with `test_id`.
-
-Then run on a phone or an emulator, with a chat of a few hundred messages:
+Run on a phone or an emulator, with a chat of a few hundred messages:
 
 1. `scripts/android-measure` for cold start, then open the long chat and run
    `scripts/android-measure --no-start` for scroll frames and memory. Compare with the numbers

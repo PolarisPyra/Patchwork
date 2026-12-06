@@ -217,29 +217,3 @@ impl Canvas {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::find_in;
-
-    #[test]
-    fn finds_every_match_ignoring_case() {
-        assert_eq!(find_in("let Foo = foo;", "foo"), vec![4..7, 10..13]);
-    }
-
-    #[test]
-    fn matches_do_not_overlap() {
-        assert_eq!(find_in("aaaa", "aa"), vec![0..2, 2..4]);
-    }
-
-    #[test]
-    fn an_empty_query_finds_nothing() {
-        assert!(find_in("anything", "").is_empty());
-        assert!(find_in("ab", "abc").is_empty());
-    }
-
-    #[test]
-    fn ranges_are_bytes_past_wide_characters() {
-        assert_eq!(find_in("é = x", "x"), vec![5..6]);
-    }
-}

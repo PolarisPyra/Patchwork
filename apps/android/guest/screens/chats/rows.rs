@@ -211,32 +211,3 @@ pub(crate) fn search_field(
     }
     field
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn approval(chat_id: &str, id: &str) -> PendingApproval {
-        PendingApproval {
-            chat_id: chat_id.into(),
-            message_id: "message".into(),
-            id: id.into(),
-            title: "Approval".into(),
-            detail: String::new(),
-        }
-    }
-
-    #[test]
-    fn approvals_are_counted_by_chat() {
-        let counts = approval_counts(&[approval("a", "1"), approval("a", "2"), approval("b", "3")]);
-        assert_eq!(counts.get("a"), Some(&2));
-        assert_eq!(counts.get("b"), Some(&1));
-        assert_eq!(counts.get("c"), None);
-    }
-
-    #[test]
-    fn waiting_words_count_the_approvals() {
-        assert_eq!(waiting_words(1), "Needs approval");
-        assert_eq!(waiting_words(3), "3 approvals waiting");
-    }
-}

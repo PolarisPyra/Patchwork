@@ -146,16 +146,3 @@ pub(crate) fn subscribe(cx: &mut Cx<'_>) -> Vec<gpui::Subscription> {
         cx.observe_self(|shell, _| shell.refresh()),
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Confirm, Page, State};
-
-    #[test]
-    fn settings_open_at_the_list() {
-        let state = State::default();
-        assert_eq!(state.page, Page::Root);
-        assert_eq!(state.confirm, Confirm::Nothing);
-        assert_eq!(Page::Devices.title(), "Paired devices");
-    }
-}

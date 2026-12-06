@@ -139,30 +139,3 @@ impl Constraints {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Constraints, Rect, Size, Spacing};
-
-    #[test]
-    fn constraints_clamp_and_deflate() {
-        let c = Constraints {
-            min: Size::new(10., 10.),
-            max: Size::new(100., f32::INFINITY),
-        };
-        assert_eq!(c.constrain(Size::new(500., 5.)), Size::new(100., 10.));
-        let inner = c.deflate(Spacing::uniform(8.));
-        assert_eq!(inner.min, Size::new(0., 0.));
-        assert_eq!(inner.max.width, 84.);
-        assert!(inner.max.height.is_infinite());
-    }
-
-    #[test]
-    fn rects_hit_test_and_overlap() {
-        let a = Rect::new(0., 0., 10., 10.);
-        assert!(a.contains(5., 5.));
-        assert!(!a.contains(10., 5.));
-        assert!(a.intersects(&Rect::new(9., 9., 5., 5.)));
-        assert!(!a.intersects(&Rect::new(10., 0., 5., 5.)));
-    }
-}

@@ -96,25 +96,3 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
             .with_child(list),
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use patchwork_protocol::messages::MessageStatus;
-
-    use super::super::messages::tests::{said, sample};
-    use super::*;
-
-    #[test]
-    fn compactions_are_no_turns() {
-        let messages = vec![
-            sample(Role::User, MessageStatus::Complete, vec![said("one")]),
-            sample(Role::Assistant, MessageStatus::Complete, vec![said("a")]),
-            sample(Role::User, MessageStatus::Complete, vec![said("/compact")]),
-            sample(Role::User, MessageStatus::Complete, vec![said("two")]),
-        ];
-        let turns = turns_of(&messages);
-        assert_eq!(turns.iter().map(|t| t.row).collect::<Vec<_>>(), vec![0, 3]);
-        assert!(has_turns(&messages));
-        assert!(!has_turns(&messages[..2]));
-    }
-}

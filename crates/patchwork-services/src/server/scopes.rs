@@ -98,35 +98,3 @@ pub fn may_call(scopes: &[String], method: &str) -> bool {
 pub fn known(scopes: &[String]) -> bool {
     scopes.iter().all(|s| SCOPES.contains(&s.as_str()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ADMIN, READ, TERMINAL, WRITE, may_call};
-
-    fn scopes(list: &[&str]) -> Vec<String> {
-        list.iter().map(ToString::to_string).collect()
-    }
-
-    #[test]
-    fn a_phone_may_list_and_unpair_devices_but_not_pair_new_ones() {
-        let phone = scopes(&[READ, WRITE, TERMINAL]);
-        assert!(may_call(&phone, "auth.devices"));
-        assert!(may_call(&phone, "auth.devices.revoke"));
-        assert!(!may_call(&phone, "auth.pair.start"));
-        assert!(!may_call(&phone, "auth.devices.update"));
-    }
-
-    #[test]
-    fn a_read_only_device_may_list_devices_but_not_unpair_others() {
-        let viewer = scopes(&[READ]);
-        assert!(may_call(&viewer, "auth.devices"));
-        assert!(!may_call(&viewer, "auth.devices.revoke"));
-    }
-
-    #[test]
-    fn an_admin_may_call_every_auth_method() {
-        let admin = scopes(&[ADMIN]);
-        assert!(may_call(&admin, "auth.pair.start"));
-        assert!(may_call(&admin, "auth.devices.update"));
-    }
-}

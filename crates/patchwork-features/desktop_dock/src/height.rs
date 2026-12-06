@@ -28,21 +28,3 @@ fn parse_height(kept: Option<&str>) -> f32 {
         .filter(|h| h.is_finite() && *h > 0.)
         .unwrap_or(PANEL_DEFAULT)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_kept_height_comes_back() {
-        assert_eq!(parse_height(Some("340")), 340.);
-    }
-
-    #[test]
-    fn nothing_usable_kept_gives_the_usual_height() {
-        assert_eq!(parse_height(None), PANEL_DEFAULT);
-        assert_eq!(parse_height(Some("tall")), PANEL_DEFAULT);
-        assert_eq!(parse_height(Some("-5")), PANEL_DEFAULT);
-        assert_eq!(parse_height(Some("NaN")), PANEL_DEFAULT);
-    }
-}

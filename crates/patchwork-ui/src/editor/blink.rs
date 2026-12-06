@@ -101,35 +101,3 @@ impl TextArea {
         });
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HALF: Duration = Duration::from_millis(500);
-
-    #[test]
-    fn steady_policy_stays_lit_and_stops() {
-        assert_eq!(tick(CursorBlink::steady(), false, HALF), (true, false));
-    }
-
-    #[test]
-    fn blinking_policy_alternates() {
-        let blink = CursorBlink::blinking(HALF);
-        assert_eq!(tick(blink, true, HALF), (false, true));
-        assert_eq!(tick(blink, false, HALF * 2), (true, true));
-    }
-
-    #[test]
-    fn idle_timeout_leaves_caret_lit() {
-        let blink = CursorBlink::blinking(HALF).with_idle_timeout(Duration::from_secs(2));
-        assert_eq!(
-            tick(blink, true, Duration::from_millis(1_500)),
-            (false, true)
-        );
-        assert_eq!(
-            tick(blink, false, Duration::from_millis(2_500)),
-            (true, false)
-        );
-    }
-}

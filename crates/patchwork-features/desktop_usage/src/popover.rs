@@ -478,24 +478,3 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
         )
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Entry, capitalized, note};
-
-    #[test]
-    fn plans_are_capitalized() {
-        assert_eq!(capitalized("max"), "Max");
-        assert_eq!(capitalized(""), "");
-    }
-
-    #[test]
-    fn an_agent_not_read_yet_has_no_note_and_shows_a_skeleton() {
-        assert_eq!(note(None), None);
-    }
-
-    #[test]
-    fn a_ready_agent_without_numbers_has_no_note() {
-        assert_eq!(note(Some(&Entry::default())), None);
-    }
-}

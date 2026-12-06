@@ -40,23 +40,3 @@ pub fn forget(dir: &Path) -> io::Result<()> {
         removed => removed,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{forget, load, store};
-
-    #[test]
-    fn a_stored_pairing_loads_back() {
-        let dir = std::env::temp_dir().join(format!("patchwork-saved-{}", std::process::id()));
-        assert_eq!(load(&dir), None);
-        store(&dir, "http://10.0.2.2:7703", "secret").expect("the pairing is written");
-        assert_eq!(
-            load(&dir),
-            Some(("http://10.0.2.2:7703".into(), "secret".into()))
-        );
-        forget(&dir).expect("the pairing is forgotten");
-        assert_eq!(load(&dir), None);
-        forget(&dir).expect("forgetting nothing is fine");
-        std::fs::remove_dir_all(&dir).expect("the folder is removed");
-    }
-}

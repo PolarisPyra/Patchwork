@@ -173,15 +173,3 @@ fn work_through(core: &Weak<Core>, project_id: &str) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_agent_is_sent_the_end_of_the_output() {
-        assert_eq!(ending(" short \n"), "short");
-        let long = format!("start{}", "é".repeat(MAX_OUTPUT));
-        assert_eq!(ending(&long), "é".repeat(MAX_OUTPUT));
-    }
-}

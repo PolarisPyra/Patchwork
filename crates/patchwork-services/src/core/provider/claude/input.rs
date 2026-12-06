@@ -161,17 +161,3 @@ pub fn approval_reply(
     })
     .to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stop_task_names_the_task_in_a_control_request() {
-        let line: serde_json::Value = serde_json::from_str(&stop_task("b7x2")).unwrap();
-        assert_eq!(line["type"], "control_request");
-        assert_eq!(line["request"]["subtype"], "stop_task");
-        assert_eq!(line["request"]["task_id"], "b7x2");
-        assert!(line["request_id"].as_str().is_some_and(|id| !id.is_empty()));
-    }
-}

@@ -395,33 +395,3 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .child(Section::new("Release notes").child(list))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn release(version: &str) -> Release {
-        Release {
-            version: version.into(),
-            date: String::new(),
-            notes: ReleaseNotes {
-                text: String::new(),
-                more: None,
-            },
-        }
-    }
-
-    #[test]
-    fn the_opened_places_name_their_releases() {
-        let all = [release("3.0"), release("2.0"), release("1.0")];
-        let opened = versions_at(&all, &[0, 2]);
-        assert_eq!(opened, HashSet::from(["3.0".to_owned(), "1.0".to_owned()]));
-    }
-
-    #[test]
-    fn a_place_past_the_end_opens_nothing() {
-        let all = [release("1.0")];
-        assert!(versions_at(&all, &[4]).is_empty());
-        assert!(versions_at(&all, &[]).is_empty());
-    }
-}

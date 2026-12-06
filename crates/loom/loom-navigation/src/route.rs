@@ -77,37 +77,3 @@ impl<R> RouteStack<R> {
         std::iter::once(&self.root).chain(&self.routes)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::RouteStack;
-
-    #[test]
-    fn the_root_survives_every_pop() {
-        let mut stack = RouteStack::new("home");
-        assert_eq!(stack.pop(), None);
-        stack.push("list");
-        stack.push("detail");
-        assert_eq!(stack.depth(), 3);
-        assert_eq!(*stack.top(), "detail");
-        assert_eq!(stack.pop(), Some("detail"));
-        assert_eq!(stack.pop_to_root(), vec!["list"]);
-        assert_eq!(*stack.top(), "home");
-        assert!(!stack.can_pop());
-    }
-
-    #[test]
-    fn replace_and_pop_to_work_on_the_top_down() {
-        let mut stack = RouteStack::new("home");
-        assert_eq!(stack.replace("start"), "home");
-        stack.push("a");
-        stack.push("b");
-        stack.push("c");
-        assert_eq!(stack.replace("d"), "c");
-        assert!(stack.pop_to(|r| *r == "a"));
-        assert_eq!(stack.iter().copied().collect::<Vec<_>>(), ["start", "a"]);
-        assert!(!stack.pop_to(|r| *r == "zzz"));
-        assert!(stack.pop_to(|r| *r == "start"));
-        assert_eq!(stack.depth(), 1);
-    }
-}

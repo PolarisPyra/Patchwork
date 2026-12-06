@@ -21,10 +21,5 @@ gpui = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 vt100 = { workspace = true, default-features = true }
-
-[dev-dependencies]
-# Lays out and draws views in a test window.
-gpui = { workspace = true, default-features = true, features = ["test-support"] }
-
 [lints]
 workspace = true

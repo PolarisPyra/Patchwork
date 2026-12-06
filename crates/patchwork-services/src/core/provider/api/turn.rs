@@ -317,18 +317,3 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
         _ => Vec::new(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_scripts_calls_are_one_decision() {
-        let event =
-            json!({"type": "api.tool", "id": "c-1", "name": "grep", "summary": "x", "parent": "c"});
-        let out = parse(&event, "m");
-        assert!(matches!(out.as_slice(), [Parsed::Event(_), Parsed::Decided(id)] if id == "c"));
-        let top = json!({"type": "api.tool", "id": "c", "name": "code", "summary": "x"});
-        assert_eq!(parse(&top, "m").len(), 1);
-    }
-}

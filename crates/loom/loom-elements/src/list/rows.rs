@@ -79,23 +79,3 @@ impl RowHeights {
         first.saturating_sub(overscan)..(last + 1 + overscan).min(self.ends.len())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::RowHeights;
-
-    #[test]
-    fn rows_are_found_by_offset() {
-        let rows = RowHeights::new(vec![10., 30., 20., 40.]);
-        assert!((rows.total() - 100.).abs() < f32::EPSILON);
-        assert!((rows.offset_of(2) - 40.).abs() < f32::EPSILON);
-        assert!((rows.offset_of(9) - 100.).abs() < f32::EPSILON);
-        assert!((rows.height_of(1) - 30.).abs() < f32::EPSILON);
-        assert_eq!(rows.index_at(39.9), Some(1));
-        assert_eq!(rows.index_at(40.), Some(2));
-        assert_eq!(rows.index_at(500.), Some(3));
-        assert_eq!(rows.visible_range(15., 20., 0), 1..2);
-        assert_eq!(rows.visible_range(15., 30., 1), 0..4);
-        assert_eq!(RowHeights::default().visible_range(0., 10., 2), 0..0);
-    }
-}

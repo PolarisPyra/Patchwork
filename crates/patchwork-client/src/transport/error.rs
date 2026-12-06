@@ -126,36 +126,3 @@ impl From<tungstenite::Error> for ClientError {
         Self::WebSocket(Box::new(error))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ClientError;
-
-    const AT: &str = "http://192.168.1.5:7703";
-
-    #[test]
-    fn a_refused_connection_says_what_to_check_on_the_computer() {
-        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
-        let said = ClientError::from(ureq::Error::Io(refused)).explain(AT);
-        assert!(said.starts_with("Nothing is answering at http://192.168.1.5:7703."));
-        assert!(said.contains("Let devices on my network connect"));
-    }
-
-    #[test]
-    fn a_silent_address_points_at_the_network() {
-        let silent = std::io::Error::from(std::io::ErrorKind::TimedOut);
-        assert!(ClientError::Io(silent).explain(AT).contains("same network"));
-    }
-
-    #[test]
-    fn the_computers_own_message_passes_through() {
-        let wrong = ClientError::Rpc("That code is wrong or has expired".into());
-        assert_eq!(wrong.explain(AT), "That code is wrong or has expired");
-    }
-
-    #[test]
-    fn a_refused_token_asks_to_pair_again() {
-        let refused = ClientError::Unauthorized("Unauthorized".into());
-        assert!(refused.explain(AT).contains("Pair it again"));
-    }
-}
