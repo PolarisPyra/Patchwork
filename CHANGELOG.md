@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.24] - 2026-12-06
+
+## What's Changed
+* perf(loom): recompute event masks only for nodes whose handlers changed by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/565
+* perf(client): batch queued remote calls into one socket flush by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/566
+* fix(desktop): tidy settings and sidebar chrome, add keyboard control to archived chats by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/567
+* fix(permissions): harden command parsing, path and MCP tool matching by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/568
+* feat(approvals): sync and expire approvals across devices, update Android approvals and chat by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/569
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.23...26.12.24
+
 ## [26.12.23] - 2026-12-06
 
 ## What's Changed
