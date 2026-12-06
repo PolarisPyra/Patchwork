@@ -37,10 +37,10 @@ jobs:
       - name: Check the pages
         run: |
           node --check site/site.js
-          for page in $(grep -o '<loc>[^<]*' site/sitemap.xml | sed 's|<loc>https://[^/]*/||'); do
+          while IFS= read -r page; do
             [ -f "site/${page}index.html" ] \
               || { echo "::error::sitemap.xml names /$page, which has no index.html"; exit 1; }
-          done
+          done < <(grep -o '<loc>[^<]*' site/sitemap.xml | sed 's|<loc>https://[^/]*/||')
 
       # Installed before the deploy token is in any step's environment, from the lockfile in
       # .github/deploy: npm ci takes only the packages it records, each checked against the hash
