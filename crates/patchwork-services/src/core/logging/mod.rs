@@ -4,8 +4,6 @@
 //! [`crate::lifecycle::logging`]; this module re-exports them and adds [`system`] snapshots and
 //! [`Core::chat_report`] / [`Core::export_logs`].
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 mod report;

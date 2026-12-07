@@ -1,7 +1,5 @@
 //! Chats and their messages, as they are saved and sent.
 
-// Rust guideline compliant 2026-11-27
-
 mod chat;
 mod messages;
 mod standing;

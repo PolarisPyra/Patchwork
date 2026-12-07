@@ -2,8 +2,6 @@
 //! instructions it launches with, its process and input, how it ends, what a new app session
 //! does with turns the last one left behind, and resuming the ones the app's closing cut off.
 
-// Rust guideline compliant 2026-10-09
-
 pub(in crate::core::orchestration) mod chat_run;
 pub mod cli_env;
 pub(in crate::core::orchestration) mod end;

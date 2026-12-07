@@ -1,17 +1,15 @@
 //! The `devices` and `pair_codes` tables: the phones and computers paired with this one, and the
 //! codes a new one trades for its token. Only a hash of each token is kept.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_model::capability::Capabilities;
-use patchwork_model::device::DeviceAbout;
+use patchwork_domain::capability::Capabilities;
+use patchwork_domain::device::DeviceAbout;
 use patchwork_storage::devices;
 
 use super::store::Store;
 use super::err;
 use crate::core::Error;
 
-pub use patchwork_model::device::{CodeGrant, Device, PairedDevice};
+pub use patchwork_domain::device::{CodeGrant, Device, PairedDevice};
 
 impl Store {
     /// The paired devices, newest first.

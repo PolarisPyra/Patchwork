@@ -4,8 +4,6 @@
 //! outside Patchwork shows up as chats. Each imported chat keeps the CLI's
 //! session id, so follow-up messages resume the original conversation.
 
-// Rust guideline compliant 2026-10-09
-
 mod handoff;
 mod scan;
 mod types;

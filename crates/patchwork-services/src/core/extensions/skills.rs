@@ -10,8 +10,6 @@
 //!
 //! The skills folder: listing, mentioning, and mirroring skills into each agent, and watching for changes.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

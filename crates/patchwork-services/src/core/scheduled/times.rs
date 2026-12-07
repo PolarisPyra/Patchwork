@@ -1,7 +1,5 @@
 //! When a schedule next runs, how it reads in words, and what a tick does with a task.
 
-// Rust guideline compliant 2026-10-09
-
 use super::types::Task;
 use super::types::Weekday;
 use super::types::Schedule;

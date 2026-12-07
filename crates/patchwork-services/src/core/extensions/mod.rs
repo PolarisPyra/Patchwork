@@ -5,8 +5,6 @@
 //! [`skills`] for the instructions it loads by name, and [`hooks`] for the commands that run
 //! around its turns.
 
-// Rust guideline compliant 2026-10-09
-
 pub mod agents;
 pub mod hooks;
 pub mod skills;

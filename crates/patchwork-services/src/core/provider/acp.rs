@@ -3,8 +3,6 @@
 //! Static specs, binary discovery, and config option normalization live in
 //! `crate::providers::acp`; this module adapts them to `core`'s [`AgentProvider`] trait.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 

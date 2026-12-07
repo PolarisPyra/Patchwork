@@ -4,8 +4,6 @@
 //! always uses the default, which is what the agents and the backend read. The changed ones are
 //! kept in the app state under `sigils`.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use gpui::Global;

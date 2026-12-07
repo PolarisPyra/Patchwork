@@ -1,8 +1,6 @@
 //! Claude subscription limits from the claude.ai OAuth usage endpoint, using
 //! the token Claude Code stored when the user signed in.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

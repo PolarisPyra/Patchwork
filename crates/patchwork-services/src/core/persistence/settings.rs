@@ -1,7 +1,5 @@
 //! The `settings` and `projects` tables.
 
-// Rust guideline compliant 2026-10-09
-
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::json;

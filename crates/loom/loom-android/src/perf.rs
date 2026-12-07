@@ -1,7 +1,5 @@
 //! How long the guest takes to turn a change into a frame for the host, for diagnostics.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::time::Duration;
 

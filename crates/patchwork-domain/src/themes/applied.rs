@@ -1,7 +1,5 @@
 //! What the appearance settings come to: the palette, code colors, backdrop, text size and spacing.
 
-// Rust guideline compliant 2026-10-09
-
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};

@@ -1,8 +1,6 @@
 //! Discord: the gateway websocket for messages, slash commands and button presses, and the
 //! REST API to answer.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;

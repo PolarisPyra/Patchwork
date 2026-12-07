@@ -1,7 +1,5 @@
 //! One cached `agy acp` session probe for sign-in, plan tier, and default model.
 
-// Rust guideline compliant 2026-11-23
-
 use std::io::{BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;

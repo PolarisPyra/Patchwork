@@ -1,0 +1,176 @@
+use gpui::{App};
+use loom_core::{Element};
+use patchwork_client::{Session};
+use patchwork_ui::chat::image_markdown::{without_image_markdown};
+use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_lg, theme};
+use crate::shared::time::{needs_stamp, stamp_ms};
+use patchwork_protocol::messages::{Message, MessageStatus, Role};
+use crate::screens::chat::chips::{sent_chats, with_chips};
+use crate::screens::chat::{mention, running};
+use crate::shell::{Shell};
+use crate::ui::{markdown, Ui as _, col, icon, row, text};
+
+use super::text::{
+    message_text, is_compact_message, next_non_queued, prev_non_queued, compaction_state,
+    is_hidden_compaction_reply, context_before, compaction_text, is_image_name,
+};
+use super::blocks::{Rich, rich_blocks, formatted, tools};
+use super::approval::{ApprovalView, approval};
+use super::BUBBLE_INSET;
+
+/// The files a message was sent with: a mentioned chat by its title, which opens it, and any
+/// other file by its name.
+fn sent_files(names: &[String], cx: &App) -> Element {
+    let t = theme(cx);
+    let mut files = col().gap(4.0);
+    for (ix, name) in names.iter().enumerate() {
+        if let Some(title) = name.strip_suffix(" chat.md") {
+            let name = name.clone();
+            files = files.with_child(
+                text(format!("# {title}"))
+                    .with_key(format!("file-{ix}"))
+                    .size(fs_lg())
+                    .fg(t.accent_text)
+                    .lines(1)
+                    .tap(move |shell, cx| {
+                        let id = Session::get(cx)
+                            .chats
+                            .list
+                            .iter()
+                            .find(|c| mention::context_name(c) == name)
+                            .map(|c| c.id.clone());
+                        if let Some(id) = id {
+                            super::super::switch_to(shell, id, cx);
+                        }
+                    }),
+            );
+            continue;
+        }
+        files = files.with_child(
+            row()
+                .with_key(format!("file-{ix}"))
+                .gap(6.0)
+                .with_child(icon(
+                    if is_image_name(name) {
+                        "image"
+                    } else {
+                        "paperclip"
+                    },
+                    14.0,
+                    t.text_muted,
+                ))
+                .with_child(
+                    text(name.clone())
+                        .size(fs_sm())
+                        .fg(t.text_muted)
+                        .lines(1)
+                        .grow(1.0),
+                ),
+        );
+    }
+    files
+}
+
+/// Message `m`'s body: the person's bubble, or the agent's blocks.
+fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
+    let t = theme(cx);
+    if m.role == Role::User {
+        let shown = without_image_markdown(&message_text(m));
+        let mut bubble = col().bg(t.bubble).radius(radius_lg()).pad(12.0).gap(8.0);
+        let shown = shown.trim();
+        if !shown.is_empty() {
+            let words = text(shown.to_string())
+                .size(fs_lg())
+                .fg(t.text)
+                .prop("selectable", true);
+            let chats = sent_chats(m, cx);
+            bubble = bubble.with_child(with_chips(words, shown, &chats, cx));
+        }
+        if !m.attachments.is_empty() {
+            bubble = bubble.with_child(sent_files(&m.attachments, cx));
+        }
+        return col().align("end").pad_left(BUBBLE_INSET).with_child(bubble);
+    }
+    let mut blocks = col().gap(12.0);
+    for (ix, block) in rich_blocks(&m.parts).into_iter().enumerate() {
+        let element = match block {
+            Rich::Text(source) => col().gap(8.0).with_children(formatted(source, cx)),
+            Rich::Tools(calls) => tools(shell, &format!("{}:{ix}", m.id), &calls, cx),
+            Rich::Approval {
+                id,
+                title,
+                detail,
+                questions,
+                answers,
+                state,
+                secret,
+            } => approval(
+                shell,
+                &m.chat_id,
+                &m.id,
+                ApprovalView {
+                    id,
+                    title,
+                    detail,
+                    questions,
+                    recorded_answers: answers,
+                    state,
+                    secret,
+                },
+                cx,
+            ),
+            Rich::Error(message) => col()
+                .gap(4.0)
+                .with_child(text("Error").size(fs_sm()).bold().fg(t.danger))
+                .with_children(markdown::blocks(message, fs_lg(), t.danger, true, cx)),
+            Rich::Unsupported => text("Unsupported content \u{b7} update Patchwork to view")
+                .size(fs_sm())
+                .fg(t.text_muted),
+        };
+        blocks = blocks.with_child(element.with_key(format!("block-{ix}")));
+    }
+    if !m.attachments.is_empty() {
+        blocks = blocks.with_child(sent_files(&m.attachments, cx));
+    }
+    blocks
+}
+
+/// Message `ix`'s row, under a day stamp when the day changed; `None` for a queued message and
+/// the reply a compaction marker stands for.
+pub(super) fn message_row(
+    shell: &Shell,
+    messages: &[Message],
+    ix: usize,
+    now: u64,
+    cx: &App,
+) -> Option<Element> {
+    let t = theme(cx);
+    let m = messages.get(ix)?;
+    if m.status == MessageStatus::Queued || is_hidden_compaction_reply(messages, ix) {
+        return None;
+    }
+    let mut out = col().gap(12.0).with_key(format!("m:{}", m.id));
+    let before = prev_non_queued(messages, ix).map(|b| b.created_at);
+    if needs_stamp(before, m.created_at) {
+        out = out.with_child(
+            text(stamp_ms(m.created_at, now))
+                .size(fs_xs())
+                .fg(t.text_subtle)
+                .prop("text_align", "center")
+                .fill_w(),
+        );
+    }
+    if is_compact_message(m) {
+        let state = compaction_state(next_non_queued(messages, ix), running(cx));
+        return Some(
+            out.with_child(
+                text(compaction_text(state, context_before(messages, ix)))
+                    .size(fs_xs())
+                    .fg(t.text_muted)
+                    .prop("text_align", "center")
+                    .fill_w(),
+            ),
+        );
+    }
+    Some(out.with_child(body(shell, m, cx)))
+}

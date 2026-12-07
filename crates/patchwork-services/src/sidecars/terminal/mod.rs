@@ -5,8 +5,6 @@
 //! attaches again and gets the screen back. One no window shows is closed after two hours idle
 //! at its prompt, and closing one ends every process it started.
 
-// Rust guideline compliant 2026-10-09
-
 mod activity;
 mod launch;
 mod pty;

@@ -1,7 +1,5 @@
 //! The `Updates` state machine and background update polling.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

@@ -2,8 +2,6 @@
 //! dismissed or paused, and what a cut-off reply left running is ended, ready to be resumed:
 //! the tasks and calls it listed, and the agent process itself when the app was killed.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use crate::core::Error;
 use crate::core::persistence::Store;

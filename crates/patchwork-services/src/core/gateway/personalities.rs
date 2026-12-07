@@ -1,8 +1,6 @@
 //! The personalities a chat app's chats can talk in: one Markdown file each in the
 //! `personalities` folder of the config folder, named like the personality, holding how it talks.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use crate::core::Core;

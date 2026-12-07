@@ -2,8 +2,6 @@
 //! naming the projects, picking the one a chat starts in, and having its conversations told
 //! about the chats it starts or messages.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 
 use super::chats::busy;

@@ -1,8 +1,6 @@
 //! Pairing a device: the short code a person types or scans, trading it for a token of the
 //! device's own, and telling a token apart from the rest.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -15,7 +13,8 @@ use patchwork_protocol::Capabilities;
 use patchwork_protocol::devices::DeviceAbout;
 use sha2::{Digest, Sha256};
 
-use super::{Device, PairedDevice, PairingStore, scopes};
+use crate::core::persistence::Store;
+use super::{Device, PairedDevice, scopes};
 
 /// How long a pairing code lasts: long enough to walk to a phone and type it, short enough that
 /// a code seen over a shoulder is soon useless.
@@ -154,7 +153,7 @@ pub struct Made {
 ///
 /// Returns an error if any scope is unknown or if saving the code fails.
 pub fn start(
-    store: &dyn PairingStore,
+    store: &Store,
     scopes: Vec<String>,
     name: Option<&str>,
     now_ms: i64,
@@ -192,7 +191,7 @@ pub(crate) struct ClaimingDevice<'a> {
 
 /// Trades a pairing code for a new device and its token. The code works once.
 pub(crate) fn claim(
-    store: &dyn PairingStore,
+    store: &Store,
     guesses: &Guesses,
     code: &str,
     claiming: ClaimingDevice<'_>,

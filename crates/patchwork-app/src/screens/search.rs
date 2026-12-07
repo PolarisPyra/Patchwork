@@ -1,16 +1,13 @@
 //! What search lists, from the window's state: actions, then every chat and task by project,
 //! then the projects.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use patchwork_services::core::chats::Role as MessageRole;
-use patchwork_desktop_search::{Action, Item};
-use patchwork_desktop_settings::settings::{key_label, page_commands};
-use patchwork_design_theme::text::display_title;
+use crate::search::{Action, Item};
+use crate::settings::{key_label, page_commands};
+use patchwork_ui::text::display_title;
 
-use patchwork_desktop_chat::panes::Preset;
+use crate::chat::panes::Preset;
 use crate::window::Workspace;
 
 /// What search lists: actions, then every chat and task by project, then the projects.

@@ -1,8 +1,6 @@
 //! What a file a reply produced looks like: an image to draw, source text the diff list keeps, or
 //! a card. Paths are judged by name and size, and nothing is read but the metadata.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Component, Path};
 
 use serde::Serialize;

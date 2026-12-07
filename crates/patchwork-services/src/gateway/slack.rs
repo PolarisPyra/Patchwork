@@ -1,8 +1,6 @@
 //! Slack, through Socket Mode: events and button presses over a websocket the app token opens,
 //! and the Web API with the bot token to answer.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;

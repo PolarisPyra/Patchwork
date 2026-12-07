@@ -1,7 +1,5 @@
 //! The reply's own events: its text, and the calls it starts and finishes.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

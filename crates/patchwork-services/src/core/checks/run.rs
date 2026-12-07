@@ -1,8 +1,6 @@
 //! Running a project's check command: through the shell an agent's commands run in, in the
 //! project's folder, with a time limit, keeping the end of what it printed.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::io::Read;
 use std::process::Stdio;

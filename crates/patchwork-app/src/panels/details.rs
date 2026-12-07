@@ -2,11 +2,9 @@
 //! They are the right dock of the chat's gpui-kit dock area, which
 //! resizes them by their edge; the dock opens while there is something to show.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui::{AnyView, App, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*};
-use patchwork_design_theme::theme;
+use patchwork_ui::theme;
 
 use crate::window::Workspace;
 

@@ -1,7 +1,5 @@
 //! The gateway's settings, and what passes between it and the chat apps.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};

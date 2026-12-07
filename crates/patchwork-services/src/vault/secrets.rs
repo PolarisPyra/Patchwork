@@ -1,7 +1,5 @@
 //! The secrets in the vault: reading, saving, removing, and listing secret names.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use rusqlite::{OptionalExtension, params};
 

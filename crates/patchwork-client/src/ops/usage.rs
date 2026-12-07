@@ -1,7 +1,5 @@
 //! Subscription usage limits per agent.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,7 +1,5 @@
 //! Saving the app's settings, and what the rest of the backend does when they change.
 
-// Rust guideline compliant 2026-11-29
-
 use crate::core::system::Locked;
 use std::sync::Arc;
 
@@ -158,12 +156,10 @@ impl Core {
     }
 }
 
-/// Hands the agent paths and the computer use and screen switches to the code that reads them
-/// outside the settings; called whenever the settings are loaded or changed.
+/// Hands the agent paths to the code that reads them outside the settings; called whenever the
+/// settings are loaded or changed.
 pub(crate) fn follow(settings: &Settings) {
     crate::core::provider::set_agent_paths(&settings.agent_paths);
-    crate::core::computer::set_enabled(settings.computer_use);
-    crate::core::computer::set_seeing(settings.see_screen);
 }
 
 /// The top-level sections of the settings that differ, for `main.log`. Values are left out, since

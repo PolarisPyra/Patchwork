@@ -1,7 +1,5 @@
 //! Messages as clients see them, with their parts in the web client's kinds.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
@@ -9,7 +7,7 @@ use serde_json::Value;
 
 /// Who wrote a message, and what an agent asks the person: the same on the wire as they are
 /// saved.
-pub use patchwork_model::chats::{Question, QuestionOption, Role};
+pub use patchwork_domain::chats::{Question, QuestionOption, Role};
 
 /// Forward-compatible wire serde for [`Role`]: reads unknown future roles as [`Role::Assistant`]
 /// instead of failing `messages.list`.

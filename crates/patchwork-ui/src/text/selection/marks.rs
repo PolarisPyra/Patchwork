@@ -1,8 +1,6 @@
 //! Selecting all of and dropping the chat's selected text, through gpui-kit's window-wide text
 //! selection. Copying it is gpui-kit's too: its root copies the selection on Ctrl+C.
 
-// Rust guideline compliant 2026-11-30
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;

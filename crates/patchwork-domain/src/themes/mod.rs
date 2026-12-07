@@ -4,8 +4,6 @@
 //! The core reads and writes these files and settings; the views draw from them. Nothing here
 //! reads a file or the settings itself.
 
-// Rust guideline compliant 2026-10-09
-
 mod applied;
 mod backdrop;
 mod entry;

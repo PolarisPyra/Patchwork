@@ -3,8 +3,6 @@
 //! its screen back. The window attached last types into the shell. One no window holds is closed
 //! once it has sat idle at its prompt for [`UNATTENDED`].
 
-// Rust guideline compliant 2026-10-09
-
 use crate::sidecars::system::Locked;
 use std::collections::HashMap;
 use std::io::Write;

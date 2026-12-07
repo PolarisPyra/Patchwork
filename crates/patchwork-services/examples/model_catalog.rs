@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use patchwork_model::provider::AgentKind;
+use patchwork_domain::provider::AgentKind;
 use patchwork_services::core::provider::list_models;
 use serde_json::{Map, Value, json};
 

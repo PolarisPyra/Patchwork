@@ -12,8 +12,6 @@
 //! one that has gone quiet, is stuck rather than working, and stops holding the swarm open. agy
 //! names a used-up quota apart from any other failure (`QUOTA_RE`), and so does this.
 
-// Rust guideline compliant 2026-11-24
-
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::File;

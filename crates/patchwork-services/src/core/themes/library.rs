@@ -1,8 +1,6 @@
 //! The color schemes and animated backgrounds that can be picked, what the settings come to, and
 //! watching their folders so an edited file shows without a restart.
 
-// Rust guideline compliant 2026-10-09
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -10,7 +8,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
-use patchwork_model::themes::{Entry, Palette, SavedScene, SceneFile, Theme, ThemeFile, Unreadable};
+use patchwork_domain::themes::{Entry, Palette, SavedScene, SceneFile, Theme, ThemeFile, Unreadable};
 use notify::RecursiveMode;
 
 use crate::core::logging::THEME_LOG;

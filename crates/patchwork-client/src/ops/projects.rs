@@ -1,7 +1,5 @@
 //! Removing projects.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, BorrowAppContext as _};
 use patchwork_protocol::NoParams;
 use patchwork_protocol::app::ProjectParams;

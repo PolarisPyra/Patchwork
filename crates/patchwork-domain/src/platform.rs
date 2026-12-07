@@ -1,7 +1,5 @@
 //! The chat apps the gateway connects to, and the fields each one is set up with.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 /// A chat app Patchwork can be reached from.

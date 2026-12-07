@@ -1,7 +1,5 @@
 //! Whether it is dark now by the clock or by the sun, and how long until that changes.
 
-// Rust guideline compliant 2026-10-09
-
 use std::time::Duration;
 
 use chrono::{Datelike, Local, Timelike, Utc};

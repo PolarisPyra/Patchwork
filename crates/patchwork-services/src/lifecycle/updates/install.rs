@@ -2,8 +2,6 @@
 //! file on Linux, the exe on Windows, the app bundle on macOS. The running copy keeps going on
 //! the files it opened, and the new one runs from the next start.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use crate::platform::Error;

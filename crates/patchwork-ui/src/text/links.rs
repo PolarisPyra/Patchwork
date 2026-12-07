@@ -3,8 +3,6 @@
 //! A web or mail address goes to the browser or mail client, a file a reply names to the window,
 //! which shows it in its file panel, and a chat a message names to the window, which opens it.
 
-// Rust guideline compliant 2026-11-28
-
 use std::rc::Rc;
 
 use gpui::{App, Global, Window};

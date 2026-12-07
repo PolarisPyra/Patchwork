@@ -1,7 +1,5 @@
 //! One project's chats, pinned ones first, then newest first as the Patchwork orders them.
 
-// Rust guideline compliant 2026-10-09
-
 pub(crate) mod actions;
 pub(crate) mod rows;
 
@@ -10,9 +8,9 @@ use std::collections::HashSet;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::theme;
-use patchwork_mobile::shared::matches;
-use patchwork_mobile::shared::time::now_ms;
+use patchwork_ui::theme;
+use crate::shared::matches;
+use crate::shared::time::now_ms;
 
 use crate::shell::Shell;
 use crate::ui::{

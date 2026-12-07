@@ -1,7 +1,5 @@
 //! Antigravity (`agy acp`, Agent Client Protocol JSON-RPC over stdio).
 
-// Rust guideline compliant 2026-11-23
-
 mod agent;
 mod children;
 mod dispatch;

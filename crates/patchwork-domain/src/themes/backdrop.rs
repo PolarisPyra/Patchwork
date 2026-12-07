@@ -1,7 +1,5 @@
 //! What the Orchestrator page shows behind it: as Settings keeps it, and as it is drawn.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,5 @@
 //! Running `git` in a project folder, and the smallest questions asked of it.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use crate::platform::Error;
 use std::process::{Output, Stdio};

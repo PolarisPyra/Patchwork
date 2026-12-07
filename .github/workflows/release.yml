@@ -317,7 +317,7 @@ jobs:
       # re-run. Keep this step's name in step with retry.yml.
       - name: Build the app
         run: |
-          cargo build --release -p patchwork-services --bin patchwork-remote --no-default-features \
+          cargo build --release -p patchwork-runtime --bin patchwork-remote \
             --target-dir target/remote \
             --target aarch64-apple-darwin --target x86_64-apple-darwin &
           helpers=$!

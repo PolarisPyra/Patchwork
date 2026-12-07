@@ -11,7 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-patchwork-model.workspace = true
+patchwork-domain.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
 serde_json = { workspace = true, default-features = true }
 

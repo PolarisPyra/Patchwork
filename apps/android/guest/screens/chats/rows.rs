@@ -1,16 +1,13 @@
 //! The pieces the chat and project lists share: a chat's row and the search field.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::PendingApproval;
-use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, theme};
-use patchwork_mobile::shared::actions::title_of;
-use patchwork_mobile::shared::time::ago_ms;
-use patchwork_mobile::shared::{MARK, RowStatus, TOUCH, model_name};
+use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, theme};
+use crate::shared::time::ago_ms;
+use crate::shared::{MARK, RowStatus, TOUCH, model_name, title_of};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::shell::Shell;

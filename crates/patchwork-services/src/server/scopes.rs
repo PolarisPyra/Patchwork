@@ -3,8 +3,6 @@
 //! The server's own token has every scope; a paired device has the scopes it was given, and every
 //! call it makes is checked against them.
 
-// Rust guideline compliant 2026-10-09
-
 /// Every scope a token can carry.
 pub const SCOPES: [&str; 4] = [READ, WRITE, TERMINAL, ADMIN];
 

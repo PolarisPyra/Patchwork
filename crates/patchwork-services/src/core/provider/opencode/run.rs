@@ -1,7 +1,5 @@
 //! OpenCode 1.x: a turn is one `opencode run --format json`, whose JSON lines are read into agent events.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 use crate::core::events::ChatEvent;
 use crate::core::chats::{AccessMode, AttachmentKind, PlanStep, TokenUsage};

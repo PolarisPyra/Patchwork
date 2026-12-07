@@ -1,7 +1,5 @@
 //! The colors: each palette as a `Theme`, the look in use, and applying a new one.
 
-// Rust guideline compliant 2026-10-09
-
 #![cfg_attr(
     target_os = "android",
     allow(
@@ -15,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use gpui::{App, Global, Hsla, Rgba, SharedString, WindowAppearance, hsla};
-use patchwork_model::themes::{Applied, Color, Paint, Palette, Scheme, ThemeFile};
+use patchwork_domain::themes::{Applied, Color, Paint, Palette, Scheme, ThemeFile};
 use crate::sizes::{CORNER, DENSITY, FONTS, FONT_MONO, FONT_UI, MAX_RADIUS, RADIUS, TEXT_SCALE};
 
 /// The colors one of `theme.css`'s three palettes gives each token.
@@ -307,12 +305,6 @@ impl Theme {
     #[must_use]
     pub fn text_selection(&self) -> Hsla {
         self.accent.opacity(0.3)
-    }
-
-    /// Text marked in a field that does not have the keys: fainter than [`Self::text_selection`].
-    #[must_use]
-    pub fn text_selection_inactive(&self) -> Hsla {
-        self.text_selection().opacity(0.5)
     }
 
     /// A chip's text and background, by the sigil it starts with: a chat's `#` in the accent,

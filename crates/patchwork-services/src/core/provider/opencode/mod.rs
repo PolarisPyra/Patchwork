@@ -1,8 +1,6 @@
 //! OpenCode CLI (`opencode run --format json`), versions 1.x and 2.x. Each turn is one run that
 //! prints a JSON event per line and exits; nothing is written to its stdin.
 
-// Rust guideline compliant 2026-10-09
-
 mod agent;
 pub(crate) use agent::OpenCode;
 mod config;

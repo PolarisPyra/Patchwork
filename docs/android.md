@@ -1,7 +1,7 @@
 # The Android app
 
 How the phone app is split between Rust and Android, what each side promises the other, and what
-must hold before a change to it ships. [Layers](layers.md) covers the crates; this page covers the
+must hold before a change to it ships. [Architecture](architecture.md#layers) covers the crates; this page covers the
 boundary between the Rust guest and the Kotlin host.
 
 ## The split

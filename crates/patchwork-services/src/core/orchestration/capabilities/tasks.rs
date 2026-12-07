@@ -5,8 +5,6 @@
 //! did not run. Each is told with the application it belongs to, which is its project, where it
 //! stands, and the capabilities that act on it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 use std::path::Path;
 

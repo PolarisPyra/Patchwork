@@ -1,7 +1,5 @@
 //! The images a sent message's text holds as Markdown, which show with its attachments instead.
 
-// Rust guideline compliant 2026-10-09
-
 /// The text with the images written into it as `![name](</path>)` taken out; they show with the
 /// other attachments.
 #[must_use]

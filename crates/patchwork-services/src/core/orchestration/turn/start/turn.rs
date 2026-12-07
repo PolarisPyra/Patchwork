@@ -1,8 +1,6 @@
 //! What the reader of an agent's output needs to save and publish one turn's events, and the
 //! empty reply its output streams into.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::chats::{MessageExt};
 use crate::core::system::Locked;
 use super::running::{NativeTurn, Pending, RunningTurn, Settings};

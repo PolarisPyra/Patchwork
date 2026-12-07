@@ -3,8 +3,6 @@
 //! Only what the clients need to follow and drive a chat is here; every other method answers
 //! that this version does not have it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -24,7 +22,6 @@ use patchwork_protocol::methods::{
     ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn,
     UpdateChat,
 };
-use patchwork_protocol::pushes::Push;
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
 };
@@ -33,19 +30,14 @@ use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
 use super::wire::{agent_id, client_chat, client_messages};
-use super::{Handler, PairingStore, Touched, events};
 use crate::core::chats::{AccessMode, ApprovalStatus, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
 use crate::core::Core;
 use crate::core::updates::{UpdateState, UpdateStatus};
 use crate::platform::Error;
 
-impl Handler for Core {
-    fn pairing_store(&self) -> &dyn PairingStore {
-        self.store()
-    }
-
-    fn call(self: Arc<Self>, method: &str, params: &Value) -> Result<Value, Error> {
+impl Core {
+    pub(super) fn rpc_call(self: Arc<Self>, method: &str, params: &Value) -> Result<Value, Error> {
         let core = &self;
         match method {
             GetServerInfo::NAME => answer::<GetServerInfo>(params, |_| {
@@ -243,10 +235,6 @@ impl Handler for Core {
             }),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
-    }
-
-    fn pushes(&self, touched: &Touched) -> Vec<Push> {
-        events::client_pushes(self, touched)
     }
 }
 

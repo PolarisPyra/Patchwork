@@ -4,8 +4,6 @@
 //! reads and makes project folders, `media` says how a reply's files are shown, and `watch`
 //! follows changes to the open project. All file helpers are blocking.
 
-// Rust guideline compliant 2026-10-09
-
 mod files;
 mod manage;
 mod media;

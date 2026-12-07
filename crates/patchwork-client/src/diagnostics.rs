@@ -1,8 +1,6 @@
 //! What a person copies from Settings to report a problem: how the connection has gone, and
 //! what the session holds.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 

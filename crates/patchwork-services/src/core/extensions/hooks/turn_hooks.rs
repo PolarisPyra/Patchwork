@@ -1,7 +1,5 @@
 //! The hooks Patchwork runs itself around a turn, for every agent, with the turn in their environment.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::harness::hooks::run_hook_process;
 use super::{HookEvent, HookHandler, list};
 use crate::core::Error;

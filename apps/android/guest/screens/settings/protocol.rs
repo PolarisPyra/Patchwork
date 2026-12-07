@@ -1,12 +1,10 @@
 //! Settings' capabilities: the protocol both sides speak and the features they share.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Capabilities, Compatibility, Features, Session};
-use patchwork_design_theme::{fs_sm, theme};
-use patchwork_mobile::shared::compat::VERSION;
+use patchwork_ui::{fs_sm, theme};
+use crate::shared::compat::VERSION;
 
 use super::kit::{group, ink, item};
 use super::status::Tone;

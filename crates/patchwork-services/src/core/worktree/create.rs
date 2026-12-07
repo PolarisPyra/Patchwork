@@ -1,8 +1,6 @@
 //! Making a task's worktree on its first turn, giving a fork its own, and bringing back a
 //! parked one.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use crate::core::system::{new_id, ssh};
 use crate::core::chats::{Role, Chat};

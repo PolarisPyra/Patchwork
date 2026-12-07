@@ -4,10 +4,9 @@
 //! GPUI's app model for the session with a running Patchwork, and describes each screen as a Loom
 //! tree that Java brings its views in line with.
 
-// Rust guideline compliant 2026-10-09
-
 mod device;
 mod screens;
+mod shared;
 mod shell;
 mod start;
 pub mod storage;

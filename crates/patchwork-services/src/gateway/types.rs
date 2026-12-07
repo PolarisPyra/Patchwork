@@ -3,8 +3,6 @@
 //!
 //! The gateway's settings and records are the core's, and are re-exported here.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::atomic::AtomicBool;
 
 use crate::platform::Error;

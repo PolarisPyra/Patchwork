@@ -4,8 +4,6 @@
 //! Everything here is data and pure functions over it, with no files, processes or windows, so
 //! the desktop, the phone and the view crates share one set of types.
 
-// Rust guideline compliant 2026-11-27
-
 pub mod backgrounds;
 pub mod capability;
 pub mod chats;

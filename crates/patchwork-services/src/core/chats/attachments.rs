@@ -1,8 +1,6 @@
 //! Where a chat without a project works, what a message attaches, and text saved where the user
 //! picked.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{AttachmentExt};
 use crate::core::Error;
 use std::path::PathBuf;

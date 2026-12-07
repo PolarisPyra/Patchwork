@@ -2,8 +2,6 @@
 //! lists, and moving there the ones an earlier version made in the app's data folder; and whether
 //! the user was told where a project's tasks work.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use crate::core::system::ssh;

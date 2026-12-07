@@ -1,7 +1,5 @@
 //! Reading a tool call's arguments, paths, summary, and output, however agy names them.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::providers::core::{one_line, relative, summarize};
 use serde_json::Value;
 

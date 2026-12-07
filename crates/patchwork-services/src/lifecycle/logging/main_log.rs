@@ -1,7 +1,5 @@
 //! `main.log`: the app's own `log` messages, and its panics.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;

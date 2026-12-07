@@ -1,7 +1,5 @@
 //! The vault's ciphers: sealing and opening a secret, and the keys that do it.
 
-// Rust guideline compliant 2026-10-09
-
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

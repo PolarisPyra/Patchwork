@@ -1,7 +1,5 @@
 //! The workspace's state: the open chat, the views around it, and the window's regions.
 
-// Rust guideline compliant 2026-11-29
-
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 
@@ -17,16 +15,15 @@ use patchwork_services::core::projects::Project;
 use patchwork_services::core::chats::Message;
 use patchwork_services::core::vault::{Method, Status};
 use patchwork_services::core::projects::ProjectChanged;
-use patchwork_desktop_canvas::Canvas;
-use patchwork_desktop_chat::prelude::*;
-use patchwork_desktop_chat::{ChatUi, ChatView};
-use patchwork_desktop_orchestrator::{Orchestrator, OrchestratorBackdrop};
-use patchwork_desktop_source_control::ChangesView;
+use crate::canvas::Canvas;
+use crate::chat::{ChatUi, ChatView};
+use crate::orchestrator::{Orchestrator, OrchestratorBackdrop};
+use crate::source_control::ChangesView;
 use crate::row_menu::OpenMenu;
 use crate::nav::{Page, Place, View};
 use crate::panels::dock as place;
 
-pub use patchwork_desktop_sidebar::SIDEBAR_WIDTH;
+pub use crate::sidebar::SIDEBAR_WIDTH;
 
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
@@ -56,10 +53,10 @@ pub struct Workspace {
     /// gpui-kit's dock area the chat is drawn in, with the details beside it and the dock under it.
     pub(crate) chat_dock: crate::panels::ChatDock,
     /// The terminal and Output panel under the chat, which keeps whether it shows and its height.
-    pub(crate) dock: Entity<patchwork_desktop_dock::Dock>,
+    pub(crate) dock: Entity<crate::dock::Dock>,
     /// The sidebar and the chat, each drawn as its own view so a scroll in one leaves the other's frame.
-    pub(crate) sidebar: Entity<patchwork_desktop_sidebar::Sidebar>,
-    pub(crate) chat_view: Entity<ChatView<Workspace>>,
+    pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
+    pub(crate) chat_view: Entity<ChatView>,
     /// The status bar, so its spinner redraws only the bar as it turns, not the whole workspace.
     pub(crate) status_region: Entity<Region>,
     /// The sidebar's width beside the page, which the edge between them drags.
@@ -68,13 +65,13 @@ pub struct Workspace {
     pub(crate) theme_switch: Option<Task<()>>,
     /// The project whose look the app is drawn in.
     pub(crate) themed_project: Option<String>,
-    pub usage: Entity<patchwork_desktop_usage::Usage>,
+    pub usage: Entity<crate::usage::Usage>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
     /// The version whose update notification the user closed.
     pub(crate) update_dismissed: Option<String>,
     /// First-run setup, shown instead of everything else until the settings say it is done.
-    pub(crate) onboarding: Option<Entity<patchwork_desktop_onboarding::Onboarding>>,
+    pub(crate) onboarding: Option<Entity<crate::onboarding::Onboarding>>,
     /// The open right-click menu of a row, a tab or a pane, while the kit shows it.
     pub context_menu: Option<OpenMenu>,
     /// The window's title as last set: the app's name, then the open chat's title after a dash.
@@ -106,7 +103,7 @@ impl Workspace {
         let backdrop_region = cx.new(|cx| {
             Region::new(
                 &entity,
-                |w, _, cx| patchwork_desktop_chat::backdrop::backdrop_layer(w, cx),
+                |w, _, cx| crate::chat::backdrop::backdrop_layer(w, cx),
                 cx,
             )
         });
@@ -122,12 +119,11 @@ impl Workspace {
             cx.new(|cx| Region::new(&entity, |w, _, cx| w.status_bar(cx).into_any_element(), cx));
         let dock = place::new_panel(Arc::clone(&core), &settings, window, cx);
         let themed_project = settings.window.active_project_id.clone();
-        let credentials =
-            cx.new(|_| patchwork_desktop_dialogs::credential::CredentialDialog::default());
+        let credentials = cx.new(|_| crate::dialogs::credential::CredentialDialog::default());
         cx.subscribe_in(
             &credentials,
             window,
-            |this, _, _: &patchwork_desktop_dialogs::credential::Answered, window, cx| {
+            |this, _, _: &crate::dialogs::credential::Answered, window, cx| {
                 window.focus(&this.focus, cx);
             },
         )
@@ -169,7 +165,7 @@ impl Workspace {
             dialogs,
             update_dismissed,
             onboarding: None,
-            title: patchwork_design_theme::actions::APP_TITLE.into(),
+            title: patchwork_ui::actions::APP_TITLE.into(),
             context_menu: None,
             shown_error: None,
             shown_update: None,
@@ -259,7 +255,7 @@ impl Workspace {
         let focus = self.focus.clone();
         // Following the system, the app changes palette when the system does.
         cx.observe_window_appearance(window, |_, window, cx| {
-            patchwork_design_theme::follow(window.appearance(), cx);
+            patchwork_ui::follow(window.appearance(), cx);
         })
         .detach();
         cx.on_focus(&focus, window, |_, _, cx| {
@@ -328,35 +324,35 @@ impl std::ops::DerefMut for Workspace {
     }
 }
 
-impl ChatWindow for Workspace {
-    fn chat_view(&self) -> &Entity<ChatView<Self>> {
+impl Workspace {
+    pub(crate) fn chat_view(&self) -> &Entity<ChatView> {
         &self.chat_view
     }
 
-    fn show_chats_page(&mut self) {
+    pub(crate) fn show_chats_page(&mut self) {
         self.page = Page::Chats;
     }
 
-    fn show_changes_view(&mut self) {
+    pub(crate) fn show_changes_view(&mut self) {
         self.view = Some(View::Changes);
     }
 
-    fn permission_label(kind: PermissionKind) -> &'static str {
-        patchwork_desktop_settings::settings::kind_label(kind)
+    pub(crate) fn permission_label(kind: PermissionKind) -> &'static str {
+        crate::settings::kind_label(kind)
     }
 
-    fn scope_name(
+    pub(crate) fn scope_name(
         scope: &patchwork_services::core::permissions::PermissionScope,
         projects: &[Project],
     ) -> String {
-        patchwork_desktop_settings::settings::scope_name(scope, projects)
+        crate::settings::scope_name(scope, projects)
     }
 
-    fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
         crate::updates::restart(cx);
     }
 
-    fn reopen_settings(
+    pub(crate) fn reopen_settings(
         &mut self,
         section: Option<&str>,
         window: &mut Window,
@@ -366,7 +362,7 @@ impl ChatWindow for Workspace {
         self.open_settings(section, window, cx);
     }
 
-    fn ask_credentials(
+    pub(crate) fn ask_credentials(
         &mut self,
         request: patchwork_services::core::source_control::CredentialRequest,
         window: &mut Window,
@@ -376,23 +372,25 @@ impl ChatWindow for Workspace {
         dialog.update(cx, |d, cx| d.ask(request, window, cx));
     }
 
-    fn refresh_costs(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_costs(&mut self, cx: &mut Context<Self>) {
         if let Some(dialog) = self.settings_dialog(cx) {
-            dialog.update(
-                cx,
-                patchwork_desktop_settings::settings::SettingsDialog::refresh_costs,
-            );
+            dialog.update(cx, crate::settings::SettingsDialog::refresh_costs);
         }
     }
 
-    fn ask_granular(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let scope = patchwork_desktop_dialogs::granular::GranularScope::Chat(chat_id);
+    pub(crate) fn ask_granular(
+        &mut self,
+        chat_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = crate::dialogs::granular::GranularScope::Chat(chat_id);
         self.open_granular_dialog(scope, None, window, cx);
     }
 
-    fn context_menu(
+    pub(crate) fn context_menu(
         this: &Entity<Self>,
-        target: patchwork_desktop_chat::MenuTarget,
+        target: crate::chat::MenuTarget,
         menu: gpui::component::menu::PopupMenu,
         window: &mut Window,
         cx: &mut Context<gpui::component::menu::PopupMenu>,
@@ -400,7 +398,7 @@ impl ChatWindow for Workspace {
         Workspace::fill_menu(this, target.into(), menu, window, cx)
     }
 
-    fn open_file(
+    pub(crate) fn open_file(
         &mut self,
         path: &str,
         message: Option<Message>,
@@ -411,7 +409,7 @@ impl ChatWindow for Workspace {
         self.open_canvas(path, message, canvas_tab(diff), window, cx);
     }
 
-    fn open_file_at(
+    pub(crate) fn open_file_at(
         &mut self,
         path: &str,
         root: String,
@@ -423,93 +421,18 @@ impl ChatWindow for Workspace {
         self.open_canvas_at(path, root, message, canvas_tab(diff), window, cx);
     }
 
-    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Workspace::apply_theme(self, window, cx);
-    }
-
-    fn back_to_orchestrator(&mut self, cx: &mut Context<Self>) {
-        Workspace::back_to_orchestrator(self, cx);
-    }
-
-    fn can_go_back(&self) -> bool {
-        Workspace::can_go_back(self)
-    }
-
-    fn go_back(&mut self, cx: &mut Context<Self>) {
-        Workspace::go_back(self, cx);
-    }
-
-    fn load_git(&mut self, cx: &mut Context<Self>) {
-        Workspace::load_git(self, cx);
-    }
-
-    fn new_terminal_in(&mut self, cwd: String, window: &mut Window, cx: &mut Context<Self>) {
-        Workspace::new_terminal_in(self, cwd, window, cx);
-    }
-
-    fn on_update_change(&mut self, cx: &mut Context<Self>) {
-        Workspace::on_update_change(self, cx);
-    }
-
-    fn open_change(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        Workspace::open_change(self, path, window, cx);
-    }
-
-    fn open_chat(&mut self, id: &str, cx: &mut Context<Self>) {
-        Workspace::open_chat(self, id, cx);
-    }
-
-    fn open_rule(
-        &mut self,
-        scope: patchwork_services::core::permissions::PermissionScope,
-        rule_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        Workspace::open_rule(self, scope, rule_id, window, cx);
-    }
-
-    fn read_git(&mut self, sync: bool, cx: &mut Context<Self>) {
-        Workspace::read_git(self, sync, cx);
-    }
-
-    fn remember_project(&mut self, id: Option<String>, cx: &mut gpui::App) {
-        Workspace::remember_project(self, id, cx);
-    }
-
-    fn reveal_chat(&mut self, id: &str, cx: &mut Context<Self>) {
-        Workspace::reveal_chat(self, id, cx);
-    }
-
-    fn select_project(&mut self, id: &str, cx: &mut Context<Self>) {
-        Workspace::select_project(self, id, cx);
-    }
-
-    fn show_in_terminal(
-        &mut self,
-        launch: patchwork_services::core::terminal::Launch,
-        name: String,
-        cx: &mut Context<Self>,
-    ) {
-        Workspace::show_in_terminal(self, launch, name, cx);
-    }
-
-    fn shows_notes(&self, cx: &gpui::App) -> bool {
+    pub(crate) fn shows_notes(&self, cx: &gpui::App) -> bool {
         self.chat
             .as_ref()
             .is_some_and(|c| AppState::get(cx).chat_apps.dispatchers.contains(&c.id))
     }
-
-    fn sync_panel(&mut self, cx: &mut Context<Self>) {
-        Workspace::sync_panel(self, cx);
-    }
 }
 
 /// The file panel's tab for a file opened as its diff or as its code.
-fn canvas_tab(diff: bool) -> patchwork_desktop_canvas::CanvasTab {
+fn canvas_tab(diff: bool) -> crate::canvas::CanvasTab {
     if diff {
-        patchwork_desktop_canvas::CanvasTab::Diff
+        crate::canvas::CanvasTab::Diff
     } else {
-        patchwork_desktop_canvas::CanvasTab::Code
+        crate::canvas::CanvasTab::Code
     }
 }

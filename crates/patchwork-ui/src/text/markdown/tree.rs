@@ -1,8 +1,6 @@
 //! A tree in a reply, such as a folder layout drawn with `├──` and `└──`, drawn as gpui-kit's
 //! tree: folders open and close, and each row shows its icon.
 
-// Rust guideline compliant 2026-11-28
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

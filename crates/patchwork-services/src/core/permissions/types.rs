@@ -1,8 +1,6 @@
-//! What agents may do without asking, by scope, whose types live in `patchwork_model`.
+//! What agents may do without asking, by scope, whose types live in `patchwork_domain`.
 
-// Rust guideline compliant 2026-11-27
-
-pub use patchwork_model::permissions::{
+pub use patchwork_domain::permissions::{
     Effect, PermissionKind, PermissionRule, PermissionScope, PermissionSettings, RuleRef,
     ScopeRules,
 };

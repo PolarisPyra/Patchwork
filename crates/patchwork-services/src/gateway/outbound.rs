@@ -1,8 +1,6 @@
 //! What goes back out to chat apps: a chat's reply as it is written, the agent's requests, and
 //! the whole reply when the turn ends.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -18,11 +16,6 @@ use crate::core::Core;
 use crate::core::provider::clip;
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::chats::{Approval, ApprovalStatus, Message, MessageStatus, Role};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// How often the reply a chat app shows being written changes at most.
@@ -263,72 +256,23 @@ fn latest(text: &str, limit: usize) -> String {
     }
 }
 
-pub(crate) trait Outbound {
-    fn say(&self, platform: Platform, conversation: &str, text: &str);
-
-    fn say_with(
-        &self,
-        platform: Platform,
-        conversation: &str,
-        text: &str,
-        buttons: &[Button],
-    ) -> Option<String>;
-
-    fn try_say_with(
-        &self,
-        platform: Platform,
-        conversation: &str,
-        text: &str,
-        buttons: &[Button],
-    ) -> Result<Option<String>, ()>;
-
-    fn send_out(
-        self: &Arc<Self>,
-        envelope: ChatEventEnvelope,
-        working: &mut HashMap<String, Progress>,
-    );
-
-    fn show_sent(
-        self: &Arc<Self>,
-        chat_id: &str,
-        message: &Message,
-        from: Option<&(Platform, String)>,
-    );
-
-    fn show_writing(&self, conversation: &Binding, progress: &mut Progress, text: &str);
-
-    fn finish_writing(&self, conversation: &Binding, id: &str, reply: &str) -> bool;
-
-    fn asked_on_chat_app(&self, chat_id: &str, reply: &str) -> bool;
-
-    fn reply(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        status: MessageStatus,
-        error: Option<String>,
-    ) -> Option<String>;
-}
-
-impl Outbound for Core {
-    fn say(&self, platform: Platform, conversation: &str, text: &str) {
-        let _ = self.try_say_with(platform, conversation, text, &[]);
+impl Core {
+    pub(super) fn say(platform: Platform, conversation: &str, text: &str) {
+        let _ = Self::try_say_with(platform, conversation, text, &[]);
     }
 
-    fn say_with(
-        &self,
+    pub(super) fn say_with(
         platform: Platform,
         conversation: &str,
         text: &str,
         buttons: &[Button],
     ) -> Option<String> {
-        self.try_say_with(platform, conversation, text, buttons)
+        Self::try_say_with(platform, conversation, text, buttons)
             .ok()
             .flatten()
     }
 
-    fn try_say_with(
-        &self,
+    pub(super) fn try_say_with(
         platform: Platform,
         conversation: &str,
         text: &str,
@@ -442,7 +386,7 @@ impl Outbound for Core {
                         }
                         ChatEvent::ApprovalResolved { approval_id, .. } => {
                             if let Some(resolution) = Resolution::from_event(&envelope.event) {
-                                self.close_notices(approval_id, resolution);
+                                Self::close_notices(approval_id, resolution);
                             }
                         }
                         _ => {}
@@ -470,7 +414,7 @@ impl Outbound for Core {
             ChatEvent::TextDelta { .. } => {
                 if let (Some(text), Some(progress)) = (writing, working.get_mut(&chat_id)) {
                     for b in &conversations {
-                        self.show_writing(b, progress, &text);
+                        Self::show_writing(b, progress, &text);
                     }
                 }
             }
@@ -502,13 +446,12 @@ impl Outbound for Core {
                     })
                     .collect();
                 for b in conversations {
-                    let core = Arc::clone(self);
                     let text = text.clone();
                     let buttons = buttons.clone();
                     let platform = b.platform;
                     let conversation = b.conversation;
                     HUB.enqueue(platform, move || {
-                        let _ = core.try_say_with(platform, &conversation, &text, &buttons);
+                        let _ = Self::try_say_with(platform, &conversation, &text, &buttons);
                     });
                 }
             }
@@ -547,11 +490,10 @@ impl Outbound for Core {
                     .collect();
                 for b in conversations {
                     let text = outcome(resolution, from.as_ref(), b.platform, &b.conversation);
-                    let core = Arc::clone(self);
                     let platform = b.platform;
                     let conversation = b.conversation;
                     HUB.enqueue(platform, move || {
-                        core.say(platform, &conversation, &text);
+                        Self::say(platform, &conversation, &text);
                     });
                 }
                 for n in extra_notices {
@@ -562,11 +504,10 @@ impl Outbound for Core {
                         continue;
                     }
                     let text = outcome(resolution, from.as_ref(), n.platform, &n.conversation);
-                    let core = Arc::clone(self);
                     let platform = n.platform;
                     let conversation = n.conversation;
                     HUB.enqueue(platform, move || {
-                        core.say(platform, &conversation, &text);
+                        Self::say(platform, &conversation, &text);
                     });
                 }
             }
@@ -590,15 +531,14 @@ impl Outbound for Core {
                         .get(&(b.platform, b.conversation.clone()))
                         .filter(|id| !id.is_empty())
                         .cloned();
-                    let core = Arc::clone(self);
                     let reply = reply.clone();
                     let platform = b.platform;
                     HUB.enqueue(platform, move || {
                         if !note
                             .as_deref()
-                            .is_some_and(|id| core.finish_writing(&b, id, &reply))
+                            .is_some_and(|id| Self::finish_writing(&b, id, &reply))
                         {
-                            core.say_long(b.platform, &b.conversation, &reply);
+                            Self::say_long(b.platform, &b.conversation, &reply);
                         }
                     });
                 }
@@ -623,17 +563,16 @@ impl Outbound for Core {
             }) {
                 continue;
             }
-            let core = Arc::clone(self);
             let text = text.clone();
             let platform = b.platform;
             let conversation = b.conversation;
             HUB.enqueue(platform, move || {
-                core.say(platform, &conversation, &text);
+                Self::say(platform, &conversation, &text);
             });
         }
     }
 
-    fn show_writing(&self, conversation: &Binding, progress: &mut Progress, text: &str) {
+    fn show_writing(conversation: &Binding, progress: &mut Progress, text: &str) {
         let Some(connector) = HUB.connector(conversation.platform) else {
             return;
         };
@@ -661,7 +600,7 @@ impl Outbound for Core {
         }
     }
 
-    fn finish_writing(&self, conversation: &Binding, id: &str, reply: &str) -> bool {
+    fn finish_writing(conversation: &Binding, id: &str, reply: &str) -> bool {
         let Some(connector) = HUB.connector(conversation.platform) else {
             return false;
         };
@@ -678,12 +617,12 @@ impl Outbound for Core {
             return false;
         }
         for piece in rest {
-            self.say(conversation.platform, &conversation.conversation, piece);
+            Self::say(conversation.platform, &conversation.conversation, piece);
         }
         true
     }
 
-    fn asked_on_chat_app(&self, chat_id: &str, reply: &str) -> bool {
+    pub(super) fn asked_on_chat_app(&self, chat_id: &str, reply: &str) -> bool {
         let Some(chat) = self.store().chat(chat_id) else {
             return false;
         };
@@ -694,7 +633,7 @@ impl Outbound for Core {
         before.is_some_and(|m| m.role == Role::User && m.via.is_some())
     }
 
-    fn reply(
+    pub(super) fn reply(
         &self,
         chat_id: &str,
         message_id: &str,

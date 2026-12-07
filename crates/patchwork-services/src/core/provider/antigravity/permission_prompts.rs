@@ -1,7 +1,5 @@
 //! Requests agy sends Patchwork: permission prompts and questions, mapped to approvals.
 
-// Rust guideline compliant 2026-11-23
-
 use std::path::Path;
 
 use serde_json::{Value, json};

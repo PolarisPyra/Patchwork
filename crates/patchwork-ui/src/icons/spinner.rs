@@ -1,7 +1,5 @@
 //! Patchwork's spinner as a gpui-kit component: a faint ring with a quarter arc running around it.
 
-// Rust guideline compliant 2026-11-28
-
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 use std::time::Instant;

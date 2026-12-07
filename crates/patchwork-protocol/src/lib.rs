@@ -5,8 +5,6 @@
 //! [`Method::Params`], calls one operation, and encodes its [`Method::Output`]. Field order is
 //! the order on the wire.
 
-// Rust guideline compliant 2026-10-09
-
 pub mod app;
 pub mod capability;
 pub mod chats;
@@ -54,24 +52,6 @@ pub fn decode<M: Method>(params: &serde_json::Value) -> Result<M::Params, String
 /// Returns the serializer's message; the types here only fail on a path that is not UTF-8.
 pub fn encode<M: Method>(output: &M::Output) -> Result<serde_json::Value, String> {
     serde_json::to_value(output).map_err(|e| e.to_string())
-}
-
-/// Reads an answer's `result` for `M`, as a client does.
-///
-/// # Errors
-///
-/// Returns the deserializer's message when the result is not `M`'s output.
-pub fn decode_output<M: Method>(result: serde_json::Value) -> Result<M::Output, String> {
-    serde_json::from_value(result).map_err(|e| format!("Bad result for {}: {e}", M::NAME))
-}
-
-/// Writes a request's params for `M`, as a client does.
-///
-/// # Errors
-///
-/// Returns the serializer's message; the types here only fail on a path that is not UTF-8.
-pub fn encode_params<M: Method>(params: &M::Params) -> Result<serde_json::Value, String> {
-    serde_json::to_value(params).map_err(|e| e.to_string())
 }
 
 /// Reads an answer's `result` for `M` from its JSON text, in one pass over the text.

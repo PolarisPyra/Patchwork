@@ -1,8 +1,6 @@
 //! A PDF's pages as images, drawn by Poppler's `pdftoppm` and kept in the cache until the file
 //! changes.
 
-// Rust guideline compliant 2026-10-09
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 

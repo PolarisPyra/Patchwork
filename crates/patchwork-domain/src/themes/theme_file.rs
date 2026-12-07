@@ -1,7 +1,5 @@
 //! What a color scheme file holds: colors, fonts, and whether its text reads.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

@@ -1,8 +1,6 @@
 //! Saving and removing rules from an approval: "Always allow", and "Ask next time" on a rule
 //! that answered one.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use crate::core::{Error, Core};

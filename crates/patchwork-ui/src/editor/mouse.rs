@@ -2,8 +2,6 @@
 //! dragging past the edge to scroll, moving the selected text, pasting the primary selection, and
 //! the right-click menu.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 use std::time::Duration;
 

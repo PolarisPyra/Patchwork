@@ -7,8 +7,6 @@
 //! advertises individual optional capabilities so either peer can gate specific buttons or flows
 //! cleanly without breaking the whole session.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt;
 use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 

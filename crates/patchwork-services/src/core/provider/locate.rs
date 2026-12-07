@@ -1,7 +1,5 @@
 //! Finding the agent CLIs and building the commands that start turns.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 use std::process::Command;
 

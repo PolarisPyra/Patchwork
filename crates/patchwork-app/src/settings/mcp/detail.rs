@@ -1,0 +1,668 @@
+//! A server's page: who runs it and from which file, its status, its
+//! environment's names, and its tools, which Patchwork's own copy can leave out of API turns.
+
+use gpui::component::button::ButtonVariants as _;
+use patchwork_ui::switch;
+use gpui::component::Sizable as _;
+use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
+use patchwork_client::local::core::mcp::{self, McpServer, clis};
+
+use crate::settings::SettingsDialog;
+use crate::settings::controls::{FieldKind, alert, letter_badge};
+use patchwork_ui::icons::IconName;
+use patchwork_ui::{font_mono, fs_lg, fs_sm, fs_xs, radius, radius_sm, Theme, theme};
+
+use crate::settings::mcp::{Card, Client, Draft, Own};
+use crate::settings::controls::tildify;
+use super::rows::logo_disc;
+
+/// The field the tools are filtered with.
+const TOOLS_FILTER: &str = "mcp-tools-filter";
+
+impl SettingsDialog {
+    /// Saves Patchwork's own server `own` as `change` leaves its config.
+    fn save_own(&mut self, own: &Own, change: impl FnOnce(&mut McpServer), cx: &mut Context<Self>) {
+        let mut server = own.server.clone();
+        change(&mut server);
+        let name = own.name.clone();
+        self.mcp_run(move || mcp::save(&name, Some(name.clone()), server), cx);
+    }
+}
+
+/// One client's entry: its logo and status, its file, its scope, and what can be done with it.
+/// `signing` is whether its CLI is signing in to it now.
+fn use_row(
+    u: &super::Use,
+    signing: bool,
+    app_icon: &SharedString,
+    t: &Theme,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let client = u.client.label();
+    let file = u.file.clone();
+    let muted = t.text_muted;
+    let status = u.status;
+    let line = match &u.error {
+        // The server is fine; it waits on the Sign in button beside this.
+        Some(_) if status == "signin" => div().text_size(px(fs_sm())).text_color(t.warning).child(
+            div()
+                .id("mcp-signin-needed")
+                .role(gpui::Role::Status)
+                .child("Sign-in needed"),
+        ),
+        // Wraps, so the whole reason can be read.
+        Some(e) => div()
+            .min_w_0()
+            .text_size(px(fs_sm()))
+            .text_color(t.danger)
+            .child(
+                div()
+                    .id("mcp-error")
+                    .role(gpui::Role::Alert)
+                    .child(e.clone()),
+            ),
+        None => div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1p5()
+            .text_size(px(fs_xs()))
+            .text_color(muted)
+            .child(
+                // The kit's text button brightens to the text colour on hover.
+                patchwork_ui::button(SharedString::from(format!("mcp-file-{client}-{}", u.name)))
+                    .text()
+                    .accessibility_label("Open in editor")
+                    .group("mcp-file")
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .text_color(muted)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(font_mono())
+                            .text_size(px(fs_xs()))
+                            .group_hover("mcp-file", gpui::Styled::underline)
+                            .child(tildify(&u.file)),
+                    )
+                    .on_click(cx.listener(move |d, _, _, cx| d.open_mcp_config(file.clone(), cx))),
+            )
+            .when(u.cli.as_ref().is_some_and(|(_, relayed)| *relayed), |d| {
+                d.child(div().flex_none().child("· runs Patchwork's copy"))
+            })
+            .when(u.signed_in, |d| {
+                d.child(div().flex_none().child(if u.own.is_some() {
+                    "· signed in".to_string()
+                } else {
+                    format!("· signed in to {client}")
+                }))
+            })
+            .when(status == "cli", |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .child("· only Claude Code and Codex can sign in"),
+                )
+            })
+            .when(status == "unapproved", |d| {
+                d.child(div().flex_none().child(if u.client == Client::Codex {
+                    "· project not trusted in Codex"
+                } else {
+                    "· not approved in Claude Code"
+                }))
+            }),
+    };
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(px(radius()))
+        .border_1()
+        .border_color(t.border)
+        .px_3()
+        .py_2p5()
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .child(logo_disc(u.client, 32., 16., app_icon, t))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-2.))
+                        .bottom(px(-2.))
+                        .size_2p5()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(t.bg_elevated)
+                        // Amber while it waits on a sign-in, as the list shows it.
+                        .bg(if status == "signin" && !(u.signed_in && u.own.is_none()) {
+                            t.warning
+                        } else {
+                            super::dot(status, t)
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(div().font_weight(FontWeight::MEDIUM).child(client))
+                .child(line),
+        )
+        .children(u.scope.clone().map(|scope| {
+            div()
+                .flex_none()
+                .rounded(px(radius_sm()))
+                .bg(t.bg_hover)
+                .px_1p5()
+                .text_size(px(fs_xs()))
+                .text_color(muted)
+                .child(scope)
+        }));
+    if let Some(own) = u.own.clone() {
+        let name = u.name.clone();
+        if status == "error" || status == "ready" {
+            let restart = name.clone();
+            row = row.child(
+                patchwork_ui::button(SharedString::from(format!("mcp-restart-{name}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::ArrowClockwise)
+                    .accessibility_label(format!("Restart {name} for {client}"))
+                    .tooltip(format!("Restart {name} for {client}"))
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        let name = restart.clone();
+                        d.mcp_run(
+                            move || {
+                                mcp::restart(&name);
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        let edit = own.clone();
+        row = row
+            .child(
+                patchwork_ui::action_button(SharedString::from(format!("mcp-edit-{name}")))
+                    .accessibility_label(format!("Edit {name}"))
+                    .child("Edit")
+                    .on_click(cx.listener(move |d, _, window, cx| {
+                        let draft = Draft::edit(
+                            Some(edit.name.clone()),
+                            edit.name.clone(),
+                            edit.server.clone(),
+                        );
+                        d.open_mcp_form(draft, window, cx);
+                    })),
+            )
+            .child(
+                switch(
+                    SharedString::from(format!("mcp-use-{name}")),
+                    format!("Use {name}"),
+                    status != "off",
+                    t,
+                )
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    d.save_own(&own, |s| s.disabled = !s.disabled, cx);
+                })),
+            );
+    }
+    if let Some(key) = u.sign_in_key()
+        && u.can_sign_in()
+    {
+        let who = u.client;
+        let server = u.name.clone();
+        let id = SharedString::from(format!("mcp-signin-{client}-{key}"));
+        row = if signing {
+            row.child(
+                div()
+                    .flex_none()
+                    .text_size(px(fs_sm()))
+                    .text_color(muted)
+                    .child("Finish in your browser"),
+            )
+            .child(
+                patchwork_ui::action_button(id)
+                    .accessibility_label(format!("Cancel signing in to {}", u.name))
+                    .child("Cancel")
+                    .on_click(cx.listener(|d, _, _, cx| d.mcp_cancel_sign_in(cx))),
+            )
+        } else if u.signed_in && status != "signin" {
+            row.child(
+                patchwork_ui::action_button(id)
+                    .accessibility_label(format!("Sign {client} out of {}", u.name))
+                    .child("Sign out")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        d.mcp_sign_out(who, key.clone(), cx);
+                    })),
+            )
+        } else {
+            let button = patchwork_ui::action_button(id);
+            // The server is waiting on it, so it is the step to take.
+            let button = if status == "signin" {
+                button.primary()
+            } else {
+                button
+            };
+            row.child(
+                button
+                    .accessibility_label(format!("Sign {client} in to {}", u.name))
+                    .tooltip("Opens the server's sign-in page in your browser")
+                    .child("Sign in")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        d.mcp_sign_in(who, key.clone(), server.clone(), cx);
+                    })),
+            )
+        };
+    }
+    if let Some((key, _)) = u.cli.clone() {
+        row = if status != "off" && status != "listing" && status != "unapproved" {
+            row.child(
+                patchwork_ui::button(SharedString::from(format!("mcp-refresh-{key}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::ArrowsClockwise)
+                    .accessibility_label("List tools again")
+                    .tooltip("List tools again")
+                    .on_click(cx.listener(move |d, _, _, cx| {
+                        let (key, projects) = (key.clone(), d.settings.projects.clone());
+                        d.mcp_run(
+                            move || {
+                                clis::refresh(&key, &projects);
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            )
+        } else {
+            // Keeps the scope in line with the rows that have the button.
+            row.child(div().flex_none().size_7())
+        };
+    }
+    row.into_any_element()
+}
+
+pub fn render(
+    d: &mut SettingsDialog,
+    card: &Card,
+    app_icon: &SharedString,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let t = *theme(cx);
+    let typed = d.mcp.tool_query.clone();
+    let query = typed.trim().to_lowercase();
+    let tools: Vec<_> = card
+        .tools
+        .iter()
+        .filter(|tool| {
+            query.is_empty()
+                || format!("{} {}", tool.name, tool.description)
+                    .to_lowercase()
+                    .contains(&query)
+        })
+        .cloned()
+        .collect();
+    let own = card.own.clone();
+    let off: Vec<String> = own
+        .as_ref()
+        .map(|o| o.server.disabled_tools.clone())
+        .unwrap_or_default();
+    // A CLI's server Patchwork can run too, unless it signs in through the CLI.
+    let enable = if card.uses.iter().any(|u| u.client == Client::Patchwork) {
+        None
+    } else {
+        card.uses
+            .iter()
+            .find(|u| u.cli.is_some() && u.status != "signin" && u.status != "unapproved")
+            .and_then(|u| u.cli.as_ref().map(|(key, _)| key.clone()))
+    };
+
+    let header = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .pt_3()
+        .child(
+            patchwork_ui::button("mcp-back")
+                .ghost()
+                .small()
+                .icon(IconName::CaretLeft)
+                .accessibility_label("Back")
+                .tooltip("Back")
+                // The same step as the mouse's back button, so Forward comes back here.
+                .on_click(cx.listener(|d, _, _, cx| d.go_back(cx))),
+        )
+        .child(letter_badge(&card.name, 40., &t))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(
+                    div()
+                        .id("mcp-detail-title")
+                        .role(gpui::Role::Heading)
+                        .text_size(px(fs_lg()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(card.name.clone()),
+                )
+                .child(
+                    div()
+                        .font_family(font_mono())
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(card.target.clone()),
+                ),
+        )
+        .children(enable.map(|key| {
+            patchwork_ui::action_button("mcp-enable")
+                .primary()
+                .label("Enable in Patchwork")
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    let (key, projects) = (key.clone(), d.settings.projects.clone());
+                    d.mcp_run(move || clis::enable(&key, &projects), cx);
+                }))
+        }));
+
+    let guide = cli_guide(d, card, &t, cx);
+
+    // A server left to the CLIs lists their rows first: they are the ones to sign in.
+    let mut ordered: Vec<&super::Use> = card.uses.iter().collect();
+    ordered.sort_by_key(|u| u.status == "cli");
+    let uses: Vec<AnyElement> = ordered
+        .into_iter()
+        .map(|u| {
+            let signing = u
+                .sign_in_key()
+                .is_some_and(|key| d.mcp.signing_in.as_ref() == Some(&(u.client, key)));
+            use_row(u, signing, app_icon, &t, cx)
+        })
+        .collect();
+
+    // Claude Code and Codex can use Patchwork's copy of a server they also configure.
+    let share = own
+        .clone()
+        .filter(|o| o.server.command.is_some() && card.uses.iter().any(|u| u.cli.is_some()))
+        .map(|o| {
+            let mut names: Vec<&str> = Vec::new();
+            for u in card.uses.iter().filter(|u| u.cli.is_some()) {
+                if !names.contains(&u.client.label()) {
+                    names.push(u.client.label());
+                }
+            }
+            let on = o.server.share;
+            let label = format!("{} use Patchwork's copy", names.join(" and "));
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .rounded(px(radius()))
+                .border_1()
+                .border_color(t.border)
+                .px_3()
+                .py_2p5()
+                .child(label.clone())
+                .child(switch("mcp-share", label, on, &t).on_click(
+                    cx.listener(move |d, _, _, cx| d.save_own(&o, |s| s.share = !s.share, cx)),
+                ))
+        });
+
+    let env = (!card.env.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .children(card.env.iter().map(|e| {
+                div()
+                    .rounded(px(radius_sm()))
+                    .bg(t.bg_hover)
+                    .px_1p5()
+                    .font_family(font_mono())
+                    .text_size(px(fs_xs()))
+                    .text_color(t.text_muted)
+                    .child(e.clone())
+            }))
+    });
+
+    let filter = (card.tools.len() > 8).then(|| {
+        d.field(
+            TOOLS_FILTER,
+            "Filter tools",
+            &typed,
+            "Filter tools",
+            FieldKind {
+                live: true,
+                search: true,
+                ..Default::default()
+            },
+            |d, text, cx| {
+                d.mcp.tool_query = text;
+                cx.notify();
+            },
+            window,
+            cx,
+        )
+        .ml_auto()
+        .w(px(208.))
+        .flex_none()
+    });
+    let tools_section = (!card.tools.is_empty()).then(|| {
+        let count = match &own {
+            Some(_) => format!("{} of {} tools on", card.on_tools().len(), card.tools.len()),
+            None => format!("{} tools", card.tools.len()),
+        };
+        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let turn = |on: bool, own: Own, off: Vec<String>, names: Vec<String>| {
+            move |d: &mut SettingsDialog,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<SettingsDialog>| {
+                let mut next = off.clone();
+                next.retain(|n| !names.contains(n));
+                if !on {
+                    next.extend(names.iter().cloned());
+                }
+                d.save_own(&own, |s| s.disabled_tools = next, cx);
+            }
+        };
+        let tiles = tools.iter().map(|tool| {
+            let is_on = own.is_none() || !off.contains(&tool.name);
+            let toggle = own.clone().map(|o| {
+                let (name, off) = (tool.name.clone(), off.clone());
+                switch(
+                    SharedString::from(format!("mcp-tool-{}", tool.name)),
+                    tool.name.clone(),
+                    is_on,
+                    &t,
+                )
+                .small()
+                .on_click(cx.listener(move |d, on: &bool, _, cx| {
+                    let mut next = off.clone();
+                    next.retain(|n| *n != name);
+                    if !*on {
+                        next.push(name.clone());
+                    }
+                    d.save_own(&o, |s| s.disabled_tools = next, cx);
+                }))
+            });
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .overflow_hidden()
+                .rounded(px(radius_sm()))
+                .border_1()
+                .border_color(t.border)
+                .px_2p5()
+                .py_1p5()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .font_family(font_mono())
+                        .text_size(px(fs_sm()))
+                        // Muted text rather than a faded tile, so an off tool's name stays
+                        // readable.
+                        .when(!is_on, |name| name.text_color(t.text_muted))
+                        .child(tool.name.clone()),
+                )
+                .children(toggle)
+                .into_any_element()
+        });
+        let tiles: Vec<AnyElement> = tiles.collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(count),
+                    )
+                    .children(own.clone().map(|o| {
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                patchwork_ui::action_button("mcp-all-on")
+                                    .label(if query.is_empty() {
+                                        "All on"
+                                    } else {
+                                        "Shown on"
+                                    })
+                                    .on_click(cx.listener(turn(
+                                        true,
+                                        o.clone(),
+                                        off.clone(),
+                                        names.clone(),
+                                    ))),
+                            )
+                            .child(
+                                patchwork_ui::action_button("mcp-all-off")
+                                    .label(if query.is_empty() {
+                                        "All off"
+                                    } else {
+                                        "Shown off"
+                                    })
+                                    .on_click(cx.listener(turn(
+                                        false,
+                                        o,
+                                        off.clone(),
+                                        names.clone(),
+                                    ))),
+                            )
+                    }))
+                    .children(filter),
+            )
+            .child(div().grid().grid_cols(2).gap_1p5().children(tiles))
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(header)
+        .children(guide)
+        // What went wrong with a row shows under the rows, spaced as they are.
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .children(uses)
+                .children(d.mcp.error.clone().map(|e| alert("mcp-error", e).pt_0())),
+        )
+        .children(share)
+        .children(env)
+        .children(tools_section)
+        .into_any_element()
+}
+
+/// What to do with a server that refuses Patchwork's sign-in: sign in through a CLI that has it,
+/// or, when none does, share Patchwork's servers with the CLIs so they get it. None for any other
+/// server.
+fn cli_guide(
+    d: &SettingsDialog,
+    card: &Card,
+    t: &Theme,
+    cx: &mut Context<SettingsDialog>,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let refused = card
+        .uses
+        .iter()
+        .any(|u| u.client == Client::Patchwork && u.status == "cli");
+    if !refused {
+        return None;
+    }
+    let mut clis: Vec<&str> = Vec::new();
+    for u in card.uses.iter().filter(|u| u.cli.is_some()) {
+        if !clis.contains(&u.client.label()) {
+            clis.push(u.client.label());
+        }
+    }
+    let shared = d.settings.share_with_clis;
+    let text = if !clis.is_empty() {
+        format!(
+            "{} does not let Patchwork sign in. Sign in through {} below; chats with it use \
+             the server from there.",
+            card.name,
+            clis.join(" or ")
+        )
+    } else if shared {
+        format!(
+            "{} does not let Patchwork sign in. Patchwork is adding it to Claude Code and \
+             Codex, where you can sign in.",
+            card.name
+        )
+    } else {
+        format!(
+            "{} does not let Patchwork sign in. Share it with Claude Code and Codex to sign \
+             in through them.",
+            card.name
+        )
+    };
+    let share = (clis.is_empty() && !shared).then(|| {
+        patchwork_ui::action_button("mcp-share-clis")
+            .primary()
+            .accessibility_label("Share Patchwork's MCP servers with Claude Code and Codex")
+            .label("Share with the CLIs")
+            .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.share_with_clis = true, cx)))
+    });
+    Some(
+        div()
+            .id("mcp-cli-guide")
+            .role(gpui::Role::Note)
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(px(radius()))
+            .border_1()
+            .border_color(t.border)
+            .px_3()
+            .py_2p5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child(text),
+            )
+            .children(share),
+    )
+}

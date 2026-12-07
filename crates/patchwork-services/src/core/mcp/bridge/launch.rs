@@ -10,8 +10,6 @@
 //!
 //! [`HEADERS_ARG`] prints a URL server's headers instead, for Claude Code's `headersHelper`.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 use std::path::Path;
 

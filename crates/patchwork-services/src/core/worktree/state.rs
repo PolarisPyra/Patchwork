@@ -1,8 +1,6 @@
 //! A task's worktree as stored, and what the app reads of it: the folder a task works in, the
 //! worktree's branch and its state against the project.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 use crate::core::chats::NOT_FOUND;
 use crate::core::source_control::{self, FileChange};

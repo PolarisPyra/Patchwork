@@ -4,7 +4,8 @@ How to build Patchwork from source, run it in development, and run the checks be
 
 ## Requirements
 
-- Rust (edition 2024; see `rust-version` in `Cargo.toml`)
+- Rust: `rust-toolchain.toml` pins the version CI uses, and rustup installs it on the first
+  `cargo` command
 - On Linux, the libraries GPUI links against: D-Bus, fontconfig, FreeType, Wayland, xcb, and
   xkbcommon (on Debian and Ubuntu, `libdbus-1-dev libfontconfig-dev libfreetype-dev
   libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`)
@@ -16,13 +17,15 @@ cargo run
 ```
 
 `apps/desktop` (`patchwork`) is the workspace's default member, so `cargo run` and `cargo build`
-target the desktop app directly (`cargo run -p patchwork` is equivalent). The debug build optimizes
+target the desktop app directly (`cargo run -p patchwork` is equivalent). It is a thin `main` over
+`crates/patchwork-app`, which holds the window and every screen. The debug build optimizes
 its dependencies (see the root `Cargo.toml`), so the first build takes a while and later ones
 rebuild only what changed.
 
 ## GPUI and icons
 
-- **GPUI** is `gpui-kit` from crates.io (`gpui = { package = "gpui-kit" }` in `Cargo.toml`). Its
+- **GPUI** is `gpui-kit` from crates.io (`gpui = { package = "gpui-kit" }` in `Cargo.toml`), so
+  `use gpui::…` is the only import whose name differs from its package. Its
   components draw in Patchwork's theme, which `crates/patchwork-ui/src/theme/component_theme.rs` copies
   into gpui-component's on every theme change.
 - **Icons** live as SVGs under `assets/icons/`. `crates/patchwork-ui/build.rs`
@@ -37,8 +40,8 @@ scripts/build.sh
 ```
 
 It writes `target/release/Patchwork_amd64.AppImage`; see [Releasing](release.md). The AppImage
-carries the helpers (`crates/patchwork-services/src/bin/patchwork-remote`, `patchwork-remote`) Patchwork copies to SSH hosts, which the
-script cross-compiles, so it needs `zig` and `cargo-zigbuild` on `PATH`, and these targets in
+carries the helper Patchwork copies to SSH hosts (`patchwork-remote`, in
+`crates/patchwork-runtime/src/bin/patchwork-remote`), which the script cross-compiles, so it needs `zig` and `cargo-zigbuild` on `PATH`, and these targets in
 rustup:
 
 ```sh
@@ -76,12 +79,24 @@ SwiftShader's Vulkan crashes the emulator on wgpu's shaders.
 
 ## Checks
 
+```sh
+scripts/check.sh
+```
+
+It runs what CI runs, stopping at the first failure:
+
 | Check | Command |
 | --- | --- |
-| Format | `cargo fmt --all` (check only: `cargo fmt --all -- --check`) |
+| Format | `cargo fmt --all -- --check` (`cargo fmt --all` fixes it) |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
+| SSH helper | `cargo check -p patchwork-runtime --bin patchwork-remote` |
+| Android lint | `cargo clippy -p patchwork-android -p loom-android --target aarch64-linux-android --all-targets -- -D warnings`, with the NDK's clang |
+
+The Android step finds the NDK at `$ANDROID_NDK_HOME`, or the newest under `$ANDROID_HOME/ndk`
+(`~/Android/Sdk` by default). Pass `--no-android` to skip it.
 
 ## Where things are
 
-See [Architecture](architecture.md) for the repo layout and the data model, and
+See [Architecture](architecture.md) for a where-to-find table, the crate layers and the data
+model, and
 [Agent CLIs](agent-clis.md) for how Patchwork talks to each agent.

@@ -4,8 +4,6 @@
 //! the butterfly over it ([`sky`], [`butterfly`]), and [`scene`] a theme's own scene. The
 //! orchestrator page, a chat, and the pickers in Settings and beside a chat all draw them.
 
-// Rust guideline compliant 2026-10-09
-
 mod butterfly;
 mod field;
 mod presets;

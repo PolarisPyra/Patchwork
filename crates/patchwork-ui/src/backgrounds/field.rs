@@ -4,8 +4,6 @@
 //! GPUI cannot blur what is behind an element, so the frosted look of the pill is painted here:
 //! a character behind the pill is drawn as a soft glow of its color in place of its glyph.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;

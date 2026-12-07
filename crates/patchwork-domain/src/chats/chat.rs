@@ -1,7 +1,5 @@
 //! Chats, their goals, and how much they may do unasked.
 
-// Rust guideline compliant 2026-11-29
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -50,9 +48,10 @@ impl AccessMode {
     }
 }
 
-/// Reads and writes an [`AccessMode`] by the names clients use, for a field of the protocol
-/// (`#[serde(with = "patchwork_model::chats::client_access_mode")]`). Chats are saved by the
-/// mode's own kebab-case name.
+/// Reads and writes an [`AccessMode`] by the names clients use, for a field of the protocol.
+///
+/// Used as `#[serde(with = "patchwork_domain::chats::client_access_mode")]`. Chats are saved by
+/// the mode's own kebab-case name.
 pub mod client_access_mode {
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 

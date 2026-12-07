@@ -1,7 +1,5 @@
 //! Trading commits with a remote: pushing, pulling, fetching, and both ways at once.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 
 use super::operation::{none_stopped, stopped};

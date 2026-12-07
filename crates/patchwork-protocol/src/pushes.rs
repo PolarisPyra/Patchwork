@@ -1,7 +1,5 @@
 //! What the server pushes to open sockets when a chat changes.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use crate::chats::Chat;
@@ -49,29 +47,6 @@ impl Push {
             Self::MessageDeleted(gone) => serde_json::to_value(gone),
             Self::ChatDeleted(gone) => serde_json::to_value(gone),
         }
-    }
-
-    /// Reads a push from its name and `data`, as a client gets them in a [`PushFrame`].
-    ///
-    /// Returns `None` for a push this build does not know, which a client skips.
-    ///
-    /// # Errors
-    ///
-    /// Returns the deserializer's message when `data` is not the named push's.
-    ///
-    /// [`PushFrame`]: crate::frames::PushFrame
-    pub fn from_frame(
-        name: &str,
-        data: serde_json::Value,
-    ) -> Result<Option<Self>, serde_json::Error> {
-        Ok(Some(match name {
-            "chat.upserted" => Self::ChatUpserted(serde_json::from_value(data)?),
-            "message.upserted" => Self::MessageUpserted(serde_json::from_value(data)?),
-            "message.appended" => Self::MessageAppended(serde_json::from_value(data)?),
-            "message.deleted" => Self::MessageDeleted(serde_json::from_value(data)?),
-            "chat.deleted" => Self::ChatDeleted(serde_json::from_value(data)?),
-            _ => return Ok(None),
-        }))
     }
 
     /// The push's `data` as the JSON text a frame carries.

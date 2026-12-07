@@ -1,7 +1,5 @@
 //! The remote side of a repository: sync state, pushing, and pull requests through `gh`.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use crate::platform::Error;
 use std::sync::Mutex;

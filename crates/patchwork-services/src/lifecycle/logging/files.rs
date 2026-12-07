@@ -1,7 +1,5 @@
 //! The log files on disk: one folder per app session, rotated files, and reading and exporting them for Settings.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use std::fmt;
 use std::fs::File;

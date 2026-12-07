@@ -1,8 +1,6 @@
 //! The per-turn state a provider keeps while the turn's reader goes through its output, so the
 //! reader itself handles only provider-neutral events.
 
-// Rust guideline compliant 2026-10-09
-
 use std::time::Duration;
 
 use serde_json::Value;

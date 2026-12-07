@@ -1,7 +1,5 @@
 //! The backgrounds the app comes with: a gradient or the window's color, under dots or a grid.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{
     AnyElement, Bounds, Hsla, canvas, div, fill, linear_color_stop, linear_gradient, point,
     prelude::*, px, rgb, size,

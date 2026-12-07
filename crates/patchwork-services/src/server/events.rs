@@ -1,7 +1,5 @@
 //! What the server pushes to open sockets when a chat changes.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use patchwork_protocol::pushes::{ChatGone, MessageGone, Push};

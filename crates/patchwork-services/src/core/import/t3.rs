@@ -4,8 +4,6 @@
 //! or Codex chat id, so imported chats resume the original conversation.
 //! The database is only ever opened read-only.
 
-// Rust guideline compliant 2026-10-09
-
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 

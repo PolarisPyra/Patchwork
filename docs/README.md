@@ -6,10 +6,10 @@ for people using it.
 | Guide | What it covers |
 | --- | --- |
 | [Development](development.md) | Requirements, running the app, building, and checks |
-| [Architecture](architecture.md) | Repo layout, the SQLite data model, and where tasks and chats run |
+| [Architecture](architecture.md) | Where to find things, the crate layers, the SQLite data model, and where tasks and chats run |
 | [Android app](android.md) | The Rust guest and Kotlin host, the frame contract, and the checks before a phone change ships |
 | [Agent CLIs](agent-clis.md) | How each agent is detected, run, approved, steered, and imported |
-| [Scheduled tasks, hooks, computer use](artifacts-and-automation.md) | The three features around the agents, and how each one decides what to do |
+| [Scheduled tasks and hooks](artifacts-and-automation.md) | The two features around the agents, and how each one decides what to do |
 | [Chat app replies](chat-app-replies.md) | How a chat app's chats read other chats' progress, and the personalities they talk in |
 | [CI and deploys](ci.md) | The workflows, what starts each, their caches and secrets, and how long they take |
 | [Git sync](git-sync.md) | Syncing local `main` after PRs merge and releases land |

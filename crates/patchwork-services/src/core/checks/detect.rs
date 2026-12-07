@@ -5,8 +5,6 @@
 //! them has nothing to run, and its replies say so by saying nothing rather than by claiming a
 //! pass.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 use std::path::Path;
 

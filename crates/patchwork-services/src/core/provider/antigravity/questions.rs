@@ -3,8 +3,6 @@
 //! agy 1.5.16 also asks with its `ask_question` tool: it ends its reply on the pending call and
 //! takes the next prompt's text as the answer.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};

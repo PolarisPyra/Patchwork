@@ -1,7 +1,5 @@
 //! Answering the approvals the agents wait on.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

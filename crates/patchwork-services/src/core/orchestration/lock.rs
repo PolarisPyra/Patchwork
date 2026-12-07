@@ -2,8 +2,6 @@
 //! it until it ends, so a lock ends them, and an unattended vault locks itself as its timeout
 //! says: after a time without use, or when the screen is locked or the computer goes to sleep.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

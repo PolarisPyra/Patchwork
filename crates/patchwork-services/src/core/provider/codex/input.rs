@@ -1,7 +1,5 @@
 //! What Patchwork sends `codex app-server`: its arguments, and the JSON-RPC requests that start, steer and stop a turn.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 use std::collections::HashMap;
 

@@ -1,7 +1,5 @@
 //! Reads what `codex app-server` sends back into agent events.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 use super::subagents::{SUBAGENT_READ, subagent_started};
 

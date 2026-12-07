@@ -1,8 +1,6 @@
 //! Matrix, through the client-server API: a long `/sync` for messages and invites. Rooms with
 //! end-to-end encryption are not read.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;

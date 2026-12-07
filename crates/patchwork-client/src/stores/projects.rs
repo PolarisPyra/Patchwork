@@ -1,7 +1,5 @@
 //! The projects a Patchwork has, in its sidebar order.
 
-// Rust guideline compliant 2026-10-09
-
 use patchwork_protocol::app::ProjectInfo;
 
 /// Every project, in the Patchwork's sidebar order.

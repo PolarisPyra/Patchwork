@@ -1,8 +1,6 @@
 //! The app's settings: their shape ([`types`]), saving them ([`save`]), and keeping the
 //! terminal's and the agent CLIs' variables' values in the vault ([`seal`]).
 
-// Rust guideline compliant 2026-10-09
-
 mod connect;
 mod save;
 mod seal;

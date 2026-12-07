@@ -1,7 +1,5 @@
 //! Where Codex keeps its settings, login and sessions, and the models it offers.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use crate::providers::core::{AgentStatus, ModelOption, probe_at};

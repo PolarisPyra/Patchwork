@@ -1,0 +1,144 @@
+use gpui::{App, Hsla};
+use loom_core::{Element, ElementKind};
+use patchwork_client::{Features, Session};
+use patchwork_ui::{fs_sm, theme};
+use crate::shared::{Haptic, agent_kind, haptic, model_name};
+use patchwork_domain::provider::{Logo};
+use crate::screens::chat::{State, gate, models, projects, running};
+use crate::ui::{Ui as _, col, color, icon, row, text};
+
+use super::send::{send};
+use super::{DISC, QUIET_GLYPH, SEND_GLYPH, STOP_SQUARE};
+
+/// The button at the composer's right: send, stop while a turn runs with nothing to send, or
+/// nothing to do.
+pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
+    let t = theme(cx);
+    let has = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
+    let busy = running(cx);
+    let disc = row()
+        .with_key("send")
+        .w(DISC)
+        .h(DISC)
+        .justify("center")
+        .radius(DISC / 2.0);
+    if has {
+        disc.bg(t.text)
+            .label(if busy { "Queue" } else { "Send message" })
+            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
+            .tap(send)
+    } else if busy || goal {
+        disc.bg(t.text)
+            .label(if busy { "Stop" } else { "Stop goal" })
+            .with_child(
+                col()
+                    .with_key("stop-square")
+                    .w(STOP_SQUARE)
+                    .h(STOP_SQUARE)
+                    .radius(2.0)
+                    .bg(t.bg_editor),
+            )
+            .tap(|shell, cx| {
+                if gate(shell, "stop replies", Features::STREAMING, cx) {
+                    haptic(Haptic::VirtualKey, cx);
+                    Session::stop(cx);
+                }
+            })
+    } else {
+        disc.bg(t.bg_selected_muted)
+            .label("Send message")
+            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
+    }
+}
+
+/// The add button, which opens the phone's file picker.
+pub(super) fn add_button(cx: &App) -> Element {
+    let t = theme(cx);
+    row()
+        .with_key("add")
+        .w(DISC)
+        .h(DISC)
+        .justify("center")
+        .radius(DISC / 2.0)
+        .bg(t.bg_selected_muted)
+        .press(t.bg_hover)
+        .label("Add files")
+        .with_child(icon("plus-bold", QUIET_GLYPH, t.text))
+        .tap(|shell, cx| {
+            if gate(shell, "send attachments", Features::ATTACHMENTS, cx) {
+                haptic(Haptic::VirtualKey, cx);
+                loom_android::call("keyboard_hide", "");
+                loom_android::call("pick_files", "");
+            }
+        })
+}
+
+/// The agent's mark, when the app ships one that draws in its own colors or as an icon.
+pub(in crate::screens::chat) fn agent_mark(agent: &str, side: f32, fg: Hsla) -> Option<Element> {
+    let kind = agent_kind(agent)?;
+    match kind.identity().logo {
+        Logo::Icon(name) => Some(icon(name, side, fg)),
+        Logo::File { file, .. } => Some(
+            Element::new(ElementKind::Image)
+                .with_prop("src", format!("svg:logos/{file}"))
+                .with_prop("tint", color(fg))
+                .w(side)
+                .h(side),
+        ),
+        Logo::ApiProvider => Some(icon("plugs-connected", side, fg)),
+    }
+}
+
+pub(super) fn project_chip(cx: &App) -> Option<Element> {
+    let t = theme(cx);
+    if Session::get(cx).projects.list.is_empty() {
+        return None;
+    }
+    let name = projects::short_label(cx)?;
+    Some(
+        row()
+            .with_key("project")
+            .h(DISC)
+            .pad_h(12.0)
+            .gap(6.0)
+            .radius(DISC / 2.0)
+            .bg(t.bg_selected_muted)
+            .press(t.bg_hover)
+            .label("Choose project")
+            .with_child(icon("folder-simple", QUIET_GLYPH, t.text_muted))
+            .with_child(text(name).size(fs_sm()).fg(t.text).lines(1))
+            .tap(|shell, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                projects::open(shell, cx);
+            }),
+    )
+}
+
+/// The chip naming the chat's model, which opens the model picker.
+pub(super) fn model_chip(cx: &App) -> Option<Element> {
+    let t = theme(cx);
+    let (_, agent, model) = models::choice(cx)?;
+    let name = model_name(&agent, model.as_deref());
+    if name.is_empty() {
+        return None;
+    }
+    let mut chip = row()
+        .with_key("model")
+        .h(DISC)
+        .pad_h(12.0)
+        .gap(6.0)
+        .radius(DISC / 2.0)
+        .bg(t.bg_selected_muted)
+        .press(t.bg_hover)
+        .label("Choose model");
+    if let Some(mark) = agent_mark(&agent, QUIET_GLYPH, t.text) {
+        chip = chip.with_child(mark);
+    }
+    Some(
+        chip.with_child(text(name).size(fs_sm()).fg(t.text).lines(1))
+            .tap(|shell, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                models::open(shell, cx);
+            }),
+    )
+}

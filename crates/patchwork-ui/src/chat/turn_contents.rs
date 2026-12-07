@@ -1,9 +1,7 @@
 //! What a turn holds, derived from its message. Plain functions of the message, so every view
 //! folds and words a turn alike.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_model::chats::{Message, MessageStatus, Part, StepStatus, ToolCall};
+use patchwork_domain::chats::{Message, MessageStatus, Part, StepStatus, ToolCall};
 
 use crate::text::full_elapsed;
 use crate::icons::IconName;

@@ -1,13 +1,10 @@
 //! The window's own keys and actions: Tab and Escape, Space for the sidebar, back and forward,
 //! copying, search, panes and tabs, and the pages the activity bar shows.
 
-// Rust guideline compliant 2026-11-28
-
-use patchwork_desktop_chat::prelude::*;
 use gpui::{MouseButton, MouseDownEvent, NavigationDirection, Stateful, prelude::*};
 use gpui::Div;
 
-use patchwork_desktop_chat::panes::{Dir, Zone};
+use crate::chat::panes::{Dir, Zone};
 use crate::nav::{Page, Place, View};
 use crate::window::Workspace;
 
@@ -29,8 +26,8 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         }))
         // Tab with nothing in particular focused jumps to the composer, as "Jump to the
         // composer" says; from any control it moves on.
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusNext, window, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusNext, window, cx| {
                 let composer_shown = this.composer_shown();
                 if this.page == Page::Orchestrator && this.focus.is_focused(window) {
                     this.orchestrator.update(cx, |o, cx| o.focus(window, cx));
@@ -40,8 +37,8 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 } else {
                     window.focus_next(cx);
                 }
-            },
-        ))
+            }),
+        )
         // Escape that nothing closed with it, such as a menu or a dialog, takes the focus off
         // whatever has it: the chat box, a field, a button. Tab brings the chat box back.
         .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
@@ -90,21 +87,19 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 cx.stop_propagation();
             }
         }))
+        .on_action(|_: &patchwork_ui::actions::FocusPrev, window, cx| window.focus_prev(cx))
         .on_action(
-            |_: &patchwork_design_theme::actions::FocusPrev, window, cx| window.focus_prev(cx),
-        )
-        .on_action(
-            cx.listener(|this, _: &patchwork_design_theme::actions::GoBack, _, cx| {
+            cx.listener(|this, _: &patchwork_ui::actions::GoBack, _, cx| {
                 this.go_back(cx);
             }),
         )
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::GoForward, _, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::GoForward, _, cx| {
                 this.go_forward(cx);
-            },
-        ))
+            }),
+        )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::NextAttentionChat, _, cx| {
+            |this, _: &patchwork_ui::actions::NextAttentionChat, _, cx| {
                 if !this.covered(cx) {
                     this.open_next_attention(cx);
                 }
@@ -130,14 +125,14 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     && TextSelection::has_selection(window, cx)
                 {
                     window.defer(cx, |window, cx| {
-                        patchwork_design_theme::text::selection::clear(window, cx);
+                        patchwork_ui::text::selection::clear(window, cx);
                     });
                 }
                 cx.propagate();
             }),
         )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::text::selection::SelectAllText, window, cx| {
+            |this, _: &patchwork_ui::text::selection::SelectAllText, window, cx| {
                 // The terminal takes Ctrl+A for the start of the line.
                 let Some(chat) = &this.chat else {
                     cx.propagate();
@@ -150,214 +145,214 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 // The whole chat is more than is drawn: it copies as its transcript, in the plain
                 // text a drag over it copies.
                 let text = crate::row_menu::chat_text(chat);
-                patchwork_design_theme::text::selection::select_all(text, window, cx);
+                patchwork_ui::text::selection::select_all(text, window, cx);
             },
         ))
         .on_action(
-            |_: &patchwork_design_theme::text::selection::ClearSelection, window, cx| {
+            |_: &patchwork_ui::text::selection::ClearSelection, window, cx| {
                 // Escape still does what else it does where the keys are.
-                patchwork_design_theme::text::selection::clear(window, cx);
+                patchwork_ui::text::selection::clear(window, cx);
                 cx.propagate();
             },
         )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::TogglePalette, window, cx| {
+            |this, _: &patchwork_ui::actions::TogglePalette, window, cx| {
                 this.toggle_palette(window, cx);
             },
         ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::NewChat, window, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NewChat, window, cx| {
                 let project = this.project(cx).map(|p| p.id.clone());
                 this.new_chat_in(project, None, window, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FindInChat, window, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FindInChat, window, cx| {
                 if this.chat.is_some() {
                     this.open_find(window, cx);
                 }
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::CloseChatTab, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::CloseChatTab, _, cx| {
                 if let Some(id) = this.chat.as_ref().map(|c| c.id.clone()) {
                     this.close_tab(&id, cx);
                 }
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SplitPaneRight, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SplitPaneRight, _, cx| {
                 this.split_pane(Zone::Right, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SplitPaneDown, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SplitPaneDown, _, cx| {
                 this.split_pane(Zone::Bottom, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPaneLeft, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPaneLeft, _, cx| {
                 this.focus_pane_toward(Dir::Left, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPaneRight, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPaneRight, _, cx| {
                 this.focus_pane_toward(Dir::Right, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPaneUp, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPaneUp, _, cx| {
                 this.focus_pane_toward(Dir::Up, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPaneDown, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPaneDown, _, cx| {
                 this.focus_pane_toward(Dir::Down, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPane1, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPane1, _, cx| {
                 this.focus_pane_number(1, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPane2, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPane2, _, cx| {
                 this.focus_pane_number(2, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPane3, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPane3, _, cx| {
                 this.focus_pane_number(3, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::FocusPane4, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::FocusPane4, _, cx| {
                 this.focus_pane_number(4, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::NextTab, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NextTab, _, cx| {
                 this.step_tab(false, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::PrevTab, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::PrevTab, _, cx| {
                 this.step_tab(true, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ReopenTab, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ReopenTab, _, cx| {
                 this.reopen_tab(cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::MoveTabLeft, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::MoveTabLeft, _, cx| {
                 this.move_tab_toward(Dir::Left, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::MoveTabRight, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::MoveTabRight, _, cx| {
                 this.move_tab_toward(Dir::Right, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::MoveTabUp, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::MoveTabUp, _, cx| {
                 this.move_tab_toward(Dir::Up, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::MoveTabDown, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::MoveTabDown, _, cx| {
                 this.move_tab_toward(Dir::Down, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SwapPaneLeft, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwapPaneLeft, _, cx| {
                 this.swap_pane_toward(Dir::Left, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SwapPaneRight, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwapPaneRight, _, cx| {
                 this.swap_pane_toward(Dir::Right, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SwapPaneUp, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwapPaneUp, _, cx| {
                 this.swap_pane_toward(Dir::Up, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::SwapPaneDown, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwapPaneDown, _, cx| {
                 this.swap_pane_toward(Dir::Down, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::MaximizePane, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::MaximizePane, _, cx| {
                 this.toggle_maximized(cx);
-            },
-        ))
+            }),
+        )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::OpenSettings, window, cx| {
+            |this, _: &patchwork_ui::actions::OpenSettings, window, cx| {
                 if this.dialogs.read(cx).settings.is_none() {
                     this.open_settings(None, window, cx);
                 }
             },
         ))
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ShowOrchestrator, window, cx| {
+            |this, _: &patchwork_ui::actions::ShowOrchestrator, window, cx| {
                 // Typing then goes to the pill, as after a click on its icon.
                 window.focus(&this.focus, cx);
                 this.go_to(&Place::Orchestrator, cx);
             },
         ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ShowTasks, _, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShowTasks, _, cx| {
                 this.view = Some(View::Tasks);
                 this.page = Page::Chats;
                 this.peeking = false;
                 cx.notify();
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ShowChanges, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShowChanges, _, cx| {
                 this.view = Some(View::Changes);
                 this.page = Page::Chats;
                 this.peeking = false;
                 cx.notify();
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ShowArchived, _, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShowArchived, _, cx| {
                 this.view = Some(View::Archived);
                 this.page = Page::Chats;
                 this.peeking = false;
                 cx.notify();
-            },
-        ))
+            }),
+        )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ToggleTerminal, window, cx| {
+            |this, _: &patchwork_ui::actions::ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx);
             },
         ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::NewTerminal, window, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NewTerminal, window, cx| {
                 this.new_terminal(window, cx);
-            },
-        ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::TogglePanel, window, cx| {
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::TogglePanel, window, cx| {
                 this.toggle_panel(window, cx);
-            },
-        ))
+            }),
+        )
         .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::ToggleOutput, window, cx| {
+            |this, _: &patchwork_ui::actions::ToggleOutput, window, cx| {
                 this.toggle_output(window, cx);
             },
         ))
-        .on_action(cx.listener(
-            |this, _: &patchwork_design_theme::actions::DeleteChat, window, cx| {
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::DeleteChat, window, cx| {
                 if !this.covered(cx) {
                     this.delete_selected(window, cx);
                 }
-            },
-        ))
+            }),
+        )
 }

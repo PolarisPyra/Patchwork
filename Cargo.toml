@@ -3,33 +3,13 @@ resolver = "3"
 members = [
   "apps/desktop",
   "crates/patchwork-app",
-  "crates/loom/loom-gpui",
-  "crates/loom/loom-motion",
-  "crates/loom/loom-input",
-  "crates/loom/loom-navigation",
   "crates/loom/loom-core",
-  "crates/loom/loom-elements",
-  "crates/loom/loom-layout",
-  "crates/loom/loom-style",
-  "crates/loom/loom-accessibility",
-  "crates/loom/loom-platform",
   "crates/patchwork-ui",
-  "crates/patchwork-features/desktop_settings",
-  "crates/patchwork-features/desktop_search",
-  "crates/patchwork-features/desktop_onboarding",
-  "crates/patchwork-features/desktop_dialogs",
-  "crates/patchwork-features/desktop_canvas",
-  "crates/patchwork-features/desktop_orchestrator",
-  "crates/patchwork-features/desktop_source_control",
-  "crates/patchwork-features/desktop_usage",
-  "crates/patchwork-features/mobile",
-  "crates/patchwork-features/desktop_dock",
-  "crates/patchwork-features/desktop_sidebar",
-  "crates/patchwork-features/desktop_chat",
   "apps/android",
   "crates/loom/loom-android",
   "crates/patchwork-domain",
   "crates/patchwork-services",
+  "crates/patchwork-runtime",
   "crates/patchwork-protocol",
   "crates/patchwork-client",
   "crates/patchwork-socket",
@@ -53,36 +33,16 @@ categories = ["development-tools"]
 # on by the member that needs them.
 [workspace.dependencies]
 patchwork-app = { path = "crates/patchwork-app" }
-loom-gpui = { path = "crates/loom/loom-gpui" }
-loom-motion = { path = "crates/loom/loom-motion" }
-loom-input = { path = "crates/loom/loom-input" }
-loom-navigation = { path = "crates/loom/loom-navigation" }
 loom-android = { path = "crates/loom/loom-android" }
 loom-core = { path = "crates/loom/loom-core" }
-loom-elements = { path = "crates/loom/loom-elements" }
-loom-layout = { path = "crates/loom/loom-layout" }
-loom-style = { path = "crates/loom/loom-style" }
-loom-accessibility = { path = "crates/loom/loom-accessibility" }
-loom-platform = { path = "crates/loom/loom-platform" }
-patchwork-model = { package = "patchwork-domain", path = "crates/patchwork-domain" }
-patchwork-desktop-dialogs = { path = "crates/patchwork-features/desktop_dialogs" }
-patchwork-desktop-canvas = { path = "crates/patchwork-features/desktop_canvas" }
-patchwork-desktop-orchestrator = { path = "crates/patchwork-features/desktop_orchestrator" }
-patchwork-desktop-source-control = { path = "crates/patchwork-features/desktop_source_control" }
-patchwork-desktop-usage = { path = "crates/patchwork-features/desktop_usage" }
-patchwork-desktop-dock = { path = "crates/patchwork-features/desktop_dock" }
-patchwork-desktop-sidebar = { path = "crates/patchwork-features/desktop_sidebar" }
-patchwork-desktop-chat = { path = "crates/patchwork-features/desktop_chat" }
-patchwork-desktop-onboarding = { path = "crates/patchwork-features/desktop_onboarding" }
-patchwork-desktop-search = { path = "crates/patchwork-features/desktop_search" }
-patchwork-desktop-settings = { path = "crates/patchwork-features/desktop_settings" }
+patchwork-domain = { path = "crates/patchwork-domain" }
 patchwork-client = { path = "crates/patchwork-client" }
 patchwork-services = { path = "crates/patchwork-services" }
+patchwork-runtime = { path = "crates/patchwork-runtime" }
 patchwork-storage = { path = "crates/patchwork-storage" }
-patchwork-mobile = { path = "crates/patchwork-features/mobile" }
 patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
-patchwork-design-theme = { package = "patchwork-ui", path = "crates/patchwork-ui" }
+patchwork-ui = { path = "crates/patchwork-ui" }
 
 anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
@@ -92,7 +52,6 @@ chacha20poly1305 = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false }
 dirs = { version = "6", default-features = false }
 embed-resource = { version = "3", default-features = false }
-enigo = { version = "0.6", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
 # GPUI through Longbridge's gpui-kit: GPUI itself (`gpui-pre`) plus its base and component layers.
@@ -132,14 +91,11 @@ tungstenite = { version = "0.30", default-features = false }
 two-face = { version = "0.4", default-features = false }
 unicode-segmentation = { version = "1", default-features = false }
 ureq = { version = "3", default-features = false }
-rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
 windows-sys = { version = "0.60", default-features = false }
 winreg = { version = "0.56", default-features = false }
-x11rb = { version = "0.13", default-features = false }
-xcap = { version = "0.9", default-features = false }
 zbus = { version = "5", default-features = false }
 zeroize = { version = "1", default-features = false }
 zip = { version = "9", default-features = false }
@@ -228,8 +184,5 @@ implicit_hasher = "allow"
 # Views are one element tree per function and the turn parsers one match over every event;
 # splitting either only moves the lines apart.
 too_many_lines = "allow"
-
-# Vendored copy of gpui-component 0.11.0 with the button cursor fix:
-# enabled buttons show the pointing hand, not the arrow (vendor/gpui-component/src/button/button.rs).
-[patch.crates-io]
-gpui-component = { path = "vendor/gpui-component" }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

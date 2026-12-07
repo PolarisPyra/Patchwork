@@ -1,7 +1,5 @@
 //! Updating Patchwork on the computer from the phone.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use std::time::Duration;
 

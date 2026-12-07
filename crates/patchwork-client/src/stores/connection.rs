@@ -1,7 +1,5 @@
 //! How far a client is with reaching a Patchwork.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 

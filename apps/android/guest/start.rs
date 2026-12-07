@@ -1,14 +1,12 @@
 //! Where Java starts the app: `Loom.nativeStart`, which runs GPUI on Loom's guest thread.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Application};
 use loom_android::GuestPlatform;
 use patchwork_client::Session;
-use patchwork_mobile::shared::prefs::MobilePrefs;
+use crate::shared::prefs::MobilePrefs;
 
 use crate::shell::{Shell, appearance};
 use crate::storage::persist::{keep_cache, keep_pairing, keep_prefs};
@@ -35,7 +33,7 @@ pub extern "system" fn Java_dev_patchwork_ade_android_Loom_nativeStart(
 #[cfg(target_os = "android")]
 fn asset(path: &str) -> Option<Vec<u8>> {
     use gpui::AssetSource as _;
-    patchwork_design_theme::Assets
+    patchwork_ui::Assets
         .load(path)
         .ok()
         .flatten()
@@ -55,7 +53,7 @@ pub fn run(files: PathBuf) {
         keep_prefs(files.clone(), cx);
         keep_cache(&files, cx);
         keep_pairing(files, cx);
-        patchwork_design_theme::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
+        patchwork_ui::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
         let shell = cx.new(Shell::new);
         let mut async_cx = cx.to_async();
         loom_android::on_wake(move || {

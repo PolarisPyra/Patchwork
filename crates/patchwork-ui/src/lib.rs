@@ -1,8 +1,6 @@
 //! Patchwork's look: the palette, sizes, fonts and buttons, a child drawn in another scheme,
 //! and the files built into the binary that the window draws with.
 
-// Rust guideline compliant 2026-11-29
-
 mod assets;
 pub mod actions;
 pub mod backgrounds;
@@ -15,6 +13,7 @@ mod feedback;
 pub mod icons;
 mod inputs;
 pub mod logos;
+mod measured_list;
 mod menus;
 mod popovers;
 mod navigation;
@@ -44,7 +43,7 @@ pub use navigation::{activity_button, activity_count};
 pub use toasts::undo_toast;
 pub use popovers::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover, popover_card};
 pub use sheets::{modal_sheet, scrim};
-pub use loom_gpui::{MeasuredList, RenderRow};
+pub use measured_list::{MeasuredList, RenderRow};
 #[doc(inline)]
 pub use palette::{InScheme, Theme, applied, apply, border_focus, follow, glass_over, ink_over, theme};
 #[doc(inline)]

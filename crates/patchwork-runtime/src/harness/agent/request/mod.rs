@@ -1,0 +1,8 @@
+//! Talking to the endpoint: the request body, retries, and reading the streamed reply.
+
+mod types;
+mod body;
+mod watch;
+pub mod send;
+
+pub(in crate::harness::agent) use types::{Failure, Reply, Call};

@@ -1,7 +1,5 @@
 //! The stash: setting changes aside, and bringing them back.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use crate::git::model::GitStash;
 

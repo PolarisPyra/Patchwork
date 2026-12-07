@@ -1,9 +1,7 @@
 //! Picking the background of the Orchestrator or of chats, which picks it for both while
 //! backgrounds are kept in sync.
 
-// Rust guideline compliant 2026-11-23
-
-use patchwork_model::themes::{BackdropChoice, Scheme};
+use patchwork_domain::themes::{BackdropChoice, Scheme};
 use crate::core::backgrounds::ChatBackground;
 use crate::core::settings::Settings;
 

@@ -1,7 +1,5 @@
 //! Reading what the server sends back into the events of a turn.
 
-// Rust guideline compliant 2026-10-09
-
 use super::requests::slash_commands;
 use serde_json::{Value, json};
 use crate::core::chats::{Question, QuestionOption, TokenUsage};

@@ -1,8 +1,6 @@
 //! Back and forward through the places the window showed, and the place saved for the next
 //! launch.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use gpui::prelude::*;

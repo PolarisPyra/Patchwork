@@ -1,8 +1,6 @@
 //! What a device keeps on disk of each Patchwork it pairs with: the chats, the projects and the
 //! newest messages of the chats opened lately, so the app shows them before it connects.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 use patchwork_protocol::app::ProjectInfo;
@@ -78,15 +76,6 @@ impl Cache {
             let _ = std::fs::create_dir_all(dir);
         }
         Self::over(Connection::open(path)?)
-    }
-
-    /// A cache held in memory, gone when it is dropped.
-    ///
-    /// # Errors
-    ///
-    /// Returns why the tables could not be made.
-    pub fn in_memory() -> Result<Self, CacheError> {
-        Self::over(Connection::open_in_memory()?)
     }
 
     fn over(db: Connection) -> Result<Self, CacheError> {

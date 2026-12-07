@@ -1,7 +1,5 @@
 //! What shows behind a chat's messages.
 
-// Rust guideline compliant 2026-11-27
-
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};

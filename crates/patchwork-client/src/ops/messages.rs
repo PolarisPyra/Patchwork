@@ -1,7 +1,5 @@
 //! Loading and closing the open chat's messages.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, BorrowAppContext as _};
 use patchwork_protocol::chats::ChatParams;
 use patchwork_protocol::methods::ListMessages;

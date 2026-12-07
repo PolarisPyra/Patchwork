@@ -1,7 +1,5 @@
 //! How much each log records: the levels, and the setting for each log.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 /// How much each log in `logs/<launch>/` records.

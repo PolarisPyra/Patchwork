@@ -1,8 +1,5 @@
 //! The folder pickers and worktrees the menu's items open.
 
-// Rust guideline compliant 2026-11-28
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use gpui::{Window, prelude::*};
@@ -36,7 +33,7 @@ impl Workspace {
 
     /// Asks for the folder a moved project is in now, and points the project there.
     pub(super) fn change_project_folder(&mut self, project_id: String, cx: &mut Context<Self>) {
-        patchwork_design_theme::tasks::pick_paths(
+        patchwork_ui::tasks::pick_paths(
             cx,
             gpui::PathPromptOptions {
                 files: false,

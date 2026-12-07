@@ -2,8 +2,6 @@
 //! from the chat list: stopping, answering, renaming, archiving, deleting and opening one, and
 //! changing what it runs with.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 
 use super::types::Ctx;

@@ -2,8 +2,6 @@
 //! the web app, and the page a link from a QR code opens. Every connection carries one request
 //! and is closed after its answer, so nothing here keeps connections alive.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};

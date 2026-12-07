@@ -1,7 +1,5 @@
 //! Driving a chat's turn: sending to it and answering what it asks.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

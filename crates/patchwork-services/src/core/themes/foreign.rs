@@ -4,11 +4,9 @@
 //! Only the window's colors are read. Code is colored by gpui-kit's syntax theme, so the colors a
 //! file gives code are left out.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
-use patchwork_model::themes::{Anchors, Color, Fonts, Overrides, Scheme, ThemeFile};
+use patchwork_domain::themes::{Anchors, Color, Fonts, Overrides, Scheme, ThemeFile};
 use serde_json::Value;
 
 /// The color scheme of a base16 scheme: its YAML file's sixteen colors, of which the window

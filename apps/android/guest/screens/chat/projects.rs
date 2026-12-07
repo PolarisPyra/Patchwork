@@ -1,8 +1,8 @@
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::{fs_lg, fs_md, radius_lg, theme};
-use patchwork_mobile::shared::{Haptic, haptic};
+use patchwork_ui::{fs_lg, fs_md, radius_lg, theme};
+use crate::shared::{Haptic, haptic};
 
 use super::Sheet;
 use crate::shell::Shell;

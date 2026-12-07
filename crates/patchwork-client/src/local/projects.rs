@@ -1,7 +1,5 @@
 //! The projects' folders in the desktop store.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Deref;
 use std::sync::Arc;
 

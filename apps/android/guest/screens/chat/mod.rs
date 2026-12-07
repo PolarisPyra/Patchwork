@@ -4,8 +4,6 @@
 //! composer sends, queues while a turn runs, stops it, attaches files, dictates, mentions
 //! other chats and offers `/goal`. The model picker and the list of turns rise as sheets over the screen.
 
-// Rust guideline compliant 2026-10-09
-
 mod chips;
 mod commands;
 mod composer;
@@ -21,10 +19,9 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, Global, Subscription};
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
-use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
-use patchwork_mobile::voice::Heard;
-use patchwork_mobile::shared::actions::{UNTITLED, title_of};
-use patchwork_mobile::shared::{TOUCH, compat, model_name};
+use patchwork_ui::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
+use loom_android::Speech;
+use crate::shared::{TOUCH, UNTITLED, compat, model_name, title_of};
 use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::MessageStatus;
 
@@ -237,30 +234,30 @@ fn voice_notice(code: i32) -> Option<&'static str> {
 }
 
 /// Takes what speech recognition reported.
-pub(crate) fn heard(heard: Heard, cx: &mut App) {
-    if matches!(heard, Heard::Level(_)) {
+pub(crate) fn heard(heard: Speech, cx: &mut App) {
+    if matches!(heard, Speech::Level(_)) {
         return;
     }
     cx.default_global::<Device>();
     cx.update_global::<Device, _>(|device, _| match heard {
-        Heard::Ready => device.listening = true,
-        Heard::Partial(words) => {
+        Speech::Ready => device.listening = true,
+        Speech::Partial(words) => {
             device.listening = true;
             device.hearing = Some(words);
         }
-        Heard::Final(words) => {
+        Speech::Final(words) => {
             device.listening = false;
             device.hearing = None;
             device.arrived.push(Arrival::Words(words));
         }
-        Heard::Error(code) => {
+        Speech::Error(code) => {
             device.listening = false;
             device.hearing = None;
             if let Some(notice) = voice_notice(code) {
                 device.arrived.push(Arrival::Notice(notice));
             }
         }
-        Heard::Level(_) => {}
+        Speech::Level(_) => {}
     });
 }
 

@@ -27,8 +27,6 @@
 //!   with `rsvg-convert -w 512 -h 512 <id>.svg -o <id>.png`. `assets/logo.svg` is a copy of
 //!   `assets/logos/original.svg`; `assets/logo.ico` is made from `logo.png` (see `build.rs`).
 
-// Rust guideline compliant 2026-10-09
-
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};

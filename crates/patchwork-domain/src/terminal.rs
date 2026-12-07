@@ -1,7 +1,5 @@
 //! The integrated terminal's settings.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

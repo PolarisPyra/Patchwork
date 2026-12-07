@@ -1,7 +1,5 @@
 //! The core's chats and messages in the shapes the protocol has.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 

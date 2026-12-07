@@ -1,7 +1,5 @@
 //! The models the saved providers offer, and the connection a turn makes to one.
 
-// Rust guideline compliant 2026-10-09
-
 use std::time::Duration;
 
 use crate::providers::core::ModelOption;
@@ -9,7 +7,7 @@ use crate::platform::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use patchwork_model::provider::api::{ApiModel, ApiProvider, Header, blank};
+use patchwork_domain::provider::api::{ApiModel, ApiProvider, Header, blank};
 use super::secrets::{key, with_headers};
 use super::store::{check_url, provider, providers};
 

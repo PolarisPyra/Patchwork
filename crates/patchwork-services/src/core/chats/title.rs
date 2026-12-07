@@ -1,8 +1,6 @@
 //! Names a chat after what its first message is about, with a one-off call to a small model,
 //! which `ask` also makes for other short writing such as commit messages.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::Error;
 use crate::core::accounts::ClaudeAccount;
 use std::time::Duration;

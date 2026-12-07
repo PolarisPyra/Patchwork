@@ -1,7 +1,5 @@
 //! The frames around every answer and push, over HTTP and over a socket.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -1,8 +1,6 @@
 //! Signal, through a `signal-cli daemon --http` running beside Patchwork: its event stream for
 //! messages, and its JSON-RPC endpoint to answer. Signal has no buttons or edits.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;

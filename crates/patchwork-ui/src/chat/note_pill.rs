@@ -1,12 +1,10 @@
 //! The pill a chat app's chat shows for each Patchwork tool it ran, centred in the
 //! transcript so its history reads at a glance.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::component::Sizable as _;
 use crate::icons::Spinner;
 use gpui::{Div, Role, SharedString, div, prelude::*, px};
-use patchwork_model::chats::{Message, StepStatus, ToolCall};
+use patchwork_domain::chats::{Message, StepStatus, ToolCall};
 
 use crate::chat::turn_contents::{PATCHWORK_TOOL, is_running};
 use crate::icons::IconName;
@@ -37,7 +35,6 @@ fn note_of(tool: &ToolCall) -> (IconName, String) {
         "scan_imports" | "import_chats" => (IconName::FileText, "Imported chats"),
         "send_project_file" => (IconName::FileText, "Sent a file"),
         "send_picture" => (IconName::Image, "Sent a picture"),
-        "send_screenshot" => (IconName::Image, "Sent a screenshot"),
         "send_chat_changes" => (IconName::FileText, "Sent changes"),
         "list_projects" => (IconName::ListBullets, "Listed projects"),
         "list_project_files" => (IconName::MagnifyingGlass, "Browsed project files"),

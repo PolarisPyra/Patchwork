@@ -1,7 +1,5 @@
 //! Commit messages and pull request text, written by the model that writes titles.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 
 use crate::core::chats::title::{self, Request, Writer};

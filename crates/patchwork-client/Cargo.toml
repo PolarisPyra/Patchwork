@@ -12,7 +12,7 @@ categories.workspace = true
 
 [dependencies]
 patchwork-services = { workspace = true, optional = true }
-patchwork-model.workspace = true
+patchwork-domain.workspace = true
 patchwork-protocol.workspace = true
 patchwork-socket.workspace = true
 

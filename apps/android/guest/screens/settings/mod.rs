@@ -1,7 +1,5 @@
 //! Settings: the app's look, the paired Patchwork, its devices and updates.
 
-// Rust guideline compliant 2026-10-09
-
 mod devices;
 mod kit;
 mod protocol;
@@ -11,8 +9,8 @@ mod status;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::theme;
-use patchwork_mobile::shared::{Haptic, haptic, install};
+use patchwork_ui::theme;
+use crate::shared::{Haptic, haptic, install};
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, scroll, top_bar};

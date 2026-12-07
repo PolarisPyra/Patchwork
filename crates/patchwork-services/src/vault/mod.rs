@@ -20,8 +20,6 @@
 //! A vault that cannot be unlocked is never replaced: it stays locked for the run, and nothing
 //! can be saved until the wrapping key is back.
 
-// Rust guideline compliant 2026-10-09
-
 mod crypt;
 mod known;
 mod password;

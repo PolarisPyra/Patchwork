@@ -1,8 +1,6 @@
 //! The environment that points an agent's permission hook at Patchwork. The hook itself runs in
 //! `crate::harness::permission_hook`.
 
-// Rust guideline compliant 2026-11-27
-
 use serde_json::json;
 
 use crate::core::provider::{AgentKind, ProviderKind};

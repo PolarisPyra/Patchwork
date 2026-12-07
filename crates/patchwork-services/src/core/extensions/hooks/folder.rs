@@ -1,7 +1,5 @@
 //! The hooks folder, and reading the bundles in it from their manifests, Codex's format included.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

@@ -4,8 +4,6 @@
 //! socket, as the phone does. The desktop holds its `Core` in the same process and calls it
 //! directly, through the stores in [`crate::local`], so it has no transport.
 
-// Rust guideline compliant 2026-10-09
-
 mod error;
 mod remote;
 

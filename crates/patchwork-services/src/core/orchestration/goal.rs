@@ -1,7 +1,5 @@
 //! A chat's `/goal`: what the app keeps about it, how turns pursue it, and stopping it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use crate::core::{Error, Core};
@@ -13,7 +11,7 @@ use crate::core::orchestration::turn::start::Turn;
 use crate::core::orchestration::turn::process::{write_line, write_to};
 use crate::core::system::Locked;
 use crate::core::provider::{GoalCommand, GoalRequest, ProviderKind, goal_command, goal_line};
-pub use patchwork_model::goal::{CONTINUE, Upkeep, is_goal_continuation, is_upkeep, upkeep};
+pub use patchwork_domain::goal::{CONTINUE, Upkeep, is_goal_continuation, is_upkeep, upkeep};
 
 pub(in crate::core::orchestration) mod claude_review;
 pub(in crate::core::orchestration) mod transcript_review;

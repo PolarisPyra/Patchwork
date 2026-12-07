@@ -3,8 +3,6 @@
 //! repository broke. Each asks for something else, so its record and its repository are read
 //! together before a turn or a cleanup acts on it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use super::git::{git, listed};

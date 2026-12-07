@@ -1,5 +1,3 @@
-//! Conversations other apps saved, offered for import, whose types live in `patchwork_model`.
+//! Conversations other apps saved, offered for import, whose types live in `patchwork_domain`.
 
-// Rust guideline compliant 2026-11-27
-
-pub use patchwork_model::import::{ImportScan, ImportSource};
+pub use patchwork_domain::import::{ImportScan, ImportSource};

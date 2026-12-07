@@ -2,8 +2,6 @@
 //! by itself, so Patchwork stops the reply between calls, sends `/compact`, and has the agent go
 //! on where it was, all within the same reply.
 
-// Rust guideline compliant 2026-11-23
-
 use std::sync::atomic::Ordering;
 
 use serde_json::Value;

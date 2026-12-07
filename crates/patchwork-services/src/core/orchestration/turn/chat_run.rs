@@ -1,7 +1,5 @@
 //! `ChatRun`: everything the runner keeps of one chat's run, changed under one lock.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
 use std::time::Instant;

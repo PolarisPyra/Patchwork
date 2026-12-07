@@ -1,7 +1,5 @@
 //! The models agy offers, grouped by base model with the reasoning efforts each supports.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::HashMap;
 
 use crate::providers::core::{ModelOption, probe_at};

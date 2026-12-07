@@ -1,7 +1,5 @@
 //! The rules Settings → Permissions starts with, which Restore defaults puts back.
 
-// Rust guideline compliant 2026-10-09
-
 use super::{Effect, PermissionKind, PermissionRule, PermissionSettings};
 
 /// Starting rules that earlier versions added and this one no longer has.

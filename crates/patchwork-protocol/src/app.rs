@@ -1,7 +1,5 @@
 //! What the app tells clients about itself: version, settings, agents and projects.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};

@@ -1,13 +1,11 @@
 //! The sheet that picks the agent and model a chat runs on: the agents across its top, and the
 //! models of the one in view below, the chat's own with a check.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::{fs_lg, fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, haptic};
+use patchwork_ui::{fs_lg, fs_md, fs_sm, radius_lg, theme};
+use crate::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, haptic};
 use patchwork_protocol::app::ModelInfo;
 
 use super::Sheet;

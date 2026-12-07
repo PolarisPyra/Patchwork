@@ -1,8 +1,6 @@
 //! The vault's password: setting, changing and removing it, and locking and opening the
 //! vault with it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

@@ -8,8 +8,6 @@
 //! file per chat holds all there is to send. A file past `MAX_BYTES` drops its oldest lines, and
 //! a chat used over several launches has a file in each.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -22,7 +20,7 @@ use std::time::Duration;
 use crate::platform::files::paths::home_dir;
 use crate::platform::{Error, now_ms};
 
-use patchwork_model::logging::LogLevel;
+use patchwork_domain::logging::LogLevel;
 use super::files::{CHAT_PREFIX, sessions};
 use super::format::render;
 use super::{Data, LaunchLog, Record, Source};

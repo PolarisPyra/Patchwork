@@ -3,8 +3,6 @@
 //! the reply it started ends once it goes quiet. The wait also gives way to a running swarm,
 //! whose files are reread on a timer.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::io::BufReader;

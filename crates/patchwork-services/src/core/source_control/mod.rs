@@ -5,8 +5,6 @@
 //! pushing, opening pull requests, chat/reply commit attribution, and agent review/conflict
 //! prompts.
 
-// Rust guideline compliant 2026-10-09
-
 mod actions;
 mod commits;
 mod prompts;

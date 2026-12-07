@@ -1,9 +1,7 @@
 //! The orchestrator page in the window, and what it asks of the workspace.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{Entity, Window, prelude::*};
-use patchwork_desktop_orchestrator::{Orchestrator, OrchestratorEvent};
+use crate::orchestrator::{Orchestrator, OrchestratorEvent};
 
 use crate::window::Workspace;
 

@@ -14,8 +14,6 @@
 //! OpenCode has no hooks of its own, so Patchwork runs the ones for before a tool call when
 //! OpenCode asks it about the call.
 
-// Rust guideline compliant 2026-10-09
-
 mod agent_hooks;
 mod bundle;
 mod folder;

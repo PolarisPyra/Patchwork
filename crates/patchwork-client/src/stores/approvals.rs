@@ -1,7 +1,5 @@
 //! The approvals and questions the agents wait on.
 
-// Rust guideline compliant 2026-10-09
-
 use patchwork_protocol::messages::{ApprovalState, Message, Part, Question};
 use patchwork_protocol::turns::PendingApprovals;
 

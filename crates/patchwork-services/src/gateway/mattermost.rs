@@ -1,8 +1,6 @@
 //! Mattermost: posts over the server's websocket, and the REST API to answer. Mattermost buttons
 //! need a server Patchwork does not run, so requests are answered in words.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};

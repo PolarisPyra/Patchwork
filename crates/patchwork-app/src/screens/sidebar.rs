@@ -1,16 +1,12 @@
 //! The sidebar: made with its view of the window, and what the window does when it asks.
 
-// Rust guideline compliant 2026-11-29
-
-use patchwork_desktop_chat::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity, WeakEntity, Window, prelude::*};
-use patchwork_services::core::projects::Project;
 use patchwork_services::core::worktree::WorktreeMark;
 use gpui::component::menu::PopupMenu;
-use patchwork_desktop_sidebar::{Row, Sidebar, SidebarEvent, SidebarHost, View};
+use crate::sidebar::{Row, Sidebar, SidebarEvent, SidebarHost, View};
 
 use crate::window::Workspace;
 
@@ -25,10 +21,6 @@ impl SidebarHost for Host {
     fn open_chat(&self, cx: &App) -> Option<String> {
         let workspace = self.0.upgrade()?;
         workspace.read(cx).chat.as_ref().map(|t| t.id.clone())
-    }
-
-    fn project(&self, cx: &App) -> Option<Project> {
-        self.0.upgrade()?.read(cx).project(cx).cloned()
     }
 
     fn machine(&self, cx: &App) -> Option<String> {
@@ -121,7 +113,6 @@ impl Workspace {
                 self.new_chat_in(project.clone(), folder.as_deref(), window, cx);
             }
             SidebarEvent::OpenFolder => self.open_folder(window, cx),
-            SidebarEvent::StartTask { title, prompt } => self.start_task(title, prompt.clone(), cx),
             SidebarEvent::Changed => self.reload(cx),
             SidebarEvent::FocusWindow => window.focus(&self.focus, cx),
         }

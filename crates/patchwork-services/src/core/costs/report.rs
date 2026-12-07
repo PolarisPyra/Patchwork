@@ -1,7 +1,5 @@
 //! Adding the replies up over a range, and the report written out as CSV.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 

@@ -6,8 +6,6 @@
 //! - `settings`, `chats`, `costs`: how each table's rows map to the app's types.
 //! - `devices`: the devices paired with this computer and the codes that pair them.
 
-// Rust guideline compliant 2026-10-09
-
 mod costs;
 mod devices;
 mod folders;

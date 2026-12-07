@@ -1,7 +1,5 @@
 //! The `reply_costs` table: the costs of replies kept after they were deleted.
 
-// Rust guideline compliant 2026-10-09
-
 use rusqlite::params;
 
 use super::store::Store;

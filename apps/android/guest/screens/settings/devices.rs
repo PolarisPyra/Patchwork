@@ -3,9 +3,9 @@ use std::rc::Rc;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
-use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
-use patchwork_mobile::shared::time::now_ms;
-use patchwork_mobile::shared::{Haptic, haptic, install};
+use patchwork_ui::{Theme, fs_md, fs_sm, theme};
+use crate::shared::time::now_ms;
+use crate::shared::{Haptic, haptic, install};
 use patchwork_protocol::devices::Device;
 
 use super::kit::{group, item, note, text_button};

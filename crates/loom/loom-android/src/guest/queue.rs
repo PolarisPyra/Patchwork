@@ -1,8 +1,6 @@
 //! The task queues the dispatcher feeds: one for the guest thread and one the worker threads
 //! share. A receiver pops high-priority tasks first, then medium, then low.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 

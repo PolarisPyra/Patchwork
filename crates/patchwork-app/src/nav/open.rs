@@ -1,13 +1,10 @@
 //! Opening a place in the window: a chat, a chat looked in on or the orchestrator.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cmp::Reverse;
 
-use patchwork_desktop_chat::prelude::*;
 use gpui::prelude::*;
 use patchwork_client::AppState;
-use patchwork_model::chats::{ApprovalStatus, Standing};
+use patchwork_domain::chats::{ApprovalStatus, Standing};
 
 use crate::nav::{Page, Place};
 use crate::window::Workspace;

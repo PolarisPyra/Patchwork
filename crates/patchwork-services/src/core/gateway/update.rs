@@ -1,7 +1,5 @@
 //! The conversations told once Patchwork is back from an update one of them asked for.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use super::types::Binding;

@@ -1,7 +1,5 @@
 //! Official Antigravity ACP sign-in (`agy acp --login`) and sign-out (`logout`).
 
-// Rust guideline compliant 2026-11-22
-
 use std::io::{BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;

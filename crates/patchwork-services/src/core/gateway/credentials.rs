@@ -1,7 +1,5 @@
 //! The chat apps' credentials, kept in the vault.
 
-// Rust guideline compliant 2026-10-09
-
 use super::platform::Platform;
 use crate::core::Core;
 use crate::core::provider::api::read_secret;

@@ -11,27 +11,22 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-patchwork-design-theme.workspace = true
-patchwork-services.workspace = true
-patchwork-desktop-dialogs.workspace = true
-patchwork-desktop-canvas.workspace = true
-patchwork-desktop-orchestrator.workspace = true
-patchwork-desktop-source-control.workspace = true
-patchwork-desktop-usage.workspace = true
-patchwork-desktop-dock.workspace = true
-patchwork-desktop-sidebar.workspace = true
-patchwork-desktop-chat.workspace = true
-patchwork-desktop-onboarding.workspace = true
-patchwork-desktop-search.workspace = true
-patchwork-desktop-settings.workspace = true
+patchwork-ui.workspace = true
+patchwork-services = { workspace = true, features = ["launcher-icon"] }
 patchwork-client = { workspace = true, features = ["local"] }
-patchwork-model.workspace = true
+patchwork-domain.workspace = true
 
+base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 futures = { workspace = true, default-features = true }
 gpui = { workspace = true, default-features = true }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 log = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+vt100 = { workspace = true, default-features = true }
+zeroize = { workspace = true, default-features = true }
 # The global allocator: it is faster than the system one on the allocation-heavy paths of
 # layout and text shaping.
 mimalloc = { workspace = true, default-features = true }

@@ -1,8 +1,6 @@
 //! Telling a conversation about the chats its dispatcher started or was asked to watch: what
 //! they ask, and their reply when they finish. Also the dispatcher's way to pass an answer on.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,38 +13,13 @@ use super::types::Button;
 use crate::core::events::ChatEvent;
 use crate::core::chats::{Approval, ApprovalStatus, MessageStatus, Chat};
 use crate::core::{Core, Error};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// The most characters of a watched chat's reply a conversation is sent.
 const REPLY_LIMIT: usize = 300;
 
-pub(crate) trait Watch {
-    fn tell_watchers(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) -> bool;
-
-    fn show_request(
-        &self,
-        chat: &Chat,
-        approval: &Approval,
-        platform: Platform,
-        conversation: &str,
-    );
-
-    fn answer_for_dispatcher(
-        self: &Arc<Self>,
-        dispatcher: &str,
-        chat_id: &str,
-        text: &str,
-        approval_id: Option<&str>,
-    ) -> Result<String, Error>;
-}
-
-impl Watch for Core {
-    fn tell_watchers(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) -> bool {
+impl Core {
+    pub(super) fn tell_watchers(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) -> bool {
         if !matches!(
             event,
             ChatEvent::ApprovalRequested { .. }
@@ -88,7 +61,7 @@ impl Watch for Core {
             }
             ChatEvent::ApprovalResolved { approval_id, .. } => {
                 if let Some(resolution) = super::outbound::Resolution::from_event(event) {
-                    self.close_notices(approval_id, resolution);
+                    Self::close_notices(approval_id, resolution);
                 }
             }
             ChatEvent::TurnCompleted {
@@ -111,12 +84,11 @@ impl Watch for Core {
                     clip(&reply, REPLY_LIMIT)
                 );
                 for w in watchers {
-                    let core = Arc::clone(self);
                     let text = text.clone();
                     let platform = w.platform;
                     let conversation = w.conversation;
                     HUB.enqueue(platform, move || {
-                        core.say(platform, &conversation, &text);
+                        Self::say(platform, &conversation, &text);
                     });
                 }
             }
@@ -125,7 +97,7 @@ impl Watch for Core {
         true
     }
 
-    fn show_request(
+    pub(super) fn show_request(
         &self,
         chat: &Chat,
         approval: &Approval,
@@ -150,9 +122,7 @@ impl Watch for Core {
                 reply: format!("/answer {} {}", approval.id, b.reply),
             })
             .collect();
-        if self
-            .try_say_with(platform, conversation, &text, &buttons)
-            .is_ok()
+        if Self::try_say_with(platform, conversation, &text, &buttons).is_ok()
             && approval.secret.is_none()
             && self.approval_waiting(&chat.id, &approval.id).is_some()
         {
@@ -172,13 +142,16 @@ impl Watch for Core {
         }
     }
 
-    fn answer_for_dispatcher(
+    pub(crate) fn answer_for_dispatcher(
         self: &Arc<Self>,
         dispatcher: &str,
         chat_id: &str,
         text: &str,
         approval_id: Option<&str>,
     ) -> Result<String, Error> {
+        if !self.has_gateway() {
+            return Err("Chat apps are not running".into());
+        }
         let chat = self
             .store()
             .chat(chat_id)

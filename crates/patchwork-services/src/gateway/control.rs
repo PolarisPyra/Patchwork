@@ -1,7 +1,5 @@
 //! What Settings does with the gateway: starting it, its tokens, its status, and pairing.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -24,11 +22,6 @@ use crate::core::provider::api::{delete_secret, store_secret};
 use crate::platform::now_ms;
 use crate::core::vault;
 use crate::core::{Error, Core};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// How long a pairing code works, in milliseconds.
@@ -90,28 +83,8 @@ fn connector(platform: Platform, settings: &PlatformSettings) -> Result<Arc<dyn 
     })
 }
 
-/// The core's control methods for the window.
-pub trait CoreControl {
-    /// Saves a platform's credential, or removes it when `value` is empty, and reconnects. This
-    /// writes the vault, which can block.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the credential cannot be saved or removed.
-    fn set_chat_app_credential(
-        self: &Arc<Self>,
-        platform: Platform,
-        key: &str,
-        value: &str,
-    ) -> Result<(), Error>;
-
-    /// The pairing code that still works, and when it stops.
-    #[must_use]
-    fn pairing_code(&self) -> Option<(String, u64)>;
-}
-
-impl CoreControl for Core {
-    fn set_chat_app_credential(
+impl Core {
+    pub fn set_chat_app_credential(
         self: &Arc<Self>,
         platform: Platform,
         key: &str,
@@ -128,7 +101,8 @@ impl CoreControl for Core {
         Ok(())
     }
 
-    fn pairing_code(&self) -> Option<(String, u64)> {
+    #[must_use]
+    pub fn pairing_code(&self) -> Option<(String, u64)> {
         let mut state = HUB.lock();
         if state.code.as_ref().is_some_and(|(_, at)| *at <= now_ms()) {
             state.code = None;
@@ -169,31 +143,13 @@ pub(crate) fn make_pairing_code() -> (String, u64) {
     (code, expires)
 }
 
-/// The core's control methods the gateway calls.
-pub(crate) trait Control {
-    /// Stops every connection and opens the ones the settings turn on. This reads the system
-    /// credential store, which can block.
-    fn restart_connections(self: &Arc<Self>);
-
-    /// Takes the pairing code when `text` is it, so it works once. Text that could be a code
-    /// and is not it counts as a wrong guess, and the code stops working after a few of them.
-    fn take_gateway_code(&self, text: &str) -> bool;
-
-    /// See `restart_gateway`.
-    fn reopen_connections(self: &Arc<Self>);
-
-    /// Tells the conversations that asked for an update that Patchwork is back, once, when
-    /// their chat apps are connected.
-    fn tell_back_from_update(self: &Arc<Self>);
-}
-
-impl Control for Core {
-    fn restart_connections(self: &Arc<Self>) {
+impl Core {
+    pub(super) fn restart_connections(self: &Arc<Self>) {
         self.reopen_connections();
         self.connection_changed();
     }
 
-    fn take_gateway_code(&self, text: &str) -> bool {
+    pub(super) fn take_gateway_code(text: &str) -> bool {
         let text = text.trim();
         // In a group Telegram writes the command as `/pair@BotName CODE`.
         let text = match text.strip_prefix("/pair") {
@@ -309,7 +265,7 @@ impl Control for Core {
                     waiting.retain(|conversation| {
                         let ready = connected.contains(&conversation.platform);
                         if ready {
-                            core.say(conversation.platform, &conversation.conversation, &text);
+                            Self::say(conversation.platform, &conversation.conversation, &text);
                         }
                         !ready
                     });

@@ -1,11 +1,9 @@
 //! The pieces Settings' pages are built from: groups of rows, switches and small buttons.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, Hsla};
 use loom_core::Element;
-use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
-use patchwork_mobile::shared::{CONTROL_RADIUS, TOUCH};
+use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
+use crate::shared::{CONTROL_RADIUS, TOUCH};
 
 use super::Page;
 use super::status::Tone;

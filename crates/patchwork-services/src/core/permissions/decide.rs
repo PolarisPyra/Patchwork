@@ -1,7 +1,5 @@
 //! Deciding a request against the rules, and suggesting a rule for it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 pub use crate::harness::target::Target;
@@ -336,11 +334,6 @@ pub fn suggest(target: &Target, root: &Path) -> Vec<String> {
                 } else {
                     add(shown(path.parent().unwrap_or(&path)));
                 }
-            }
-        }
-        PermissionKind::Screen => {
-            for resource in &target.resources {
-                add(resource.clone());
             }
         }
         PermissionKind::Command => {

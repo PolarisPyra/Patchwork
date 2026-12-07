@@ -1,7 +1,5 @@
 //! The debug log: what is recorded, for which agent, and writing it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -12,7 +10,7 @@ use crate::platform::now_ms;
 use crate::providers::core::AgentKind;
 
 use super::CHAT_LOG;
-use patchwork_model::logging::{LogLevel, LoggingSettings};
+use patchwork_domain::logging::{LogLevel, LoggingSettings};
 use super::files::LogFile;
 use super::format::render;
 

@@ -1,8 +1,6 @@
 //! Codex rollout files: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`.
 //! Archived sessions live elsewhere and are not imported.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};

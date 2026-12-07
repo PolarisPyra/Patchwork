@@ -4,8 +4,6 @@
 //! Store, vault-backed secrets, local discovery, and model listing live in
 //! `crate::providers::api`.
 
-// Rust guideline compliant 2026-11-23
-
 mod agent;
 pub(crate) use agent::Api;
 mod turn;

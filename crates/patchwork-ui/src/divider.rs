@@ -1,7 +1,5 @@
 //! The look of a resize divider: a hairline that lights up blue under the pointer.
 
-// Rust guideline compliant 2026-11-29
-
 use std::rc::Rc;
 use std::time::Duration;
 

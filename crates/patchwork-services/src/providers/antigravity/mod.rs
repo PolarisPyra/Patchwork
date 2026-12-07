@@ -1,7 +1,5 @@
 //! Antigravity CLI discovery, ACP session probing, OAuth login, model catalog, and tool-call state.
 
-// Rust guideline compliant 2026-11-23
-
 pub mod calls;
 pub mod cli;
 pub mod login;

@@ -1,8 +1,6 @@
 //! What a capability is: one thing Patchwork can be asked to do from a chat app, with what it
 //! takes, what it gives back, and what it needs before it runs.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use serde_json::Value;

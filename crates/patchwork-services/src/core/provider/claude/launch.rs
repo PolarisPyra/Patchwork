@@ -1,7 +1,5 @@
 //! Launch arguments for Claude Code turns.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

@@ -1,8 +1,6 @@
 //! The pairing the phone keeps between launches: the Patchwork's address and the device's token,
 //! in a file in the app's own data folder that no other app can read.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io;
 use std::path::Path;
 

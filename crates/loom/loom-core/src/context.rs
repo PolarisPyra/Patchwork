@@ -35,12 +35,6 @@ impl Context {
         self.slots.get(key).and_then(|slot| slot.downcast_ref())
     }
 
-    /// The slot's value, or `default` when it is empty or holds another type.
-    #[must_use]
-    pub fn get_or<T: Clone + 'static>(&self, key: &str, default: T) -> T {
-        self.get::<T>(key).cloned().unwrap_or(default)
-    }
-
     pub fn set<T: 'static>(&mut self, key: &str, value: T) {
         self.slots.insert(key.to_owned(), Box::new(value));
         self.dirty = true;
@@ -56,19 +50,6 @@ impl Context {
         let mut value = take(self.slots.remove(key)).unwrap_or_else(init);
         f(&mut value);
         self.set(key, value);
-    }
-
-    #[must_use]
-    pub fn get_for<T: 'static>(&self, id: ElementId, key: &str) -> Option<&T> {
-        self.element_slots
-            .get(&(id, key.to_owned()))
-            .and_then(|slot| slot.downcast_ref())
-    }
-
-    pub fn set_for<T: 'static>(&mut self, id: ElementId, key: &str, value: T) {
-        self.element_slots
-            .insert((id, key.to_owned()), Box::new(value));
-        self.dirty = true;
     }
 
     /// Drops the state of every element `alive` turns down, as after it unmounts.
@@ -89,16 +70,6 @@ impl Context {
     #[must_use]
     pub fn focused(&self) -> Option<ElementId> {
         self.focused
-    }
-
-    #[must_use]
-    pub fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    /// Whether anything asked for a render since the last call, clearing the request.
-    pub fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
     }
 }
 

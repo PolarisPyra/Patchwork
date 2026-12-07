@@ -2,8 +2,6 @@
 //! fails or asks something,
 //! and answering what it asks from the conversation they were told in.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -18,11 +16,6 @@ use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::notifications::{ChatAppsWhen, Kind, Notices, Place, resets_in};
 use crate::platform::now_ms;
 use crate::core::chats::{Approval, ApprovalStatus, Chat};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// The most characters of a finished chat's reply a notice shows.
@@ -50,41 +43,11 @@ struct ResetNotice {
     pub message_id: String,
 }
 
-pub(crate) trait Notify {
-    fn notify(self: &Arc<Self>, chat_id: &str, event: &ChatEvent);
-
-    fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>);
-
-    fn tell_finished(self: &Arc<Self>, chat: &Chat, text: &str);
-
-    fn answer_notice(self: &Arc<Self>, platform: Platform, conversation: &str, text: &str) -> bool;
-
-    fn answer_by_id(
-        self: &Arc<Self>,
-        platform: Platform,
-        conversation: &str,
-        approval_id: &str,
-        text: &str,
-    );
-
-    fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval>;
-
-    fn close_notices(self: &Arc<Self>, approval_id: &str, resolution: super::outbound::Resolution);
-
-    fn mute_notices(&self, rest: &str) -> String;
-
-    fn resume_at_reset(&self, chat_id: &str) -> String;
-
-    fn drop_reset_notices(&self, chat_id: &str);
-
-    fn heading(&self, chat: &Chat) -> String;
-}
-
-impl Notify for Core {
-    fn notify(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) {
+impl Core {
+    pub(super) fn notify(self: &Arc<Self>, chat_id: &str, event: &ChatEvent) {
         if let ChatEvent::ApprovalResolved { approval_id, .. } = event {
             if let Some(resolution) = super::outbound::Resolution::from_event(event) {
-                self.close_notices(approval_id, resolution);
+                Self::close_notices(approval_id, resolution);
             }
             return;
         }
@@ -103,7 +66,7 @@ impl Notify for Core {
                 }
             }
             for id in expired_ids {
-                self.close_notices(&id, super::outbound::Resolution::Expired);
+                Self::close_notices(&id, super::outbound::Resolution::Expired);
             }
         }
         let relevant = matches!(
@@ -161,7 +124,7 @@ impl Notify for Core {
                     let platform = place.platform;
                     let conversation = place.conversation;
                     HUB.enqueue(platform, move || {
-                        let sent = core.say_with(
+                        let sent = Self::say_with(
                             platform,
                             &conversation,
                             &text,
@@ -208,7 +171,7 @@ impl Notify for Core {
         }
     }
 
-    fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
+    pub(super) fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
         let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
         if !(always || self.away()) {
             return;
@@ -274,18 +237,22 @@ impl Notify for Core {
             });
         }
         for place in self.chat_places() {
-            let core = Arc::clone(self);
             let text = text.to_string();
             let buttons = buttons.clone();
             let platform = place.platform;
             let conversation = place.conversation;
             HUB.enqueue(platform, move || {
-                let _ = core.try_say_with(platform, &conversation, &text, &buttons);
+                let _ = Self::try_say_with(platform, &conversation, &text, &buttons);
             });
         }
     }
 
-    fn answer_notice(self: &Arc<Self>, platform: Platform, conversation: &str, text: &str) -> bool {
+    pub(super) fn answer_notice(
+        self: &Arc<Self>,
+        platform: Platform,
+        conversation: &str,
+        text: &str,
+    ) -> bool {
         let told: Vec<(String, String)> = HUB
             .lock()
             .notices
@@ -312,7 +279,7 @@ impl Notify for Core {
             }
             [_, _, ..] => {
                 if is_approval_word(text) {
-                    self.say(
+                    Self::say(
                         platform,
                         conversation,
                         "Several requests are waiting. Press a button on the request you want to answer.",
@@ -324,7 +291,7 @@ impl Notify for Core {
         }
     }
 
-    fn answer_by_id(
+    pub(super) fn answer_by_id(
         self: &Arc<Self>,
         platform: Platform,
         conversation: &str,
@@ -343,11 +310,11 @@ impl Notify for Core {
         });
         match chat_id.and_then(|id| Some((self.approval_waiting(&id, approval_id)?, id))) {
             Some((approval, id)) => self.answer(platform, conversation, &id, &approval, text),
-            None => self.say(platform, conversation, "That request is no longer waiting."),
+            None => Self::say(platform, conversation, "That request is no longer waiting."),
         }
     }
 
-    fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval> {
+    pub(super) fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval> {
         let running = self.turn_running(chat_id);
         self.store()
             .chat(chat_id)?
@@ -362,7 +329,7 @@ impl Notify for Core {
             .cloned()
     }
 
-    fn close_notices(self: &Arc<Self>, approval_id: &str, resolution: super::outbound::Resolution) {
+    pub(super) fn close_notices(approval_id: &str, resolution: super::outbound::Resolution) {
         let (closed, from) = {
             let mut state = HUB.lock();
             let (closed, kept) = std::mem::take(&mut state.notices)
@@ -381,16 +348,15 @@ impl Notify for Core {
         };
         for n in closed {
             let text = outcome(resolution, from.as_ref(), n.platform, &n.conversation);
-            let core = Arc::clone(self);
             let platform = n.platform;
             let conversation = n.conversation;
             HUB.enqueue(platform, move || {
-                core.say(platform, &conversation, &text);
+                Self::say(platform, &conversation, &text);
             });
         }
     }
 
-    fn mute_notices(&self, rest: &str) -> String {
+    pub(super) fn mute_notices(&self, rest: &str) -> String {
         let (project, id) = match rest.split_once(char::is_whitespace) {
             Some(("project", id)) => (true, id.trim()),
             _ => (false, rest),
@@ -424,7 +390,7 @@ impl Notify for Core {
         }
     }
 
-    fn resume_at_reset(&self, chat_id: &str) -> String {
+    pub(super) fn resume_at_reset(&self, chat_id: &str) -> String {
         let Some(chat) = self.store().chat(chat_id) else {
             return "Press Continue when it resets under a notice to pick the chat.".to_string();
         };
@@ -444,7 +410,10 @@ impl Notify for Core {
         }
     }
 
-    fn drop_reset_notices(&self, chat_id: &str) {
+    pub(crate) fn drop_reset_notices(&self, chat_id: &str) {
+        if !self.has_gateway() {
+            return;
+        }
         // Every turn of every chat asks, so the list is only rewritten when it has some.
         let listed = self.read_list::<ResetNotice>(RESETS);
         if !listed.iter().any(|n| n.chat_id == chat_id) {
@@ -482,7 +451,7 @@ impl Notify for Core {
         }
     }
 
-    fn heading(&self, chat: &Chat) -> String {
+    pub(super) fn heading(&self, chat: &Chat) -> String {
         let project = chat.project_id.as_ref().and_then(|id| {
             self.store()
                 .settings()

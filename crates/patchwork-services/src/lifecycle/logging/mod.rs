@@ -19,8 +19,6 @@
 //! Debug, Info, Warning, Error or Off in Settings → General → Logs, or from the Output panel. A full
 //! log moves to `<name>.1.log` and so on, keeping six files of up to 5 MB.
 
-// Rust guideline compliant 2026-10-09
-
 mod chat_log;
 mod debug_log;
 mod files;
@@ -31,7 +29,7 @@ mod scrub;
 #[doc(inline)]
 pub use chat_log::{CHAT_LOG, ChatLog, log_part};
 #[doc(inline)]
-pub use patchwork_model::logging::{LOG_LEVELS, LogLevel, LoggingSettings};
+pub use patchwork_domain::logging::{LOG_LEVELS, LogLevel, LoggingSettings};
 #[doc(inline)]
 pub use debug_log::{
     AGENT_LOG, Data, DebugLog, IMPORT_LOG, Source, THEME_LOG, WINDOW_LOG, follow, start,

@@ -1,8 +1,6 @@
 //! The moves between screens: opening one over another, starting afresh, and where the menu's
 //! places lead.
 
-// Rust guideline compliant 2026-10-09
-
 use patchwork_client::Session;
 
 use super::{Screen, Shell};

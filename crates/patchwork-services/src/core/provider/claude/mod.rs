@@ -1,7 +1,5 @@
 //! Claude Code (`claude -p` with stream-json input and output).
 
-// Rust guideline compliant 2026-10-09
-
 mod agent;
 pub(crate) use agent::Claude;
 mod input;

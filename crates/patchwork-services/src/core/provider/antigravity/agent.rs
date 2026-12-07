@@ -1,7 +1,5 @@
 //! Antigravity behind the provider interface, and the reader every ACP agent shares.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::provider::cli_info::{CliPage, CliReading, InfoCommand, untagged_models};
 use std::collections::HashMap;
 use std::time::Duration;

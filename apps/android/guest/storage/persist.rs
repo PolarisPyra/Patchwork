@@ -1,13 +1,11 @@
 //! Loads what the app saved at launch, and saves it again each time it changes: the preferences
 //! and the pairing.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use gpui::App;
 use patchwork_client::{Cache, Pairing, Session};
-use patchwork_mobile::shared::prefs::MobilePrefs;
+use crate::shared::prefs::MobilePrefs;
 
 use super::pairing as saved;
 

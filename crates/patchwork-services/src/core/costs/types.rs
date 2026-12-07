@@ -1,7 +1,5 @@
 //! The cost report and its parts.
 
-// Rust guideline compliant 2026-10-09
-
 use chrono::NaiveDate;
 
 use crate::core::provider::AgentKind;

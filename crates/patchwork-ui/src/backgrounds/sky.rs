@@ -1,7 +1,5 @@
 //! The sky behind the butterfly: dust under an aurora, and now and then a shooting star.
 
-// Rust guideline compliant 2026-10-09
-
 use super::field::{Grid, Ink, scatter};
 
 /// How often the dust twinkles: slower than the butterfly, so most lines stay as they were.

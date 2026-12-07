@@ -1,14 +1,12 @@
 //! Local model servers: finding one that moved, and which of its models read images.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::platform::Error;
 use serde_json::{Value, json};
 
-use patchwork_model::provider::api::ApiProvider;
+use patchwork_domain::provider::api::ApiProvider;
 use super::secrets::{key, with_headers};
 use super::store::{move_to, provider};
 

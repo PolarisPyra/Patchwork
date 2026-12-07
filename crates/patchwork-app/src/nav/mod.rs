@@ -4,12 +4,10 @@
 //! `history.rs` keeps back and forward and the place saved for the next launch; `open.rs` opens a
 //! chat in this window.
 
-// Rust guideline compliant 2026-10-09
-
 mod history;
 mod open;
 
-pub use patchwork_desktop_sidebar::View;
+pub use crate::sidebar::View;
 
 /// Somewhere the back and forward buttons return to.
 #[derive(Clone, PartialEq, Eq)]

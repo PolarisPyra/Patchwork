@@ -6,8 +6,6 @@
 //! with Patchwork's grammars and carries its language and a copy button; links open files in the
 //! file panel and addresses in the browser.
 
-// Rust guideline compliant 2026-10-09
-
 mod chips;
 mod find;
 mod parts;

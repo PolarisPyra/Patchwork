@@ -1,7 +1,5 @@
 //! Codex (`codex app-server`, JSON-RPC over stdio).
 
-// Rust guideline compliant 2026-10-09
-
 mod agent;
 pub(crate) use agent::Codex;
 mod input;

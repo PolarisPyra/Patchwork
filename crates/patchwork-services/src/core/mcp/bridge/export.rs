@@ -14,8 +14,6 @@
 //! when the ledger in the state folder says Patchwork wrote it; any other server of the same name
 //! is the user's, and is left alone.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;

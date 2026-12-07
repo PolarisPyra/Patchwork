@@ -1,8 +1,6 @@
 //! The variables an agent CLI is started with, set on its Details page: restarting its
 //! processes so they take the variables as set now, and checking which processes have them.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 

@@ -1,7 +1,5 @@
 //! Routes each line from `agy acp` by kind, and tells work and background commands apart.
 
-// Rust guideline compliant 2026-11-23
-
 use serde_json::Value;
 
 use crate::core::chats::{BackgroundTask, TaskStatus, ToolCall};

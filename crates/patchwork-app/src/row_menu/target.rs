@@ -1,14 +1,12 @@
 //! The rows a menu acts on, and the open menu itself.
 
-// Rust guideline compliant 2026-10-09
-
 use std::rc::Rc;
 
 use gpui::{Action, SharedString, Subscription, WeakEntity};
 use gpui::component::menu::PopupMenu;
 use patchwork_services::core::gateway::Platform;
-use patchwork_desktop_sidebar::Row;
-use patchwork_design_theme::icons::IconName;
+use crate::sidebar::Row;
+use patchwork_ui::icons::IconName;
 
 /// A row the menu acts on.
 #[derive(Clone, PartialEq, Eq)]
@@ -25,7 +23,7 @@ pub enum Target {
     /// The layout button over the panes of the project (or none) whose tabs show.
     Layouts,
     /// A pane's tab strip, away from its tabs.
-    Pane(patchwork_desktop_chat::panes::PaneId),
+    Pane(crate::chat::panes::PaneId),
 }
 
 /// The open menu: which row it is for, and the kit's menu, which the Delete key closes.
@@ -43,17 +41,17 @@ pub(super) enum Act {
     /// Take the chat out of the tabs.
     CloseTab,
     /// Show the chat in a new pane at this edge of the focused one.
-    Split(patchwork_desktop_chat::panes::Zone),
+    Split(crate::chat::panes::Zone),
     /// Close the chat's other tabs in its pane.
     CloseOthers,
     /// Close the tabs after the chat's in its pane.
     CloseRight,
     /// Split the pane at this edge.
-    SplitPane(patchwork_desktop_chat::panes::Zone),
+    SplitPane(crate::chat::panes::Zone),
     /// Show the pane alone, or every pane again.
     Maximize,
     /// Trade places with this pane.
-    SwapPane(patchwork_desktop_chat::panes::PaneId),
+    SwapPane(crate::chat::panes::PaneId),
     /// Close the pane and its tabs.
     ClosePane,
     /// Send each message to every pane, or stop.
@@ -61,7 +59,7 @@ pub(super) enum Act {
     /// Open the picked chats each in a pane, side by side.
     SideBySide,
     /// Lay the panes out as this.
-    Preset(patchwork_desktop_chat::panes::Preset),
+    Preset(crate::chat::panes::Preset),
     /// Lay the panes out as the layout the user named this.
     Layout(String),
     /// Start a task in a new tab.
@@ -141,9 +139,9 @@ pub(super) fn grouped(groups: impl IntoIterator<Item = Vec<Item>>) -> Vec<Item> 
     items
 }
 
-impl From<patchwork_desktop_chat::MenuTarget> for Target {
-    fn from(target: patchwork_desktop_chat::MenuTarget) -> Self {
-        use patchwork_desktop_chat::MenuTarget;
+impl From<crate::chat::MenuTarget> for Target {
+    fn from(target: crate::chat::MenuTarget) -> Self {
+        use crate::chat::MenuTarget;
         match target {
             MenuTarget::Pane(pane) => Self::Pane(pane),
             MenuTarget::Tabs(project) => Self::Tabs(project),

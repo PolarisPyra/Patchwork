@@ -1,8 +1,6 @@
 //! Agent CLIs: locating and probing them, building turn arguments, and mapping
 //! their JSONL output. Each provider module knows one CLI.
 
-// Rust guideline compliant 2026-10-09
-
 mod agent;
 mod line_reader;
 mod locate;

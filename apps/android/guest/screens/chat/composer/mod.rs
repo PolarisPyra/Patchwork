@@ -1,0 +1,199 @@
+//! The composer at the foot of the chat: what the agent is doing and its plan, the messages
+//! waiting their turn, the files picked, the field, and its buttons.
+
+mod activity;
+mod attach;
+mod send;
+mod dock;
+mod buttons;
+
+use gpui::{App};
+use loom_core::{Element};
+use patchwork_client::{Session};
+use patchwork_ui::{fs_lg, theme};
+use crate::shared::{TOUCH};
+use super::chips::{with_chips};
+use super::{commands, mention};
+use crate::shell::{Shell};
+use crate::ui::{Ui as _, col, color, input, row, spacer};
+
+use attach::{files};
+use dock::{frame_head};
+use buttons::{send_button, add_button, project_chip, model_chip};
+pub(super) use attach::attach;
+pub(super) use buttons::agent_mark;
+
+/// What the field shows while it is empty.
+const PLACEHOLDER: &str = "Ask anything";
+/// The most bytes the files of one message may hold.
+const MOST_UPLOAD: usize = 10 * 1024 * 1024;
+/// The width and height of the send button.
+const DISC: f32 = TOUCH;
+/// How tall the row of buttons is: a touch target and a little room around it.
+const ROW: f32 = TOUCH + 2.0 * INSET;
+/// The room between the box's edge and a button's touch target.
+const INSET: f32 = 5.0;
+/// The room between the box's side and the first and last buttons.
+const SIDE: f32 = INSET + (TOUCH - DISC) / 2.0;
+/// How round the composer's box is: half a row.
+const COMPOSER_RADIUS: f32 = ROW / 2.0;
+const FRAME_INSET: f32 = 3.0;
+const FRAME_RADIUS: f32 = COMPOSER_RADIUS + FRAME_INSET;
+const STRIP_PAD: f32 = 18.0;
+/// The room at the sides of a draft on its own line.
+const FIELD_PAD: f32 = 16.0;
+/// The room between the add button and the draft in the idle pill.
+const TEXT_GAP: f32 = 16.0;
+/// How tall one line of the draft is.
+const LINE: f32 = 24.0;
+/// The least height of the field while it is open: a line and the room around it.
+const OPEN_FIELD: f32 = LINE + 30.0;
+/// How big the add button's and the model chip's glyphs are.
+const QUIET_GLYPH: f32 = 20.0;
+/// How big the send arrow is.
+const SEND_GLYPH: f32 = 22.0;
+/// How big the stop square is.
+const STOP_SQUARE: f32 = 10.0;
+/// The tallest the field grows before it scrolls, in dp.
+const FIELD_MOST: f32 = 200.0;
+/// The size of a picked picture's preview.
+const PREVIEW: f32 = 36.0;
+/// The size of a small button in the dock.
+const SMALL: f32 = TOUCH;
+/// The tallest the plan grows before it scrolls, in dp.
+const PLAN_MOST: f32 = 240.0;
+
+/// The composer: the mention and command offers and the dock over one rounded box holding the
+/// files picked, the field and its buttons. While a goal runs, the box's border moves.
+///
+/// An idle, empty composer is one pill with the field between the add and send buttons; once it
+/// is focused or holds something, the draft takes its own line above a row of buttons. The field
+/// stays the same view either way, so the keyboard stays up as it changes.
+pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
+    let t = theme(cx);
+    let state = &shell.screens.chat;
+    let pill = !state.focused && state.files.is_empty() && state.draft.is_empty();
+    let mut out = col()
+        .pad_h(12.0)
+        .pad_top(8.0)
+        .pad_bottom(12.0)
+        .gap(8.0)
+        .with_key("composer");
+    if let Some(menu) = mention::menu(shell, cx) {
+        out = out.with_child(menu);
+    }
+    if let Some(menu) = commands::menu(shell, cx) {
+        out = out.with_child(menu);
+    }
+    let field = input(&state.draft, state.seq)
+        .prop("caret_color", color(t.accent))
+        .with_key("draft")
+        .prop("multiline", true)
+        .prop("placeholder", PLACEHOLDER)
+        .prop("placeholder_color", color(t.text_subtle))
+        .size(fs_lg())
+        .prop("line_height", LINE)
+        .fg(t.text)
+        .max_h(FIELD_MOST)
+        .on_text(|shell, words, _| {
+            let state = &mut shell.screens.chat;
+            if state.draft != words {
+                state.draft = words;
+                shell.refresh();
+            }
+        })
+        .on_focus(|shell, on, _| {
+            let state = &mut shell.screens.chat;
+            if state.focused != on {
+                state.focused = on;
+                shell.refresh();
+            }
+        });
+    let chats: Vec<String> = state
+        .picked_chats
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let field = with_chips(field, &state.draft, &chats, cx);
+    let field = if pill {
+        let beside = SIDE + DISC * 2.0 + 16.0;
+        let above = ((ROW - LINE) / 2.0).max(0.0);
+        field
+            .min_h(ROW)
+            .pad_left(SIDE + DISC + TEXT_GAP)
+            .pad_right(beside)
+            .pad_top(above)
+            .pad_bottom(above)
+    } else {
+        field
+            .min_h(OPEN_FIELD)
+            .pad_h(FIELD_PAD)
+            .pad_top(10.0)
+            .pad_bottom(4.0)
+    };
+    let session = Session::get(cx);
+    let goal = session
+        .chats
+        .open
+        .as_deref()
+        .and_then(|id| session.chats.find(id))
+        .is_some_and(|chat| chat.goal_running);
+    let mut controls = row()
+        .with_key("controls")
+        .min_h(ROW)
+        .align("center")
+        .pad_h(SIDE)
+        .gap(8.0)
+        .with_child(add_button(cx));
+    if !pill {
+        if let Some(chip) = project_chip(cx) {
+            controls = controls.with_child(chip);
+        }
+        if let Some(chip) = model_chip(cx) {
+            controls = controls.with_child(chip);
+        }
+    }
+    controls = controls
+        .with_child(spacer().with_key("controls-spacer"))
+        .with_child(send_button(state, goal, cx));
+    if pill {
+        controls = controls
+            .absolute()
+            .prop("top", 0.0_f32)
+            .prop("left", 0.0_f32)
+            .prop("right", 0.0_f32)
+            .prop("bottom", 0.0_f32);
+    }
+    let mut card = col()
+        .with_key("box")
+        .prop("morph", pill)
+        .prop("goal_border", goal)
+        .bg(t.bg_tint())
+        .border(
+            1.0,
+            if state.focused {
+                t.border_strong
+            } else {
+                t.text.opacity(0.055)
+            },
+        )
+        .radius(COMPOSER_RADIUS)
+        .clip();
+    if let Some(files) = files(state, cx) {
+        card = card.with_child(files);
+    }
+    let card = card.with_child(field).with_child(controls);
+    let head = frame_head(shell, goal, cx);
+    let frame = col()
+        .with_key("composer-frame")
+        .bg(t.text.opacity(0.025))
+        .border(1.0, t.border_tint())
+        .radius(FRAME_RADIUS)
+        .pad_h(FRAME_INSET)
+        .pad_top(if head.is_empty() { FRAME_INSET } else { 4.0 })
+        .pad_bottom(FRAME_INSET)
+        .clip()
+        .with_children(head)
+        .with_child(card);
+    out.with_child(frame)
+}

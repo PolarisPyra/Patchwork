@@ -3,8 +3,6 @@
 //! The view draws a text from its state, and find in chat searches and marks the same state, so
 //! what is counted is what is drawn and highlighted.
 
-// Rust guideline compliant 2026-11-30
-
 use std::collections::HashMap;
 use std::ops::Range;
 

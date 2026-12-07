@@ -1,8 +1,6 @@
 //! Codex subscription limits. Codex records its latest rate limits in each
 //! session's rollout file (`token_count` events), so the newest one is used.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;

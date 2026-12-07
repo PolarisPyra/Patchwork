@@ -3,8 +3,6 @@
 //!
 //! None of them reads or takes a key, a token or a password: those are entered on the computer.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use serde_json::{Value, json};

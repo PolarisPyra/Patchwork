@@ -1,8 +1,6 @@
 //! The glass pill a message is written in, shared by the chat's composer and the Orchestrator
 //! page: its frame, its round send button, and the chips under it.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{BoxShadow, Div, ElementId, Hsla, Stateful, div, point, prelude::*, px};
 
 /// The send button's size.

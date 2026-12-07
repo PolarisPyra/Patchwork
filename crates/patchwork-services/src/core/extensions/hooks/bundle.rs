@@ -1,7 +1,5 @@
 //! Hook bundles: their hooks, the apps they name, and the events a hook runs on.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::Serialize;
 
 pub use crate::harness::hooks::HookEvent;

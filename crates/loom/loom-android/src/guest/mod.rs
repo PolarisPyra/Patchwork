@@ -1,8 +1,6 @@
 //! GPUI's platform on the guest thread: tasks and timers, with no window, no text system and no
 //! drawing. The app draws by sending Loom frames to Java.
 
-// Rust guideline compliant 2026-10-09
-
 mod dispatcher;
 mod queue;
 

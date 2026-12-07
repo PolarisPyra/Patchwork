@@ -4,8 +4,6 @@
 //! and Trace, the text the person and the agent wrote. Streamed text is left to the agent's own
 //! traffic, which the chat's log also takes.
 
-// Rust guideline compliant 2026-11-23
-
 use std::fmt::Write as _;
 use crate::core::logging::{Data, Source, CHAT_LOG};
 use crate::core::settings::LogLevel;

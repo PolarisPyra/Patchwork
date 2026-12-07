@@ -1,0 +1,118 @@
+//! What floats over the top right of a chat's transcript: search and "Open in editor", with
+//! the subagents card under them.
+
+use crate::window::Workspace;
+use patchwork_client::AppState;
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui::{App, Div, Hsla, Window, div, prelude::*, px};
+use patchwork_ui::icons::IconName;
+use patchwork_ui::{Theme, fs_sm, radius};
+use patchwork_ui::icons::icon;
+use super::find_bar;
+use super::subagent_list;
+
+/// The soft shadow under the header's buttons.
+fn shadow(t: &Theme) -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: t.shadow_soft(),
+        offset: gpui::point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
+/// One of the header's bordered buttons on the panel's fill, with the soft shadow under it: in
+/// `rest` until hovered, then in the full text on the hover fill.
+fn header_button(id: &'static str, label: &'static str, rest: Hsla, t: &Theme, cx: &App) -> Button {
+    let look = ButtonCustomVariant::new(cx)
+        .color(t.border)
+        .foreground(t.text)
+        .hover(t.bg_hover)
+        .active(t.bg_hover);
+    patchwork_ui::button(id)
+        .custom(look)
+        .accessibility_label(label)
+        .h_7()
+        .rounded(px(radius()))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.bg_panel)
+        .text_color(rest)
+        .shadow(shadow(t))
+}
+
+/// "Open in editor", its icon beside its name.
+fn open_in_editor_button(t: &Theme, cx: &App) -> Button {
+    header_button("open-in-editor", "Open in editor", t.text, t, cx)
+        .px_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(fs_sm()))
+                .child(icon(IconName::Code, 14.))
+                .child("Open in editor"),
+        )
+}
+
+/// Search and "Open in editor" at the right, with the subagents card under them,
+/// floating over the transcript, which scrolls under them.
+///
+/// Only the controls and the card take
+/// clicks; the gaps between them pass through to the transcript.
+pub fn header(
+    w: &mut Workspace,
+    v: &crate::chat::ChatView,
+    t: &Theme,
+    window: &Window,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    let lineage = subagent_list::lineage_card(w, t, window, cx);
+    // A task with its own worktree opens that; a project on an SSH host has no folder here
+    // for an editor to open.
+    let open = w
+        .project(cx)
+        .map(|p| w.chat_folder().unwrap_or_else(|| p.path.clone()))
+        .filter(|root| !patchwork_services::platform::ssh::is_remote(root))
+        .map(|root| {
+            open_in_editor_button(t, cx).on_click(cx.listener(move |_, _, _, cx| {
+                let root = root.clone();
+                cx.spawn(async move |_, cx| {
+                    let opened = cx
+                        .background_spawn(async move {
+                            patchwork_services::platform::open_in_editor(&root, "", None)
+                        })
+                        .await;
+                    if let Err(e) = opened {
+                        log::warn!(error:% = e; "could not open the editor: {{error}}");
+                        // Said where the person looks, not only in the log.
+                        cx.update(|cx| {
+                            AppState::set_error(cx, Some(format!("Couldn't open the editor. {e}")));
+                        });
+                    }
+                })
+                .detach();
+            }))
+        });
+    let bar = div()
+        .block_mouse_except_scroll()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(find_bar::find_field(v, t, cx))
+        .children(open);
+    div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .pt_3()
+        .px_4()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_2()
+        .child(bar)
+        .children(lineage)
+}

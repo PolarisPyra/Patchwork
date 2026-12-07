@@ -7,8 +7,6 @@
 //! The code is grouped by feature, one folder each, and each folder's `mod.rs` declares the files
 //! it is made of.
 
-// Rust guideline compliant 2026-10-09
-
 pub(crate) mod approvals;
 pub(crate) mod capabilities;
 pub mod changes;

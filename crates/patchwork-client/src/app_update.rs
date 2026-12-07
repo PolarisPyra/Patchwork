@@ -3,8 +3,6 @@
 //! The app updates to the version of the Patchwork it is paired with rather than past it, whether
 //! the update is optional (same capability range) or required after a breaking capability bump.
 
-// Rust guideline compliant 2026-10-09
-
 /// Where the releases' files download from, one folder for each version's tag.
 const RELEASES: &str = "https://github.com/PolarisPyra/Patchwork/releases/download";
 

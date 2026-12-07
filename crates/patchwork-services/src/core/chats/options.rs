@@ -1,7 +1,5 @@
 //! What a chat runs with: its model, access, effort and compact window.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use crate::core::provider::AgentKind;
 use crate::core::chats::{AccessMode, Chat};

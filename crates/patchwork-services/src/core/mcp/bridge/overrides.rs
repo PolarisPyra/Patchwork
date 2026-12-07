@@ -1,7 +1,5 @@
 //! The arguments that hand a CLI Patchwork's own server and the servers it shares, for one turn.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 use serde_json::Value;
 use super::clis::{claude_servers, codex_servers};

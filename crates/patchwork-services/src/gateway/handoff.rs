@@ -1,8 +1,6 @@
 //! What the task list shows of the chat apps on each chat now, and the
 //! conversations a chat's notices go to.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use super::platform::Platform;
@@ -12,11 +10,6 @@ use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::platform::now_ms;
 use crate::core::chats::tools::last_active;
 use crate::core::chats::{Standing, Chat};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// The most chats a turn is told about.
@@ -40,26 +33,9 @@ fn ago(ms: u64) -> String {
     }
 }
 
-/// The core's handoff methods for the window.
-pub trait CoreHandoff {
-    /// The chat apps of every chat that has one on it, by chat id.
-    ///
-    /// A conversation is on the chat it talks to, or, while that chat's agent works with
-    /// another chat, on that chat.
+impl Core {
     #[must_use]
-    fn chat_chat_apps(&self) -> HashMap<String, ChatApps>;
-
-    /// The conversations notices go to: each pairing's latest one, on a chat app that is
-    /// connected now.
-    #[must_use]
-    fn chat_places(&self) -> Vec<ChatPlace>;
-
-    /// Stops `chat` on `platform` talking to its chat, and tells it so.
-    fn stop_continuing_on_chat(&self, platform: Platform, conversation: &str);
-}
-
-impl CoreHandoff for Core {
-    fn chat_chat_apps(&self) -> HashMap<String, ChatApps> {
+    pub fn chat_chat_apps(&self) -> HashMap<String, ChatApps> {
         let mut apps: HashMap<String, ChatApps> = HashMap::new();
         let (visiting, used) = {
             let state = HUB.lock();
@@ -77,7 +53,8 @@ impl CoreHandoff for Core {
         apps
     }
 
-    fn chat_places(&self) -> Vec<ChatPlace> {
+    #[must_use]
+    pub fn chat_places(&self) -> Vec<ChatPlace> {
         let connected: Vec<Platform> = HUB
             .lock()
             .statuses
@@ -105,14 +82,14 @@ impl CoreHandoff for Core {
         places
     }
 
-    fn stop_continuing_on_chat(&self, platform: Platform, conversation: &str) {
+    pub fn stop_continuing_on_chat(&self, platform: Platform, conversation: &str) {
         let title = self
             .bound_chat(platform, conversation)
             .and_then(|id| self.store().chat(&id))
             .map(|t| t.title);
         self.bind_conversation(platform, conversation, None);
         if let Some(title) = title {
-            self.say(
+            Self::say(
                 platform,
                 conversation,
                 &format!(
@@ -123,31 +100,11 @@ impl CoreHandoff for Core {
     }
 }
 
-/// The core's handoff methods the gateway calls.
-pub(crate) trait Handoff {
-    /// Notes that the agent of `caller` works with the chat `target`, so the task list shows
-    /// the caller's chat apps on that chat until the turn ends.
-    fn chat_app_visits(&self, caller: &str, target: &str);
-
-    /// `text` with a note after it of what the other chats are doing now and which one this
-    /// chat's agent last worked with, for a chat a chat app talks to.
-    ///
-    /// It goes with every message, so the agent picks a loosely named chat from what is there
-    /// and knows what "it" means without being told a name.
-    fn chat_app_context(&self, chat_id: &str, text: String) -> String;
-
-    /// Puts the chat apps of `caller` on its own row again, once its turn has ended.
-    fn chat_app_returns(&self, caller: &str);
-
-    /// Notes that the conversations of `chat_id` asked for a reply or got one just now.
-    fn chat_app_used(&self, chat_id: &str);
-
-    /// Tells the window that the chat apps of `chats` changed.
-    fn chat_apps_changed(&self, chats: &[Option<&str>]);
-}
-
-impl Handoff for Core {
-    fn chat_app_visits(&self, caller: &str, target: &str) {
+impl Core {
+    pub(crate) fn chat_app_visits(&self, caller: &str, target: &str) {
+        if !self.has_gateway() {
+            return;
+        }
         if self.bound_conversations(caller).is_empty() {
             return;
         }
@@ -166,7 +123,10 @@ impl Handoff for Core {
         self.chat_apps_changed(&[Some(caller), before.as_deref(), Some(target)]);
     }
 
-    fn chat_app_context(&self, chat_id: &str, text: String) -> String {
+    pub(crate) fn chat_app_context(&self, chat_id: &str, text: String) -> String {
+        if !self.has_gateway() {
+            return text;
+        }
         if self.bound_conversations(chat_id).is_empty() {
             return text;
         }
@@ -231,19 +191,19 @@ impl Handoff for Core {
         )
     }
 
-    fn chat_app_returns(&self, caller: &str) {
+    pub(super) fn chat_app_returns(&self, caller: &str) {
         let before = HUB.lock().visiting.remove(caller);
         if let Some(before) = before {
             self.chat_apps_changed(&[Some(caller), Some(&before)]);
         }
     }
 
-    fn chat_app_used(&self, chat_id: &str) {
+    pub(super) fn chat_app_used(&self, chat_id: &str) {
         HUB.lock().used.insert(chat_id.to_string(), now_ms());
         self.chat_apps_changed(&[Some(chat_id)]);
     }
 
-    fn chat_apps_changed(&self, chats: &[Option<&str>]) {
+    pub(super) fn chat_apps_changed(&self, chats: &[Option<&str>]) {
         for chat_id in chats.iter().flatten() {
             self.emit(ChatEventEnvelope {
                 chat_id: (*chat_id).to_string(),

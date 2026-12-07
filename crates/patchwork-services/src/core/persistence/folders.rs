@@ -1,7 +1,5 @@
 //! The sidebar's folders and the order of the chats in them, as the database keeps them.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use rusqlite::params;
 use super::store::{Store, enc, err};

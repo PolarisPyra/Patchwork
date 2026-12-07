@@ -1,8 +1,6 @@
 //! A project, the folders that group its chats, and the watcher on the folder Source Control
 //! shows.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use crate::core::provider::AgentKind;

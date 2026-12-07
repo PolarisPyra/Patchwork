@@ -1,7 +1,5 @@
 //! A server run as a command, speaking JSON-RPC over its stdin and stdout.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::BTreeMap;

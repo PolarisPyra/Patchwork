@@ -1,7 +1,5 @@
 //! Subagents a turn starts: their own threads, and moving them to the background.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::chats::{ChatExt, MessageExt};
 use crate::core::system::Locked;
 use std::collections::HashMap;

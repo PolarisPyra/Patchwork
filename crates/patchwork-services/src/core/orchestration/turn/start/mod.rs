@@ -1,7 +1,5 @@
 //! One running turn: its shared state, and the spawn that starts it.
 
-// Rust guideline compliant 2026-10-09
-
 mod launch;
 mod running;
 mod turn;

@@ -2,13 +2,11 @@
 //! the Orchestrator page over its backdrop, takes that page's ink and glass: light over a night
 //! sky and dark over a pale one, whatever the window's theme.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{
     AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
     Window, prelude::*,
 };
-use patchwork_model::themes::Scheme;
+use patchwork_domain::themes::Scheme;
 
 use crate::InScheme;
 

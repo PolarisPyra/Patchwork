@@ -1,7 +1,5 @@
 //! The open chat's messages, and those of the chats opened lately, kept so they open at once.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 
 use patchwork_protocol::messages::Message;

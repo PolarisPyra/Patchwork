@@ -1,32 +1,27 @@
 //! The bars around the window's content: the toolbar with the machine dropdown, the activity bar
 //! that picks the sidebar's view, and the status bar.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::status_bar::StatusBar;
 use gpui::component::toolbar::Toolbar;
-use patchwork_design_theme::icons::Spinner;
-use patchwork_desktop_chat::prelude::*;
+use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use gpui::{App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
-use patchwork_design_theme::actions::{
-    OpenSettings, ShowArchived, ShowChanges, ShowOrchestrator, ShowTasks,
-};
+use patchwork_ui::actions::{OpenSettings, ShowArchived, ShowChanges, ShowOrchestrator, ShowTasks};
 
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use patchwork_design_theme::icons::IconName;
-use patchwork_design_theme::{
+use patchwork_ui::icons::IconName;
+use patchwork_ui::{
     ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_xs, radius, STATUSBAR_H, TOOLBAR_H,
     theme,
 };
-use patchwork_design_theme::icons::icon;
+use patchwork_ui::icons::icon;
 
 use crate::machines::kind_icon;
 
@@ -153,7 +148,7 @@ impl Workspace {
             .pr_2()
             .pl(px(TOOLBAR_PL))
             .content(
-                patchwork_design_theme::button("machine")
+                patchwork_ui::button("machine")
                     .ghost()
                     .accessibility_label(format!("Machine: {name}"))
                     .h(px(MACHINE_BUTTON))
@@ -365,7 +360,7 @@ impl Workspace {
             } else {
                 format!("{changes} changes")
             };
-            patchwork_design_theme::button("status-changes")
+            patchwork_ui::button("status-changes")
                 .text()
                 .accessibility_label(label.clone())
                 .text_color(t.text_muted)

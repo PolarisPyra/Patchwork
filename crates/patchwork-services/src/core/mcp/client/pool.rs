@@ -1,7 +1,5 @@
 //! The running servers: starting them, their tools, and calling those tools for an API turn.
 
-// Rust guideline compliant 2026-11-29
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::{BTreeMap, HashMap};

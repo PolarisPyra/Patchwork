@@ -4,8 +4,6 @@
 //! A chat's picks are its own; a project's are given to every chat in it, and to each new one.
 //! They only act while granular chats are on in Settings.
 
-// Rust guideline compliant 2026-11-23
-
 use serde::{Deserialize, Serialize};
 
 use crate::core::persistence::Store;

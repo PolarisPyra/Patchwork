@@ -1,7 +1,5 @@
 //! The chats a chat app runs: opening one, and how its agent is told to talk.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use super::platform::Platform;

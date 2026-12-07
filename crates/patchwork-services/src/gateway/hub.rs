@@ -1,8 +1,6 @@
 //! The running gateway: a connection per enabled chat app, each on its own thread, and the queue
 //! of chat events that go back out to them.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,11 +16,6 @@ use super::types::{Connector, Incoming, Listener, Status};
 use crate::core::Core;
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::chats::Message;
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 
 /// How long a connection waits before its first retry; each failure doubles it.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -347,15 +340,8 @@ pub(super) fn pause(time: Duration, stop: &AtomicBool) {
     }
 }
 
-/// The core's methods for the connections.
-pub(crate) trait Connections {
-    /// Tells the window that a chat app connected, dropped or was switched off, so the
-    /// sidebar shows where each one stands.
-    fn connection_changed(&self);
-}
-
-impl Connections for Core {
-    fn connection_changed(&self) {
+impl Core {
+    pub(super) fn connection_changed(&self) {
         self.emit(ChatEventEnvelope {
             chat_id: String::new(),
             event: ChatEvent::ChatAppsChanged,

@@ -1,17 +1,15 @@
 //! The machines projects can live on: this computer and the SSH hosts, each with the kind of
 //! machine it is.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
-use patchwork_design_theme::icons::Spinner;
+use patchwork_ui::icons::Spinner;
 use gpui::{EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_services::platform::files::browse::{self, Machine};
 use patchwork_services::platform::machine::device::{self, Kind};
-use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{fs_md, fs_sm, radius_sm, theme};
+use patchwork_ui::icons::{IconName, icon};
+use patchwork_ui::{fs_md, fs_sm, radius_sm, theme};
 
 /// The icon for a kind of machine: a desktop, a laptop, or a drive for anything else.
 #[must_use]
@@ -52,41 +50,35 @@ impl DevicesView {
         self.run += 1;
         let run = self.run;
         self.devices = None;
-        patchwork_design_theme::tasks::off_thread(
-            cx,
-            browse::machines,
-            move |this, machines, cx| {
-                if this.run != run {
-                    return;
-                }
-                for (i, machine) in machines.iter().enumerate() {
-                    let machine = machine.clone();
-                    let task = cx.background_spawn(async move {
-                        if fresh {
-                            device::forget(&machine);
+        patchwork_ui::tasks::off_thread(cx, browse::machines, move |this, machines, cx| {
+            if this.run != run {
+                return;
+            }
+            for (i, machine) in machines.iter().enumerate() {
+                let machine = machine.clone();
+                let task = cx.background_spawn(async move {
+                    if fresh {
+                        device::forget(&machine);
+                    }
+                    device::kind(&machine)
+                });
+                cx.spawn(async move |this, cx| {
+                    let kind = task.await;
+                    this.update(cx, |this, cx| {
+                        if this.run != run {
+                            return;
                         }
-                        device::kind(&machine)
-                    });
-                    cx.spawn(async move |this, cx| {
-                        let kind = task.await;
-                        this.update(cx, |this, cx| {
-                            if this.run != run {
-                                return;
-                            }
-                            if let Some((_, slot)) =
-                                this.devices.as_mut().and_then(|d| d.get_mut(i))
-                            {
-                                *slot = Some(kind);
-                                cx.notify();
-                            }
-                        })
+                        if let Some((_, slot)) = this.devices.as_mut().and_then(|d| d.get_mut(i)) {
+                            *slot = Some(kind);
+                            cx.notify();
+                        }
                     })
-                    .detach();
-                }
-                this.devices = Some(machines.into_iter().map(|m| (m, None)).collect());
-                cx.notify();
-            },
-        );
+                })
+                .detach();
+            }
+            this.devices = Some(machines.into_iter().map(|m| (m, None)).collect());
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -113,7 +105,7 @@ impl Render for DevicesView {
             .font_weight(FontWeight::SEMIBOLD)
             .child("Devices")
             .child(
-                patchwork_design_theme::button("refresh-devices")
+                patchwork_ui::button("refresh-devices")
                     .ghost()
                     .small()
                     .icon(IconName::ArrowsClockwise)
@@ -136,11 +128,11 @@ impl Render for DevicesView {
                         .color(t.text_muted)
                         .into_any_element(),
                 };
-                patchwork_design_theme::button(SharedString::from(format!("device-{i}")))
+                patchwork_ui::button(SharedString::from(format!("device-{i}")))
                     .ghost()
                     .accessibility_label(name.clone())
                     .role(Role::ListItem)
-                    .h(px(patchwork_design_theme::roomy(28.)))
+                    .h(px(patchwork_ui::roomy(28.)))
                     .mx_1()
                     .px_2()
                     .rounded(px(radius_sm()))
@@ -215,7 +207,7 @@ impl Render for DevicesView {
                                 .id("device-none")
                                 .role(Role::ListItem)
                                 .aria_label("No remote devices available")
-                                .h(px(patchwork_design_theme::roomy(28.)))
+                                .h(px(patchwork_ui::roomy(28.)))
                                 .mx_1()
                                 .px_2()
                                 .flex()

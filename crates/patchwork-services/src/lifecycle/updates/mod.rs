@@ -6,8 +6,6 @@
 //! card and Settings offer a restart. A copy that was not installed from a release (a dev or
 //! source build) cannot replace itself, so it only reports the version.
 
-// Rust guideline compliant 2026-10-09
-
 mod install;
 mod manager;
 mod release;

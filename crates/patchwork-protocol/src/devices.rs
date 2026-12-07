@@ -1,13 +1,11 @@
 //! Pairing and paired devices, and the event log, which the server answers itself.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use crate::capability::Capabilities;
 use crate::frames::PushFrame;
 
-pub use patchwork_model::device::DeviceAbout;
+pub use patchwork_domain::device::DeviceAbout;
 
 /// A paired device, as the web client's `Device` type has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

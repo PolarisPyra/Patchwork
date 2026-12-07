@@ -3,8 +3,6 @@
 //! project directory to its folder name under `tmp/`. agy's own conversations
 //! are read by `agy` and imported along with these.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::path::Path;
 

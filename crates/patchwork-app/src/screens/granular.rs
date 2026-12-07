@@ -1,17 +1,14 @@
 //! Granular settings as the window drives them: opening the card on a chat or a project, starting
 //! a chat that asks for them first, and what closing the card does to the chat box.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
-use patchwork_design_theme::logos::AGENT_KINDS;
+use patchwork_ui::logos::AGENT_KINDS;
 use std::sync::Arc;
 
 use gpui::{Focusable, Window, prelude::*};
 use patchwork_services::core::chats::NewChat;
 use gpui::component::WindowExt as _;
-use patchwork_desktop_dialogs::granular::{First, GranularDialog, GranularEvent, GranularScope};
+use crate::dialogs::granular::{First, GranularDialog, GranularEvent, GranularScope};
 
 use crate::window::Workspace;
 

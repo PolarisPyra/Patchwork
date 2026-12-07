@@ -1,7 +1,5 @@
 //! The conflicts git left in a file, and settling one by taking a side of it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::Read;
 use std::path::PathBuf;
 

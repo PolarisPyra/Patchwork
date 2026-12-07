@@ -1,8 +1,6 @@
 //! Patchwork's backend. The desktop app calls these methods and receives
 //! agent events from them.
 
-// Rust guideline compliant 2026-11-29
-
 pub mod accounts;
 pub mod backgrounds;
 pub mod board;
@@ -62,7 +60,7 @@ use persistence::Store;
 use crate::core::events::{ChatEventEnvelope, ToWindow, WindowCommand};
 
 use crate::platform as system;
-pub use crate::sidecars::{computer, terminal};
+pub use crate::sidecars::terminal;
 pub use crate::platform::Error;
 
 /// Receives what the core sends the window: chat events and window commands.
@@ -114,8 +112,7 @@ pub struct Core {
     secrets: vault::requests::Waiters,
     /// Where updating the app stands.
     updates: Arc<updates::Updates>,
-    /// The running gateway, which connects chat apps to Patchwork's chats, once it is set.
-    chat_app_hooks: std::sync::OnceLock<Arc<dyn gateway::ChatAppHooks>>,
+    pub(crate) gateway_installed: std::sync::atomic::AtomicBool,
     /// Held while the chat apps' pairings or bindings are read and written back.
     chat_app_records: std::sync::Mutex<()>,
     /// Whether the person is at Patchwork, for routing notifications.
@@ -225,7 +222,7 @@ impl Core {
             terminals: terminal::Terminals::default(),
             secrets: vault::requests::Waiters::default(),
             updates: Arc::default(),
-            chat_app_hooks: std::sync::OnceLock::new(),
+            gateway_installed: std::sync::atomic::AtomicBool::new(false),
             chat_app_records: std::sync::Mutex::default(),
             presence: notifications::Presence::default(),
             approvals_version: std::sync::atomic::AtomicU64::new(1),
@@ -329,11 +326,6 @@ impl Core {
     #[must_use]
     pub fn turn_live(&self, chat_id: &str) -> bool {
         self.runner.is_running(chat_id) || self.runner.is_starting(chat_id)
-    }
-
-    #[must_use]
-    pub fn approval_diagnostics(&self) -> serde_json::Value {
-        orchestration::approvals::diagnostics::snapshot()
     }
 
     /// Tells every observer of a chat event: the log, chat apps, the added observers, desktop

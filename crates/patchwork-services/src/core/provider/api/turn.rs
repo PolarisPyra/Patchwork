@@ -1,7 +1,5 @@
 //! Starting a turn in Patchwork's own harness, and reading the lines it writes.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::collections::HashMap;
 
@@ -86,8 +84,6 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
         "compactWindow": spec.compact_window,
         "unlimitedSteps": spec.unlimited_steps,
         "tokenLimit": spec.token_limit,
-        "computerUse": !spec.dispatcher && crate::core::computer::enabled(),
-        "seeScreen": !spec.dispatcher && crate::core::computer::seeing(),
         "dispatcher": spec.dispatcher,
         "instructions": spec.instructions,
         "command": command,
@@ -179,12 +175,10 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
         Some("api.reasoning") => vec![thinking(message_id, text("delta"))],
         Some("api.tool") => {
             let name = crate::core::harness::tools::display_name(text("name"));
-            let parent = v["parent"].as_str();
-            let mut start = ToolStart::new(text("id"), name, text("summary").into());
-            start.parent = parent;
-            let mut out = vec![tool_started(message_id, start)];
-            out.extend(parent.map(|parent| Parsed::Decided(parent.into())));
-            out
+            vec![tool_started(
+                message_id,
+                ToolStart::new(text("id"), name, text("summary").into()),
+            )]
         }
         Some("api.tool_done") => {
             let mut out = vec![tool_finished(

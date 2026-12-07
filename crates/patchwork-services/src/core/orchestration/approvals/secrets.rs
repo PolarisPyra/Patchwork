@@ -2,8 +2,6 @@
 //! which the turn waits on until the user saves or declines it, the turn ends, or the agent's time
 //! runs out.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{ApprovalExt};
 use crate::core::Error;
 use std::sync::mpsc::RecvTimeoutError;

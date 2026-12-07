@@ -1,16 +1,13 @@
 //! The window during first-run setup: only the setup, in the app's font, until
 //! the settings say it is done. Then the workspace comes back with the composer focused.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use gpui::{AnyElement, Focusable, Window, div, prelude::*, px, relative};
 
 use crate::window::Workspace;
-use patchwork_desktop_onboarding::{Onboarding, OnboardingEvent};
-use patchwork_design_theme::{font_ui, fs_md, theme};
+use crate::onboarding::{Onboarding, OnboardingEvent};
+use patchwork_ui::{font_ui, fs_md, theme};
 
 impl Workspace {
     pub(crate) fn onboarding_view(

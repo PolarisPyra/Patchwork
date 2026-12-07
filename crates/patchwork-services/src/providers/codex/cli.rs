@@ -3,8 +3,6 @@
 //! Queries the installed binary directly so newer Codex releases show up without updating a
 //! static catalog.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 
 use crate::providers::core::cli_info::{self, InfoCommand};

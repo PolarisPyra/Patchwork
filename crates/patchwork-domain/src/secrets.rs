@@ -1,7 +1,5 @@
 //! What an agent's request for a secret carries, which the chat shows as a private card.
 
-// Rust guideline compliant 2026-11-27
-
 use serde::{Deserialize, Serialize};
 
 /// Where a secret request stands.

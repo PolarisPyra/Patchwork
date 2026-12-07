@@ -76,11 +76,6 @@ impl ElementKind {
             Self::Media => "media",
         }
     }
-
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
-    }
 }
 
 /// The key that keeps an element's identity across renders when its siblings move.
@@ -166,10 +161,6 @@ impl Element {
     ) -> Self {
         self.handlers.push((kind, Handler::new(handler)));
         self
-    }
-
-    pub fn set_prop(&mut self, name: impl Into<String>, value: impl Into<PropValue>) {
-        self.props.set(name, value);
     }
 
     #[must_use]

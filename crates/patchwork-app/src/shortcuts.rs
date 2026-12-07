@@ -1,8 +1,5 @@
 //! What the window's shortcuts and menus do: search, settings, rules, and the theme.
 
-// Rust guideline compliant 2026-11-29
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,8 +8,8 @@ use futures::StreamExt;
 use gpui::component::WindowExt as _;
 use gpui::{Focusable as _, Window, prelude::*, px};
 use patchwork_services::core::permissions::PermissionScope;
-use patchwork_desktop_search::{Action, Palette, Picked};
-use patchwork_design_theme::theme;
+use crate::search::{Action, Palette, Picked};
+use patchwork_ui::theme;
 use crate::window::Workspace;
 
 impl Workspace {
@@ -39,7 +36,7 @@ impl Workspace {
         window.open_dialog(cx, move |dialog, _, cx| {
             let (back, closed) = (body.clone(), workspace.clone());
             dialog
-                .w(px(patchwork_desktop_search::WIDTH))
+                .w(px(crate::search::WIDTH))
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
@@ -83,13 +80,11 @@ impl Workspace {
             return;
         }
         let core = Arc::clone(&self.core);
-        let dialog = cx.new(|cx| {
-            patchwork_desktop_settings::settings::SettingsDialog::new(core, section, window, cx)
-        });
+        let dialog = cx.new(|cx| crate::settings::SettingsDialog::new(core, section, window, cx));
         let open = self.chat.as_ref().map(|t| t.id.clone());
         dialog.update(cx, |d, _| d.set_open_chat(open));
         cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
-            patchwork_desktop_settings::settings::SettingsEvent::Changed => {
+            crate::settings::SettingsEvent::Changed => {
                 AppState::update(cx, AppState::reload_settings);
                 // "Run setup again" leaves Settings for the setup.
                 if !AppState::get(cx).settings.onboarded {
@@ -100,17 +95,17 @@ impl Workspace {
                 this.sync_panel(cx);
                 this.apply_theme(window, cx);
             }
-            patchwork_desktop_settings::settings::SettingsEvent::ChatsChanged => this.reload(cx),
-            patchwork_desktop_settings::settings::SettingsEvent::GenerateTheme(prompt, pick) => {
+            crate::settings::SettingsEvent::ChatsChanged => this.reload(cx),
+            crate::settings::SettingsEvent::GenerateTheme(prompt, pick) => {
                 this.generate_theme(prompt.clone(), pick.as_ref(), cx);
             }
-            patchwork_desktop_settings::settings::SettingsEvent::OpenChat(id) => {
+            crate::settings::SettingsEvent::OpenChat(id) => {
                 this.dialogs_mut(cx, |d| d.settings = None);
                 this.open_chat(id, cx);
                 window.focus(&this.focus, cx);
                 cx.notify();
             }
-            patchwork_desktop_settings::settings::SettingsEvent::RunInTerminal {
+            crate::settings::SettingsEvent::RunInTerminal {
                 program,
                 args,
                 cwd,
@@ -127,10 +122,10 @@ impl Workspace {
                 };
                 this.show_in_terminal(launch, name.clone(), cx);
             }
-            patchwork_desktop_settings::settings::SettingsEvent::RestartToUpdate => {
+            crate::settings::SettingsEvent::RestartToUpdate => {
                 crate::updates::restart_to_update(&this.core, window, cx);
             }
-            patchwork_desktop_settings::settings::SettingsEvent::Closed => {
+            crate::settings::SettingsEvent::Closed => {
                 this.dialogs_mut(cx, |d| d.settings = None);
                 window.focus(&this.focus, cx);
                 cx.notify();
@@ -161,12 +156,12 @@ impl Workspace {
             Some(Action::OpenChat(id)) => self.reveal_chat(&id, cx),
             Some(Action::OpenProject(id)) => self.select_project(&id, cx),
             Some(Action::Command(id)) => {
-                if let Some(action) = patchwork_desktop_settings::settings::command_action(id) {
+                if let Some(action) = crate::settings::command_action(id) {
                     window.dispatch_action(action, cx);
                 }
             }
             Some(Action::Preset(at)) => {
-                if let Some(preset) = patchwork_desktop_chat::panes::Preset::ALL.get(at) {
+                if let Some(preset) = crate::chat::panes::Preset::ALL.get(at) {
                     self.apply_preset(*preset, cx);
                 }
             }
@@ -259,10 +254,7 @@ impl Workspace {
                 let applied = this.update_in(cx, |this, window, cx| {
                     this.apply_theme(window, cx);
                     if let Some(dialog) = this.settings_dialog(cx) {
-                        dialog.update(
-                            cx,
-                            patchwork_desktop_settings::settings::SettingsDialog::themes_changed,
-                        );
+                        dialog.update(cx, crate::settings::SettingsDialog::themes_changed);
                     }
                 });
                 if applied.is_err() {
@@ -282,9 +274,9 @@ impl Workspace {
                 .background_spawn(async move { core.applied_theme() })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let was = patchwork_design_theme::applied(cx);
+                let was = patchwork_ui::applied(cx);
                 let reset = was.text_size != applied.text_size || was.ui_font != applied.ui_font;
-                patchwork_design_theme::apply(applied, window.appearance(), cx);
+                patchwork_ui::apply(applied, window.appearance(), cx);
                 if reset {
                     // Every row of the transcript is another height in another font or size.
                     this.transcript.list.remeasure();
@@ -299,7 +291,7 @@ impl Workspace {
     /// Draws the theme anew when the clock or the sun next changes it. The wait is cut into
     /// short ones, so a computer that slept still switches soon after it wakes.
     pub(crate) fn await_theme_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(wait) = patchwork_design_theme::applied(cx).switch_in else {
+        let Some(wait) = patchwork_ui::applied(cx).switch_in else {
             self.theme_switch = None;
             return;
         };

@@ -4,23 +4,13 @@ use std::fmt;
 /// The property names Loom's own crates read and write.
 pub mod names {
     pub const TEXT: &str = "text";
-    pub const LABEL: &str = "label";
-    pub const ROLE: &str = "role";
-    pub const SRC: &str = "src";
     pub const VALUE: &str = "value";
     pub const PLACEHOLDER: &str = "placeholder";
-    pub const FOCUSABLE: &str = "focusable";
-    pub const TAB_INDEX: &str = "tab_index";
     pub const HIDDEN: &str = "hidden";
     pub const AXIS: &str = "axis";
-    pub const ALIGN: &str = "align";
-    pub const JUSTIFY: &str = "justify";
     pub const GAP: &str = "gap";
-    pub const PADDING: &str = "padding";
     pub const WIDTH: &str = "width";
     pub const HEIGHT: &str = "height";
-    pub const GROW: &str = "grow";
-    pub const FONT_SIZE: &str = "font_size";
 }
 
 /// One property's value.
@@ -39,14 +29,6 @@ impl PropValue {
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub fn as_int(&self) -> Option<i64> {
-        match self {
-            Self::Int(value) => Some(*value),
             _ => None,
         }
     }
@@ -147,11 +129,6 @@ impl Properties {
     #[must_use]
     pub fn text(&self, name: &str) -> Option<&str> {
         self.get(name).and_then(PropValue::as_str)
-    }
-
-    #[must_use]
-    pub fn float(&self, name: &str) -> Option<f32> {
-        self.get(name).and_then(PropValue::as_f32)
     }
 
     #[must_use]

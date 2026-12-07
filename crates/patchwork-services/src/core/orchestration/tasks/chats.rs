@@ -2,8 +2,6 @@
 //! each acts on a chat in the caller's project as a person would from the chat list. A chat
 //! app's dispatcher reaches the chats of every project, and has the tools in `dispatch` too.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,13 +1,11 @@
 //! The chat's turns in a sheet: each message the person sent, numbered, with a line of it, and
 //! a tap that shows the chat from there.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::chat::turns::{is_goal_upkeep, preview_text};
-use patchwork_design_theme::{fs_lg, fs_md, fs_sm, theme};
+use patchwork_ui::chat::turns::{is_goal_upkeep, preview_text};
+use patchwork_ui::{fs_lg, fs_md, fs_sm, theme};
 use patchwork_protocol::messages::{Message, Part, Role};
 
 use crate::ui::{Ui as _, col, scroll, text};

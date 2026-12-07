@@ -11,8 +11,6 @@
 //!   `ChatAppsStore` and a `GitModel`, with [`local::core`] as the screens' only way to the
 //!   core.
 
-// Rust guideline compliant 2026-10-09
-
 mod app_update;
 mod cache;
 mod diagnostics;

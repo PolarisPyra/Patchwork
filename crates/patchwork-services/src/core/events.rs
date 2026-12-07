@@ -1,7 +1,5 @@
 //! What the core tells the window: events about chats, and commands for the window alone.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use serde::Serialize;

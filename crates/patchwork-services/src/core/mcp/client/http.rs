@@ -1,7 +1,5 @@
 //! A server at a URL, spoken to over MCP's streamable HTTP.
 
-// Rust guideline compliant 2026-11-29
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::BTreeMap;

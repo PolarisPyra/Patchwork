@@ -1,7 +1,5 @@
 //! Agent identity metadata and static capability flags.
 
-// Rust guideline compliant 2026-10-09
-
 use super::AgentKind;
 
 /// The agents in the order pickers and the task list show them.

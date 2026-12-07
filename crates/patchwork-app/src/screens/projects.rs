@@ -1,10 +1,7 @@
 //! The open project: its git state, revealing a chat in the task tree, and adding projects from
 //! a folder picked or dropped.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::WindowExt as _;
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use std::path::PathBuf;
@@ -13,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::{Entity, Focusable as _, Window, prelude::*, px};
 use patchwork_services::core::projects::{Project, ProjectChanged};
-use patchwork_desktop_dialogs::add_project::{AddProject, Closed as AddProjectClosed};
+use crate::dialogs::add_project::{AddProject, Closed as AddProjectClosed};
 
 use crate::machines::{DevicesView, OpenDevice};
 use crate::nav::View;
@@ -49,7 +46,7 @@ impl Workspace {
         let chat = self.chat.as_ref().map(|t| t.id.clone());
         let (core, events) = (Arc::clone(&self.core), self.project_events.clone());
         let read = id.clone();
-        patchwork_design_theme::tasks::off_thread(
+        patchwork_ui::tasks::off_thread(
             cx,
             move || {
                 let root = core.source_root(&read, chat.as_deref())?;
@@ -271,7 +268,7 @@ impl Workspace {
     pub fn add_dropped_folders(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
         let paths = paths.to_vec();
-        patchwork_design_theme::tasks::off_thread(
+        patchwork_ui::tasks::off_thread(
             cx,
             move || {
                 paths

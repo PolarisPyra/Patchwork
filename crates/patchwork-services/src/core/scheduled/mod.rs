@@ -8,8 +8,6 @@
 //! start on an event: a pull request opening or a check failing in its project's repository,
 //! or a webhook called on this computer.
 
-// Rust guideline compliant 2026-10-09
-
 mod types;
 mod run;
 mod times;

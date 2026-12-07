@@ -4,8 +4,6 @@
 //! cached: reopening the usage popup reuses them, refreshing is throttled, and
 //! a 429 backs off while the last good numbers stay visible.
 
-// Rust guideline compliant 2026-10-09
-
 mod types;
 
 #[doc(inline)]

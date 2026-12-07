@@ -1,7 +1,5 @@
 //! The fonts, corner radii and text sizes in use, and the fixed sizes of the bars.
 
-// Rust guideline compliant 2026-11-28
-
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 

@@ -2,9 +2,6 @@
 //! screen, the details beside it, the sizes the user leaves them at, and the keys that open,
 //! close and switch the dock.
 
-// Rust guideline compliant 2026-11-28
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 
@@ -22,7 +19,7 @@ use patchwork_services::platform::ssh::is_remote;
 use super::chat::ChatPanel;
 use super::details::DetailsPanel;
 use crate::window::Workspace;
-use patchwork_desktop_dock::{Dock, DockEvent, DockPanel, DockTab, keep_height, kept_height};
+use crate::dock::{Dock, DockEvent, DockPanel, DockTab, keep_height, kept_height};
 
 /// Where the width of the details beside the chat is kept.
 const DETAILS_WIDTH_KEY: &str = "patchwork-details-width";
@@ -37,7 +34,7 @@ pub(crate) struct ChatDock {
     /// dock's views in the bottom dock.
     pub(crate) area: Entity<DockArea>,
     pub(crate) details: Entity<DetailsPanel>,
-    panels: [Entity<DockPanel>; 3],
+    panels: [Entity<DockPanel>; 2],
     /// The [`Dock`] was shown, hidden or switched since the area last followed it.
     stale: bool,
     /// The bottom dock's height and the right dock's width as last kept.
@@ -126,9 +123,8 @@ impl ChatDock {
 /// The details' width as the user left it, else 46% of the room beside the sidebar, at least
 /// [`DETAILS_DEFAULT_MIN`].
 fn details_width(core: &Core, sidebar_width: f32, window: &Window) -> Pixels {
-    let body = f32::from(window.viewport_size().width)
-        - patchwork_design_theme::ACTIVITY_BAR_W
-        - sidebar_width;
+    let body =
+        f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W - sidebar_width;
     px(kept_width(core.state(DETAILS_WIDTH_KEY).as_deref())
         .unwrap_or_else(|| (body * 0.46).max(DETAILS_DEFAULT_MIN)))
 }
@@ -156,7 +152,6 @@ pub(crate) fn new_panel(
                 AppState::update(cx, AppState::reload_settings);
                 cx.notify();
             }
-            DockEvent::RunFinished { .. } => {}
         },
     )
     .detach();

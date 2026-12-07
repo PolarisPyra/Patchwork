@@ -11,8 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-loom-gpui.workspace = true
-patchwork-model.workspace = true
+patchwork-domain.workspace = true
 
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }

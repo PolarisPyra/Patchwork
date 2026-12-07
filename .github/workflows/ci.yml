@@ -73,8 +73,8 @@ jobs:
             fi
           }
 
-          match '^(apps/|crates/|vendor/|assets/|scripts/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|rustfmt\.toml$|CHANGELOG\.md$|\.github/workflows/ci\.yml$)' rust
-          match '^(apps/android/|crates/loom/|crates/patchwork-features/mobile/|crates/patchwork-client/|crates/patchwork-domain/|crates/patchwork-protocol/|crates/patchwork-socket/|crates/patchwork-ui/|vendor/|assets/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|\.github/workflows/ci\.yml$)' android_rust
+          match '^(apps/|crates/|assets/|scripts/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|rustfmt\.toml$|CHANGELOG\.md$|\.github/workflows/ci\.yml$)' rust
+          match '^(apps/android/|crates/loom/|crates/patchwork-client/|crates/patchwork-domain/|crates/patchwork-protocol/|crates/patchwork-socket/|crates/patchwork-ui/|assets/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|\.github/workflows/ci\.yml$)' android_rust
           match '^(apps/android/(host/|res/|gradle/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$|gradlew$|AndroidManifest\.xml$|proguard-rules\.pro$)|Cargo\.toml$|\.github/workflows/ci\.yml$)' android_host
           match '^(\.github/workflows/|\.github/zizmor\.yml$)' workflows
 
@@ -166,7 +166,7 @@ jobs:
           export CXX_aarch64_linux_android=$bin/aarch64-linux-android30-clang++
           export AR_aarch64_linux_android=$bin/llvm-ar
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android30-clang
-          cargo clippy -p patchwork-android -p loom-android -p patchwork-mobile --target aarch64-linux-android --all-targets -- -D warnings
+          cargo clippy -p patchwork-android -p loom-android --target aarch64-linux-android --all-targets -- -D warnings
 
   android-host:
     needs: changes

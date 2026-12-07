@@ -1,10 +1,6 @@
 //! What a row's menu offers and what each of its items does.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
-use patchwork_client::local::gateway::CoreHandoff;
 use super::target::OpenMenu;
 use super::target::Act;
 use super::target::Item;
@@ -12,17 +8,17 @@ use super::target::Target;
 use super::target::grouped;
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{ActiveTheme as _, h_flex};
-use patchwork_design_theme::actions::{
+use patchwork_ui::actions::{
     MaximizePane, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft, SwapPaneRight,
     SwapPaneUp,
 };
 use std::sync::Arc;
 use gpui::{Entity, SharedString, Window, prelude::*, px};
 use patchwork_services::core::chats::Chat;
-use patchwork_desktop_chat::panes::{Dir, PaneId, Preset, Zone};
+use crate::chat::panes::{Dir, PaneId, Preset, Zone};
 use crate::window::Workspace;
-use patchwork_desktop_dialogs::granular::GranularScope;
-use patchwork_design_theme::icons::IconName;
+use crate::dialogs::granular::GranularScope;
+use patchwork_ui::icons::IconName;
 
 impl Workspace {
     pub(crate) fn chat_by_id<'a>(&'a self, id: &str, cx: &'a gpui::App) -> Option<&'a Chat> {
@@ -369,7 +365,7 @@ impl Workspace {
             .untabbed_tasks(project, cx)
             .into_iter()
             .map(|c| {
-                let title = patchwork_design_theme::text::display_title(&c.title);
+                let title = patchwork_ui::text::display_title(&c.title);
                 let label: SharedString = if title.trim().is_empty() {
                     "New chat".into()
                 } else {
@@ -499,7 +495,7 @@ impl Workspace {
             target
         } else if !picked.is_empty() {
             Target::Many(picked.into_iter().map(Target::from).collect())
-        } else if let Some(patchwork_desktop_sidebar::Row::Chat(id)) = clicked
+        } else if let Some(crate::sidebar::Row::Chat(id)) = clicked
             && self
                 .chat
                 .as_ref()

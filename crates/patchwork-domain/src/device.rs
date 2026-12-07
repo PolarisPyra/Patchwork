@@ -1,8 +1,6 @@
 //! What a paired device says about itself: its model, its system, and its Patchwork's version,
 //! which the lists of paired devices show under its name.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use crate::capability::Capabilities;

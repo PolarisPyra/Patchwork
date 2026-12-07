@@ -1,7 +1,7 @@
-# Scheduled tasks, hooks, and computer use
+# Scheduled tasks and hooks
 
-Three features that sit around the agents. Each one is off or empty until it is used, and none of
-them changes how a turn is run.
+Two features that sit around the agents. Each one is off or empty until it is used, and neither
+changes how a turn is run.
 
 ## Scheduled tasks
 
@@ -68,27 +68,3 @@ Each agent gets the payload and tool names it uses itself:
 
 Settings → Hooks lists each hook by when it runs and what it does, and names the agents whose turns
 skip it, such as OpenCode for a hook after a tool call.
-
-## Computer use
-
-`crates/patchwork-services/src/sidecars/computer/` gives Patchwork's own agent a screenshot and the pointer and keyboard
-under it. Each is off until Settings → Permissions turns it on: "Let the agent see the screen"
-(`seeScreen`) offers the screenshot, and "Let the agent use the screen" (`computerUse`) the pointer
-and keyboard. `set_seeing` and `set_enabled` mirror the two settings so the tool list and the
-approval rules can ask without a database read.
-
-- `crates/patchwork-services/src/sidecars/computer/` captures the primary monitor. On Windows and macOS that is `xcap`.
-  On Linux it is the desktop portal under Wayland, cut to the primary monitor that XWayland
-  reports, and the root window under X11. It uses `zbus` and `x11rb`, which the app already builds
-  for notifications and the clipboard. `xcap` is not used on Linux, since it would also build
-  PipeWire's bindings, which need newer headers than the Ubuntu CI builds on.
-- The capture is never scaled: it is written at the screen's own size, either as a `data:` URL
-  (for the pane) or to a PNG (for the agent, which reads it with `read_file`).
-- A capture takes a moment on Wayland: the portal round-trip is about two and a half seconds on a 4K
-  screen. That is the cost of the screenshot, not of the scaling.
-- Input uses `enigo`: move, click, type, press a key with modifiers, and scroll.
-- The tools are `computer_screenshot`, `computer_move`, `computer_click`, `computer_type`,
-  `computer_key`, and `computer_scroll`. `computer_screenshot` is offered while the agent may see the
-  screen and asks in no mode, since that switch is the answer; the rest are offered while computer
-  use is on, never in plan mode, and ask under the `screen` permission kind unless a rule allows
-  the screen.

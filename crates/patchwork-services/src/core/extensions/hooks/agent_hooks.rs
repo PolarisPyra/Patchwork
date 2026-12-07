@@ -2,8 +2,6 @@
 //! running the tool hooks around its calls. Each agent CLI gets them in the shape it reads: see
 //! `provider::hooks`.
 
-// Rust guideline compliant 2026-10-09
-
 pub use crate::harness::hooks::{AgentHook, HookAction, run_tool_hook};
 use super::{HookHandler, list};
 use crate::core::settings::Settings;

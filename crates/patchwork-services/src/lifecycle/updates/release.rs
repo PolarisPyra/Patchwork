@@ -1,7 +1,5 @@
 //! The latest release as latest.json describes it, and its download, checked as it arrives.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

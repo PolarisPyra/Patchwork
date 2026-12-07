@@ -1,8 +1,6 @@
 //! Settings → Permissions: the approval requests Patchwork answers itself, by the rules for the
 //! chat's project (or for chats without one) and the rules for everywhere.
 
-// Rust guideline compliant 2026-10-09
-
 mod command;
 mod defaults;
 mod matching;

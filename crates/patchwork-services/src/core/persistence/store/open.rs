@@ -1,0 +1,164 @@
+use crate::core::Error;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use rusqlite::{Connection, params};
+use patchwork_storage::migrations;
+use super::super::settings::{load_settings, save_settings};
+use super::super::chats::{load_folders, load_chats, save_chat_row};
+use crate::core::settings::Settings;
+use crate::core::system::processes::instance;
+use crate::core::chats::MessageStatus;
+use super::{Held, Inner, err, enc, Store};
+use crate::core::system::Locked;
+
+impl Store {
+    /// Opens the database in `dir`, bringing its schema up to date and loading what it holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the data folder or database cannot be created, opened, or migrated,
+    /// or when stored settings, chats, or folders cannot be read or updated.
+    pub fn open(dir: &Path) -> Result<Self, Error> {
+        std::fs::create_dir_all(dir).map_err(err)?;
+        // The database holds what was said in chats, so its folder is the user's alone.
+        #[cfg(unix)]
+        if let Err(e) =
+            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        {
+            log::warn!(error:% = e; "could not make the data folder private: {{error}}");
+        }
+        let owner = claim(dir);
+        let mut conn = open(dir)?;
+        // A reply still streaming in the database belongs to an app that is gone: it was cut
+        // off, and its turn can be resumed. Beside a running Patchwork the reply may be live in
+        // that one, so the database is left alone and the reply is only shown as stopped here.
+        if owner.is_some() {
+            conn.execute(
+                "UPDATE messages SET status = ?1 WHERE status = ?2",
+                params![
+                    enc(&MessageStatus::Interrupted),
+                    enc(&MessageStatus::Streaming)
+                ],
+            )
+            .map_err(err)?;
+        }
+        let settings = load_settings(&conn).map_err(err)?;
+        let mut chats = load_chats(&conn).map_err(err)?;
+        if owner.is_none() {
+            chats
+                .iter_mut()
+                .flat_map(|t| &mut t.messages)
+                .filter(|m| m.is_streaming())
+                .for_each(|m| Arc::make_mut(m).status = MessageStatus::Cancelled);
+        }
+        // A goal that was being pursued when the app quit is no longer pursued: its agent
+        // process ended with the app. It is paused, so it can be resumed rather than shown as active.
+        // Beside a running Patchwork the goal is that one's live work, and stays as it is.
+        let tx = conn.transaction().map_err(err)?;
+        let mut goals_cut_off = Vec::new();
+        for t in chats.iter_mut().filter(|_| owner.is_some()) {
+            if let Some(goal) = t
+                .goal
+                .take_if(|g| g.status == crate::core::chats::GoalStatus::Active)
+            {
+                let paused = crate::core::chats::GoalStatus::Paused;
+                t.goal = Some(goal.with_status(paused, crate::core::system::now_ms()));
+                save_chat_row(&tx, t).map_err(err)?;
+                goals_cut_off.push(t.id.clone());
+            }
+        }
+        tx.commit().map_err(err)?;
+        let folders = load_folders(&conn).map_err(err)?;
+        Ok(Self {
+            inner: Mutex::new(Inner {
+                conn,
+                settings,
+                chats: chats.into_iter().map(Held::stripped).collect(),
+                folders,
+                unwritten: HashMap::new(),
+                write_cost: Duration::ZERO,
+            }),
+            owner,
+            goals_cut_off,
+        })
+    }
+
+    /// The chats whose goal was being pursued when the last session closed. Each was paused as
+    /// this one opened, and goes on when its turn is resumed.
+    #[must_use]
+    pub fn goals_cut_off(&self) -> &[String] {
+        &self.goals_cut_off
+    }
+
+    /// Whether this is the first Patchwork using the data folder. Only that one resumes the
+    /// turns an earlier run left unfinished, so two apps never run the same turn.
+    #[must_use]
+    pub fn owns_data(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    pub(in super::super) fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.locked()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.lock().settings.clone()
+    }
+
+    /// Changes the settings with `f` and saves what `stored` makes of them, returning what `f`
+    /// returns. The settings in memory are the ones `f` left.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot save the settings; the settings in memory stay as
+    /// they were.
+    pub fn update_settings_as<R>(
+        &self,
+        f: impl FnOnce(&mut Settings) -> R,
+        stored: impl FnOnce(&Settings) -> Settings,
+    ) -> Result<R, Error> {
+        let mut inner = self.lock();
+        let mut next = inner.settings.clone();
+        let r = f(&mut next);
+        // Made before the transaction: `stored` may write the database through the vault.
+        let kept = stored(&next);
+        let tx = inner.conn.transaction().map_err(err)?;
+        save_settings(&tx, &kept).map_err(err)?;
+        tx.commit().map_err(err)?;
+        inner.settings = next;
+        Ok(r)
+    }
+}
+
+pub(crate) const DB_FILE: &str = "patchwork.db";
+
+/// Takes the data folder's lock, which the system releases when this process ends, however it
+/// ends. None when another Patchwork holds it, or the lock file cannot be made.
+fn claim(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(instance::LOCK_FILE))
+        .ok()?;
+    file.try_lock().ok()?;
+    instance::owns(dir);
+    Some(file)
+}
+
+/// Opens the database in `dir`, creating it if need be, with the schema up to date.
+fn open(dir: &Path) -> Result<Connection, Error> {
+    std::fs::create_dir_all(dir).map_err(err)?;
+    let mut conn = Connection::open(dir.join(DB_FILE)).map_err(err)?;
+    // With WAL, NORMAL syncs at checkpoints instead of every commit. A commit made a 4 ms fsync,
+    // under the store's lock, for each tool event of a streaming reply. The database cannot be
+    // corrupted this way; a power cut or OS crash can lose only the last commits.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    )
+    .map_err(err)?;
+    migrations::run(&mut conn).map_err(|e| Error::Message(e.to_string()))?;
+    Ok(conn)
+}

@@ -1,8 +1,6 @@
 //! A theme's scene drawn behind the orchestrator page: a sky, dust over it, and sprites of
 //! text characters or colored tiles that move as the theme says.
 
-// Rust guideline compliant 2026-10-09
-
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
@@ -10,7 +8,7 @@ use gpui::{
     App, Bounds, BoxShadow, Corners, Hsla, Pixels, Rgba, Window, canvas, fill, linear_color_stop,
     linear_gradient, point, prelude::*, px, size,
 };
-use patchwork_model::themes::{CellSize, Color, Dust, Motion, SavedScene, Scene, Sprite};
+use patchwork_domain::themes::{CellSize, Color, Dust, Motion, SavedScene, Scene, Sprite};
 
 use super::field::{
     FLY, FRAMES_PER_SECOND, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, depth_in_pill, in_sight,

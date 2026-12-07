@@ -1,7 +1,5 @@
 //! The Patchwork's version and platform.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use patchwork_protocol::NoParams;
 use patchwork_protocol::methods::GetServerInfo;

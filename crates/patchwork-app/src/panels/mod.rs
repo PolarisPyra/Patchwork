@@ -3,8 +3,6 @@
 //! `panels.chat` with `panels.details` beside the chat and `panels.dock` under it, and the status
 //! bar, the error notification and the dialogs over them all.
 
-// Rust guideline compliant 2026-11-29
-
 mod chat;
 pub(crate) use chat::ChatPanel;
 pub(crate) use dock::ChatDock;
@@ -18,8 +16,8 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::notification::Notification;
 use gpui::component::WindowExt as _;
 use patchwork_client::AppState;
-use patchwork_design_theme::text::display_title;
-use patchwork_design_theme::{STATUSBAR_H, font_ui, fs_md, theme};
+use patchwork_ui::text::display_title;
+use patchwork_ui::{STATUSBAR_H, font_ui, fs_md, theme};
 
 use crate::nav::Page;
 use crate::window::Workspace;
@@ -49,8 +47,7 @@ impl Workspace {
         // The sidebar shares the room beside the activity bar with the page. The kit's group
         // keeps its width and draws the edge that drags it; a narrow window gives it at most
         // half the room, and the width set by dragging comes back as the window widens.
-        let beside =
-            f32::from(window.viewport_size().width) - patchwork_design_theme::ACTIVITY_BAR_W;
+        let beside = f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W;
         let sidebar = self.sidebar_view().map(|_| {
             self.sidebar
                 .clone()
@@ -88,15 +85,18 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(self.activity_bar(cx))
-                    .child(div().flex_1().min_w_0().child(
-                        patchwork_desktop_sidebar::sidebar_split(
-                            &self.sidebar_split,
-                            sidebar,
-                            page,
-                            beside,
-                            t.accent.opacity(0.4),
-                        ),
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(crate::sidebar::sidebar_split(
+                                &self.sidebar_split,
+                                sidebar,
+                                page,
+                                beside,
+                                t.accent.opacity(0.4),
+                            )),
+                    ),
             )
             .child(
                 self.status_region.clone().cached(
@@ -115,19 +115,16 @@ impl Workspace {
     fn sync_title(&mut self, window: &mut Window) {
         let title = match &self.chat {
             _ if self.page == Page::Orchestrator => {
-                format!(
-                    "{} - Orchestrator mode",
-                    patchwork_design_theme::actions::APP_TITLE
-                )
+                format!("{} - Orchestrator mode", patchwork_ui::actions::APP_TITLE)
             }
             Some(chat) => {
                 format!(
                     "{} - {}",
-                    patchwork_design_theme::actions::APP_TITLE,
+                    patchwork_ui::actions::APP_TITLE,
                     display_title(&chat.title)
                 )
             }
-            None => patchwork_design_theme::actions::APP_TITLE.into(),
+            None => patchwork_ui::actions::APP_TITLE.into(),
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -168,7 +165,7 @@ impl Workspace {
         if error.starts_with("Failed to start agent") {
             note = note.action(move |_, _, _| {
                 let workspace = workspace.clone();
-                patchwork_design_theme::action_button("save-logs")
+                patchwork_ui::action_button("save-logs")
                     .label("Save logs")
                     .ghost()
                     .on_click(move |_, _, cx| {

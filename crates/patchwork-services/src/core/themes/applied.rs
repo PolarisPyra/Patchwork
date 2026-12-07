@@ -1,13 +1,13 @@
 //! What the appearance settings come to: the palette, the backdrop, the fonts and the spacing
 //! a window is drawn with, for the project that is open and the time of day.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 use super::library::{SCENES, palette};
 use super::schedule::dark_now;
-use patchwork_model::themes::{Applied, Backdrop, BackdropChoice, Color, Paint, Palette, Scheme, Shown};
+use patchwork_domain::themes::{
+    Applied, Backdrop, BackdropChoice, Color, Paint, Palette, Scheme, Shown,
+};
 use crate::core::Core;
 use crate::core::backgrounds::{ChatBackground, preset_scheme};
 use crate::core::settings::{Settings, Theme as ThemeSetting};

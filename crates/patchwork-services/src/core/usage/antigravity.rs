@@ -5,8 +5,6 @@
 //! window by that: "Weekly Limit Remaining", "Five Hour Limit Remaining". The app calls the 5-hour
 //! window "Session (5h)", as it does for Claude and Codex.
 
-// Rust guideline compliant 2026-11-24
-
 use crate::core::Error;
 use serde_json::Value;
 

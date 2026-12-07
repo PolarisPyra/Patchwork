@@ -3,8 +3,6 @@
 //! worktree again where it was. A worktree whose tasks were all deleted goes with its record, and
 //! its branch too once the project has all of it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 use std::path::Path;
 

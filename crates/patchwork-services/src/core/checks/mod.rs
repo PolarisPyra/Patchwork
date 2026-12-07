@@ -15,8 +15,6 @@
 //! diff: a reply says whether the project's tests still pass, and says "not run" rather than
 //! nothing when they didn't run. A check that did not finish never counts as a pass.
 
-// Rust guideline compliant 2026-10-09
-
 mod detect;
 mod parse;
 mod reply;
