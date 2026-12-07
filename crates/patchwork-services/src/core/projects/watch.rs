@@ -34,7 +34,7 @@ const MAX_WAIT: Duration = Duration::from_secs(1);
 
 /// Quiet time that ends a burst of changes in a folder `settled` watches: an editor's save is
 /// several.
-const BURST: Duration = Duration::from_millis(200);
+pub(crate) const BURST: Duration = Duration::from_millis(200);
 
 /// Watches `dirs`, each as `mode` says, and runs `on_change` on a thread named `name` once each
 /// burst of changes settles. The chat ends once the watcher is dropped.
