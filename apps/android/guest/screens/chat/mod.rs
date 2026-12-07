@@ -12,6 +12,7 @@ mod composer;
 mod mention;
 mod messages;
 mod models;
+mod projects;
 mod rail;
 
 use std::collections::BTreeSet;
@@ -78,6 +79,7 @@ pub(crate) enum Sheet {
     },
     /// The chat's turns.
     Turns,
+    Project,
     Image {
         key: String,
         name: String,
@@ -424,7 +426,21 @@ fn header(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let session = Session::get(cx);
     let chat = session.chats.open_chat();
-    let title = chat.map_or_else(|| UNTITLED.to_string(), title_of);
+    let title = chat.map_or_else(
+        || {
+            if session
+                .chats
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.project_id.is_some())
+            {
+                "New task".to_string()
+            } else {
+                UNTITLED.to_string()
+            }
+        },
+        title_of,
+    );
     let subtitle = models::choice(cx).map(|(_, agent, model)| model_name(&agent, model.as_deref()));
     let lead = if shell.nav.rooted() {
         icon_button(
@@ -481,17 +497,39 @@ fn header(shell: &Shell, cx: &App) -> Element {
 /// The words over an empty chat.
 fn greeting(cx: &App) -> Element {
     let t = theme(cx);
-    col()
+    let mut box_ = col()
         .fill_w()
         .fill_h()
         .justify("center")
+        .align("center")
+        .gap(16.0)
         .pad_h(32.0)
         .with_child(
             text("How can I help?")
                 .size(fs_xl())
                 .fg(t.text_muted)
                 .prop("text_align", "center"),
-        )
+        );
+    if let Some(where_) = projects::label(cx) {
+        let has_projects = !Session::get(cx).projects.list.is_empty();
+        if has_projects {
+            let picker = row()
+                .with_key("draft-project-picker")
+                .h(TOUCH)
+                .pad_h(16.0)
+                .gap(8.0)
+                .radius(TOUCH / 2.0)
+                .bg(t.bg_selected_muted)
+                .press(t.bg_hover)
+                .label("Choose project")
+                .with_child(icon("folder-simple", 18.0, t.text_muted))
+                .with_child(text(where_).size(fs_sm()).fg(t.text).lines(1))
+                .with_child(icon("caret-down", 14.0, t.text_muted))
+                .tap(projects::open);
+            box_ = box_.with_child(picker);
+        }
+    }
+    box_
 }
 
 /// The round button that scrolls to the newest message.
@@ -619,6 +657,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             screen = screen.with_child(sheet(models::rows(agent, *legacy, cx), cx));
         }
         Some(Sheet::Turns) => screen = screen.with_child(sheet(rail::rows(cx), cx)),
+        Some(Sheet::Project) => screen = screen.with_child(sheet(projects::rows(cx), cx)),
         Some(Sheet::Image { key, name }) => {
             screen = screen.with_child(image_overlay(key, name, cx));
         }

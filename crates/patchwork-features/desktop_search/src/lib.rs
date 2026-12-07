@@ -21,7 +21,7 @@ use patchwork_design_theme::{Theme, font_mono, fs_md, fs_xs, theme};
 #[derive(Debug, Clone)]
 pub enum Action {
     NewChat,
-    NewTask(String, Option<String>),
+    NewTask(String),
     NewWorktreeTask(String),
     /// Runs the checks for the reply, by its id.
     RunChecks(String),

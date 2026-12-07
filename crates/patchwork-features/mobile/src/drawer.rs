@@ -112,7 +112,6 @@ pub fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
     }
     out.chats
         .sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.updated_at)));
-    listed.retain(|group| !group.chats.is_empty());
     for group in &mut listed {
         group
             .chats

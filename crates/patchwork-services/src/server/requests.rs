@@ -12,8 +12,8 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
-    AgentInfo, AgentParams, DesktopUpdate, DesktopUpdateState, ModelInfo, ProjectInfo,
-    ProjectParams, ServerInfo, Settings,
+    AgentInfo, AgentParams, DesktopUpdate, DesktopUpdateState, ModelInfo, ProjectFolderInfo,
+    ProjectInfo, ProjectParams, ServerInfo, Settings,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -294,18 +294,32 @@ fn platform() -> &'static str {
 }
 
 fn projects(core: &Core) -> Vec<ProjectInfo> {
+    let folders = core.store().folders();
     core.store()
         .settings()
         .projects
         .iter()
         .enumerate()
-        .map(|(position, p)| ProjectInfo {
-            id: p.id.clone(),
-            name: p.name.clone(),
-            path: p.path.clone(),
-            position,
-            created_at: 0,
-            exists: p.host().is_some() || Path::new(&p.path).is_dir(),
+        .map(|(position, p)| {
+            let project_folders = folders
+                .iter()
+                .filter(|f| f.project_id == p.id)
+                .enumerate()
+                .map(|(folder_pos, f)| ProjectFolderInfo {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    position: folder_pos,
+                })
+                .collect();
+            ProjectInfo {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                path: p.path.clone(),
+                position,
+                created_at: 0,
+                exists: p.host().is_some() || Path::new(&p.path).is_dir(),
+                folders: project_folders,
+            }
         })
         .collect()
 }
@@ -322,11 +336,22 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         Some(name) => client::AccessMode::named(name)
             .ok_or_else(|| format!("Bad params for {}: no access mode {name}", CreateChat::NAME))?,
     };
+    let folder_id = new.project_id.as_deref().and(new.folder_id.as_deref());
+    if let (Some(pid), Some(fid)) = (new.project_id.as_deref(), folder_id) {
+        let valid = core
+            .store()
+            .folders()
+            .iter()
+            .any(|f| f.id == fid && f.project_id == pid);
+        if !valid {
+            return Err(format!("Bad params for {}: no folder {fid}", CreateChat::NAME).into());
+        }
+    }
     let model = new
         .model
         .or_else(|| settings.tokens.default_models.get(&agent).cloned());
     // Announced as starting a chat elsewhere is, so the window and other clients list it.
-    let chat = core.chats().create(NewChat {
+    let mut chat = core.chats().create(NewChat {
         id: None,
         project_id: new.project_id,
         agent,
@@ -335,6 +360,24 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         effort: new.effort,
         compact_window: None,
     })?;
+    if let Some(fid) = folder_id {
+        let ids: Vec<String> = std::iter::once(chat.id.clone())
+            .chain(core.store().with_chats(|chats| {
+                chats
+                    .iter()
+                    .filter(|t| {
+                        t.id != chat.id
+                            && t.project_id == chat.project_id
+                            && t.folder_id.as_deref() == Some(fid)
+                            && t.archived_at.is_none()
+                    })
+                    .map(|t| t.id.clone())
+                    .collect::<Vec<_>>()
+            }))
+            .collect();
+        core.reorder_chats(&ids, Some(fid))?;
+        chat = core.chat(&chat.id)?;
+    }
     Ok(client_chat(core, &chat))
 }
 

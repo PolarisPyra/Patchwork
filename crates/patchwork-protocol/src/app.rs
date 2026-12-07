@@ -40,6 +40,15 @@ impl ServerInfo {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFolderInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub position: usize,
+}
+
 /// A project, as `projects.list` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +65,8 @@ pub struct ProjectInfo {
     /// Whether its folder is there, or it is on another machine.
     #[serde(default)]
     pub exists: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<ProjectFolderInfo>,
 }
 
 /// Params naming one project.

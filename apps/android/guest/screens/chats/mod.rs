@@ -190,7 +190,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         }),
         icon_button("plus", "New chat", t.text, cx, |shell, cx| {
             let project = shell.screens.chats.project.clone();
-            shell.new_chat(project, false, cx);
+            shell.new_chat(project, None, false, cx);
         }),
     ];
     let picked = state.picked.as_ref();

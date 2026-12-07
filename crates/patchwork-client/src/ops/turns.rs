@@ -17,16 +17,40 @@ impl Session {
     ///
     /// The Patchwork makes the chat when its first message is sent, so a new chat left empty
     /// leaves nothing in the list.
-    pub fn start_draft(project_id: Option<String>, cx: &mut App) {
+    pub fn start_draft(project_id: Option<String>, folder_id: Option<String>, cx: &mut App) {
+        let folder_id = if project_id.is_some() {
+            folder_id
+        } else {
+            None
+        };
         cx.update_global::<Self, _>(|session, _| {
             let was = session.chats.open.take();
             session.messages.switch(was.as_deref(), None);
             let picked = session.chats.draft.take().unwrap_or_default();
             session.chats.draft = Some(Draft {
                 project_id,
+                folder_id,
                 agent: picked.agent,
                 model: picked.model,
             });
+        });
+    }
+
+    pub fn pick_draft_location(
+        project_id: Option<String>,
+        folder_id: Option<String>,
+        cx: &mut App,
+    ) {
+        let folder_id = if project_id.is_some() {
+            folder_id
+        } else {
+            None
+        };
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(draft) = session.chats.draft.as_mut() {
+                draft.project_id = project_id;
+                draft.folder_id = folder_id;
+            }
         });
     }
 
@@ -113,6 +137,7 @@ impl Session {
         cx.update_global::<Self, _>(|session, _| session.chats.draft = None);
         let params = NewChatParams {
             project_id: draft.project_id.clone(),
+            folder_id: draft.folder_id.clone(),
             agent: draft.agent.clone(),
             model: draft.model.clone(),
             ..NewChatParams::default()

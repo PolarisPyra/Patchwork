@@ -131,18 +131,6 @@ impl Chats<'_> {
         Ok(())
     }
 
-    #[allow(clippy::missing_errors_doc, reason = "forwards store save error")]
-    pub fn relocate(
-        self,
-        chat_id: &str,
-        project_id: Option<&str>,
-        folder_id: Option<&str>,
-    ) -> Result<Chat, Error> {
-        let chat = self.core.relocate_chat(chat_id, project_id, folder_id)?;
-        self.announce(chat_id, ChatEvent::OptionsChanged);
-        Ok(chat)
-    }
-
     /// Pins a chat to the top of the lists, or unpins it.
     ///
     /// # Errors

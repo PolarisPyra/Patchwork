@@ -65,7 +65,7 @@ pub(super) enum Act {
     /// Lay the panes out as the layout the user named this.
     Layout(String),
     /// Start a task in a new tab.
-    NewTaskTab(Option<String>),
+    NewTaskTab,
     /// Open this task in a new tab.
     OpenTab(String),
     Favorite(bool),

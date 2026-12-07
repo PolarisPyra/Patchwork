@@ -66,6 +66,8 @@ pub struct Chat {
     pub id: String,
     #[serde(default)]
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     pub title: String,
     /// The agent's id, such as `claude`.
     pub agent: String,
@@ -145,6 +147,8 @@ pub struct UpdateChatParams {
 #[serde(rename_all = "camelCase", default)]
 pub struct NewChatParams {
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     /// The agent's id; the default agent when left out.
     pub agent: Option<String>,
     pub model: Option<String>,

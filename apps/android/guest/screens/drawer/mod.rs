@@ -36,6 +36,7 @@ pub(crate) struct State {
     seq: u64,
     /// The projects whose threads a tap on their heading folded away.
     folded: HashSet<Option<String>>,
+    folded_folders: HashSet<String>,
     /// What is being picked, while picking.
     picking: Option<Pick>,
     /// The chats or projects picked.
@@ -51,6 +52,12 @@ impl State {
     fn fold(&mut self, project: Option<String>) {
         if !self.folded.remove(&project) {
             self.folded.insert(project);
+        }
+    }
+
+    fn fold_folder(&mut self, folder: String) {
+        if !self.folded_folders.remove(&folder) {
+            self.folded_folders.insert(folder);
         }
     }
 }
@@ -206,7 +213,23 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
     for group in &parts.projects {
         let GroupKey::Project(id) = &group.key;
         if !state.folded.contains(id) {
-            ids.extend(group.chats.iter().map(|chat| chat.id.clone()));
+            let folder_ids: HashSet<&str> = id
+                .as_deref()
+                .and_then(|pid| session.projects.find(pid))
+                .map(|p| p.folders.iter().map(|f| f.id.as_str()).collect())
+                .unwrap_or_default();
+            ids.extend(
+                group
+                    .chats
+                    .iter()
+                    .filter(|chat| {
+                        chat.folder_id
+                            .as_deref()
+                            .filter(|fid| folder_ids.contains(*fid))
+                            .is_none_or(|fid| !state.folded_folders.contains(fid))
+                    })
+                    .map(|chat| chat.id.clone()),
+            );
         }
     }
     ids
@@ -342,34 +365,52 @@ fn project_heading(
         true,
         t,
     );
-    let item = row()
-        .with_key(key)
-        .h(32.0)
-        .pad_h(12.0)
-        .pad_top(4.0)
+    let left = row()
+        .h(36.0)
+        .pad_left(12.0)
+        .pad_right(8.0)
         .radius(CONTROL_RADIUS)
         .press(t.bg_hover)
         .gap(if picked.is_some() { 12.0 } else { 4.0 })
+        .grow(1.0)
         .with_child(mark)
         .with_child(title);
-    let item = if let Some(id) = project.clone() {
+    let left = if let Some(id) = project.clone() {
         if picked.is_some() {
             let tap = id.clone();
-            item.tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
+            left.tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
                 .long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
         } else {
-            item.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
+            let fold = Some(id.clone());
+            left.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
                 .tap(move |shell, _| {
-                    shell.screens.drawer.fold(project.clone());
+                    shell.screens.drawer.fold(fold.clone());
                     shell.refresh();
                 })
         }
     } else {
-        item.tap(move |shell, _| {
-            shell.screens.drawer.fold(project.clone());
+        left.tap(move |shell, _| {
+            shell.screens.drawer.fold(None);
             shell.refresh();
         })
     };
+    let mut item = row().with_key(key).h(36.0).with_child(left);
+    if picked.is_none()
+        && let Some(id) = project
+    {
+        item = item.with_child(
+            row()
+                .with_key(format!("project-new:{id}"))
+                .w(36.0)
+                .h(36.0)
+                .justify("center")
+                .radius(CONTROL_RADIUS)
+                .press(t.bg_hover)
+                .label("New task")
+                .with_child(icon("plus", 16.0, t.text_muted))
+                .tap(move |shell, cx| shell.go_to(Place::NewChat(Some(id.clone()), None), cx)),
+        );
+    }
     if spaced {
         col()
             .with_key(format!("project-gap:{slug}"))
@@ -378,6 +419,66 @@ fn project_heading(
     } else {
         item
     }
+}
+
+fn folder_heading(
+    project_id: String,
+    folder_id: &str,
+    name: &str,
+    folded: bool,
+    status: RowStatus,
+    t: &Theme,
+) -> Element {
+    let toggle_id = folder_id.to_string();
+    let new_project = project_id;
+    let new_folder = folder_id.to_string();
+    let title = row_title(
+        name,
+        if folded { status } else { RowStatus::Idle },
+        t.text_muted,
+        false,
+        t,
+    );
+    let left = row()
+        .h(36.0)
+        .pad_left(20.0)
+        .pad_right(8.0)
+        .radius(CONTROL_RADIUS)
+        .press(t.bg_hover)
+        .gap(6.0)
+        .grow(1.0)
+        .with_child(icon(
+            if folded { "caret-right" } else { "caret-down" },
+            11.0,
+            t.text_muted,
+        ))
+        .with_child(icon("folder-simple", 15.0, t.text_muted))
+        .with_child(title)
+        .tap(move |shell, _| {
+            shell.screens.drawer.fold_folder(toggle_id.clone());
+            shell.refresh();
+        });
+    row()
+        .with_key(format!("folder:{folder_id}"))
+        .h(36.0)
+        .with_child(left)
+        .with_child(
+            row()
+                .with_key(format!("folder-new:{folder_id}"))
+                .w(36.0)
+                .h(36.0)
+                .justify("center")
+                .radius(CONTROL_RADIUS)
+                .press(t.bg_hover)
+                .label("New task in folder")
+                .with_child(icon("plus", 16.0, t.text_muted))
+                .tap(move |shell, cx| {
+                    shell.go_to(
+                        Place::NewChat(Some(new_project.clone()), Some(new_folder.clone())),
+                        cx,
+                    );
+                }),
+        )
 }
 
 /// A project a search found, with its check while `picked`; a tap shows its chats, or while
@@ -499,7 +600,58 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
                 t,
             ));
             if !folded && !projects_only {
-                body.extend(group.chats.iter().map(|chat| row_of(chat)));
+                let folders = id
+                    .as_deref()
+                    .and_then(|pid| session.projects.find(pid))
+                    .map(|p| p.folders.as_slice())
+                    .unwrap_or_default();
+                let folder_ids: HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+                if let Some(pid) = id {
+                    for folder in folders {
+                        let f_folded = state.folded_folders.contains(&folder.id);
+                        let f_chats: Vec<&Chat> = group
+                            .chats
+                            .iter()
+                            .copied()
+                            .filter(|c| c.folder_id.as_deref() == Some(folder.id.as_str()))
+                            .collect();
+                        let f_status = if f_folded {
+                            RowStatus::highest(f_chats.iter().map(|chat| {
+                                let count = pending.get(&chat.id).copied().unwrap_or(0);
+                                RowStatus::of(chat, count, open == Some(chat.id.as_str()))
+                            }))
+                        } else {
+                            RowStatus::Idle
+                        };
+                        body.push(folder_heading(
+                            pid.clone(),
+                            &folder.id,
+                            &folder.name,
+                            f_folded,
+                            f_status,
+                            t,
+                        ));
+                        if !f_folded {
+                            body.extend(f_chats.into_iter().map(|chat| {
+                                col()
+                                    .with_key(format!("folder-chat:{}", chat.id))
+                                    .pad_left(12.0)
+                                    .with_child(row_of(chat))
+                            }));
+                        }
+                    }
+                }
+                body.extend(
+                    group
+                        .chats
+                        .iter()
+                        .filter(|chat| {
+                            chat.folder_id
+                                .as_deref()
+                                .is_none_or(|fid| !folder_ids.contains(fid))
+                        })
+                        .map(|chat| row_of(chat)),
+                );
             }
         }
     }
@@ -614,7 +766,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .press(t.text_muted)
             .with_child(icon("plus", 18.0, t.bg_app))
             .with_child(text("New chat").size(fs_md()).bold().fg(t.bg_app))
-            .tap(|shell, cx| shell.go_to(Place::NewChat(None), cx)),
+            .tap(|shell, cx| shell.go_to(Place::NewChat(None, None), cx)),
     );
     col()
         .pad_top(12.0)
@@ -646,5 +798,6 @@ pub(crate) fn opened(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.drawer.clear();
     shell.screens.drawer.picking = None;
     shell.screens.drawer.picked.clear();
+    Session::load_projects(cx);
     Session::prefetch_recent(cx, 4);
 }
