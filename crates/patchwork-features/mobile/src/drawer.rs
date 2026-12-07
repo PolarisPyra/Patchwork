@@ -23,16 +23,16 @@ use gpui::{
 use patchwork_client::{Features, PendingApproval, Session};
 use patchwork_design_theme::icons::{IconName, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
-use patchwork_protocol::chats::{Chat, ChatStatus};
+use patchwork_protocol::chats::Chat;
 use patchwork_protocol::app::ProjectInfo;
 
 use crate::shared::actions::{self, chat_key, project_key, title_of};
-use crate::chats::{approval_badge, approval_counts, hold};
+use crate::chats::{approval_counts, hold};
 use crate::shared::hold::{Hold, Run, on_hold};
 use crate::shared::overlay;
 use crate::shared::pull::{Pull, on_pull, pull_gap};
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{CONTROL_RADIUS, TOUCH, field_box, live_dot, round_button};
+use crate::shared::{CONTROL_RADIUS, RowStatus, TOUCH, field_box, round_button, row_title};
 
 /// The height of one row in the menu.
 const ROW: f32 = TOUCH;
@@ -263,7 +263,7 @@ fn heading(text: &'static str, t: &Theme) -> impl IntoElement {
         .pb_1()
         .text_size(px(fs_sm()))
         .font_weight(FontWeight::BOLD)
-        .text_color(t.text_muted)
+        .text_color(t.text_subtle)
         .child(text.to_uppercase())
 }
 
@@ -315,27 +315,34 @@ impl DrawerScreen {
         cx: &Context<'_, Self>,
     ) -> AnyElement {
         let id = chat.id.clone();
-        let live = chat.status == ChatStatus::Running;
+        let is_open = open == Some(id.as_str());
+        let status = RowStatus::of(chat, pending_approvals, is_open);
         let section = match kind {
             RowKind::Thread => "thread",
             RowKind::Chat => "chat",
             RowKind::Found => "found",
         };
         let key = ElementId::from(SharedString::from(format!("drawer.{section}:{id}")));
-        let when = (!live && pending_approvals == 0).then(|| {
-            div()
-                .flex_none()
-                .text_size(px(fs_sm()))
-                .text_color(t.text_subtle)
-                .child(ago_ms(chat.updated_at, now_ms()))
-        });
-        let item = ListItem::new(key.clone())
+        let title = row_title(
+            SharedString::from(format!("drawer.working.{section}:{id}")),
+            title_of(chat),
+            status,
+            if is_open { t.text } else { t.text_muted },
+            false,
+            t,
+            cx,
+        );
+        let when = div()
+            .flex_none()
+            .text_size(px(fs_sm()))
+            .text_color(if is_open { t.text_muted } else { t.text_subtle })
+            .child(ago_ms(chat.updated_at, now_ms()));
+        let item = ListItem::new(key)
             .h(px(ROW))
             .px_3()
             .rounded(px(CONTROL_RADIUS))
             .when(
-                open == Some(id.as_str())
-                    || overlay::held(cx).is_some_and(|held| held.as_ref() == chat_key(&id)),
+                is_open || overlay::held(cx).is_some_and(|held| held.as_ref() == chat_key(&id)),
                 |item| item.bg(crate::shared::lit(t)),
             )
             .child(
@@ -345,26 +352,13 @@ impl DrawerScreen {
                         RowKind::Thread | RowKind::Chat => row.gap_1p5(),
                         RowKind::Found => row.gap_3(),
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_md()))
-                            .text_color(t.text)
-                            .child(title_of(chat)),
-                    )
+                    .child(title)
                     .child(
                         h_flex()
                             .flex_none()
                             .w(px(TRAILING))
                             .justify_end()
-                            .children(
-                                (pending_approvals > 0)
-                                    .then(|| approval_badge(pending_approvals, t)),
-                            )
-                            .children((pending_approvals == 0 && live).then(|| live_dot(key, t)))
-                            .children(when),
+                            .child(when),
                     ),
             )
             .on_click(cx.listener(move |_, _, _, cx| {
@@ -403,13 +397,13 @@ impl DrawerScreen {
         project: Option<String>,
         name: &str,
         folded: Option<bool>,
+        status: RowStatus,
+        spaced: bool,
         t: &Theme,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
-        let key = SharedString::from(format!(
-            "drawer.project:{}",
-            project.as_deref().unwrap_or_default()
-        ));
+        let project_slug = project.as_deref().unwrap_or_default();
+        let key = SharedString::from(format!("drawer.project:{project_slug}"));
         let lit = project.as_deref().is_some_and(|id| {
             overlay::held(cx).is_some_and(|held| held.as_ref() == project_key(id))
         });
@@ -419,20 +413,22 @@ impl DrawerScreen {
             .rounded(px(CONTROL_RADIUS))
             .when(lit, |item| item.bg(crate::shared::lit(t)))
             .child(match folded {
-                Some(folded) => h_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(Self::fold_caret(folded, t))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_sm()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text_muted)
-                            .child(name.to_uppercase()),
-                    ),
+                Some(folded) => {
+                    let title = row_title(
+                        SharedString::from(format!("drawer.project.working:{project_slug}")),
+                        name.to_string(),
+                        if folded { status } else { RowStatus::Idle },
+                        if folded { t.text_muted } else { t.text },
+                        true,
+                        t,
+                        cx,
+                    );
+                    h_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(Self::fold_caret(folded, t))
+                        .child(title)
+                }
                 None => h_flex()
                     .w_full()
                     .gap_3()
@@ -472,6 +468,7 @@ impl DrawerScreen {
         });
         div()
             .relative()
+            .when(spaced, gpui::Styled::mt_2)
             .child(item)
             .children(hold)
             .into_any_element()
@@ -628,13 +625,23 @@ impl Render for DrawerScreen {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(DrawerEvent::ShowProjects)))
                         .into_any_element(),
                 );
-                for group in &parts.projects {
+                for (group_ix, group) in parts.projects.iter().enumerate() {
                     let folded = self.folded.contains(&group.key);
                     let GroupKey::Project(id) = &group.key;
+                    let group_status = if folded {
+                        RowStatus::highest(group.chats.iter().map(|chat| {
+                            let count = pending.get(&chat.id).copied().unwrap_or(0);
+                            RowStatus::of(chat, count, open.as_deref() == Some(chat.id.as_str()))
+                        }))
+                    } else {
+                        RowStatus::Idle
+                    };
                     body.push(Self::project_row(
                         id.clone(),
                         &group.name,
                         Some(folded),
+                        group_status,
+                        group_ix > 0,
                         &t,
                         cx,
                     ));
@@ -683,7 +690,15 @@ impl Render for DrawerScreen {
             if !projects.is_empty() {
                 body.push(heading("Projects", &t).into_any_element());
                 for (id, name) in projects {
-                    body.push(Self::project_row(Some(id), &name, None, &t, cx));
+                    body.push(Self::project_row(
+                        Some(id),
+                        &name,
+                        None,
+                        RowStatus::Idle,
+                        false,
+                        &t,
+                        cx,
+                    ));
                 }
             }
             if body.is_empty() {

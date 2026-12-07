@@ -9,9 +9,13 @@ use gpui::{App, Hsla, Rgba};
 use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
 use patchwork_client::{Features, Session};
 use patchwork_design_theme::{fs_sm, radius_lg, theme};
-use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, TOUCH, compat, haptic, install};
+use patchwork_mobile::shared::{
+    CONTROL_RADIUS, DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install,
+};
 
 use crate::shell::Shell;
+
+pub(crate) mod markdown;
 
 /// The context actions run in.
 pub(crate) type Cx<'a> = gpui::Context<'a, Shell>;
@@ -258,13 +262,41 @@ pub(crate) fn selection_bar(
         .with_children(actions)
 }
 
+#[must_use]
+pub(crate) fn menu_tint(cx: &App) -> Hsla {
+    let t = theme(cx);
+    let session = Session::get(cx);
+    let open = session.chats.open.as_deref();
+    let pending = crate::screens::chats::rows::approval_counts(&session.approvals.list);
+    let status = RowStatus::highest(
+        session
+            .chats
+            .list
+            .iter()
+            .filter(|chat| chat.archived_at.is_none() && open != Some(chat.id.as_str()))
+            .filter_map(|chat| {
+                let waiting = pending.get(&chat.id).copied().unwrap_or(0);
+                match RowStatus::of(chat, waiting, false) {
+                    RowStatus::Working | RowStatus::Idle => None,
+                    status => Some(status),
+                }
+            }),
+    );
+    match status {
+        RowStatus::Waiting => t.warning,
+        RowStatus::Failed => t.danger,
+        RowStatus::Unread => t.success,
+        RowStatus::Working | RowStatus::Idle => t.text,
+    }
+}
+
 /// The bar at the top of a screen: the menu button on a first screen and back on any other,
 /// the title, then `trailing`.
 #[must_use]
 pub(crate) fn top_bar(shell: &Shell, title: &str, trailing: Vec<Element>, cx: &App) -> Element {
     let t = theme(cx);
     let lead = if shell.nav.rooted() {
-        icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
+        icon_button("list-bullets", "Menu", menu_tint(cx), cx, |shell, cx| {
             shell.open_drawer(cx);
         })
     } else {

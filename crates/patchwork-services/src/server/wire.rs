@@ -52,6 +52,7 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
             .goal
             .as_ref()
             .is_some_and(|goal| goal.status == GoalStatus::Active),
+        unread: chat.unread,
     }
 }
 

@@ -55,6 +55,11 @@ pub enum HostEvent {
         /// Whether the swipe is under way.
         going: bool,
     },
+    Popup {
+        seq: u64,
+        choice: i32,
+        text: String,
+    },
 }
 
 /// One picture from the camera: its brightness, row by row.

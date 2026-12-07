@@ -2,15 +2,16 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_design_theme::{fs_sm, theme};
 use patchwork_mobile::projects::project_rows;
-use patchwork_mobile::shared::count;
+use patchwork_mobile::shared::{RowStatus, count};
 use patchwork_mobile::shared::time::{ago_ms, now_ms};
+use patchwork_protocol::chats::Chat;
 
 use crate::screens::chats::{self, actions, rows};
 use crate::shell::{Screen, Shell};
@@ -63,10 +64,6 @@ fn stop(shell: &mut Shell) {
 /// The bar while picking: remove.
 fn picking_bar(all: bool, cx: &App) -> Element {
     let t = theme(cx);
-    let remove = icon_button("minus-circle", "Remove", t.danger, cx, |shell, cx| {
-        let ids = picked_ids(shell, cx);
-        actions::confirm_remove_many(shell, ids, cx, stop);
-    });
     selection_bar(
         56.0,
         all,
@@ -84,7 +81,10 @@ fn picking_bar(all: bool, cx: &App) -> Element {
             };
             shell.screens.projects.picked = Some(ids);
         },
-        vec![remove],
+        vec![icon_button("trash", "Remove", t.danger, cx, |shell, cx| {
+            let ids = picked_ids(shell, cx);
+            actions::confirm_remove_many(shell, ids, cx, stop);
+        })],
         cx,
     )
 }
@@ -113,6 +113,13 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     }
     let picked = shell.screens.projects.picked.as_ref();
     let listed = project_rows(&session.projects, &session.chats.list);
+    let pending = rows::approval_counts(&session.approvals.list);
+    let by_id: HashMap<&str, &Chat> = session
+        .chats
+        .list
+        .iter()
+        .map(|chat| (chat.id.as_str(), chat))
+        .collect();
     if listed.is_empty() && !session.projects.loaded {
         list = list.with_child(rows::placeholder_rows(t));
     } else if listed.is_empty() {
@@ -122,22 +129,25 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         ));
     }
     for row in listed {
-        let live = row.running > 0;
-        let time = match (&row.latest, live) {
-            (_, true) => "Now".to_string(),
-            (Some((_, at)), false) => ago_ms(*at, now),
-            (None, false) => String::new(),
-        };
+        let status = RowStatus::highest(row.ids.iter().filter_map(|id| {
+            by_id.get(id.as_str()).map(|chat| {
+                let waiting = pending.get(id).copied().unwrap_or(0);
+                RowStatus::of(chat, waiting, false)
+            })
+        }));
+        let time = row
+            .latest
+            .as_ref()
+            .map_or_else(String::new, |(_, at)| ago_ms(*at, now));
         let preview = row.latest.as_ref().map_or_else(
             || count(row.chats, "chat", "chats"),
             |(title, _)| title.clone(),
         );
         let content = rows::list_row(
             rows::mark("folder-simple", t),
-            row.name.clone(),
+            rows::row_title(row.name.clone(), status, t.text, true, t),
             time,
             text(preview).size(fs_sm()).fg(t.text_muted).lines(1),
-            live,
             t,
         );
         let key = format!("project:{}", row.id.as_deref().unwrap_or_default());
@@ -178,9 +188,9 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let new = icon_button("note-pencil", "New chat", t.text, cx, |shell, cx| {
         shell.new_chat(None, false, cx);
     });
-    let count = picked_ids(shell, cx).len();
+    let ids = picked_ids(shell, cx);
     let bar = if picked.is_some() && !session.projects.list.is_empty() {
-        picking_bar(count == session.projects.list.len(), cx)
+        picking_bar(ids.len() == session.projects.list.len(), cx)
     } else {
         top_bar(shell, "Projects", vec![new], cx)
     };

@@ -9,7 +9,7 @@ use gpui::App;
 use patchwork_client::{Features, Session};
 use patchwork_mobile::shared::{Haptic, compat, haptic};
 
-use crate::shell::{Menu, MenuItem, Shell};
+use crate::shell::{Confirm, Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};
 
 /// Whether `action` can run against the paired Patchwork. Says why not at the bottom when it
@@ -111,55 +111,53 @@ pub(crate) fn confirm_delete_many(
         return;
     }
     let words = chats_word(ids.len());
-    let title = format!("Delete {words}? This cannot be undone.");
-    let delete = MenuItem::new("trash", "Delete", move |shell, cx| {
-        if gate(shell, "delete chats", cx) {
-            for id in &ids {
-                Session::delete_chat(id.clone(), cx);
-            }
-            haptic(Haptic::EffectHeavyClick, cx);
-            done(shell);
-            shell.toast(format!("{words} deleted"), None, cx);
-        }
-    })
-    .danger();
-    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
-    shell.show_menu(Menu {
-        title: Some(title),
-        items: vec![delete, cancel],
-    });
+    shell.show_confirm(
+        Confirm {
+            title: format!("Delete {words}?"),
+            message: Some("This cannot be undone.".to_string()),
+            action: "Delete".to_string(),
+            danger: true,
+            act: Rc::new(move |shell, cx| {
+                if gate(shell, "delete chats", cx) {
+                    for id in &ids {
+                        Session::delete_chat(id.clone(), cx);
+                    }
+                    haptic(Haptic::EffectHeavyClick, cx);
+                    done(shell);
+                    shell.toast(format!("{words} deleted"), None, cx);
+                }
+            }),
+        },
+        cx,
+    );
 }
 
-/// Opens the archive's menu: restore all and delete all of archived chats `ids`.
-pub(crate) fn archive_menu(shell: &mut Shell, ids: &[String]) {
+pub(crate) fn archive_menu(shell: &mut Shell, ids: &[String], cx: &Cx<'_>) {
     if ids.is_empty() {
         return;
     }
     let restore = {
         let ids = ids.to_vec();
-        MenuItem::new(
-            "arrow-counter-clockwise",
-            "Restore all",
-            move |shell, cx| {
-                restore_many(shell, ids.clone(), cx);
-            },
-        )
+        MenuItem::new("Restore all", move |shell, cx| {
+            restore_many(shell, ids.clone(), cx);
+        })
     };
     let delete = {
         let ids = ids.to_vec();
-        MenuItem::new("trash", "Delete all", move |shell, cx| {
+        MenuItem::new("Delete all", move |shell, cx| {
             confirm_delete_many(shell, ids.clone(), cx, |_| {});
         })
         .danger()
     };
-    shell.show_menu(Menu {
-        title: Some(format!("Archived, {}", chats_word(ids.len()))),
-        items: vec![restore, delete],
-    });
+    shell.show_menu(
+        Menu {
+            title: Some(format!("Archived, {}", chats_word(ids.len()))),
+            items: vec![restore, delete],
+        },
+        cx,
+    );
 }
 
-/// Asks whether to remove projects `ids` from Patchwork, removes them if so, then runs `done`.
-/// Their folders stay on the computer.
 pub(crate) fn confirm_remove_many(
     shell: &mut Shell,
     ids: Vec<String>,
@@ -179,25 +177,27 @@ pub(crate) fn confirm_remove_many(
     } else {
         "Their folders stay"
     };
-    let title = format!("Remove {words}? {folders} on your computer.");
-    let remove = MenuItem::new("minus-circle", "Remove", move |shell, cx| {
-        if gate(shell, "remove projects", cx) {
-            for id in &ids {
-                Session::remove_project(id.clone(), cx);
-            }
-            haptic(Haptic::EffectHeavyClick, cx);
-            done(shell);
-            shell.toast(
-                format!("{words} removed. {folders} on your computer."),
-                None,
-                cx,
-            );
-        }
-    })
-    .danger();
-    let cancel = MenuItem::new("x", "Cancel", |_, _| {});
-    shell.show_menu(Menu {
-        title: Some(title),
-        items: vec![remove, cancel],
-    });
+    shell.show_confirm(
+        Confirm {
+            title: format!("Remove {words}?"),
+            message: Some(format!("{folders} on your computer.")),
+            action: "Remove".to_string(),
+            danger: true,
+            act: Rc::new(move |shell, cx| {
+                if gate(shell, "remove projects", cx) {
+                    for id in &ids {
+                        Session::remove_project(id.clone(), cx);
+                    }
+                    haptic(Haptic::EffectHeavyClick, cx);
+                    done(shell);
+                    shell.toast(
+                        format!("{words} removed. {folders} on your computer."),
+                        None,
+                        cx,
+                    );
+                }
+            }),
+        },
+        cx,
+    );
 }

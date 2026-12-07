@@ -16,12 +16,13 @@ use gpui::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Subscription, Styled as _, Window, div, px,
 };
-use patchwork_client::{RemoteProjectsStore, Session};
+use patchwork_client::{PendingApproval, RemoteProjectsStore, Session};
 use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::{fs_sm, theme};
 use patchwork_protocol::app::{ProjectInfo, ServerInfo};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
+use crate::chats::approval_counts;
 use crate::shared::actions::{self, project_key};
 use crate::shared::compat;
 use crate::shared::hold::{Hold, Run, on_hold};
@@ -29,7 +30,10 @@ use crate::shared::install;
 use crate::shared::overlay;
 use crate::shared::pull::{Pull, on_pull, pull_gap};
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{MARK, count, empty_state, lead_button, list_head, list_row, mark, round_button};
+use crate::shared::{
+    MARK, RowStatus, count, empty_state, lead_button, list_head, list_row, mark, round_button,
+    row_title,
+};
 
 /// What the list asks the app for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +140,7 @@ pub struct ProjectsScreen {
 struct ProjectsSession {
     projects: Vec<ProjectInfo>,
     chats: Vec<Chat>,
+    approvals: Vec<PendingApproval>,
     loaded: bool,
     error: Option<String>,
     server: Option<ServerInfo>,
@@ -152,6 +157,7 @@ impl ProjectsSession {
         }
         update(&mut self.projects, &session.projects.list)
             | update(&mut self.chats, &session.chats.list)
+            | update(&mut self.approvals, &session.approvals.list)
             | update(&mut self.loaded, &session.projects.loaded)
             | update(&mut self.error, &session.connection.error)
             | update(&mut self.server, &session.server)
@@ -195,17 +201,28 @@ impl Render for ProjectsScreen {
         let notice = session.connection.error.clone();
         let now = now_ms();
         let listed = project_rows(&session.projects, &session.chats.list);
+        let pending = approval_counts(&session.approvals.list);
+        let by_id: HashMap<&str, &Chat> = session
+            .chats
+            .list
+            .iter()
+            .map(|chat| (chat.id.as_str(), chat))
+            .collect();
         let lit_key = overlay::held(cx);
         let mut items = Vec::with_capacity(listed.len());
         for row in listed {
             items.push({
                 let key = row.id.clone().unwrap_or_default();
-                let live = row.running > 0;
-                let time = match (&row.latest, live) {
-                    (_, true) => "Now".to_string(),
-                    (Some((_, at)), false) => ago_ms(*at, now),
-                    (None, false) => String::new(),
-                };
+                let status = RowStatus::highest(row.ids.iter().filter_map(|id| {
+                    by_id.get(id.as_str()).map(|chat| {
+                        let waiting = pending.get(id).copied().unwrap_or(0);
+                        RowStatus::of(chat, waiting, false)
+                    })
+                }));
+                let time = row
+                    .latest
+                    .as_ref()
+                    .map_or_else(String::new, |(_, at)| ago_ms(*at, now));
                 let preview = row.latest.as_ref().map_or_else(
                     || count(row.chats, "chat", "chats"),
                     |(title, _)| title.clone(),
@@ -214,16 +231,24 @@ impl Render for ProjectsScreen {
                 let lit = id
                     .as_deref()
                     .is_some_and(|id| lit_key.as_deref() == Some(project_key(id).as_str()));
+                let title = row_title(
+                    SharedString::from(format!("projects.working:{key}")),
+                    row.name.clone(),
+                    status,
+                    t.text,
+                    true,
+                    &t,
+                    cx,
+                );
                 let item = ListItem::new(SharedString::from(format!("projects.project:{key}")))
                     .px_4()
                     .py_2p5()
                     .when(lit, |item| item.bg(crate::shared::lit(&t)))
                     .child(list_row(
                         mark(IconName::FolderSimple, MARK, &t),
-                        row.name.clone(),
+                        title,
                         time,
                         preview,
-                        live,
                         &t,
                     ))
                     .on_click({

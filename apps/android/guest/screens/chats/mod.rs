@@ -201,7 +201,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .count()
     });
     let bar = if picked.is_some() && !chats.is_empty() {
-        let pinned = actions::all_pinned(&picked_ids(shell, cx), cx);
+        let ids = picked_ids(shell, cx);
+        let pinned = actions::all_pinned(&ids, cx);
         picking_bar(count == chats.len(), pinned, cx)
     } else {
         top_bar(shell, &title, trailing, cx)

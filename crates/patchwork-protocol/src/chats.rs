@@ -99,6 +99,8 @@ pub struct Chat {
     /// Whether a `/goal` is being pursued, which the composer's moving border shows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_running: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 /// Params naming one chat.
@@ -134,6 +136,8 @@ pub struct UpdateChatParams {
     /// The model, read with [`Self::agent`]; left out for the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<bool>,
 }
 
 /// The params of `chats.create`; what is left out comes from the settings.

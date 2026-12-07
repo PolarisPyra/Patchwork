@@ -14,6 +14,7 @@ use patchwork_protocol::messages::Question;
 
 use crate::screens::chat::gate;
 use crate::shell::Shell;
+use crate::ui::markdown;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, scroll, spacer, text, top_bar};
 
 #[derive(Default)]
@@ -172,7 +173,14 @@ pub(crate) fn questionnaire(
     let mut body = col()
         .gap(10.0)
         .with_child(header)
-        .with_child(text(q.question.clone()).size(fs_lg()).bold().fg(t.text));
+        .with_child(markdown::inline(
+            &q.question,
+            fs_lg(),
+            t.text,
+            true,
+            true,
+            cx,
+        ));
 
     let chosen = draft
         .and_then(|d| d.choices.get(&q.id))
@@ -202,16 +210,23 @@ pub(crate) fn questionnaire(
             "circle"
         };
         let tint = if selected { t.accent } else { t.text_subtle };
-        let mut copy = col()
-            .grow(1.0)
-            .gap(2.0)
-            .with_child(text(opt.label.clone()).size(fs_md()).fg(t.text));
+        let mut copy = col().grow(1.0).gap(2.0).with_child(markdown::inline(
+            &opt.label,
+            fs_md(),
+            t.text,
+            false,
+            false,
+            cx,
+        ));
         if !opt.description.trim().is_empty() {
-            copy = copy.with_child(
-                text(opt.description.trim().to_string())
-                    .size(fs_sm())
-                    .fg(t.text_muted),
-            );
+            copy = copy.with_child(markdown::inline(
+                opt.description.trim(),
+                fs_sm(),
+                t.text_muted,
+                false,
+                false,
+                cx,
+            ));
         }
         let mut item = row()
             .with_key(format!("opt-{}-{ix}", q.id))
@@ -480,11 +495,19 @@ fn card(shell: &Shell, approval: &PendingApproval, cx: &App) -> Element {
     if !approval.questions.is_empty() {
         return card.with_child(questionnaire(shell, approval, true, cx));
     }
-    card = card.with_child(text(approval.title.clone()).size(fs_lg()).bold().fg(t.text));
+    card = card.with_child(markdown::inline(
+        &approval.title,
+        fs_lg(),
+        t.text,
+        true,
+        true,
+        cx,
+    ));
     if !approval.detail.trim().is_empty() {
         card = card.with_child(
             text(approval.detail.trim().to_string())
                 .prop("font_family", "mono")
+                .prop("selectable", true)
                 .size(fs_xs())
                 .fg(t.text_muted)
                 .lines(8),

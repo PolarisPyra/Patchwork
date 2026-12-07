@@ -247,6 +247,12 @@ pub(super) const COMMANDS: &[Command] = &[
         "Go forward",
         Some("Opens the chat you went back from"),
     ),
+    cmd(
+        "chat.nextAttention",
+        "Chat",
+        "Next chat needing attention",
+        Some("Opens the next chat waiting for approval, failed, or unread"),
+    ),
     fixed(
         "sidebar.selectAll",
         "Sidebar",
@@ -284,6 +290,7 @@ pub(super) const DEFAULT_RULES: &[(&str, &str, bool)] = &[
     ("chat.closeTab", "mod+w", false),
     ("chat.back", "alt+left", false),
     ("chat.forward", "alt+right", false),
+    ("chat.nextAttention", "alt+shift+u", false),
     ("settings.open", "mod+,", false),
     ("pane.splitRight", "mod+\\", false),
     ("pane.focusLeft", "mod+alt+left", false),
@@ -600,6 +607,7 @@ fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "chat.closeTab" => Box::new(patchwork_design_theme::actions::CloseChatTab),
         "chat.back" => Box::new(patchwork_design_theme::actions::GoBack),
         "chat.forward" => Box::new(patchwork_design_theme::actions::GoForward),
+        "chat.nextAttention" => Box::new(patchwork_design_theme::actions::NextAttentionChat),
         "settings.open" => Box::new(patchwork_design_theme::actions::OpenSettings),
         "orchestrator.show" => Box::new(patchwork_design_theme::actions::ShowOrchestrator),
         "sidebar.showTasks" => Box::new(patchwork_design_theme::actions::ShowTasks),

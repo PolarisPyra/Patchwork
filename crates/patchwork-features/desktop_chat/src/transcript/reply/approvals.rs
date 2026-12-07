@@ -20,6 +20,7 @@ use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_design_theme::icons::icon;
+use patchwork_design_theme::text::markdown::markdown;
 use patchwork_client::local::core::Core;
 
 use crate::above_composer::secret_request::secret_card;
@@ -131,9 +132,16 @@ pub fn approval<W: ChatWindow>(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text)
-                        .child(q.question.clone()),
+                        .child(markdown(
+                            q.question.clone(),
+                            format!("approval-q-{}-{}", a.id, q.id),
+                        )),
                 )
-                .child(div().text_color(t.text_muted).child(answer))
+                .child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(markdown(answer, format!("approval-a-{}-{}", a.id, q.id))),
+                )
         }));
     }
     let mark = match a.status {

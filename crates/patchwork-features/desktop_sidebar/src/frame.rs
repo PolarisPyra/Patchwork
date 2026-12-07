@@ -77,8 +77,6 @@ pub(crate) fn render(
                     .h_8()
                     .flex_none()
                     .rounded(px(radius_sm()))
-                    .border_1()
-                    .border_color(t.border)
                     .bg(t.bg_input)
                     .px_2()
                     .text_color(t.text_muted)
@@ -141,7 +139,7 @@ pub(crate) fn section_label(text: &str, first: bool, action: Option<AnyElement>,
         .pl_0p5()
         .text_size(px(fs_sm()))
         .font_weight(FontWeight::BOLD)
-        .text_color(t.text_muted)
+        .text_color(t.text_subtle)
         .child(div().child(text.to_uppercase()))
         .children(action)
 }

@@ -41,10 +41,7 @@ impl Composer {
         let editor = self.editor.read(cx);
         let token = editor
             .caret()
-            .and_then(|caret| token(&editor.content, caret, &sigils))
-            // Antigravity has no skills to offer; Patchwork's own commands run for it as for
-            // any agent.
-            .filter(|tk| agent != AgentKind::Antigravity || tk.kind != SigilKind::Skills);
+            .and_then(|caret| token(&editor.content, caret, &sigils));
         let kind = token.as_ref().map(|tk| tk.kind);
         let project = self.host.project(cx).map(|p| p.id.clone());
         // The host may list its own places for `@`, as the orchestrator page lists projects and

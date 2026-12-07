@@ -20,7 +20,7 @@ impl Session {
                 Ok((chats, at)) => {
                     if at >= session.order.chats_at {
                         session.order.chats_at = at;
-                        session.chats.list = chats;
+                        session.chats.replace(chats);
                     }
                 }
                 Err(e) => session.connection.error = Some(e.to_string()),
@@ -31,7 +31,7 @@ impl Session {
     /// Opens chat `chat_id` and loads its messages. Messages kept from an earlier visit, or
     /// fetched ahead, show at once while the Patchwork's answer brings them up to date.
     pub fn open(chat_id: String, cx: &mut App) {
-        let needs_load = cx.update_global::<Self, _>(|session, _| {
+        let (needs_load, was_unread) = cx.update_global::<Self, _>(|session, _| {
             session.chats.draft = None;
             let was = session.chats.open.replace(chat_id.clone());
             let already_open = was.as_deref() == Some(chat_id.as_str());
@@ -39,11 +39,35 @@ impl Session {
             if !already_open {
                 session.messages.switch(was.as_deref(), Some(&chat_id));
             }
-            !(had_kept && session.order.messages_at.contains_key(&chat_id))
+            let was_local = session.chats.clear_local_unread(&chat_id);
+            let was_unread = session
+                .chats
+                .list
+                .iter()
+                .any(|c| c.id == chat_id && c.unread);
+            if was_unread {
+                session.chats.update(&chat_id, |c| c.unread = false);
+            }
+            (
+                !(had_kept && session.order.messages_at.contains_key(&chat_id)),
+                was_unread && !was_local,
+            )
         });
+        if was_unread {
+            Self::mark_read(chat_id.clone(), cx);
+        }
         if needs_load {
             Self::load_messages(chat_id, cx);
         }
+    }
+
+    pub(crate) fn mark_read(chat_id: String, cx: &mut App) {
+        let params = UpdateChatParams {
+            chat_id,
+            unread: Some(false),
+            ..Default::default()
+        };
+        Self::change::<UpdateChat>(params, cx);
     }
 
     /// Fetches chat `chat_id`'s messages ahead of its opening, unless they are kept already, so

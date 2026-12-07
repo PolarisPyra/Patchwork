@@ -14,11 +14,11 @@ use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use patchwork_design_theme::chat::chat_drag::ChatDrag;
 use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{fs_md, fs_sm, theme};
+use patchwork_design_theme::{fs_md, theme};
 
 use crate::chats_section::chats_section;
 use crate::chat_row::{
-    TREE_GUTTER, chat_row, plain_tree_row, reveal_button, tree_row, waits_for_approval, work_mark,
+    RowStatus, TREE_GUTTER, chat_row, plain_tree_row, reveal_button, tree_row, working_shimmer,
 };
 use crate::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::{Row, Sidebar};
@@ -73,10 +73,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
 
     if !favorites.is_empty() {
         tree = tree.child(section_label("Favorites", true, None, &t));
+        let mut fav_list = div().flex_none().mx(px(-8.));
         for th in &favorites {
             rows.push(Row::Chat(th.id.clone()));
-            tree = tree.child(chat_row(w, th, 0, selected.as_deref(), cx));
+            fav_list = fav_list.child(chat_row(w, th, 0, selected.as_deref(), cx));
         }
+        tree = tree.child(fav_list);
     }
     if host.is_none() {
         let mut chats: Vec<&Chat> = live
@@ -147,7 +149,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         }
     }
     let mut projects = div().mx(px(-8.)).flex_none();
-    for p in &here {
+    for (project_ix, p) in here.iter().enumerate() {
         let open = !w.collapsed.contains(&p.id);
         let tasks: Vec<&Chat> = tasks_by_project
             .get(p.id.as_str())
@@ -163,50 +165,84 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let cursor = !picked && w.is_cursor(&target);
         let probe = w.cursor_probe(&target);
         let pick = target.clone();
-        let group_name = SharedString::from(format!("project-row:{}", p.id));
-        let name = w.rename_field(&target, cx).unwrap_or_else(|| {
-            div()
+        let group = SharedString::from(format!("project-row:{}", p.id));
+        let collapsed_status = if open {
+            RowStatus::Idle
+        } else {
+            RowStatus::highest(
+                tasks
+                    .iter()
+                    .map(|th| RowStatus::of(th, selected.as_deref() == Some(th.id.as_str()))),
+            )
+        };
+        let row_label = match collapsed_status {
+            RowStatus::Waiting => format!("{}, a task needs approval", p.name),
+            RowStatus::Working => format!("{}, working", p.name),
+            RowStatus::Failed => format!("{}, a task failed", p.name),
+            RowStatus::Unread => format!("{}, unread tasks", p.name),
+            RowStatus::Idle => p.name.clone(),
+        };
+        let renaming = w.rename_field(&target, cx);
+        let is_renaming = renaming.is_some();
+        let name = renaming.unwrap_or_else(|| match collapsed_status {
+            RowStatus::Working => working_shimmer(
+                SharedString::from(format!("sidebar-project-working:{}", p.id)),
+                p.name.clone(),
+                t.text_muted,
+                true,
+                &t,
+                cx,
+            )
+            .flex_shrink_1()
+            .text_size(px(fs_md()))
+            .into_any_element(),
+            RowStatus::Waiting => div()
                 .flex_shrink_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(fs_sm()))
+                .text_size(px(fs_md()))
                 .font_weight(FontWeight::BOLD)
-                .text_color(t.text_muted)
-                .group_hover(group_name.clone(), |s| s.text_color(t.text))
-                .child(p.name.to_uppercase())
-                .into_any_element()
+                .text_color(t.warning)
+                .child(p.name.clone())
+                .into_any_element(),
+            RowStatus::Failed => div()
+                .flex_shrink_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_md()))
+                .font_weight(FontWeight::BOLD)
+                .text_color(t.danger)
+                .child(p.name.clone())
+                .into_any_element(),
+            RowStatus::Unread => div()
+                .flex_shrink_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_md()))
+                .font_weight(FontWeight::BOLD)
+                .text_color(t.success)
+                .child(p.name.clone())
+                .into_any_element(),
+            RowStatus::Idle => div()
+                .flex_shrink_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_md()))
+                .font_weight(FontWeight::BOLD)
+                .text_color(if open { t.text } else { t.text_muted })
+                .group_hover(group.clone(), |s| s.text_color(t.text))
+                .child(p.name.clone())
+                .into_any_element(),
         });
         let sorted = folders.iter().any(|f| f.sorted_by.is_some());
         let task_id = p.id.clone();
         let key = SharedString::from(format!("project:{}", p.id));
-        let group = SharedString::from(format!("project-row:{}", p.id));
-        let hidden_work = if open {
-            None
-        } else {
-            let asks = tasks.iter().any(|th| waits_for_approval(th));
-            let busy = tasks.iter().any(|th| th.is_busy());
-            work_mark(asks, busy, &t).map(|mark| {
-                let says = if asks {
-                    "a task needs approval"
-                } else {
-                    "working"
-                };
-                (mark, format!("{}, {says}", p.name))
-            })
-        };
-        let (hidden_work, row_label) = match hidden_work {
-            Some((mark, label)) => (Some(mark), label),
-            None => (None, p.name.clone()),
-        };
-        let marked = hidden_work.is_some();
         let undo_id = p.id.clone();
         let actions = div()
-            .absolute()
-            .right_0p5()
+            .flex_none()
             .flex()
             .items_center()
             .gap_1()
-            .children(hidden_work)
             .when(sorted, |row| {
                 row.child(
                     reveal_button(
@@ -231,17 +267,20 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     IconName::Plus,
                     &t,
                 )
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .focus(|s| s.opacity(1.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.new_chat_in(Some(task_id.clone()), None, cx);
                 })),
             );
-        let mark_width = if marked { 24. } else { 0. };
-        let buttons = if sorted { 2. } else { 1. };
-        let clear = buttons * 28. + mark_width;
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
+            .when(!is_renaming, |s| {
+                s.h(px(patchwork_design_theme::roomy(24.)))
+            })
+            .mb_0()
             .group(group.clone())
-            .pr(px(clear))
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
             .pl_1p5()
@@ -264,9 +303,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             }));
         let row = w.with_menu(row, target, true, cx);
 
-        let mut group = div().flex_none().child(row);
+        let mut group = div()
+            .flex_none()
+            .when(project_ix > 0, gpui::Styled::mt_2)
+            .child(row);
         if open {
-            let mut children = div().flex().flex_col().py(px(1.));
+            let mut children = div().flex().flex_col().pb(px(1.));
             if tasks.is_empty() && folders.is_empty() {
                 children = children.child(empty_row("No tasks yet", &t).pl(px(30.)));
             }
@@ -284,23 +326,90 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let cursor = !picked && w.is_cursor(&target);
                 let probe = w.cursor_probe(&target);
                 let pick = target.clone();
-                let name = w.rename_field(&target, cx).unwrap_or_else(|| {
-                    div()
+                let collapsed_status = if open {
+                    RowStatus::Idle
+                } else {
+                    RowStatus::highest(
+                        unpinned
+                            .iter()
+                            .filter(|th| th.folder_id.as_ref() == Some(&f.id))
+                            .map(|th| {
+                                RowStatus::of(th, selected.as_deref() == Some(th.id.as_str()))
+                            }),
+                    )
+                };
+                let row_label = match collapsed_status {
+                    RowStatus::Waiting => format!("{}, a task needs approval", f.name),
+                    RowStatus::Working => format!("{}, working", f.name),
+                    RowStatus::Failed => format!("{}, a task failed", f.name),
+                    RowStatus::Unread => format!("{}, unread tasks", f.name),
+                    RowStatus::Idle => f.name.clone(),
+                };
+                let name = w
+                    .rename_field(&target, cx)
+                    .unwrap_or_else(|| match collapsed_status {
+                        RowStatus::Working => working_shimmer(
+                            SharedString::from(format!("sidebar-folder-working:{}", f.id)),
+                            f.name.clone(),
+                            t.text_muted,
+                            false,
+                            &t,
+                            cx,
+                        )
                         .flex_1()
-                        .min_w_0()
-                        .truncate()
                         .relative()
                         .top(px(1.))
                         .text_size(px(fs_md()))
-                        .child(f.name.clone())
-                        .into_any_element()
-                });
+                        .into_any_element(),
+                        RowStatus::Waiting => div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .relative()
+                            .top(px(1.))
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.warning)
+                            .child(f.name.clone())
+                            .into_any_element(),
+                        RowStatus::Failed => div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .relative()
+                            .top(px(1.))
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.danger)
+                            .child(f.name.clone())
+                            .into_any_element(),
+                        RowStatus::Unread => div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .relative()
+                            .top(px(1.))
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.success)
+                            .child(f.name.clone())
+                            .into_any_element(),
+                        RowStatus::Idle => div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .relative()
+                            .top(px(1.))
+                            .text_size(px(fs_md()))
+                            .child(f.name.clone())
+                            .into_any_element(),
+                    });
                 let (project_id, folder_id) = (p.id.clone(), f.id.clone());
                 let (drop_project, drop_folder) = (p.id.clone(), f.id.clone());
                 let drop_bg = t.bg_hover;
                 let key = SharedString::from(key);
                 let group = SharedString::from(format!("folder-row:{}", f.id));
-                let folder = tree_row(key, f.name.clone(), 2, open, picked, &t)
+                let folder = tree_row(key, row_label, 2, open, picked, &t)
                     .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)

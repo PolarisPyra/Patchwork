@@ -9,7 +9,6 @@
 mod chips;
 mod commands;
 mod composer;
-mod markdown;
 mod mention;
 mod messages;
 mod models;
@@ -428,9 +427,15 @@ fn header(shell: &Shell, cx: &App) -> Element {
     let title = chat.map_or_else(|| UNTITLED.to_string(), title_of);
     let subtitle = models::choice(cx).map(|(_, agent, model)| model_name(&agent, model.as_deref()));
     let lead = if shell.nav.rooted() {
-        icon_button("list-bullets", "Menu", t.text, cx, |shell, cx| {
-            shell.open_drawer(cx);
-        })
+        icon_button(
+            "list-bullets",
+            "Menu",
+            crate::ui::menu_tint(cx),
+            cx,
+            |shell, cx| {
+                shell.open_drawer(cx);
+            },
+        )
     } else {
         icon_button("arrow-left", "Back", t.text, cx, |shell, cx| {
             shell.leave(cx);

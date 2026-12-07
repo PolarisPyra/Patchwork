@@ -16,6 +16,7 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::{Anchor, AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_design_theme::icons::{IconName, Spinner, icon};
+use patchwork_design_theme::text::markdown::markdown;
 use patchwork_design_theme::{Theme, fs_sm, fs_xs};
 
 use super::draft::Composer;
@@ -233,6 +234,11 @@ fn plan_body(steps: &[PlanStep], t: &Theme) -> impl IntoElement + use<> {
                 .items_start()
                 .gap_2()
                 .child(step_icon(step.status, t))
-                .child(div().min_w_0().child(step.text.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(markdown(step.text.clone(), format!("plan-step-md-{i}"))),
+                )
         }))
 }

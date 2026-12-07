@@ -11,12 +11,12 @@ use patchwork_design_theme::{Theme, fs_md, fs_sm, theme};
 use patchwork_mobile::drawer::{GroupKey, groups, search_chats};
 use patchwork_mobile::shared::actions::title_of;
 use patchwork_mobile::shared::time::{ago_ms, now_ms};
-use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, TOUCH, matches};
-use patchwork_protocol::chats::{Chat, ChatStatus};
+use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, RowStatus, TOUCH, matches};
+use patchwork_protocol::chats::Chat;
 
 use crate::screens::chat::gate;
 use crate::screens::chats::actions;
-use crate::screens::chats::rows::{approval_badge, approval_counts, live_dot};
+use crate::screens::chats::rows::{approval_counts, row_title};
 use crate::shell::{Place, Shell};
 use crate::ui::{
     Cx, Ui as _, col, icon, icon_button, picked_haptic, row, scroll, selection_bar, spacer, text,
@@ -75,10 +75,10 @@ enum Kind {
 
 /// A section's quiet heading.
 fn heading(words: &str, t: &Theme) -> Element {
-    text(words)
+    text(words.to_uppercase())
         .size(fs_sm())
         .bold()
-        .fg(t.text_muted)
+        .fg(t.text_subtle)
         .lines(1)
         .pad_h(12.0)
         .pad_top(12.0)
@@ -130,24 +130,17 @@ fn chat_row(
     now: u64,
     t: &Theme,
 ) -> Element {
-    let live = chat.status == ChatStatus::Running;
+    let status = RowStatus::of(chat, waiting, open);
     let section = match kind {
         Kind::Listed => "chat",
         Kind::Found => "found",
     };
-    let mut trailing = row().w(TRAILING).justify("end");
-    if waiting > 0 {
-        trailing = trailing.with_child(approval_badge(waiting, t));
-    } else if live {
-        trailing = trailing.with_child(live_dot(t));
-    } else {
-        trailing = trailing.with_child(
-            text(ago_ms(chat.updated_at, now))
-                .size(fs_sm())
-                .fg(t.text_subtle)
-                .lines(1),
-        );
-    }
+    let trailing = row().w(TRAILING).justify("end").with_child(
+        text(ago_ms(chat.updated_at, now))
+            .size(fs_sm())
+            .fg(if open { t.text_muted } else { t.text_subtle })
+            .lines(1),
+    );
     let mut item = menu_row(format!("{section}:{}", chat.id), t).gap(match (kind, picked) {
         (Kind::Listed, None) => 6.0,
         _ => 12.0,
@@ -159,13 +152,13 @@ fn chat_row(
         item = item.with_child(icon("push-pin-fill", 14.0, t.text_muted));
     }
     item = item
-        .with_child(
-            text(title_of(chat))
-                .size(fs_md())
-                .fg(t.text)
-                .lines(1)
-                .grow(1.0),
-        )
+        .with_child(row_title(
+            title_of(chat),
+            status,
+            if open { t.text } else { t.text_muted },
+            false,
+            t,
+        ))
         .with_child(trailing);
     if open {
         item = item.bg(patchwork_mobile::shared::lit(t));
@@ -297,16 +290,10 @@ fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
                 actions::confirm_delete_many(shell, ids, cx, stop);
             }),
         ],
-        Pick::Projects => vec![icon_button(
-            "minus-circle",
-            "Remove",
-            t.danger,
-            cx,
-            |shell, cx| {
-                let ids = picked_ids(&shell.screens.drawer, cx);
-                actions::confirm_remove_many(shell, ids, cx, stop);
-            },
-        )],
+        Pick::Projects => vec![icon_button("trash", "Remove", t.danger, cx, |shell, cx| {
+            let ids = picked_ids(&shell.screens.drawer, cx);
+            actions::confirm_remove_many(shell, ids, cx, stop);
+        })],
     };
     selection_bar(
         TOUCH,
@@ -333,10 +320,13 @@ fn project_heading(
     project: Option<String>,
     name: &str,
     folded: bool,
+    status: RowStatus,
     picked: Option<bool>,
+    spaced: bool,
     t: &Theme,
 ) -> Element {
-    let key = format!("project:{}", project.as_deref().unwrap_or_default());
+    let slug = project.as_deref().unwrap_or_default().to_string();
+    let key = format!("project:{slug}");
     let mark = match picked {
         Some(on) => check(on, t),
         None => icon(
@@ -345,30 +335,49 @@ fn project_heading(
             t.text_muted,
         ),
     };
-    let mut item = menu_row(key, t)
+    let title = row_title(
+        name,
+        if folded { status } else { RowStatus::Idle },
+        if folded { t.text_muted } else { t.text },
+        true,
+        t,
+    );
+    let item = row()
+        .with_key(key)
+        .h(32.0)
+        .pad_h(12.0)
+        .pad_top(4.0)
+        .radius(CONTROL_RADIUS)
+        .press(t.bg_hover)
         .gap(if picked.is_some() { 12.0 } else { 4.0 })
         .with_child(mark)
-        .with_child(
-            text(name)
-                .size(fs_sm())
-                .bold()
-                .fg(t.text_muted)
-                .lines(1)
-                .grow(1.0),
-        );
-    if let Some(id) = project.clone() {
+        .with_child(title);
+    let item = if let Some(id) = project.clone() {
         if picked.is_some() {
             let tap = id.clone();
-            return item
-                .tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
-                .long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx));
+            item.tap(move |shell, cx| toggle(shell, Pick::Projects, &tap, cx))
+                .long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
+        } else {
+            item.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx))
+                .tap(move |shell, _| {
+                    shell.screens.drawer.fold(project.clone());
+                    shell.refresh();
+                })
         }
-        item = item.long_press(move |shell, cx| toggle(shell, Pick::Projects, &id, cx));
+    } else {
+        item.tap(move |shell, _| {
+            shell.screens.drawer.fold(project.clone());
+            shell.refresh();
+        })
+    };
+    if spaced {
+        col()
+            .with_key(format!("project-gap:{slug}"))
+            .pad_top(8.0)
+            .with_child(item)
+    } else {
+        item
     }
-    item.tap(move |shell, _| {
-        shell.screens.drawer.fold(project.clone());
-        shell.refresh();
-    })
 }
 
 /// A project a search found, with its check while `picked`; a tap shows its chats, or while
@@ -449,7 +458,7 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
                     .into_iter()
                     .map(|chat| chat.id.clone())
                     .collect();
-            actions::archive_menu(shell, &ids);
+            actions::archive_menu(shell, &ids, cx);
         }),
     ];
     let parts = groups(&session.chats.list, &session.projects.list);
@@ -466,13 +475,29 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
     }
     if !parts.projects.is_empty() {
         body.push(heading("Projects", t).with_key("projects-heading"));
-        for group in &parts.projects {
+        for (group_ix, group) in parts.projects.iter().enumerate() {
             let GroupKey::Project(id) = &group.key;
             let folded = state.folded.contains(id);
             let on = id
                 .as_deref()
                 .and_then(|id| picked(state, Pick::Projects, id));
-            body.push(project_heading(id.clone(), &group.name, folded, on, t));
+            let group_status = if folded {
+                RowStatus::highest(group.chats.iter().map(|chat| {
+                    let count = pending.get(&chat.id).copied().unwrap_or(0);
+                    RowStatus::of(chat, count, open == Some(chat.id.as_str()))
+                }))
+            } else {
+                RowStatus::Idle
+            };
+            body.push(project_heading(
+                id.clone(),
+                &group.name,
+                folded,
+                group_status,
+                on,
+                group_ix > 0,
+                t,
+            ));
             if !folded && !projects_only {
                 body.extend(group.chats.iter().map(|chat| row_of(chat)));
             }
@@ -542,7 +567,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let top = if let Some(pick) = state.picking {
         let shown = shown_ids(state, pick, cx);
         let all = !shown.is_empty() && shown.iter().all(|id| state.picked.contains(id));
-        let pinned = pick == Pick::Chats && actions::all_pinned(&picked_ids(state, cx), cx);
+        let picked = picked_ids(state, cx);
+        let pinned = pick == Pick::Chats && actions::all_pinned(&picked, cx);
         picking_bar(pick, all, pinned, cx)
     } else {
         crate::screens::chats::rows::search_field(

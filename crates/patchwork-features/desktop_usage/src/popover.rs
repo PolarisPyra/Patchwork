@@ -67,8 +67,6 @@ fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
         .flex_none()
         .py_1p5()
         .px_2()
-        .border_t_1()
-        .border_color(t.border)
         .child(
             // Centred over the full-width button, so over the sidebar; a sidebar narrower than
             // the popover leaves it clamped inside the window instead.

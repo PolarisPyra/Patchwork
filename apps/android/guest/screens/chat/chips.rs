@@ -15,9 +15,10 @@ use patchwork_protocol::messages::Message;
 
 use super::mention::context_name;
 
-use crate::ui::{Ui as _, argb};
+use crate::ui::markdown::web_url_ranges;
+use crate::ui::{Ui as _, argb, color};
 
-/// The style Java reads as a chip, with its ink and background after it.
+const LINK: u8 = 8;
 const CHIP: u8 = 32;
 
 /// Where each of `chats`, a chat's `# Title`, stands in `line` as a word of its own.
@@ -49,11 +50,10 @@ fn free(spans: &[(Range<usize>, char)], range: &Range<usize>) -> bool {
         .all(|(s, _)| s.end <= range.start || s.start >= range.end)
 }
 
-/// The chips of `text`, naming `chats`, as runs Java reads: `start,end,style,ink,background` in
-/// UTF-16 units, joined by `;`.
-fn runs(text: &str, chats: &[String], cx: &App) -> String {
+fn runs_and_links(text: &str, chats: &[String], cx: &App) -> (String, String) {
     let t = theme(cx);
     let mut runs = Vec::new();
+    let mut links = Vec::new();
     let mut base = 0;
     for (n, line) in text.split_inclusive('\n').enumerate() {
         let mut spans = chat_spans(line, chats);
@@ -62,20 +62,33 @@ fn runs(text: &str, chats: &[String], cx: &App) -> String {
                 spans.push((range, sigil));
             }
         }
-        spans.sort_by_key(|(r, _)| r.start);
-        for (range, sigil) in spans {
+        let mut items: Vec<(Range<usize>, Option<char>)> =
+            spans.iter().map(|(r, s)| (r.clone(), Some(*s))).collect();
+        for (start, end) in web_url_ranges(line) {
+            let range = start..end;
+            if free(&spans, &range) {
+                items.push((range, None));
+            }
+        }
+        items.sort_by_key(|(r, _)| r.start);
+        for (range, sigil) in items {
             let start = base + line[..range.start].encode_utf16().count();
-            let end = start + line[range].encode_utf16().count();
-            let (ink, background) = t.chip(sigil);
-            runs.push(format!(
-                "{start},{end},{CHIP},{},{}",
-                argb(ink),
-                argb(background)
-            ));
+            let end = start + line[range.clone()].encode_utf16().count();
+            if let Some(sigil) = sigil {
+                let (ink, background) = t.chip(sigil);
+                runs.push(format!(
+                    "{start},{end},{CHIP},{},{}",
+                    argb(ink),
+                    argb(background)
+                ));
+            } else {
+                runs.push(format!("{start},{end},{LINK}"));
+                links.push(line[range].to_owned());
+            }
         }
         base += line.encode_utf16().count();
     }
-    runs.join(";")
+    (runs.join(";"), links.join("\n"))
 }
 
 /// The chats message `m` sent along, each as the `# Title` it was mentioned by.
@@ -94,9 +107,14 @@ pub(super) fn sent_chats(m: &Message, cx: &App) -> Vec<String> {
         .collect()
 }
 
-/// `element`, a text or a field showing `text`, with its chips drawn, `chats` among them.
 pub(super) fn with_chips(element: Element, text: &str, chats: &[String], cx: &App) -> Element {
-    element
-        .prop("runs", runs(text, chats, cx))
-        .prop("chip_radius", radius_sm())
+    let t = theme(cx);
+    let (runs, links) = runs_and_links(text, chats, cx);
+    let mut el = element.prop("runs", runs).prop("chip_radius", radius_sm());
+    if !links.is_empty() {
+        el = el
+            .prop("links", links)
+            .prop("link_color", color(t.accent_text));
+    }
+    el
 }

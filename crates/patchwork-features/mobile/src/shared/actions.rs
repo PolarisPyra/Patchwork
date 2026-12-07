@@ -148,7 +148,7 @@ pub(crate) fn confirm_remove(project_id: String, name: &str, window: &mut Window
     if !compat::gate("remove projects", Features::CHATS, window, cx) {
         return;
     }
-    let remove = Item::new("Remove", IconName::X, move |window, cx| {
+    let remove = Item::new("Remove", IconName::Trash, move |window, cx| {
         if compat::gate("remove projects", Features::CHATS, window, cx) {
             Session::remove_project(project_id.clone(), cx);
             overlay::toast(
@@ -183,7 +183,7 @@ pub fn project_menu(
     });
     let remove = {
         let name = name.to_string();
-        Item::new("Remove", IconName::X, move |window, cx| {
+        Item::new("Remove", IconName::Trash, move |window, cx| {
             confirm_remove(project_id.clone(), &name, window, cx);
         })
         .danger()

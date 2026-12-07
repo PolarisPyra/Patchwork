@@ -10,16 +10,16 @@ use std::rc::Rc;
 
 use gpui::component::list::ListItem;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::{h_flex, v_flex};
+use gpui::component::v_flex;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Subscription, Styled as _, Window, div, px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Subscription, Styled as _, Window, div,
 };
 use patchwork_client::{PendingApproval, Session};
-use patchwork_design_theme::icons::{IconName, icon};
-use patchwork_design_theme::{Theme, fs_xs, tabular_figures, theme};
+use patchwork_design_theme::icons::IconName;
+use patchwork_design_theme::{Theme, theme};
 use patchwork_protocol::app::ProjectInfo;
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
@@ -30,7 +30,8 @@ use crate::shared::pull::{Pull, on_pull, pull_gap};
 use crate::search::Search;
 use crate::shared::time::{ago_ms, now_ms};
 use crate::shared::{
-    MARK, empty_state, lead_button, list_head, list_row, mark, round_button, search_button,
+    MARK, RowStatus, empty_state, lead_button, list_head, list_row, mark, round_button, row_title,
+    search_button,
 };
 
 /// How many chats at the top of a project's list fetch their messages when the list opens.
@@ -200,24 +201,6 @@ pub(crate) fn approval_counts(approvals: &[PendingApproval]) -> HashMap<String, 
     counts
 }
 
-pub(crate) fn approval_badge(count: usize, t: &Theme) -> gpui::Div {
-    h_flex()
-        .flex_none()
-        .h(px(20.))
-        .px_1p5()
-        .gap_1()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(t.warning_soft)
-        .text_color(t.warning)
-        .text_size(px(fs_xs()))
-        .font_weight(FontWeight::BOLD)
-        .font_features(tabular_figures())
-        .child(icon(IconName::Bell, 11.))
-        .child(count.to_string())
-}
-
 fn preview(chat: &Chat, pending_approvals: usize, t: &Theme) -> AnyElement {
     if pending_approvals > 0 {
         let label = if pending_approvals == 1 {
@@ -225,19 +208,10 @@ fn preview(chat: &Chat, pending_approvals: usize, t: &Theme) -> AnyElement {
         } else {
             format!("{pending_approvals} approvals waiting")
         };
-        return h_flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(t.warning)
-                    .child(label),
-            )
-            .child(approval_badge(pending_approvals, t))
+        return div()
+            .truncate()
+            .text_color(t.warning)
+            .child(label)
             .into_any_element();
     }
     match chat.status {
@@ -299,7 +273,7 @@ impl Render for ChatsScreen {
                 .px_4()
                 .py_2p5()
                 .when(lit, |item| item.bg(crate::shared::lit(&t)))
-                .child(chat_row(chat, waiting, now, &t))
+                .child(chat_row(chat, waiting, now, &t, cx))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatsEvent::Open(id.clone()))));
             // A long press opens the chat's menu beside the row, which stays lit meanwhile.
             rows.push(div().relative().child(item).child(on_hold(hold(chat))));
@@ -375,13 +349,15 @@ pub(crate) fn hold(chat: &Chat) -> Hold {
     Rc::new(move |at, window, cx| actions::chat_menu(&chat, at, window, cx))
 }
 
-pub(crate) fn chat_row(chat: &Chat, pending_approvals: usize, now: u64, t: &Theme) -> gpui::Div {
-    let live = chat.status == ChatStatus::Running;
-    let time = if live {
-        "Now".to_string()
-    } else {
-        ago_ms(chat.updated_at, now)
-    };
+pub(crate) fn chat_row(
+    chat: &Chat,
+    pending_approvals: usize,
+    now: u64,
+    t: &Theme,
+    cx: &App,
+) -> gpui::Div {
+    let status = RowStatus::of(chat, pending_approvals, false);
+    let time = ago_ms(chat.updated_at, now);
     let glyph = if chat.pinned {
         IconName::PushPin
     } else if chat.archived_at.is_some() {
@@ -389,12 +365,20 @@ pub(crate) fn chat_row(chat: &Chat, pending_approvals: usize, now: u64, t: &Them
     } else {
         IconName::ChatCircle
     };
+    let title = row_title(
+        SharedString::from(format!("chats.working:{}", chat.id)),
+        title_of(chat),
+        status,
+        t.text,
+        true,
+        t,
+        cx,
+    );
     list_row(
         mark(glyph, MARK, t),
-        title_of(chat),
+        title,
         time,
         preview(chat, pending_approvals, t),
-        live && pending_approvals == 0,
         t,
     )
 }

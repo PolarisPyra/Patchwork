@@ -5,17 +5,14 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{PendingApproval, Session};
 use patchwork_design_theme::chat::image_markdown::without_image_markdown;
 use patchwork_design_theme::text::format_tokens;
-use patchwork_design_theme::{fs_lg, fs_sm, fs_xl, fs_xs, radius_lg, radius_sm, theme};
+use patchwork_design_theme::{fs_lg, fs_sm, fs_xs, radius_lg, radius_sm, theme};
 use patchwork_model::goal::{Upkeep, upkeep};
 use patchwork_mobile::shared::{TOUCH, count};
 use patchwork_mobile::shared::time::{needs_stamp, now_ms, stamp_ms};
@@ -24,10 +21,10 @@ use patchwork_protocol::messages::{
 };
 
 use super::chips::{sent_chats, with_chips};
-use super::markdown::{self, Block, Kind, Prose};
 use super::{AWAY, NEAR_TOP, PAGE, WINDOW, mention, running};
-use crate::shell::{Menu, MenuItem, Shell};
-use crate::ui::{Ui as _, col, color, icon, row, scroll, spacer, text};
+use crate::shell::Shell;
+use crate::ui::markdown;
+use crate::ui::{Ui as _, col, icon, row, scroll, text};
 
 /// The most of a tool's output shown.
 const TOOL_OUTPUT_MAX: usize = 4000;
@@ -35,8 +32,6 @@ const TOOL_OUTPUT_MAX: usize = 4000;
 const TOOL_OUTPUT_LINES: i64 = 16;
 /// Room kept at the left of the person's bubble, in dp.
 const BUBBLE_INSET: f32 = 48.0;
-/// How far each nested list steps in, in dp.
-const LIST_STEP: f32 = 16.0;
 
 /// Where a request to compact the context stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,118 +286,9 @@ pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
     out
 }
 
-/// A block of formatted text.
-fn prose(p: &Prose, cx: &App) -> Element {
-    let t = theme(cx);
-    let (size, bold) = match p.kind {
-        Kind::Heading(1) => (fs_xl(), true),
-        Kind::Heading(_) => (fs_lg(), true),
-        _ => (fs_lg(), false),
-    };
-    let mut body = text(p.text.clone())
-        .size(size)
-        .fg(if p.quote { t.text_muted } else { t.text })
-        .prop("selectable", true);
-    if bold {
-        body = body.bold();
-    }
-    if !p.runs.is_empty() {
-        body = body
-            .prop("runs", p.runs_prop().to_owned())
-            .prop("links", p.links_prop().to_owned())
-            .prop("link_color", color(t.accent_text))
-            .prop("code_background", color(t.bg_hover));
-    }
-    let body = match &p.kind {
-        Kind::Item { marker, depth } => row()
-            .align("start")
-            .gap(8.0)
-            .pad_left(LIST_STEP * *depth as f32)
-            .with_child(text(marker.clone()).size(size).fg(t.text_muted))
-            .with_child(body.grow(1.0)),
-        _ => body,
-    };
-    if p.quote {
-        col().pad_left(LIST_STEP).with_child(body)
-    } else {
-        body
-    }
-}
-
-thread_local! {
-    static BLOCK_CACHE: RefCell<HashMap<String, Arc<Vec<Block>>>> = RefCell::new(HashMap::new());
-}
-
-const BLOCK_CACHE_LIMIT: usize = 256;
-
-fn cached_blocks(source: &str) -> Arc<Vec<Block>> {
-    BLOCK_CACHE.with(|cache| {
-        if let Some(hit) = cache.borrow().get(source) {
-            return Arc::clone(hit);
-        }
-        let parsed = Arc::new(markdown::blocks(&without_image_markdown(source)));
-        let mut map = cache.borrow_mut();
-        if map.len() >= BLOCK_CACHE_LIMIT {
-            map.clear();
-        }
-        map.insert(source.to_owned(), Arc::clone(&parsed));
-        parsed
-    })
-}
-
-/// The blocks of Markdown `source`.
 fn formatted(source: &str, cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    cached_blocks(source)
-        .iter()
-        .map(|block| match block {
-            Block::Prose(p) => prose(p, cx),
-            Block::Code(code) => {
-                let copied = code.clone();
-                col()
-                    .bg(t.bg_editor)
-                    .radius(radius_sm())
-                    .pad_h(12.0)
-                    .pad_top(4.0)
-                    .pad_bottom(12.0)
-                    .gap(4.0)
-                    .with_child(
-                        row()
-                            .h(TOUCH)
-                            .align("center")
-                            .with_child(spacer())
-                            .with_child(
-                                row()
-                                    .h(TOUCH)
-                                    .pad_h(8.0)
-                                    .gap(6.0)
-                                    .align("center")
-                                    .radius(radius_sm())
-                                    .press(t.bg_hover)
-                                    .label("Copy code")
-                                    .with_child(icon("copy", 14.0, t.text_muted))
-                                    .with_child(text("Copy").size(fs_xs()).fg(t.text_muted))
-                                    .tap(move |shell, cx| {
-                                        Shell::copy(&copied, cx);
-                                        shell.toast("Copied", None, cx);
-                                    }),
-                            ),
-                    )
-                    .with_child(
-                        scroll()
-                            .prop("axis", "horizontal")
-                            .prop("grow", 0.0_f32)
-                            .with_child(
-                                text(code.clone())
-                                    .prop("font_family", "mono")
-                                    .prop("selectable", true)
-                                    .size(fs_sm())
-                                    .fg(t.text),
-                            ),
-                    )
-            }
-        })
-        .collect()
+    markdown::blocks(&without_image_markdown(source), fs_lg(), t.text, true, cx)
 }
 
 /// Toggles key `key` among the opened tool runs and outputs.
@@ -503,42 +389,6 @@ fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element 
             } else {
                 output.into_owned()
             };
-            let copied = trimmed_full.to_string();
-            let mut actions = row().h(TOUCH).align("center").gap(4.0);
-            if truncated {
-                let toggle_key = full_key.clone();
-                actions = actions.with_child(
-                    row()
-                        .h(TOUCH)
-                        .pad_h(8.0)
-                        .align("center")
-                        .radius(radius_sm())
-                        .press(t.bg_hover)
-                        .label(if full_open { "Show less" } else { "Show all" })
-                        .with_child(
-                            text(if full_open { "Show less" } else { "Show all" })
-                                .size(fs_xs())
-                                .fg(t.accent_text),
-                        )
-                        .tap(move |shell, _| toggle(shell, &toggle_key)),
-                );
-            }
-            actions = actions.with_child(spacer()).with_child(
-                row()
-                    .h(TOUCH)
-                    .pad_h(8.0)
-                    .gap(6.0)
-                    .align("center")
-                    .radius(radius_sm())
-                    .press(t.bg_hover)
-                    .label("Copy output")
-                    .with_child(icon("copy", 14.0, t.text_muted))
-                    .with_child(text("Copy").size(fs_xs()).fg(t.text_muted))
-                    .tap(move |shell, cx| {
-                        Shell::copy(&copied, cx);
-                        shell.toast("Copied", None, cx);
-                    }),
-            );
             let mut out_text = text(shown_output)
                 .prop("font_family", "mono")
                 .prop("selectable", true)
@@ -551,16 +401,28 @@ fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element 
             if !full_open {
                 out_text = out_text.lines(TOOL_OUTPUT_LINES);
             }
-            block = block.with_child(
-                col()
-                    .bg(t.bg_editor)
-                    .radius(radius_sm())
-                    .pad_h(8.0)
-                    .pad_bottom(8.0)
-                    .gap(4.0)
-                    .with_child(actions)
-                    .with_child(out_text),
-            );
+            let mut panel = col().bg(t.bg_editor).radius(radius_sm()).pad(8.0).gap(4.0);
+            if truncated {
+                let toggle_key = full_key.clone();
+                panel = panel.pad_top(0.0).with_child(
+                    row().h(TOUCH).align("center").with_child(
+                        row()
+                            .h(TOUCH)
+                            .pad_h(8.0)
+                            .align("center")
+                            .radius(radius_sm())
+                            .press(t.bg_hover)
+                            .label(if full_open { "Show less" } else { "Show all" })
+                            .with_child(
+                                text(if full_open { "Show less" } else { "Show all" })
+                                    .size(fs_xs())
+                                    .fg(t.accent_text),
+                            )
+                            .tap(move |shell, _| toggle(shell, &toggle_key)),
+                    ),
+                );
+            }
+            block = block.with_child(panel.with_child(out_text));
         }
     }
     block
@@ -607,8 +469,22 @@ fn approval(
                     receipt = receipt.with_child(
                         col()
                             .gap(2.0)
-                            .with_child(text(q.question.clone()).size(fs_sm()).bold().fg(t.text))
-                            .with_child(text(answer).size(fs_sm()).fg(t.text_muted)),
+                            .with_child(markdown::inline(
+                                &q.question,
+                                fs_sm(),
+                                t.text,
+                                true,
+                                true,
+                                cx,
+                            ))
+                            .with_child(markdown::inline(
+                                &answer,
+                                fs_sm(),
+                                t.text_muted,
+                                false,
+                                true,
+                                cx,
+                            )),
                     );
                 }
                 return receipt;
@@ -686,11 +562,12 @@ fn approval(
                 .bold()
                 .fg(t.warning),
         )
-        .with_child(text(title.to_string()).size(fs_lg()).fg(t.text));
+        .with_child(markdown::inline(title, fs_lg(), t.text, false, true, cx));
     if !detail.trim().is_empty() {
         card = card.with_child(
             text(detail.trim().to_string())
                 .prop("font_family", "mono")
+                .prop("selectable", true)
                 .size(fs_xs())
                 .fg(t.text_muted)
                 .lines(8),
@@ -763,7 +640,10 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         let mut bubble = col().bg(t.bubble).radius(radius_lg()).pad(12.0).gap(8.0);
         let shown = shown.trim();
         if !shown.is_empty() {
-            let words = text(shown.to_string()).size(fs_lg()).fg(t.text);
+            let words = text(shown.to_string())
+                .size(fs_lg())
+                .fg(t.text)
+                .prop("selectable", true);
             let chats = sent_chats(m, cx);
             bubble = bubble.with_child(with_chips(words, shown, &chats, cx));
         }
@@ -803,7 +683,7 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
             Rich::Error(message) => col()
                 .gap(4.0)
                 .with_child(text("Error").size(fs_sm()).bold().fg(t.danger))
-                .with_child(text(message.to_string()).size(fs_lg()).fg(t.danger)),
+                .with_children(markdown::blocks(message, fs_lg(), t.danger, true, cx)),
             Rich::Unsupported => text("Unsupported content \u{b7} update Patchwork to view")
                 .size(fs_sm())
                 .fg(t.text_muted),
@@ -853,33 +733,7 @@ fn message_row(
             ),
         );
     }
-    let has_text = m
-        .parts
-        .iter()
-        .any(|p| matches!(p, Part::Text { text } if !text.trim().is_empty()));
-    let mut content = body(shell, m, cx);
-    if has_text {
-        let msg_id = m.id.clone();
-        content = content.long_press(move |shell, _| {
-            let msg_id = msg_id.clone();
-            shell.show_menu(Menu {
-                title: None,
-                items: vec![MenuItem::new("copy", "Copy", move |_, cx| {
-                    let copied = Session::get(cx)
-                        .messages
-                        .list
-                        .iter()
-                        .find(|m| m.id == msg_id)
-                        .map(|m| message_text(m).trim().to_string())
-                        .unwrap_or_default();
-                    if !copied.is_empty() {
-                        Shell::copy(&copied, cx);
-                    }
-                })],
-            });
-        });
-    }
-    Some(out.with_child(content))
+    Some(out.with_child(body(shell, m, cx)))
 }
 
 /// The first of `len` messages shown when they start `older` pages above the newest page.
@@ -971,11 +825,19 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
                             .bold()
                             .fg(t.warning),
                     )
-                    .with_child(text(waiting.title.clone()).size(fs_lg()).fg(t.text));
+                    .with_child(markdown::inline(
+                        &waiting.title,
+                        fs_lg(),
+                        t.text,
+                        false,
+                        true,
+                        cx,
+                    ));
                 if !waiting.detail.trim().is_empty() {
                     card = card.with_child(
                         text(waiting.detail.trim().to_string())
                             .prop("font_family", "mono")
+                            .prop("selectable", true)
                             .size(fs_xs())
                             .fg(t.text_muted)
                             .lines(8),

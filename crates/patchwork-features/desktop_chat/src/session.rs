@@ -75,7 +75,7 @@ pub trait SessionExt: ChatWindow {
                 let seen = id.to_owned();
                 self.change(
                     "mark the chat read",
-                    move |core| core.set_chat_unread(&seen, false),
+                    move |core| core.chats().set_unread(&seen, false),
                     cx,
                 );
             }
@@ -380,7 +380,7 @@ pub trait SessionExt: ChatWindow {
             let id = id.to_owned();
             self.change(
                 "mark the chat unread",
-                move |core| core.set_chat_unread(&id, true),
+                move |core| core.chats().set_unread(&id, true),
                 cx,
             );
         }

@@ -23,19 +23,23 @@ pub use overlay::Overlay;
 
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::shimmer::ShimmerText;
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, FontWeight, Global,
-    HitboxBehavior, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
     RenderOnce, ScrollEvent, ScrollSource, SharedString, Styled as _, TouchClickEvent, TouchPhase,
     Window, canvas, div, px,
 };
 use patchwork_design_theme::icons::{IconName, Spinner, icon};
 use patchwork_design_theme::{Theme, fs_md, fs_sm};
+use patchwork_protocol::chats::{Chat, ChatStatus};
 
 /// The height of a field or a button a thumb taps: 44, the smallest a touch target should be.
 pub const TOUCH: f32 = 44.;
@@ -577,14 +581,138 @@ pub fn mark(glyph: IconName, size: f32, t: &Theme) -> Div {
         .child(icon(glyph, (size * 0.5).round()).text_color(t.text_muted))
 }
 
-/// One row of a list: the mark, the title with the time at its right and a live dot before the
-/// time when running, and a quiet line under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowStatus {
+    Waiting,
+    Working,
+    Failed,
+    Unread,
+    Idle,
+}
+
+impl RowStatus {
+    #[must_use]
+    pub fn of(chat: &Chat, pending_approvals: usize, open: bool) -> Self {
+        if pending_approvals > 0 {
+            Self::Waiting
+        } else if chat.status == ChatStatus::Running {
+            Self::Working
+        } else if chat.archived_at.is_none()
+            && chat.unread
+            && !open
+            && chat.status == ChatStatus::Error
+        {
+            Self::Failed
+        } else if chat.archived_at.is_none() && chat.unread && !open {
+            Self::Unread
+        } else {
+            Self::Idle
+        }
+    }
+
+    #[must_use]
+    pub fn highest(statuses: impl IntoIterator<Item = Self>) -> Self {
+        let mut best = Self::Idle;
+        for status in statuses {
+            if status.rank() < best.rank() {
+                best = status;
+            }
+        }
+        best
+    }
+
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Waiting => 0,
+            Self::Working => 1,
+            Self::Failed => 2,
+            Self::Unread => 3,
+            Self::Idle => 4,
+        }
+    }
+}
+
+pub fn row_title(
+    id: impl Into<SharedString>,
+    title: String,
+    status: RowStatus,
+    base_color: Hsla,
+    base_bold: bool,
+    t: &Theme,
+    cx: &App,
+) -> AnyElement {
+    match status {
+        RowStatus::Working => {
+            if let Some(duration) = (!cx.reduce_motion())
+                .then(|| motion::timed(animation_scale(cx), Duration::from_millis(2500)))
+                .flatten()
+            {
+                ShimmerText::new(title)
+                    .id(id.into())
+                    .duration(duration)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(fs_md()))
+                    .text_color(base_color)
+                    .when(base_bold, |s| s.font_weight(FontWeight::BOLD))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(fs_md()))
+                    .text_color(t.accent_text)
+                    .when(base_bold, |s| s.font_weight(FontWeight::BOLD))
+                    .child(title)
+                    .into_any_element()
+            }
+        }
+        RowStatus::Waiting => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_md()))
+            .font_weight(FontWeight::BOLD)
+            .text_color(t.warning)
+            .child(title)
+            .into_any_element(),
+        RowStatus::Failed => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_md()))
+            .font_weight(FontWeight::BOLD)
+            .text_color(t.danger)
+            .child(title)
+            .into_any_element(),
+        RowStatus::Unread => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_md()))
+            .font_weight(FontWeight::BOLD)
+            .text_color(t.success)
+            .child(title)
+            .into_any_element(),
+        RowStatus::Idle => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_md()))
+            .when(base_bold, |s| s.font_weight(FontWeight::BOLD))
+            .text_color(base_color)
+            .child(title)
+            .into_any_element(),
+    }
+}
+
 pub fn list_row(
     mark: Div,
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     time: impl Into<SharedString>,
     preview: impl IntoElement,
-    live: bool,
     t: &Theme,
 ) -> Div {
     h_flex().w_full().min_w_0().gap_3().child(mark).child(
@@ -593,30 +721,13 @@ pub fn list_row(
             .min_w_0()
             .gap_0p5()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_md()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text)
-                            .child(title.into()),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1p5()
-                            .children(live.then(|| live_dot("live", t)))
-                            .child(
-                                div()
-                                    .text_size(px(fs_sm()))
-                                    .text_color(t.text_muted)
-                                    .child(time.into()),
-                            ),
-                    ),
+                h_flex().gap_2().child(title).child(
+                    div()
+                        .flex_none()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(time.into()),
+                ),
             )
             .child(
                 div()

@@ -258,6 +258,14 @@ mod android {
             10 => return post(HostEvent::Appearance { dark: x > 0.5 }),
             11 => return post(HostEvent::Drawer { open: x > 0.5 }),
             13 => return post(HostEvent::Swipe { going: x > 0.5 }),
+            #[expect(clippy::cast_possible_truncation, reason = "a small whole number")]
+            14 => {
+                return post(HostEvent::Popup {
+                    seq: id.cast_unsigned(),
+                    choice: x as i32,
+                    text: read(&mut env, &text),
+                });
+            }
             _ => return,
         };
         post(HostEvent::Ui {
