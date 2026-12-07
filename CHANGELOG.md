@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.32] - 2026-12-07
+
+## What's Changed
+* feat: start and move tasks directly into project folders by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/580
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.31...26.12.32
+
 ## [26.12.31] - 2026-12-07
 
 ## What's Changed
