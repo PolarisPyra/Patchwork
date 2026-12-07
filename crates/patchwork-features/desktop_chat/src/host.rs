@@ -140,7 +140,7 @@ pub enum ChatEvent {
     /// Start a new chat.
     NewChat,
     /// Open `Some` project's newest chat, or a new chat in no project.
-    SelectProject(Option<String>),
+    SelectProject(Option<String>, Option<String>),
     /// Read the chats again.
     Reload,
     /// Open Settings at a page.

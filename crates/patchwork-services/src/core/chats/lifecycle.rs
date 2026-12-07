@@ -118,6 +118,69 @@ impl Core {
         Ok(chat)
     }
 
+    pub(crate) fn relocate_chat(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        folder_id: Option<&str>,
+    ) -> Result<Chat, Error> {
+        let chat = self.chat(id)?;
+        if !chat.messages.is_empty() || chat.parent.is_some() {
+            return Err("Only an empty chat can move to another project".into());
+        }
+        let folder_id = project_id.and(folder_id);
+        if let Some(pid) = project_id {
+            self.project_root(pid)?;
+        }
+        if let Some(fid) = folder_id {
+            let folder = self.folder(fid)?;
+            if Some(folder.project_id.as_str()) != project_id {
+                return Err("Folder does not belong to that project".into());
+            }
+        }
+        let apply_granular = project_id != chat.project_id.as_deref() && project_id.is_some();
+        let granular = apply_granular.then(|| {
+            let mut probe = chat.clone();
+            probe.project_id = project_id.map(str::to_owned);
+            self.give_project_granular(&mut probe);
+            (probe.agent, probe.model, probe.effort)
+        });
+        self.store.update_chat(id, |t| {
+            t.project_id = project_id.map(str::to_owned);
+            t.folder_id = folder_id.map(str::to_owned);
+            if t.title == "New chat" || t.title == "New task" {
+                t.title = if project_id.is_some() {
+                    "New task".into()
+                } else {
+                    "New chat".into()
+                };
+            }
+            if let Some((agent, model, effort)) = granular {
+                t.agent = agent;
+                t.model = model;
+                t.effort = effort;
+            }
+        })?;
+        if let Some(fid) = folder_id {
+            let ids: Vec<String> = std::iter::once(id.to_owned())
+                .chain(self.store.with_chats(|chats| {
+                    chats
+                        .iter()
+                        .filter(|t| {
+                            t.id != id
+                                && t.project_id.as_deref() == project_id
+                                && t.folder_id.as_deref() == Some(fid)
+                                && t.archived_at.is_none()
+                        })
+                        .map(|t| t.id.clone())
+                        .collect::<Vec<_>>()
+                }))
+                .collect();
+            self.store.reorder_chats(&ids, Some(fid))?;
+        }
+        self.chat(id)
+    }
+
     /// Starts a new chat with the conversation of `chat_id` up to and including `message_id`,
     /// and the same agent and settings, in a session of its own so the original chat goes on
     /// unchanged. Claude branches its session at that reply, so the fork keeps every call and

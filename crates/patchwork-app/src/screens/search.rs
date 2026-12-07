@@ -34,7 +34,7 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             "Actions",
             format!("New task in {}", project.name),
             new_key,
-            Action::NewTask(project.id.clone()),
+            Action::NewTask(project.id.clone(), None),
         ));
         items.push(item(
             "Actions",
@@ -86,9 +86,29 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
         Action::OpenFolder,
     ));
     pane_items(w, &mut items);
-    let projects = &AppState::get(cx).settings.projects;
+    let state = AppState::get(cx);
+    let projects = &state.settings.projects;
+    let active_id = project.map(|p| p.id.as_str());
+    for p in projects {
+        if active_id != Some(p.id.as_str()) {
+            items.push(item(
+                "New task",
+                format!("New task in {}", p.name),
+                None,
+                Action::NewTask(p.id.clone(), None),
+            ));
+        }
+        for f in state.projects.iter().filter(|f| f.project_id == p.id) {
+            items.push(item(
+                "New task",
+                format!("New task in {} / {}", p.name, f.name),
+                None,
+                Action::NewTask(p.id.clone(), Some(f.id.clone())),
+            ));
+        }
+    }
     items.extend(
-        AppState::get(cx)
+        state
             .chats
             .iter()
             .filter(|t| t.archived_at.is_none() && t.parent.is_none())

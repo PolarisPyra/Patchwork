@@ -403,9 +403,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let (drop_project, drop_folder) = (p.id.clone(), f.id.clone());
                 let drop_bg = t.bg_hover;
                 let key = SharedString::from(key);
-                let group = SharedString::from(format!("folder-row:{}", f.id));
                 let folder = tree_row(key, row_label, 2, open, picked, &t)
-                    .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
                     .pl_2p5()
@@ -418,9 +416,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                             &format!("folder-task:{}", f.id),
                             format!("New task in {}", f.name),
                         )
-                        .opacity(0.)
-                        .group_hover(group, |s| s.opacity(1.))
-                        .focus(|s| s.opacity(1.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             let (project, folder) = (project_id.clone(), folder_id.clone());
