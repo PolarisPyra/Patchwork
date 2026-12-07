@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.34] - 2026-12-07
+
+## What's Changed
+* refactor: slim the workspace and remove the sandbox and screen capture by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/582
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.33...26.12.34
+
 ## [26.12.33] - 2026-12-07
 
 ## What's Changed
