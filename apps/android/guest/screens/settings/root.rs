@@ -9,7 +9,7 @@ use crate::shared::prefs::{ColorMode, MobilePrefs};
 use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, TOUCH, haptic, install};
 use patchwork_domain::themes::TextSize;
 
-use super::kit::{group, ink, item, small_button, switch};
+use super::kit::{group, inline_button, ink, item, item_with_action, switch};
 use super::status::{
     Tone, Update, about_detail, about_tone, desktop_action, desktop_detail, explain,
     version_copy_text,
@@ -390,7 +390,7 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
         },
     };
     let button = action.map(|words| {
-        small_button(words, true, t).tap(|_, cx| {
+        inline_button(words, t).tap(|_, cx| {
             haptic(Haptic::Confirm, cx);
             Session::install_desktop_update(cx);
         })
@@ -400,11 +400,11 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
         t.text_muted,
     )];
     lines.push((detail, ink(tone, t)));
-    let mut trailing: Vec<Element> = button.into_iter().collect();
-    if let Some(version) = version {
-        trailing.push(copy_button(format!("Patchwork for PC {version}"), cx));
-    }
-    item("desktop", "Patchwork for PC", lines, trailing, t)
+    let trailing: Vec<Element> = version
+        .map(|version| copy_button(format!("Patchwork for PC {version}"), cx))
+        .into_iter()
+        .collect();
+    item_with_action("desktop", "Patchwork for PC", lines, button, trailing, t)
 }
 
 /// This app's version, its update, and a button that copies its version.
@@ -421,7 +421,7 @@ fn version_row(cx: &App, t: &Theme) -> Element {
             "Update"
         };
         let url = release.download_url.clone();
-        small_button(words, update.is_required(), t).tap(move |_, cx| {
+        inline_button(words, t).tap(move |_, cx| {
             haptic(Haptic::Confirm, cx);
             install::start(&url, cx);
         })
@@ -432,9 +432,15 @@ fn version_row(cx: &App, t: &Theme) -> Element {
         VERSION.to_string()
     };
     let lines = vec![(shown, t.text_muted), (detail, ink(tone, t))];
-    let mut trailing: Vec<Element> = release.into_iter().collect();
-    trailing.push(copy_button(format!("Patchwork for Android {VERSION}"), cx));
-    item("device-mobile", "Patchwork for Android", lines, trailing, t)
+    let trailing = vec![copy_button(format!("Patchwork for Android {VERSION}"), cx)];
+    item_with_action(
+        "device-mobile",
+        "Patchwork for Android",
+        lines,
+        release,
+        trailing,
+        t,
+    )
 }
 
 /// Copies both sides' versions, protocols and features, for a bug report.

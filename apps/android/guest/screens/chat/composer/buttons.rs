@@ -4,7 +4,7 @@ use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::{Haptic, agent_kind, haptic, model_name};
 use patchwork_domain::provider::{Logo};
-use crate::screens::chat::{State, gate, models, projects, running};
+use crate::screens::chat::{State, gate, models, running};
 use crate::ui::{Ui as _, col, color, icon, row, text};
 
 use super::send::{send};
@@ -87,31 +87,6 @@ pub(in crate::screens::chat) fn agent_mark(agent: &str, side: f32, fg: Hsla) -> 
         ),
         Logo::ApiProvider => Some(icon("plugs-connected", side, fg)),
     }
-}
-
-pub(super) fn project_chip(cx: &App) -> Option<Element> {
-    let t = theme(cx);
-    if Session::get(cx).projects.list.is_empty() {
-        return None;
-    }
-    let name = projects::short_label(cx)?;
-    Some(
-        row()
-            .with_key("project")
-            .h(DISC)
-            .pad_h(12.0)
-            .gap(6.0)
-            .radius(DISC / 2.0)
-            .bg(t.bg_selected_muted)
-            .press(t.bg_hover)
-            .label("Choose project")
-            .with_child(icon("folder-simple", QUIET_GLYPH, t.text_muted))
-            .with_child(text(name).size(fs_sm()).fg(t.text).lines(1))
-            .tap(|shell, cx| {
-                haptic(Haptic::VirtualKey, cx);
-                projects::open(shell, cx);
-            }),
-    )
 }
 
 /// The chip naming the chat's model, which opens the model picker.

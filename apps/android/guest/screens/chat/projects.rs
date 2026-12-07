@@ -37,23 +37,6 @@ pub(super) fn label(cx: &App) -> Option<String> {
     Some(project.name.clone())
 }
 
-pub(super) fn short_label(cx: &App) -> Option<String> {
-    let (project_id, folder_id) = location(cx)?;
-    let Some(pid) = project_id else {
-        return Some("No project".to_string());
-    };
-    let session = Session::get(cx);
-    let Some(project) = session.projects.find(&pid) else {
-        return Some("No project".to_string());
-    };
-    if let Some(fid) = folder_id
-        && let Some(folder) = project.folders.iter().find(|f| f.id == fid)
-    {
-        return Some(folder.name.clone());
-    }
-    Some(project.name.clone())
-}
-
 pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
     if location(cx).is_none() {
         return;
