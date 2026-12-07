@@ -114,13 +114,9 @@ impl Update {
         match self {
             Self::Unknown => "Checking Patchwork on your computer".to_string(),
             Self::UpToDate => "Up to date with your computer".to_string(),
-            Self::Available(release) => {
-                format!(
-                    "Update available \u{b7} your computer has {}",
-                    release.version
-                )
+            Self::Available(release) | Self::Newer(release) => {
+                format!("Update available \u{b7} {}", release.version)
             }
-            Self::Newer(release) => format!("Update available \u{b7} {}", release.version),
             Self::Required { desktop, .. } => {
                 format!("Update required \u{b7} your computer has {desktop}")
             }

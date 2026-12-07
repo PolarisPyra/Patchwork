@@ -12,6 +12,9 @@ use crate::ui::{Ui as _, col, icon, icon_button, row, text};
 /// How tall a small button stands.
 const SMALL_H: f32 = TOUCH;
 
+/// How tall a button under a row's text stands.
+const INLINE_H: f32 = 34.0;
+
 /// The bar on a sub-page: back to the list, then `title`.
 pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {
     row()
@@ -59,6 +62,19 @@ pub(super) fn item(
     trailing: Vec<Element>,
     t: &Theme,
 ) -> Element {
+    item_with_action(glyph, title, detail, None, trailing, t)
+}
+
+/// A row like `item`, with `action` under the detail lines, aligned with the title.
+pub(super) fn item_with_action(
+    glyph: &str,
+    title: &str,
+    detail: Vec<(String, Hsla)>,
+    action: Option<Element>,
+    trailing: Vec<Element>,
+    t: &Theme,
+) -> Element {
+    let action = action.map(|action| row().pad_top(8.0).with_child(action));
     row()
         .min_h(56.0)
         .pad_h(14.0)
@@ -76,7 +92,8 @@ pub(super) fn item(
                     detail
                         .into_iter()
                         .map(|(line, ink)| text(line).size(fs_sm()).fg(ink)),
-                ),
+                )
+                .with_children(action),
         )
         .with_children(trailing)
 }
@@ -118,23 +135,18 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
         .with_child(row().w(20.0).h(20.0).radius(10.0).bg(knob))
 }
 
-/// A small button labeled `words`, filled with the accent when `primary`.
-pub(super) fn small_button(words: &str, primary: bool, t: &Theme) -> Element {
-    let (fill, pressed, ink) = if primary {
-        (t.accent, t.accent_hover, t.text_on_accent)
-    } else {
-        (t.bg_hover, t.bg_selected, t.text)
-    };
+/// A compact accent button labeled `words`, sized to sit under a row's text.
+pub(super) fn inline_button(words: &str, t: &Theme) -> Element {
     row()
-        .h(SMALL_H)
+        .h(INLINE_H)
         .pad_h(14.0)
         .justify("center")
         .align("center")
         .radius(CONTROL_RADIUS)
-        .bg(fill)
-        .press(pressed)
+        .bg(t.accent)
+        .press(t.accent_hover)
         .label(words)
-        .with_child(text(words).size(fs_sm()).bold().fg(ink))
+        .with_child(text(words).size(fs_sm()).bold().fg(t.text_on_accent))
 }
 
 /// A button of words alone, in `ink`.
