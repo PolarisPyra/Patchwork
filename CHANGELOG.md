@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.36] - 2026-12-07
+
+## What's Changed
+* fix: reload skills when they are installed by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/586
+* feat(android): polish the screens, redesign Settings and tighten the menu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/587
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.35...26.12.36
+
 ## [26.12.35] - 2026-12-07
 
 ## What's Changed
