@@ -1,8 +1,9 @@
 // Rust guideline compliant 2026-11-29
 
+use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{AnyElement, div, prelude::*, px};
-use patchwork_design_theme::icons::{IconName, icon};
+use patchwork_design_theme::icons::IconName;
 use patchwork_design_theme::theme;
 use patchwork_model::chats::Chat;
 
@@ -21,11 +22,8 @@ pub(crate) fn chats_section(
     let t = *theme(cx);
     let new_chat = patchwork_design_theme::button("new-single-chat")
         .ghost()
-        .size_6()
-        .p_0()
-        .flex_none()
-        .text_color(t.text_muted)
-        .child(icon(IconName::Plus, 17.))
+        .small()
+        .icon(IconName::Plus)
         .tooltip("New chat")
         .accessibility_label("New chat")
         .on_click(cx.listener(|this, _, _, cx| this.new_chat_in(None, None, cx)))

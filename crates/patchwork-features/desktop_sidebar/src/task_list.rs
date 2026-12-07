@@ -18,7 +18,8 @@ use patchwork_design_theme::{fs_md, theme};
 
 use crate::chats_section::chats_section;
 use crate::chat_row::{
-    RowStatus, TREE_GUTTER, chat_row, plain_tree_row, reveal_button, tree_row, working_shimmer,
+    RowStatus, TREE_GUTTER, chat_row, plus_button, plain_tree_row, reveal_button, tree_row,
+    working_shimmer,
 };
 use crate::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::{Row, Sidebar};
@@ -261,16 +262,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 )
             })
             .child(
-                reveal_button(
-                    &format!("task:{}", p.id),
-                    format!("New task in {}", p.name),
-                    IconName::Plus,
-                    &t,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.new_chat_in(Some(task_id.clone()), None, cx);
-                })),
+                plus_button(&format!("task:{}", p.id), format!("New task in {}", p.name)).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.new_chat_in(Some(task_id.clone()), None, cx);
+                    }),
+                ),
             );
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
             .when(!is_renaming, |s| {
@@ -417,11 +414,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .child(name)
                     .child(fold_caret(open, &t))
                     .child(
-                        reveal_button(
+                        plus_button(
                             &format!("folder-task:{}", f.id),
                             format!("New task in {}", f.name),
-                            IconName::Plus,
-                            &t,
                         )
                         .opacity(0.)
                         .group_hover(group, |s| s.opacity(1.))

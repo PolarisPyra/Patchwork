@@ -16,6 +16,7 @@ use patchwork_client::local::core::worktree::WorktreeMark;
 use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_design_theme::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
+use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_design_theme::text::{display_title, format_relative};
 use patchwork_design_theme::icons::{IconName, icon};
@@ -89,6 +90,18 @@ pub(crate) fn plain_tree_row(
         .text_color(t.text)
         .bg(fill)
         .cursor_pointer()
+}
+
+/// The small + a project or folder row starts a task with.
+pub(crate) fn plus_button(id: &str, label: String) -> Button {
+    patchwork_design_theme::button(SharedString::from(format!("reveal:{id}")))
+        .ghost()
+        .small()
+        .icon(IconName::Plus)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+        .flex_none()
+        .tab_stop(false)
 }
 
 /// A 24px icon button a row shows while hovered.
