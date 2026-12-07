@@ -3,6 +3,7 @@ use loom_core::{Element};
 use patchwork_client::{Session};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_lg, theme};
+use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
 use patchwork_protocol::messages::{Message, MessageStatus, Role};
 use crate::screens::chat::chips::{sent_chats, with_chips};
@@ -32,6 +33,9 @@ fn sent_files(names: &[String], cx: &App) -> Element {
                     .size(fs_lg())
                     .fg(t.accent_text)
                     .lines(1)
+                    .min_h(TOUCH)
+                    .press(t.bg_hover)
+                    .label(&format!("Open chat {title}"))
                     .tap(move |shell, cx| {
                         let id = Session::get(cx)
                             .chats
@@ -41,6 +45,8 @@ fn sent_files(names: &[String], cx: &App) -> Element {
                             .map(|c| c.id.clone());
                         if let Some(id) = id {
                             super::super::switch_to(shell, id, cx);
+                        } else {
+                            shell.toast("That chat is no longer available", None, cx);
                         }
                     }),
             );
@@ -49,7 +55,7 @@ fn sent_files(names: &[String], cx: &App) -> Element {
         files = files.with_child(
             row()
                 .with_key(format!("file-{ix}"))
-                .gap(6.0)
+                .gap(8.0)
                 .with_child(icon(
                     if is_image_name(name) {
                         "image"

@@ -127,7 +127,11 @@ fn tiles(browsing: &str, picked: &str, cx: &App) -> Element {
             .gap(6.0)
             .pad_h(8.0)
             .radius(CONTROL_RADIUS)
-            .label(&display_name(&id))
+            .label(&if here {
+                format!("{}, selected", display_name(&id))
+            } else {
+                display_name(&id)
+            })
             .with_child(mark)
             .with_child(
                 text(display_name(&id))
@@ -159,12 +163,18 @@ fn model_row(agent: &str, model: ModelInfo, chosen: bool, cx: &App) -> Element {
     let t = theme(cx);
     let key = model.id.clone().unwrap_or_default();
     let (agent, id) = (agent.to_string(), model.id);
+    let label = if chosen {
+        format!("{}, selected", model.label)
+    } else {
+        model.label.clone()
+    };
     let mut line = row()
         .with_key(format!("model-{key}"))
         .h(ROW)
         .pad_h(20.0)
         .gap(12.0)
         .press(t.bg_hover)
+        .label(&label)
         .with_child(
             text(model.label)
                 .size(fs_md())
@@ -265,6 +275,7 @@ pub(super) fn rows(agent: &str, legacy: bool, cx: &App) -> Vec<Element> {
                             .pad_h(20.0)
                             .gap(8.0)
                             .press(t.bg_hover)
+                            .label("Show legacy models")
                             .with_child(text("Legacy models").size(fs_md()).fg(t.text))
                             .with_child(spacer())
                             .with_child(text(shown).size(fs_md()).fg(t.text_muted).lines(1))

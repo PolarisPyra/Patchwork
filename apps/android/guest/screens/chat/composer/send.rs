@@ -1,6 +1,6 @@
 use patchwork_client::{Features, Session};
 use crate::shared::{Haptic, haptic};
-use crate::screens::chat::{Picked, gate, mention, models, running};
+use crate::screens::chat::{Picked, commands, gate, mention, running};
 use crate::shell::{Shell};
 use crate::ui::Cx;
 
@@ -14,34 +14,8 @@ pub(super) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     if text.is_empty() && !ready {
         return;
     }
-    if !ready {
-        match text.to_ascii_lowercase().as_str() {
-            "/new" | "/clear" => {
-                haptic(Haptic::VirtualKey, cx);
-                let session = Session::get(cx);
-                let (project, folder) = if let Some(chat) = session.chats.open_chat() {
-                    (chat.project_id.clone(), chat.folder_id.clone())
-                } else if let Some(draft) = session.chats.draft.as_ref() {
-                    (draft.project_id.clone(), draft.folder_id.clone())
-                } else {
-                    (None, None)
-                };
-                let state = &mut shell.screens.chat;
-                state.draft.clear();
-                state.seq += 1;
-                shell.new_chat(project, folder, false, cx);
-                return;
-            }
-            "/model" => {
-                haptic(Haptic::VirtualKey, cx);
-                let state = &mut shell.screens.chat;
-                state.draft.clear();
-                state.seq += 1;
-                models::open(shell, cx);
-                return;
-            }
-            _ => {}
-        }
+    if !ready && commands::run_command(shell, &text.to_ascii_lowercase(), cx) {
+        return;
     }
     let queuing = running(cx);
     let mut required = Features::CHATS | Features::STREAMING;
@@ -59,7 +33,11 @@ pub(super) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         "send messages"
     };
     if !Session::get(cx).connection.is_online() {
-        shell.toast("Not connected to Patchwork", None, cx);
+        shell.toast(
+            "Not connected to Patchwork. Your message is kept; send it once you reconnect",
+            None,
+            cx,
+        );
         return;
     }
     if !gate(shell, action, required, cx) {

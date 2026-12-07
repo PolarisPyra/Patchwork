@@ -3,10 +3,11 @@ use loom_core::{Element, ElementKind};
 use patchwork_ui::{fs_sm, fs_xs, radius_sm, theme};
 use crate::screens::chat::messages::{is_image_name};
 use crate::screens::chat::{Picked, Sheet, State};
+use crate::shared::{TOUCH};
 use crate::ui::{Ui as _, col, icon, row, text};
 
 use super::dock::{small_button};
-use super::{MOST_UPLOAD, PREVIEW};
+use super::{MOST_UPLOAD, PREVIEW, SIDE};
 
 /// `bytes` as a short size, such as `2.4 MB` or `812 KB`.
 pub(super) fn size_of(bytes: usize) -> String {
@@ -38,8 +39,10 @@ pub(in crate::screens::chat) fn attach(state: &mut State, name: String, data: Op
         .map(Vec::len)
         .sum();
     let data = match data {
-        None => Err("Couldn't read it"),
-        Some(data) if held + data.len() > MOST_UPLOAD => Err("Over 10 MB"),
+        None => Err("Couldn't read this file. Remove it and pick it again"),
+        Some(data) if held + data.len() > MOST_UPLOAD => {
+            Err("Over the 10 MB limit. Remove it to send")
+        }
         Some(data) => Ok(data),
     };
     state.next_file = state.next_file.wrapping_add(1);
@@ -68,19 +71,27 @@ pub(super) fn files(state: &State, cx: &App) -> Option<Element> {
         return None;
     }
     let t = theme(cx);
-    let mut list = col().pad_h(8.0).pad_top(8.0).gap(4.0).with_key("files");
+    let mut list = col().pad_h(SIDE).pad_top(8.0).gap(4.0).with_key("files");
     for file in &state.files {
         let lead = match &file.preview {
             Some(key) => {
                 let preview_key = key.clone();
                 let preview_name = file.name.clone();
-                Element::new(ElementKind::Image)
-                    .with_prop("src", format!("data:{key}"))
-                    .w(PREVIEW)
-                    .h(PREVIEW)
+                row()
+                    .w(TOUCH)
+                    .h(TOUCH)
+                    .justify("center")
                     .radius(radius_sm())
-                    .clip()
-                    .label("Preview image")
+                    .press(t.bg_hover)
+                    .label(&format!("Preview {}", file.name))
+                    .with_child(
+                        Element::new(ElementKind::Image)
+                            .with_prop("src", format!("data:{key}"))
+                            .w(PREVIEW)
+                            .h(PREVIEW)
+                            .radius(radius_sm())
+                            .clip(),
+                    )
                     .tap(move |shell, _| {
                         loom_android::call("keyboard_hide", "");
                         shell.screens.chat.sheet = Some(Sheet::Image {
@@ -90,19 +101,15 @@ pub(super) fn files(state: &State, cx: &App) -> Option<Element> {
                         shell.refresh();
                     })
             }
-            None => row()
-                .w(PREVIEW)
-                .h(PREVIEW)
-                .justify("center")
-                .with_child(icon(
-                    if is_image_name(&file.name) {
-                        "image"
-                    } else {
-                        "paperclip"
-                    },
-                    18.0,
-                    t.text_muted,
-                )),
+            None => row().w(TOUCH).h(PREVIEW).justify("center").with_child(icon(
+                if is_image_name(&file.name) {
+                    "image"
+                } else {
+                    "paperclip"
+                },
+                18.0,
+                t.text_muted,
+            )),
         };
         let (note, tint) = match &file.data {
             Ok(data) => (size_of(data.len()), t.text_subtle),
@@ -118,7 +125,7 @@ pub(super) fn files(state: &State, cx: &App) -> Option<Element> {
                     col()
                         .grow(1.0)
                         .with_child(text(file.name.clone()).size(fs_sm()).fg(t.text).lines(1))
-                        .with_child(text(note).size(fs_xs()).fg(tint)),
+                        .with_child(text(note).size(fs_xs()).fg(tint).lines(2)),
                 )
                 .with_child(small_button(
                     format!("unpick-{id}"),

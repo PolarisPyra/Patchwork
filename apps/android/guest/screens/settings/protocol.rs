@@ -56,7 +56,7 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
                 flag,
             );
             item(
-                "check",
+                "puzzle-piece",
                 name,
                 vec![(
                     format!("Bit {} ({flag})", flag.bits().trailing_zeros()),

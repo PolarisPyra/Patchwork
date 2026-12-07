@@ -24,11 +24,17 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
         .radius(DISC / 2.0);
     if has {
         disc.bg(t.text)
-            .label(if busy { "Queue" } else { "Send message" })
+            .press(t.text_muted)
+            .label(if busy {
+                "Queue message"
+            } else {
+                "Send message"
+            })
             .with_child(icon("arrow-up-bold", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
             .tap(send)
     } else if busy || goal {
         disc.bg(t.text)
+            .press(t.text_muted)
             .label(if busy { "Stop" } else { "Stop goal" })
             .with_child(
                 col()
@@ -46,7 +52,7 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
             })
     } else {
         disc.bg(t.bg_selected_muted)
-            .label("Send message")
+            .label("Send message, unavailable until you type or attach something")
             .with_child(icon("arrow-up-bold", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
     }
 }
@@ -110,7 +116,7 @@ pub(super) fn model_chip(cx: &App) -> Option<Element> {
         chip = chip.with_child(mark);
     }
     Some(
-        chip.with_child(text(name).size(fs_sm()).fg(t.text).lines(1))
+        chip.with_child(text(name).size(fs_sm()).fg(t.text).lines(1).max_w(160.0))
             .tap(|shell, cx| {
                 haptic(Haptic::VirtualKey, cx);
                 models::open(shell, cx);

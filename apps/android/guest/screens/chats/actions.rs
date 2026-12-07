@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::App;
 use patchwork_client::{Features, Session};
-use crate::shared::{Haptic, compat, haptic};
+use crate::shared::{Haptic, compat, count, haptic};
 
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};
@@ -50,12 +50,8 @@ pub(crate) fn pin_many(shell: &mut Shell, ids: &[String], pin: bool, cx: &mut Cx
     haptic(Haptic::Confirm, cx);
 }
 
-fn chats_word(count: usize) -> String {
-    if count == 1 {
-        "1 chat".to_string()
-    } else {
-        format!("{count} chats")
-    }
+fn chats_word(n: usize) -> String {
+    count(n, "chat", "chats")
 }
 
 /// Archives chats `ids` and says so, with Undo bringing them back.
@@ -165,11 +161,7 @@ pub(crate) fn confirm_remove_many(
     if ids.is_empty() || !gate(shell, "remove projects", cx) {
         return;
     }
-    let words = if ids.len() == 1 {
-        "1 project".to_string()
-    } else {
-        format!("{} projects", ids.len())
-    };
+    let words = count(ids.len(), "project", "projects");
     let folders = if ids.len() == 1 {
         "Its folder stays"
     } else {

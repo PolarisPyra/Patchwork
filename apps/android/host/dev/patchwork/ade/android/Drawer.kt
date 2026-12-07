@@ -363,6 +363,11 @@ class Drawer(context: Context) : FrameLayout(context) {
         shown = share
         val layer = layer ?: return
         layer.visibility = if (share <= 0f) View.INVISIBLE else View.VISIBLE
+        page?.importantForAccessibility = if (share > 0f) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
         val slide = slide() ?: return
         slide.translationX = -reach() * (1f - share)
         (layer as ViewGroup).getChildAt(0).alpha = share

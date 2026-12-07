@@ -33,7 +33,7 @@ pub(super) fn small_button(
         .radius(SMALL / 2.0)
         .press(t.bg_hover)
         .label(label)
-        .with_child(icon(glyph, 14.0, t.text_muted))
+        .with_child(icon(glyph, 13.0, t.text_muted))
         .tap(act)
 }
 
@@ -91,6 +91,9 @@ fn working_bar(
                 .min_h(TOUCH)
                 .gap(4.0)
                 .align("center")
+                .pad_h(8.0)
+                .radius(TOUCH / 2.0)
+                .press(t.bg_hover)
                 .label(if plan_open { "Hide plan" } else { "Show plan" })
                 .with_child(icon("list-checks", 13.0, plan_tint))
                 .with_child(
@@ -112,11 +115,14 @@ fn working_bar(
                 .min_h(TOUCH)
                 .gap(4.0)
                 .align("center")
+                .pad_h(8.0)
+                .radius(TOUCH / 2.0)
+                .press(t.bg_hover)
                 .label(if open { "Hide tasks" } else { "Show tasks" })
                 .with_child(
                     text(count(items.len(), "task", "tasks"))
                         .size(fs_xs())
-                        .fg(t.text_subtle),
+                        .fg(t.text_muted),
                 )
                 .with_child(icon(
                     if open { "caret-down" } else { "caret-up" },
@@ -188,7 +194,7 @@ fn plan_steps_list(steps: &[PlanStep], cx: &App) -> Element {
                 .with_key(format!("step-{ix}"))
                 .align("start")
                 .gap(8.0)
-                .with_child(icon(glyph, 14.0, tint))
+                .with_child(icon(glyph, 13.0, tint))
                 .with_child(
                     markdown::inline(step.text.trim(), fs_sm(), fg, false, false, cx).grow(1.0),
                 ),
@@ -228,16 +234,16 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
                 .min_h(TOUCH)
                 .pad_h(STRIP_PAD)
                 .gap(8.0)
+                .press(t.bg_hover)
                 .label(if collapsed {
                     "Show queued"
                 } else {
-                    "Fold queued"
+                    "Hide queued"
                 })
                 .with_child(
                     text(format!("Up next \u{b7} {} queued", waiting.len()))
                         .size(fs_xs())
-                        .bold()
-                        .fg(t.text_muted)
+                        .fg(t.text_subtle)
                         .grow(1.0),
                 )
                 .with_child(icon(
@@ -278,7 +284,7 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
                 row()
                     .with_key("queued-files")
                     .gap(4.0)
-                    .with_child(icon("paperclip", 12.0, t.text_subtle))
+                    .with_child(icon("paperclip", 13.0, t.text_subtle))
                     .with_child(
                         text(count(files, "attachment", "attachments"))
                             .size(fs_xs())
@@ -318,8 +324,9 @@ fn queued_tray(shell: &Shell, waiting: &[&Message], steer: bool, cx: &App) -> El
                     .gap(4.0)
                     .radius(SMALL / 2.0)
                     .press(t.bg_hover)
-                    .with_child(icon("arrow-right", 12.0, t.accent_text))
-                    .with_child(text("Steer").size(fs_xs()).bold().fg(t.accent_text))
+                    .label("Steer into the current turn")
+                    .with_child(icon("arrow-right", 13.0, t.text))
+                    .with_child(text("Steer").size(fs_xs()).bold().fg(t.text))
                     .tap(move |shell, cx| {
                         if gate(shell, "steer queued messages", Features::TURN_QUEUE, cx) {
                             haptic(Haptic::VirtualKey, cx);

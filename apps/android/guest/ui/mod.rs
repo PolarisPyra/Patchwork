@@ -258,13 +258,11 @@ pub(crate) fn selection_bar(
         .with_children(actions)
 }
 
-#[must_use]
-pub(crate) fn menu_tint(cx: &App) -> Hsla {
-    let t = theme(cx);
+fn menu_status(cx: &App) -> RowStatus {
     let session = Session::get(cx);
     let open = session.chats.open.as_deref();
     let pending = crate::screens::chats::rows::approval_counts(&session.approvals.list);
-    let status = RowStatus::highest(
+    RowStatus::highest(
         session
             .chats
             .list
@@ -277,12 +275,27 @@ pub(crate) fn menu_tint(cx: &App) -> Hsla {
                     status => Some(status),
                 }
             }),
-    );
-    match status {
+    )
+}
+
+#[must_use]
+pub(crate) fn menu_tint(cx: &App) -> Hsla {
+    let t = theme(cx);
+    match menu_status(cx) {
         RowStatus::Waiting => t.warning,
         RowStatus::Failed => t.danger,
         RowStatus::Unread => t.success,
         RowStatus::Working | RowStatus::Idle => t.text,
+    }
+}
+
+#[must_use]
+pub(crate) fn menu_label(cx: &App) -> &'static str {
+    match menu_status(cx) {
+        RowStatus::Waiting => "Menu, a chat needs approval",
+        RowStatus::Failed => "Menu, a chat failed",
+        RowStatus::Unread => "Menu, unread chats",
+        RowStatus::Working | RowStatus::Idle => "Menu",
     }
 }
 
@@ -292,9 +305,15 @@ pub(crate) fn menu_tint(cx: &App) -> Hsla {
 pub(crate) fn top_bar(shell: &Shell, title: &str, trailing: Vec<Element>, cx: &App) -> Element {
     let t = theme(cx);
     let lead = if shell.nav.rooted() {
-        icon_button("list-bullets", "Menu", menu_tint(cx), cx, |shell, cx| {
-            shell.open_drawer(cx);
-        })
+        icon_button(
+            "list-bullets",
+            menu_label(cx),
+            menu_tint(cx),
+            cx,
+            |shell, cx| {
+                shell.open_drawer(cx);
+            },
+        )
     } else {
         icon_button("arrow-left", "Back", t.text, cx, |shell, cx| {
             shell.leave(cx);

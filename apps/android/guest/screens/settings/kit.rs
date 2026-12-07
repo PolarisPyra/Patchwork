@@ -9,12 +9,6 @@ use super::Page;
 use super::status::Tone;
 use crate::ui::{Ui as _, col, icon, icon_button, row, text};
 
-/// How tall a small button stands.
-const SMALL_H: f32 = TOUCH;
-
-/// How tall a button under a row's text stands.
-const INLINE_H: f32 = 34.0;
-
 /// The bar on a sub-page: back to the list, then `title`.
 pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {
     row()
@@ -44,7 +38,7 @@ pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {
 pub(super) fn group(label: &str, rows: Vec<Element>, t: &Theme) -> Element {
     col()
         .gap(8.0)
-        .with_child(text(label).size(fs_sm()).bold().fg(t.text_muted).pad_h(4.0))
+        .with_child(text(label).size(fs_sm()).bold().fg(t.text_muted))
         .with_child(
             col()
                 .bg(t.bg_panel)
@@ -62,12 +56,37 @@ pub(super) fn item(
     trailing: Vec<Element>,
     t: &Theme,
 ) -> Element {
-    item_with_action(glyph, title, detail, None, trailing, t)
+    item_with_action(Some(glyph), title, detail, None, trailing, t)
+}
+
+/// A row like `item` without an icon.
+pub(super) fn plain(
+    title: &str,
+    detail: Vec<(String, Hsla)>,
+    trailing: Vec<Element>,
+    t: &Theme,
+) -> Element {
+    item_with_action(None, title, detail, None, trailing, t)
+}
+
+/// A row like `plain` that opens a page: its `value`, then a chevron.
+pub(super) fn link(title: &str, value: &str, value_ink: Hsla, t: &Theme) -> Element {
+    plain(
+        title,
+        Vec::new(),
+        vec![
+            text(value).size(fs_sm()).fg(value_ink).lines(1),
+            icon("caret-right", 16.0, t.text_muted),
+        ],
+        t,
+    )
+    .label(&format!("{title}, {value}"))
+    .press(t.bg_hover)
 }
 
 /// A row like `item`, with `action` under the detail lines, aligned with the title.
 pub(super) fn item_with_action(
-    glyph: &str,
+    glyph: Option<&str>,
     title: &str,
     detail: Vec<(String, Hsla)>,
     action: Option<Element>,
@@ -82,16 +101,16 @@ pub(super) fn item_with_action(
         .gap(12.0)
         .align("center")
         .label(title)
-        .with_child(icon(glyph, 20.0, t.text_muted))
+        .with_children(glyph.map(|glyph| icon(glyph, 20.0, t.text_muted)))
         .with_child(
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .with_child(text(title).size(fs_md()).fg(t.text))
+                .with_child(text(title).size(fs_md()).fg(t.text).lines(2))
                 .with_children(
                     detail
                         .into_iter()
-                        .map(|(line, ink)| text(line).size(fs_sm()).fg(ink)),
+                        .map(|(line, ink)| text(line).size(fs_sm()).fg(ink).lines(3)),
                 )
                 .with_children(action),
         )
@@ -138,7 +157,7 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
 /// A compact accent button labeled `words`, sized to sit under a row's text.
 pub(super) fn inline_button(words: &str, t: &Theme) -> Element {
     row()
-        .h(INLINE_H)
+        .h(TOUCH)
         .pad_h(14.0)
         .justify("center")
         .align("center")
@@ -152,7 +171,7 @@ pub(super) fn inline_button(words: &str, t: &Theme) -> Element {
 /// A button of words alone, in `ink`.
 pub(super) fn text_button(words: &str, ink: Hsla, t: &Theme) -> Element {
     row()
-        .h(SMALL_H)
+        .h(TOUCH)
         .pad_h(10.0)
         .justify("center")
         .align("center")

@@ -5,11 +5,12 @@ use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Session, UsageStore};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_lg, theme};
-use crate::shared::TOUCH;
+use crate::shared::{CONTROL_RADIUS, TOUCH};
 use crate::shared::time::{ago_ms, now_ms};
 use patchwork_protocol::usage::{AgentUsage, UsageWindow};
 
 use crate::shell::Shell;
+use crate::screens::chats::rows::empty_state;
 use crate::ui::{Cx, Ui as _, col, icon_button, row, scroll, spacer, text, top_bar};
 
 /// A limit counts as nearly spent at this share used, and as running low from the second.
@@ -25,8 +26,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let usage = &Session::get(cx).usage;
     let now = now_ms();
-    let body: Vec<Element> = if !usage.loaded && usage.loading {
-        vec![quiet("Loading usage", t)]
+    let body: Vec<Element> = if !usage.loaded {
+        vec![empty_state("Loading usage", t)]
     } else if usage.agents.is_empty() {
         empty(usage, t)
     } else {
@@ -51,30 +52,24 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         )
 }
 
-/// A muted line standing in for the list.
-fn quiet(words: &str, t: &Theme) -> Element {
-    text(words)
-        .with_key("note")
-        .size(fs_sm())
-        .fg(t.text_muted)
-        .pad_h(4.0)
-        .pad_top(8.0)
-}
-
 /// Why nothing is listed, with Retry when the computer could not say.
 fn empty(usage: &UsageStore, t: &Theme) -> Vec<Element> {
     let failed = usage.configured || usage.api_usable || usage.error.is_some();
     if !failed {
-        return vec![quiet("No agents connected", t)];
+        return vec![empty_state("No agents connected", t)];
     }
     vec![
-        quiet("Unable to get usage stats", t),
-        row().with_key("retry").with_child(
+        empty_state(
+            "Couldn't get usage from your computer. Check it's on, then retry.",
+            t,
+        ),
+        row().with_key("retry").justify("center").with_child(
             row()
                 .h(TOUCH)
                 .pad_h(14.0)
                 .justify("center")
-                .radius(radius_lg())
+                .align("center")
+                .radius(CONTROL_RADIUS)
                 .bg(t.bg_hover)
                 .press(t.bg_selected)
                 .label("Retry")
@@ -150,7 +145,6 @@ fn section(agent: &AgentUsage, usage: &UsageStore, now: u64, t: &Theme, cx: &App
         .pad_right(4.0)
         .pad_v(10.0)
         .gap(12.0)
-        .label(&agent.name)
         .with_child(header);
     if let Some((headline, detail)) = note(agent) {
         body = body.with_child(
@@ -158,7 +152,9 @@ fn section(agent: &AgentUsage, usage: &UsageStore, now: u64, t: &Theme, cx: &App
                 .pad_right(10.0)
                 .gap(2.0)
                 .with_child(text(headline).size(fs_sm()).fg(t.text_muted))
-                .with_children(detail.map(|why| text(why).size(fs_sm()).fg(t.text_subtle))),
+                .with_children(
+                    detail.map(|why| text(why).size(fs_sm()).fg(t.text_subtle).lines(3)),
+                ),
         );
     }
     let mut family: Option<&str> = None;

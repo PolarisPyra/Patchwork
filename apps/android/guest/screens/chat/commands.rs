@@ -9,15 +9,44 @@ use crate::shared::{Haptic, TOUCH, haptic};
 
 use super::models;
 use crate::shell::Shell;
-use crate::ui::{Ui as _, col, row, text};
+use crate::ui::{Cx, Ui as _, col, row, text};
 
-const COMMANDS: [(&str, &str); 5] = [
+const COMMANDS: [(&str, &str); 4] = [
     ("/goal", "Keep working until a condition is met"),
     ("/compact", "Compact the conversation context"),
     ("/new", "Start a new chat"),
-    ("/clear", "Start a fresh chat"),
     ("/model", "Choose model"),
 ];
+
+pub(super) fn run_command(shell: &mut Shell, name: &str, cx: &mut Cx<'_>) -> bool {
+    match name {
+        "/new" | "/clear" => {
+            haptic(Haptic::VirtualKey, cx);
+            let session = Session::get(cx);
+            let (project, folder) = if let Some(chat) = session.chats.open_chat() {
+                (chat.project_id.clone(), chat.folder_id.clone())
+            } else if let Some(draft) = session.chats.draft.as_ref() {
+                (draft.project_id.clone(), draft.folder_id.clone())
+            } else {
+                (None, None)
+            };
+            let state = &mut shell.screens.chat;
+            state.draft.clear();
+            state.seq += 1;
+            shell.new_chat(project, folder, false, cx);
+            true
+        }
+        "/model" => {
+            haptic(Haptic::VirtualKey, cx);
+            let state = &mut shell.screens.chat;
+            state.draft.clear();
+            state.seq += 1;
+            models::open(shell, cx);
+            true
+        }
+        _ => false,
+    }
+}
 
 /// The commands the draft `draft` could be the start of, when it is one word starting with `/`.
 fn offered(draft: &str) -> Vec<(&'static str, &'static str)> {
@@ -49,7 +78,7 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
                 .gap(8.0)
                 .radius(radius_lg())
                 .press(t.bg_hover)
-                .label(name)
+                .label(&format!("{name}, {about}"))
                 .with_child(text(name).size(fs_md()).bold().fg(t.text).lines(1))
                 .with_child(
                     text(about)
@@ -59,41 +88,18 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
                         .grow(1.0),
                 )
                 .tap(move |shell, cx| {
-                    haptic(Haptic::VirtualKey, cx);
-                    match name {
-                        "/new" | "/clear" => {
-                            let session = Session::get(cx);
-                            let (project, folder) = if let Some(chat) = session.chats.open_chat() {
-                                (chat.project_id.clone(), chat.folder_id.clone())
-                            } else if let Some(draft) = session.chats.draft.as_ref() {
-                                (draft.project_id.clone(), draft.folder_id.clone())
-                            } else {
-                                (None, None)
-                            };
-                            let state = &mut shell.screens.chat;
-                            state.draft.clear();
-                            state.seq += 1;
-                            shell.new_chat(project, folder, false, cx);
-                        }
-                        "/model" => {
-                            let state = &mut shell.screens.chat;
-                            state.draft.clear();
-                            state.seq += 1;
-                            models::open(shell, cx);
-                        }
-                        "/compact" => {
-                            let state = &mut shell.screens.chat;
-                            state.draft = "/compact".to_string();
-                            state.seq += 1;
-                            shell.refresh();
-                        }
-                        _ => {
-                            let state = &mut shell.screens.chat;
-                            state.draft = format!("{name} ");
-                            state.seq += 1;
-                            shell.refresh();
-                        }
+                    if run_command(shell, name, cx) {
+                        return;
                     }
+                    haptic(Haptic::VirtualKey, cx);
+                    let state = &mut shell.screens.chat;
+                    state.draft = if name == "/compact" {
+                        "/compact".to_string()
+                    } else {
+                        format!("{name} ")
+                    };
+                    state.seq += 1;
+                    shell.refresh();
                 }),
         );
     }

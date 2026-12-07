@@ -53,6 +53,7 @@ fn device_row(device: &Device, this: bool, now: u64, t: &Theme) -> Element {
         let id = device.id.clone();
         let name = device.name.clone();
         text_button("Unpair", t.danger, t)
+            .label(&format!("Unpair {}", device.name))
             .tap(move |shell, cx| unpair(shell, id.clone(), &name, cx))
     };
     item(

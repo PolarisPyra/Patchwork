@@ -153,8 +153,7 @@ pub(super) fn about_tone(update: &Update, progress: Option<&Progress>) -> Tone {
     match update {
         Update::Required { .. } | Update::DesktopTooOld(_) => Tone::Warning,
         Update::Available(_) | Update::Newer(_) => Tone::Accent,
-        Update::UpToDate => Tone::Success,
-        Update::Unknown | Update::DesktopOlder(_) => Tone::Muted,
+        Update::Unknown | Update::UpToDate | Update::DesktopOlder(_) => Tone::Muted,
     }
 }
 
@@ -172,7 +171,7 @@ pub(super) fn desktop_detail(
         DesktopUpdateState::Idle | DesktopUpdateState::Checking => {
             ("Checking for updates".to_string(), Tone::Muted)
         }
-        DesktopUpdateState::UpToDate => ("Up to date".to_string(), Tone::Success),
+        DesktopUpdateState::UpToDate => ("Up to date".to_string(), Tone::Muted),
         DesktopUpdateState::Available { version } if can_install => {
             (format!("Update available \u{b7} {version}"), Tone::Accent)
         }
@@ -225,7 +224,6 @@ pub(super) fn desktop_action(
 /// when the computer is newer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Gap {
-    pub(super) title: String,
     pub(super) note: String,
     pub(super) update: Option<AppRelease>,
 }
@@ -236,7 +234,6 @@ pub(super) fn gap(action: &str, feature: Features, cx: &App) -> Option<Gap> {
     let app = VERSION;
     let Some(server) = Session::get(cx).server.as_ref() else {
         return Some(Gap {
-            title: "Couldn't check Patchwork on your computer".into(),
             note: format!(
                 "This app ({app}) couldn't check compatibility with Patchwork on your computer \
                  yet. Check the computer is on and reachable, then try again."
@@ -247,7 +244,6 @@ pub(super) fn gap(action: &str, feature: Features, cx: &App) -> Option<Gap> {
     let desktop = server.version.as_str();
     Some(match Capabilities::current().check(server.capabilities) {
         Compatibility::LocalTooOld { .. } => Gap {
-            title: "Update this app".into(),
             note: format!(
                 "Patchwork on your computer ({desktop}) requires a newer Patchwork for Android. \
                  This app is {app}. Update Patchwork for Android to {desktop} to {action}."
@@ -255,7 +251,6 @@ pub(super) fn gap(action: &str, feature: Features, cx: &App) -> Option<Gap> {
             update: is_newer(desktop, app).then(|| AppRelease::of(desktop)),
         },
         Compatibility::PeerTooOld { .. } => Gap {
-            title: "Update Patchwork on your computer".into(),
             note: format!(
                 "Patchwork for Android {app} requires a newer Patchwork on your computer. Your \
                  computer has {desktop}. Update Patchwork on your computer to {action}."
@@ -273,7 +268,6 @@ pub(super) fn gap(action: &str, feature: Features, cx: &App) -> Option<Gap> {
                 missing.join(", ").to_ascii_lowercase()
             };
             Gap {
-                title: "Feature not supported on computer".into(),
                 note: format!(
                     "Patchwork on your computer ({desktop}) doesn't support {missing} yet. Update \
                      Patchwork on your computer to {action}."

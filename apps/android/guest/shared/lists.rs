@@ -6,6 +6,8 @@ use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use super::UNTITLED;
 
+pub(crate) const OTHER_CHATS: &str = "Other chats";
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum GroupKey {
     Project(Option<String>),
@@ -47,6 +49,8 @@ pub(crate) fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<
         });
         if let Some(own) = own {
             own.chats.push(chat);
+        } else {
+            out.chats.push(chat);
         }
     }
     out.chats
@@ -116,7 +120,7 @@ pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Ve
     }
     let mut loose = ProjectRow {
         id: None,
-        name: "Other chats".into(),
+        name: OTHER_CHATS.into(),
         chats: 0,
         ids: Vec::new(),
         running: 0,
@@ -131,7 +135,7 @@ pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Ve
             .as_ref()
             .is_none_or(|(_, at)| chat.updated_at >= *at)
         {
-            row.latest = Some((chat.title.clone(), chat.updated_at));
+            row.latest = Some((super::title_of(chat), chat.updated_at));
         }
     };
     for chat in chats.iter().filter(|chat| chat.archived_at.is_none()) {

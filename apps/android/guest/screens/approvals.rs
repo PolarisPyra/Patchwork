@@ -32,7 +32,6 @@ struct QuestionDraft {
     choices: HashMap<String, Vec<String>>,
     other_on: HashMap<String, bool>,
     other_text: HashMap<String, String>,
-    other_seq: HashMap<String, u64>,
     focus_other: Option<String>,
 }
 
@@ -109,6 +108,8 @@ pub(crate) fn answers(approval: PendingApproval, cx: &App) -> Element {
                 .justify("center")
                 .radius(TOUCH / 2.0)
                 .bg(t.bg_hover)
+                .press(t.bg_selected)
+                .label("Deny")
                 .with_child(text("Deny").size(fs_md()).bold().fg(t.text))
                 .tap(move |shell, cx| answer(shell, &denied, false, cx)),
         )
@@ -120,6 +121,8 @@ pub(crate) fn answers(approval: PendingApproval, cx: &App) -> Element {
                 .justify("center")
                 .radius(TOUCH / 2.0)
                 .bg(t.accent)
+                .press(t.accent_hover)
+                .label("Allow")
                 .with_child(text("Allow").size(fs_md()).bold().fg(t.text_on_accent))
                 .tap(move |shell, cx| answer(shell, &approval, true, cx)),
         )
@@ -158,7 +161,7 @@ pub(crate) fn questionnaire(
     };
     let mut header = row()
         .gap(8.0)
-        .with_child(text(header_label).size(fs_sm()).bold().fg(t.warning))
+        .with_child(text(header_label).size(fs_sm()).bold().fg(t.text_muted))
         .with_child(spacer());
     if total > 1 {
         header = header.with_child(
@@ -191,10 +194,6 @@ pub(crate) fn questionnaire(
         .and_then(|d| d.other_text.get(&q.id))
         .cloned()
         .unwrap_or_default();
-    let other_seq = draft
-        .and_then(|d| d.other_seq.get(&q.id))
-        .copied()
-        .unwrap_or(0);
 
     let mut options = col().gap(6.0);
     for (ix, opt) in q.options.iter().enumerate() {
@@ -233,11 +232,13 @@ pub(crate) fn questionnaire(
             .radius(radius_sm())
             .align("start")
             .gap(10.0)
+            .label(&if selected {
+                format!("{}, selected", opt.label)
+            } else {
+                opt.label.clone()
+            })
             .with_child(icon(glyph, 18.0, tint))
             .with_child(copy);
-        if selected {
-            item = item.bg(t.bg_hover);
-        }
         if interactive {
             let approval_id = approval.id.clone();
             let qid = q.id.clone();
@@ -284,11 +285,9 @@ pub(crate) fn questionnaire(
             .pad_v(8.0)
             .radius(radius_sm())
             .gap(10.0)
+            .label(if other_on { "Other, selected" } else { "Other" })
             .with_child(icon(glyph, 18.0, tint))
             .with_child(text("Other").size(fs_md()).fg(t.text).grow(1.0));
-        if other_on {
-            other_row = other_row.bg(t.bg_hover);
-        }
         if interactive {
             let approval_id = approval.id.clone();
             let qid = q.id.clone();
@@ -326,10 +325,11 @@ pub(crate) fn questionnaire(
             .is_some_and(|id| id == q.id);
         let focus_approval = approval.id.clone();
         let focus_question = q.id.clone();
-        let field = input(&other_text, other_seq)
+        let field = input(&other_text, 0)
             .prop("caret_color", color(t.accent))
             .with_key(format!("input-{}-{}", approval.id, q.id))
             .prop("placeholder", "Type your answer")
+            .label("Your answer")
             .prop("placeholder_color", color(t.text_subtle))
             .prop("action", "done")
             .prop("focused", want_focus)
@@ -374,10 +374,12 @@ pub(crate) fn questionnaire(
             row()
                 .with_key("dismiss")
                 .h(TOUCH)
-                .pad_h(16.0)
+                .pad_h(20.0)
                 .justify("center")
                 .radius(TOUCH / 2.0)
                 .bg(t.bg_hover)
+                .press(t.bg_selected)
+                .label("Dismiss")
                 .with_child(text("Dismiss").size(fs_md()).bold().fg(t.text))
                 .tap(move |shell, cx| answer(shell, &dismissed, false, cx)),
         );
@@ -388,10 +390,12 @@ pub(crate) fn questionnaire(
                 row()
                     .with_key("back")
                     .h(TOUCH)
-                    .pad_h(16.0)
+                    .pad_h(20.0)
                     .justify("center")
                     .radius(TOUCH / 2.0)
                     .bg(t.bg_hover)
+                    .press(t.bg_selected)
+                    .label("Back")
                     .with_child(text("Back").size(fs_md()).bold().fg(t.text))
                     .tap(move |shell, _| {
                         let draft = shell
@@ -414,13 +418,18 @@ pub(crate) fn questionnaire(
                 .justify("center")
                 .radius(TOUCH / 2.0)
                 .bg(if current_ready { t.accent } else { t.bg_hover })
+                .label(if current_ready {
+                    "Next"
+                } else {
+                    "Next, answer this question first"
+                })
                 .with_child(text("Next").size(fs_md()).bold().fg(if current_ready {
                     t.text_on_accent
                 } else {
                     t.text_subtle
                 }));
             if current_ready {
-                next_btn = next_btn.tap(move |shell, cx| {
+                next_btn = next_btn.press(t.accent_hover).tap(move |shell, cx| {
                     haptic(Haptic::VirtualKey, cx);
                     let draft = shell
                         .screens
@@ -442,6 +451,11 @@ pub(crate) fn questionnaire(
                 .justify("center")
                 .radius(TOUCH / 2.0)
                 .bg(if ready { t.accent } else { t.bg_hover })
+                .label(if ready {
+                    "Submit"
+                } else {
+                    "Submit, answer every question first"
+                })
                 .with_child(text("Submit").size(fs_md()).bold().fg(if ready {
                     t.text_on_accent
                 } else {
@@ -449,7 +463,7 @@ pub(crate) fn questionnaire(
                 }));
             if let Some(answers_map) = all_ready {
                 let submitted = approval.clone();
-                submit_btn = submit_btn.tap(move |shell, cx| {
+                submit_btn = submit_btn.press(t.accent_hover).tap(move |shell, cx| {
                     submit_questions(shell, &submitted, answers_map.clone(), cx);
                 });
             }
@@ -472,6 +486,7 @@ fn card(shell: &Shell, approval: &PendingApproval, cx: &App) -> Element {
         .find(target_chat_id)
         .map_or_else(|| UNTITLED.to_string(), title_of);
     let open_id = target_chat_id.to_string();
+    let open_label = format!("Open {chat}");
     let mut card = col()
         .with_key(format!("a:{}:{}", approval.chat_id, approval.id))
         .bg(t.bg_panel)
@@ -479,11 +494,12 @@ fn card(shell: &Shell, approval: &PendingApproval, cx: &App) -> Element {
         .pad(16.0)
         .gap(8.0)
         .with_child(
-            text(chat)
-                .size(fs_sm())
-                .fg(t.text_muted)
-                .lines(1)
-                .label("Open chat")
+            row()
+                .min_h(TOUCH)
+                .align("center")
+                .press(t.bg_hover)
+                .label(&open_label)
+                .with_child(text(chat).size(fs_sm()).fg(t.text_muted).lines(1).grow(1.0))
                 .tap(move |shell, cx| shell.open_chat(open_id.clone(), cx)),
         );
     if approval.secret {
@@ -520,17 +536,13 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .prop("animate_rows", true)
         .pad_h(16.0)
         .pad_top(8.0)
-        .pad_bottom(16.0)
-        .gap(12.0);
+        .pad_bottom(24.0)
+        .gap(16.0);
     if waiting.is_empty() {
-        list = list.with_child(
-            text("Nothing waiting. Agents that ask before they act show here.")
-                .size(fs_md())
-                .fg(t.text_muted)
-                .prop("text_align", "center")
-                .fill_w()
-                .pad_top(48.0),
-        );
+        list = list.with_child(crate::screens::chats::rows::empty_state(
+            "Nothing waiting. Agents that ask before they act show here.",
+            t,
+        ));
     }
     for approval in waiting {
         list = list.with_child(card(shell, approval, cx));

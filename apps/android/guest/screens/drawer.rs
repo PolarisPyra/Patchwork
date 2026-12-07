@@ -21,6 +21,8 @@ use crate::ui::{
 
 /// The height of one row in the menu.
 const ROW: f32 = TOUCH;
+const HEADING: f32 = 32.0;
+const THREAD: f32 = 40.0;
 /// The width of a chat row's trailing time or count.
 const TRAILING: f32 = 36.0;
 
@@ -31,7 +33,7 @@ pub(crate) struct State {
     query: String,
     /// Bumped to put `query` into the field.
     seq: u64,
-    /// The projects whose threads a tap on their heading folded away.
+    /// The projects whose chats a tap on their heading folded away.
     folded: HashSet<Option<String>>,
     folded_folders: HashSet<String>,
     /// What is being picked, while picking.
@@ -145,10 +147,15 @@ fn chat_row(
             .fg(if open { t.text_muted } else { t.text_subtle })
             .lines(1),
     );
-    let mut item = menu_row(format!("{section}:{}", chat.id), t).gap(match (kind, picked) {
-        (Kind::Listed, None) => 6.0,
-        _ => 12.0,
-    });
+    let mut item = menu_row(format!("{section}:{}", chat.id), t)
+        .h(match kind {
+            Kind::Listed => THREAD,
+            Kind::Found => ROW,
+        })
+        .gap(match (kind, picked) {
+            (Kind::Listed, None) => 6.0,
+            _ => 12.0,
+        });
     if let Some(on) = picked {
         item = item.with_child(check(on, t));
     }
@@ -164,7 +171,7 @@ fn chat_row(
             t,
         ))
         .with_child(trailing);
-    if open {
+    if open && picked.is_none() {
         item = item.bg(lit(t));
     }
     let (tap, hold) = (chat.id.clone(), chat.id.clone());
@@ -183,7 +190,9 @@ fn check(on: bool, t: &Theme) -> Element {
     } else {
         ("circle", t.text_subtle)
     };
-    icon(glyph, 20.0, tint).prop("appear", true)
+    icon(glyph, 20.0, tint)
+        .prop("appear", true)
+        .label(if on { "Selected" } else { "Not selected" })
 }
 
 /// The ids of the chats or projects, by `pick`, the menu shows now.
@@ -353,7 +362,8 @@ fn project_heading(
             if folded { "caret-right" } else { "caret-down" },
             12.0,
             t.text_muted,
-        ),
+        )
+        .label(if folded { "Collapsed" } else { "Expanded" }),
     };
     let title = row_title(
         name,
@@ -363,7 +373,7 @@ fn project_heading(
         t,
     );
     let left = row()
-        .h(36.0)
+        .h(HEADING)
         .pad_left(12.0)
         .pad_right(8.0)
         .radius(CONTROL_RADIUS)
@@ -391,19 +401,19 @@ fn project_heading(
             shell.refresh();
         })
     };
-    let mut item = row().with_key(key).h(36.0).with_child(left);
+    let mut item = row().with_key(key).h(HEADING).with_child(left);
     if picked.is_none()
         && let Some(id) = project
     {
         item = item.with_child(
             row()
                 .with_key(format!("project-new:{id}"))
-                .w(36.0)
-                .h(36.0)
+                .w(ROW)
+                .h(HEADING)
                 .justify("center")
                 .radius(CONTROL_RADIUS)
                 .press(t.bg_hover)
-                .label("New task")
+                .label(&format!("New task in {name}"))
                 .with_child(icon("plus", 16.0, t.text_muted))
                 .tap(move |shell, cx| shell.go_to(Place::NewChat(Some(id.clone()), None), cx)),
         );
@@ -437,19 +447,22 @@ fn folder_heading(
         t,
     );
     let left = row()
-        .h(36.0)
+        .h(HEADING)
         .pad_left(20.0)
         .pad_right(8.0)
         .radius(CONTROL_RADIUS)
         .press(t.bg_hover)
         .gap(6.0)
         .grow(1.0)
-        .with_child(icon(
-            if folded { "caret-right" } else { "caret-down" },
-            11.0,
-            t.text_muted,
-        ))
-        .with_child(icon("folder-simple", 15.0, t.text_muted))
+        .with_child(
+            icon(
+                if folded { "caret-right" } else { "caret-down" },
+                12.0,
+                t.text_muted,
+            )
+            .label(if folded { "Collapsed" } else { "Expanded" }),
+        )
+        .with_child(icon("folder-simple", 14.0, t.text_muted))
         .with_child(title)
         .tap(move |shell, _| {
             shell.screens.drawer.fold_folder(toggle_id.clone());
@@ -457,17 +470,17 @@ fn folder_heading(
         });
     row()
         .with_key(format!("folder:{folder_id}"))
-        .h(36.0)
+        .h(HEADING)
         .with_child(left)
         .with_child(
             row()
                 .with_key(format!("folder-new:{folder_id}"))
-                .w(36.0)
-                .h(36.0)
+                .w(ROW)
+                .h(HEADING)
                 .justify("center")
                 .radius(CONTROL_RADIUS)
                 .press(t.bg_hover)
-                .label("New task in folder")
+                .label(&format!("New task in {name}"))
                 .with_child(icon("plus", 16.0, t.text_muted))
                 .tap(move |shell, cx| {
                     shell.go_to(
@@ -523,15 +536,6 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
         .count();
     let now = now_ms();
     let mut body = vec![
-        place(
-            "projects",
-            "folder-simple",
-            "Projects",
-            0,
-            false,
-            Place::Projects,
-            t,
-        ),
         place(
             "approvals",
             "bell",
