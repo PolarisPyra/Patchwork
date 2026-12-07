@@ -393,9 +393,7 @@ pub fn models(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if Session::get(cx).agents.list.is_empty() {
-        Session::load_agents(cx);
-    }
+    Session::load_agents(cx);
     with(cx, |this, cx| {
         this.menu = None;
         this.rename = None;

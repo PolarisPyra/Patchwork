@@ -60,9 +60,7 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
         return;
     };
     loom_android::call("keyboard_hide", "");
-    if Session::get(cx).agents.list.is_empty() {
-        Session::load_agents(cx);
-    }
+    Session::load_agents(cx);
     browse(shell, agent, cx);
 }
 
