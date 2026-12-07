@@ -33,6 +33,7 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
     client::Chat {
         id: chat.id.clone(),
         project_id: chat.project_id.clone(),
+        folder_id: chat.folder_id.clone(),
         title: chat.title.clone(),
         agent: agent_id(chat.agent),
         model: chat.model.clone(),

@@ -13,7 +13,7 @@ use crate::ui::Cx;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Place {
     /// Start a chat in this project, or with `None` in no project.
-    NewChat(Option<String>),
+    NewChat(Option<String>, Option<String>),
     /// Open this chat.
     OpenChat(String),
     /// Show this project's chats, or with `None` the chats in no project.
@@ -37,7 +37,7 @@ impl Shell {
     pub(crate) fn go_to(&mut self, place: Place, cx: &mut Cx<'_>) {
         self.close_drawer();
         match place {
-            Place::NewChat(project) => self.new_chat(project, true, cx),
+            Place::NewChat(project, folder) => self.new_chat(project, folder, true, cx),
             Place::OpenChat(chat_id) => {
                 if Session::get(cx).chats.is_open(&chat_id) && self.nav.shown == Screen::Chat {
                     return;
@@ -76,14 +76,20 @@ impl Shell {
 
     /// Begins a chat in `project`, or in none, and shows it: over the shown screen, or with
     /// `first` as the first screen. The Patchwork makes the chat when its first message is sent.
-    pub(crate) fn new_chat(&mut self, project: Option<String>, first: bool, cx: &mut Cx<'_>) {
+    pub(crate) fn new_chat(
+        &mut self,
+        project: Option<String>,
+        folder: Option<String>,
+        first: bool,
+        cx: &mut Cx<'_>,
+    ) {
         self.leave_chat(cx);
         if first {
             self.restart(Screen::Chat, cx);
         } else {
             self.open(Screen::Chat, cx);
         }
-        Session::start_draft(project, cx);
+        Session::start_draft(project, folder, cx);
     }
 
     /// Closes the open chat, or the one begun and not sent, as the chat screen goes.

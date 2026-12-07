@@ -151,9 +151,7 @@ impl Workspace {
         self.dialogs_mut(cx, |d| d.palette = None);
         match action {
             Some(Action::NewChat) => self.new_chat_in(None, None, window, cx),
-            Some(Action::NewTask(id, folder)) => {
-                self.new_chat_in(Some(id), folder.as_deref(), window, cx);
-            }
+            Some(Action::NewTask(id)) => self.new_chat_in(Some(id), None, window, cx),
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),

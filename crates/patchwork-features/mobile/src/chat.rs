@@ -341,7 +341,7 @@ impl ChatScreen {
                     self.picked_chats.clear();
                     self.draft
                         .update(cx, |draft, cx| draft.set_value("", window, cx));
-                    Session::start_draft(project, cx);
+                    Session::start_draft(project, None, cx);
                     cx.notify();
                     return;
                 }

@@ -633,65 +633,6 @@ pub trait SessionExt: ChatWindow {
         }
     }
 
-    fn pick_location(
-        &mut self,
-        project: Option<String>,
-        folder: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let folder = if project.is_some() { folder } else { None };
-        let empty = self
-            .chat
-            .as_ref()
-            .filter(|c| c.messages.is_empty() && c.parent.is_none())
-            .map(|c| (c.id.clone(), c.project_id.clone(), c.folder_id.clone()));
-        let Some((id, old_project, old_folder)) = empty else {
-            if self
-                .chat
-                .as_ref()
-                .is_some_and(|c| c.project_id == project && c.folder_id == folder)
-            {
-                return;
-            }
-            return self.new_chat_in(project, folder.as_deref(), window, cx);
-        };
-        if old_project == project && old_folder == folder {
-            return;
-        }
-        let updated = match self
-            .core
-            .chats()
-            .relocate(&id, project.as_deref(), folder.as_deref())
-        {
-            Ok(chat) => chat,
-            Err(e) => {
-                log::warn!(error:% = e; "could not move the empty chat: {{error}}");
-                return;
-            }
-        };
-        if old_project != updated.project_id
-            && let Some(layout) = self.layouts.get_mut(&old_project)
-            && let Some(pane_id) = layout.pane_of(&id)
-            && let Some(pane) = layout.pane_mut(pane_id)
-        {
-            pane.tabs.retain(|t| t != &id);
-            if pane.shown.as_deref() == Some(id.as_str()) {
-                pane.shown = pane.tabs.last().cloned();
-            }
-        }
-        self.remember_project(project, cx);
-        self.reload(cx);
-        self.reveal_chat(&updated.id, cx);
-        let editor = self.composer.read(cx).editor.clone();
-        window.focus(&editor.read(cx).focus_handle(cx), cx);
-        if old_project != updated.project_id
-            && self.core.asks_granular(updated.project_id.as_deref())
-        {
-            self.ask_granular(updated.id, window, cx);
-        }
-    }
-
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(chat) = &self.chat
             && let Err(e) = self.core.chats().stop_with_goal(&chat.id)

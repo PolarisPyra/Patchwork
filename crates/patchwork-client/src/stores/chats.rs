@@ -23,6 +23,7 @@ pub struct ChatsStore {
 pub struct Draft {
     /// The project the chat is made in; `None` for no project.
     pub project_id: Option<String>,
+    pub folder_id: Option<String>,
     /// The agent's id the chat is made on; the Patchwork's default when `None`.
     pub agent: Option<String>,
     /// The model the chat is made on; the agent's default when `None`.

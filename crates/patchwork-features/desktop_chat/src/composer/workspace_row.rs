@@ -16,15 +16,18 @@ use super::menus::Menu;
 
 /// What the row shows, read from the workspace before it is built.
 pub(super) struct WorkspaceState {
+    /// The project's name and folder, or none for a chat in no project.
     pub project: Option<(String, String)>,
-    pub folder: Option<String>,
+    /// The worktree picker and the worktree's status, which the web's row lacks.
     pub worktree_pick: AnyElement,
     pub worktree: Option<AnyElement>,
     pub goal_seconds: Option<u64>,
+    /// The tasks button, while the turn has a plan.
     pub plan: Option<AnyElement>,
 }
 
 impl Composer {
+    /// The workspace row.
     pub(super) fn workspace_row(
         &mut self,
         s: WorkspaceState,
@@ -34,10 +37,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Div {
         let fg = t.text;
-        let name = match (&s.project, &s.folder) {
-            (Some((project, _)), Some(folder)) => format!("{project} / {folder}"),
-            (Some((project, _)), None) => project.clone(),
-            (None, _) => "No project".to_owned(),
+        let name = match &s.project {
+            Some((name, _)) => name.clone(),
+            None => "No project".to_owned(),
         };
         let project = patchwork_design_theme::button("project")
             .custom(ButtonCustomVariant::new(cx).foreground(fg))

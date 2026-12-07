@@ -164,7 +164,7 @@ impl Shell {
         if paired != self.paired {
             self.paired = paired;
             if paired {
-                self.new_chat(None, true, cx);
+                self.new_chat(None, None, true, cx);
             } else {
                 self.haptics = None;
                 self.restart(Screen::Pairing, cx);

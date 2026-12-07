@@ -173,20 +173,40 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             (Some(_), None) => rows::list_item(key, content, t),
             (None, id) => {
                 let open = id.clone();
-                let item = rows::list_item(key, content, t).tap(move |shell, cx| {
-                    chats::show(shell, open.clone(), cx);
-                    shell.open(Screen::Chats, cx);
-                });
                 match id {
-                    Some(id) => item.long_press(move |shell, cx| toggle(shell, &id, cx)),
-                    None => item,
+                    Some(id) => {
+                        let new_in = id.clone();
+                        let hold = id;
+                        let body = crate::ui::row()
+                            .gap(4.0)
+                            .with_child(content.grow(1.0))
+                            .with_child(icon_button(
+                                "plus",
+                                "New task",
+                                t.text_muted,
+                                cx,
+                                move |shell, cx| {
+                                    shell.new_chat(Some(new_in.clone()), None, false, cx);
+                                },
+                            ));
+                        rows::list_item(key, body, t)
+                            .tap(move |shell, cx| {
+                                chats::show(shell, open.clone(), cx);
+                                shell.open(Screen::Chats, cx);
+                            })
+                            .long_press(move |shell, cx| toggle(shell, &hold, cx))
+                    }
+                    None => rows::list_item(key, content, t).tap(move |shell, cx| {
+                        chats::show(shell, open.clone(), cx);
+                        shell.open(Screen::Chats, cx);
+                    }),
                 }
             }
         };
         list = list.with_child(item);
     }
     let new = icon_button("note-pencil", "New chat", t.text, cx, |shell, cx| {
-        shell.new_chat(None, false, cx);
+        shell.new_chat(None, None, false, cx);
     });
     let ids = picked_ids(shell, cx);
     let bar = if picked.is_some() && !session.projects.list.is_empty() {

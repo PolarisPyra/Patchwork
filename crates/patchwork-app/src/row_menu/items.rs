@@ -354,50 +354,17 @@ impl Workspace {
         grouped([split, view, swap, close])
     }
 
+    /// The tab add button's menu: a new task, then each of the project's tasks with no tab.
     fn tab_items(&self, project: Option<&str>, cx: &gpui::App) -> Vec<Item> {
-        let current_folder = self
-            .chat
-            .as_ref()
-            .filter(|c| c.project_id.as_deref() == project)
-            .and_then(|c| c.folder_id.clone());
-        let mut head = vec![Item::new(
+        let new = Item::new(
             if project.is_some() {
                 "New task"
             } else {
                 "New chat"
             },
             IconName::Plus,
-            Act::NewTaskTab(current_folder),
-        )];
-        if let Some(pid) = project {
-            let folders: Vec<_> = AppState::get(cx)
-                .projects
-                .iter()
-                .filter(|f| f.project_id == pid)
-                .collect();
-            if !folders.is_empty() {
-                let root = vec![Item::new(
-                    "Project root",
-                    IconName::Folder,
-                    Act::NewTaskTab(None),
-                )];
-                let folder_items = folders
-                    .into_iter()
-                    .map(|f| {
-                        Item::new(
-                            f.name.clone(),
-                            IconName::FolderSimple,
-                            Act::NewTaskTab(Some(f.id.clone())),
-                        )
-                    })
-                    .collect();
-                head.push(Item::submenu(
-                    "New task in…",
-                    IconName::FolderSimple,
-                    grouped([root, folder_items]),
-                ));
-            }
-        }
+            Act::NewTaskTab,
+        );
         let tasks = self
             .untabbed_tasks(project, cx)
             .into_iter()
@@ -411,7 +378,7 @@ impl Workspace {
                 Item::new(label, IconName::ChatCircle, Act::OpenTab(c.id.clone()))
             })
             .collect();
-        grouped([head, tasks])
+        grouped([vec![new], tasks])
     }
 
     /// Adds the rows for `items` to `menu`, each acting on `target` in this window.
@@ -582,8 +549,8 @@ impl Workspace {
                     .collect();
                 return self.open_side_by_side(&ids, cx);
             }
-            (Target::Tabs(project), Act::NewTaskTab(folder)) => {
-                return self.new_task_tab(project.clone(), folder.as_deref(), window, cx);
+            (Target::Tabs(project), Act::NewTaskTab) => {
+                return self.new_task_tab(project.clone(), window, cx);
             }
             (Target::Layouts, Act::Preset(preset)) => return self.apply_preset(*preset, cx),
             (Target::Layouts, Act::Layout(name)) => return self.apply_named_layout(name, cx),

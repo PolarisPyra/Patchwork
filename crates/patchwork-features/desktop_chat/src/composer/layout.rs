@@ -317,16 +317,8 @@ impl Composer {
             .unwrap_or_default();
         let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
-        let folder = chat.and_then(|t| t.folder_id.as_deref()).and_then(|id| {
-            AppState::get(cx)
-                .projects
-                .iter()
-                .find(|f| f.id == id)
-                .map(|f| f.name.clone())
-        });
         let row = WorkspaceState {
             project,
-            folder,
             worktree_pick,
             worktree,
             goal_seconds,

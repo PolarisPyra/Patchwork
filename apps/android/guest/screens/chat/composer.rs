@@ -17,7 +17,7 @@ use patchwork_protocol::messages::{
 
 use super::messages::{is_image_name, single_line, tool_label};
 use super::chips::with_chips;
-use super::{Picked, Sheet, State, commands, gate, mention, models, running};
+use super::{Picked, Sheet, State, commands, gate, mention, models, projects, running};
 use crate::shell::Shell;
 use crate::ui::markdown;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, spacer, text};
@@ -364,14 +364,18 @@ fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         match text.to_ascii_lowercase().as_str() {
             "/new" | "/clear" => {
                 haptic(Haptic::VirtualKey, cx);
-                let project = Session::get(cx)
-                    .chats
-                    .open_chat()
-                    .and_then(|chat| chat.project_id.clone());
+                let session = Session::get(cx);
+                let (project, folder) = if let Some(chat) = session.chats.open_chat() {
+                    (chat.project_id.clone(), chat.folder_id.clone())
+                } else if let Some(draft) = session.chats.draft.as_ref() {
+                    (draft.project_id.clone(), draft.folder_id.clone())
+                } else {
+                    (None, None)
+                };
                 let state = &mut shell.screens.chat;
                 state.draft.clear();
                 state.seq += 1;
-                shell.new_chat(project, false, cx);
+                shell.new_chat(project, folder, false, cx);
                 return;
             }
             "/model" => {
@@ -997,6 +1001,31 @@ pub(super) fn agent_mark(agent: &str, side: f32, fg: Hsla) -> Option<Element> {
     }
 }
 
+fn project_chip(cx: &App) -> Option<Element> {
+    let t = theme(cx);
+    if Session::get(cx).projects.list.is_empty() {
+        return None;
+    }
+    let name = projects::short_label(cx)?;
+    Some(
+        row()
+            .with_key("project")
+            .h(DISC)
+            .pad_h(12.0)
+            .gap(6.0)
+            .radius(DISC / 2.0)
+            .bg(t.bg_selected_muted)
+            .press(t.bg_hover)
+            .label("Choose project")
+            .with_child(icon("folder-simple", QUIET_GLYPH, t.text_muted))
+            .with_child(text(name).size(fs_sm()).fg(t.text).lines(1))
+            .tap(|shell, cx| {
+                haptic(Haptic::VirtualKey, cx);
+                projects::open(shell, cx);
+            }),
+    )
+}
+
 /// The chip naming the chat's model, which opens the model picker.
 fn model_chip(cx: &App) -> Option<Element> {
     let t = theme(cx);
@@ -1108,8 +1137,13 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .pad_h(SIDE)
         .gap(8.0)
         .with_child(add_button(cx));
-    if !pill && let Some(chip) = model_chip(cx) {
-        controls = controls.with_child(chip);
+    if !pill {
+        if let Some(chip) = project_chip(cx) {
+            controls = controls.with_child(chip);
+        }
+        if let Some(chip) = model_chip(cx) {
+            controls = controls.with_child(chip);
+        }
     }
     controls = controls
         .with_child(spacer().with_key("controls-spacer"))

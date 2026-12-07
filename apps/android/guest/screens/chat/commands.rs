@@ -64,14 +64,18 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
                     haptic(Haptic::VirtualKey, cx);
                     match name {
                         "/new" | "/clear" => {
-                            let project = Session::get(cx)
-                                .chats
-                                .open_chat()
-                                .and_then(|chat| chat.project_id.clone());
+                            let session = Session::get(cx);
+                            let (project, folder) = if let Some(chat) = session.chats.open_chat() {
+                                (chat.project_id.clone(), chat.folder_id.clone())
+                            } else if let Some(draft) = session.chats.draft.as_ref() {
+                                (draft.project_id.clone(), draft.folder_id.clone())
+                            } else {
+                                (None, None)
+                            };
                             let state = &mut shell.screens.chat;
                             state.draft.clear();
                             state.seq += 1;
-                            shell.new_chat(project, false, cx);
+                            shell.new_chat(project, folder, false, cx);
                         }
                         "/model" => {
                             let state = &mut shell.screens.chat;
