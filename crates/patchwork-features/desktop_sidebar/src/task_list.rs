@@ -267,9 +267,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     IconName::Plus,
                     &t,
                 )
-                .opacity(0.)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .focus(|s| s.opacity(1.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.new_chat_in(Some(task_id.clone()), None, cx);
@@ -284,6 +281,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
             .pl_1p5()
+            .pr_0p5()
             .gap_1()
             .child(name)
             .child(div().flex_none().text_color(t.text_muted).child(icon(
@@ -414,6 +412,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
                     .pl_2p5()
+                    .pr_0p5()
                     .child(group_icon(IconName::FolderSimple, &t))
                     .child(name)
                     .child(fold_caret(open, &t))
