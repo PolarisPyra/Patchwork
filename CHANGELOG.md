@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.28] - 2026-12-07
+
+## What's Changed
+* feat: status on sidebar titles, native Android dialogs, selection and Markdown by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/575
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.27...26.12.28
+
 ## [26.12.27] - 2026-12-06
 
 ## What's Changed
