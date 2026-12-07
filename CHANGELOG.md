@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.29] - 2026-12-07
+
+## What's Changed
+* fix: list new API providers in model pickers without a restart by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/576
+* fix: align the sidebar project + and keep it visible by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/577
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.28...26.12.29
+
 ## [26.12.28] - 2026-12-07
 
 ## What's Changed
