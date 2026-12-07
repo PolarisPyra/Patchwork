@@ -139,6 +139,7 @@ pub struct Composer {
     /// Each agent's models, read off the main thread, and again when a CLI is installed or updated.
     pub(super) models: HashMap<AgentKind, Vec<ModelOption>>,
     clis: u64,
+    api_providers: u64,
     pub(super) draft: Draft,
     pub(super) menu: Option<Menu>,
     /// Where the press that last closed a menu by landing outside it was, so the same press on
@@ -218,13 +219,19 @@ impl Composer {
             // The caret moving changes the word a menu is for.
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.observe_global::<AppState>(|this: &mut Self, cx| {
-                let clis = AppState::get(cx).clis;
+                let (clis, api_providers) = {
+                    let state = AppState::get(cx);
+                    (state.clis, state.api_providers)
+                };
                 if clis != this.clis {
                     this.clis = clis;
                     for kind in patchwork_design_theme::logos::AGENT_KINDS {
                         load_models(kind, cx);
                     }
+                } else if api_providers != this.api_providers {
+                    load_models(AgentKind::Api, cx);
                 }
+                this.api_providers = api_providers;
             }),
         ];
         // The saved favourites, read off the UI thread.
@@ -251,6 +258,7 @@ impl Composer {
             attachments: Vec::new(),
             models: HashMap::new(),
             clis: AppState::get(cx).clis,
+            api_providers: AppState::get(cx).api_providers,
             draft: Draft {
                 agent: None,
                 model: None,
@@ -284,13 +292,15 @@ impl Composer {
         self.models.get(&kind).map(Vec::as_slice)
     }
 
-    /// Asks again for the models of each of `agents` that offered only its CLI default.
+    /// Asks again for the models of each of `agents` that offered only its CLI default, and
+    /// always for the API agent, whose providers can change while the app runs.
     ///
     /// A CLI installed after the composer was made, as during onboarding, listed nothing but
     /// "Default" when the composer first asked.
     pub(super) fn reload_bare_models(&self, agents: &[AgentKind], cx: &mut Context<Self>) {
         for &kind in agents {
-            if self.models_of(kind).is_none_or(|models| models.len() <= 1) {
+            if kind == AgentKind::Api || self.models_of(kind).is_none_or(|models| models.len() <= 1)
+            {
                 load_models(kind, cx);
             }
         }

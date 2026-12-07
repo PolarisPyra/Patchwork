@@ -64,6 +64,8 @@ pub struct AppState {
     pub error: Option<String>,
     /// Counts the agent CLIs installed or updated since launch, so views reading a CLI read it again.
     pub clis: u64,
+    /// Counts the API provider saves and removals since launch, so model pickers list them again.
+    pub api_providers: u64,
 }
 
 impl Global for AppState {}
@@ -89,6 +91,7 @@ impl AppState {
             chat_apps: ChatAppsStore::read(&core),
             error: None,
             clis: 0,
+            api_providers: 0,
             core,
         }
     }

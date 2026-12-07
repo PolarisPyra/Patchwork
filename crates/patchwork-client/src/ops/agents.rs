@@ -3,6 +3,7 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::{App, BorrowAppContext as _};
+use patchwork_model::provider::AgentKind;
 use patchwork_protocol::NoParams;
 use patchwork_protocol::app::AgentParams;
 use patchwork_protocol::chats::UpdateChatParams;
@@ -25,10 +26,12 @@ impl Session {
         });
     }
 
-    /// Loads the models agent `agent` offers, unless they are loaded or on their way.
+    /// Loads the models agent `agent` offers, unless they are loaded or on their way. The API
+    /// agent's are loaded again each time, since its providers can change while the app runs.
     pub fn load_models(agent: String, cx: &mut App) {
         let agents = &Self::get(cx).agents;
-        if agents.models.contains_key(&agent) || agents.loading.contains(&agent) {
+        let refreshes = agent == AgentKind::Api.identity().id;
+        if (agents.models.contains_key(&agent) && !refreshes) || agents.loading.contains(&agent) {
             return;
         }
         cx.update_global::<Self, _>(|session, _| {

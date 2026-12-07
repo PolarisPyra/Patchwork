@@ -179,6 +179,7 @@ impl SettingsDialog {
             api::list,
             |d, list, cx| {
                 patchwork_design_theme::logos::reload_api_providers();
+                AppState::update(cx, |s| s.api_providers += 1);
                 let usable = list
                     .iter()
                     .any(|p| p.provider.enabled && !p.provider.models.is_empty());
