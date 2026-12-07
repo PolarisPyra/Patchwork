@@ -19,6 +19,7 @@ use super::messages::{is_image_name, single_line, tool_label};
 use super::chips::with_chips;
 use super::{Picked, Sheet, State, commands, gate, mention, models, running};
 use crate::shell::Shell;
+use crate::ui::markdown;
 use crate::ui::{Cx, Ui as _, col, color, icon, input, row, spacer, text};
 
 /// What the field shows while it is empty.
@@ -649,10 +650,7 @@ fn plan_steps_list(steps: &[PlanStep], cx: &App) -> Element {
                 .gap(8.0)
                 .with_child(icon(glyph, 14.0, tint))
                 .with_child(
-                    text(step.text.trim().to_string())
-                        .size(fs_sm())
-                        .fg(fg)
-                        .grow(1.0),
+                    markdown::inline(step.text.trim(), fs_sm(), fg, false, false, cx).grow(1.0),
                 ),
         );
     }

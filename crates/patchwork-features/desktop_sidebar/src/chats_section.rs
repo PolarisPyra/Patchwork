@@ -33,10 +33,10 @@ pub(crate) fn chats_section(
         out.push(empty_row("No chats yet", &t).into_any_element());
         return out;
     }
-    let mut list = div().flex_none().ml(px(-8.)).mr(px(-8.));
+    let mut list = div().flex_none().mx(px(-8.));
     for th in chats {
         rows.push(Row::Chat(th.id.clone()));
-        list = list.child(chat_row(w, th, 1, selected, cx));
+        list = list.child(chat_row(w, th, 0, selected, cx));
     }
     out.push(list.into_any_element());
     out

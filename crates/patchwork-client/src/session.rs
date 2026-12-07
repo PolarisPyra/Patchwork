@@ -149,6 +149,7 @@ struct Behind {
     approvals: bool,
     /// The chats whose messages are.
     chats: Vec<String>,
+    mark_read: Vec<String>,
 }
 
 impl Session {
@@ -213,6 +214,9 @@ impl Session {
                     }
                     for chat_id in behind.chats {
                         Self::load_messages(chat_id, cx);
+                    }
+                    for chat_id in behind.mark_read {
+                        Self::mark_read(chat_id, cx);
                     }
                 });
             }
@@ -674,17 +678,7 @@ impl Session {
             if self.order.loading > 0 {
                 self.order.since.push((at, push.clone()));
             }
-            if let Some((chat_id, reload_approvals)) = self.apply(push) {
-                if reload_approvals {
-                    behind.approvals = true;
-                }
-                if let Some(chat_id) = chat_id
-                    && !self.order.messages_loading.contains(&chat_id)
-                    && !behind.chats.contains(&chat_id)
-                {
-                    behind.chats.push(chat_id);
-                }
-            }
+            self.apply(push, &mut behind);
         }
         behind
     }
@@ -693,9 +687,10 @@ impl Session {
     /// just loaded and so lost them.
     fn take_again(&mut self, loaded: &Loaded, at: u64) {
         let since = std::mem::take(&mut self.order.since);
+        let mut ignored = Behind::default();
         for (came, push) in &since {
             if *came > at && loaded.takes(push) {
-                let _ = self.apply(push.clone());
+                self.apply(push.clone(), &mut ignored);
             }
         }
         self.order.since = since;
@@ -713,9 +708,22 @@ impl Session {
 
     /// Takes in one push, handing each part to its store. Returns the chat whose messages the
     /// push showed to be behind, to load again.
-    fn apply(&mut self, push: Push) -> Option<(Option<String>, bool)> {
+    fn apply(&mut self, push: Push, behind: &mut Behind) {
         match push {
-            Push::ChatUpserted(chat) => self.chats.upsert(chat),
+            Push::ChatUpserted(mut chat) => {
+                if self.chats.is_open(&chat.id) {
+                    self.chats.clear_local_unread(&chat.id);
+                    if chat.unread {
+                        chat.unread = false;
+                        if !behind.mark_read.contains(&chat.id) {
+                            behind.mark_read.push(chat.id.clone());
+                        }
+                    }
+                } else {
+                    self.chats.reconcile_unread(&mut chat);
+                }
+                self.chats.upsert(chat);
+            }
             Push::ChatDeleted(gone) => {
                 self.approvals.forget_chat(&gone.id);
                 self.messages.forget(&gone.id);
@@ -733,7 +741,7 @@ impl Session {
                     self.messages.upsert_kept(message);
                 }
                 if unlisted {
-                    return Some((None, true));
+                    behind.approvals = true;
                 }
             }
             Push::MessageAppended(appended) => {
@@ -741,8 +749,11 @@ impl Session {
                 let stale_kept = !open
                     && self.messages.has_kept(&appended.chat_id)
                     && !self.order.messages_at.contains_key(&appended.chat_id);
-                if stale_kept || self.messages.append(open, &appended) == Appended::Missed {
-                    return Some((Some(appended.chat_id), false));
+                if (stale_kept || self.messages.append(open, &appended) == Appended::Missed)
+                    && !self.order.messages_loading.contains(&appended.chat_id)
+                    && !behind.chats.contains(&appended.chat_id)
+                {
+                    behind.chats.push(appended.chat_id);
                 }
             }
             Push::MessageDeleted(gone) => {
@@ -750,7 +761,6 @@ impl Session {
                 self.approvals.forget_message(&gone.id);
             }
         }
-        None
     }
 }
 /// The time now, in milliseconds since the Unix epoch, as the Patchwork stamps its chats.

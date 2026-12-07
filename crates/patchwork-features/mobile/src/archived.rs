@@ -131,7 +131,7 @@ impl Render for ArchivedScreen {
                 .px_4()
                 .py_2p5()
                 .when(lit, |item| item.bg(crate::shared::lit(&t)))
-                .child(chat_row(chat, 0, now, &t))
+                .child(chat_row(chat, 0, now, &t, cx))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ArchivedEvent::Open(id.clone()))));
             rows.push(div().relative().child(item).child(on_hold(hold(chat))));
         }

@@ -103,6 +103,13 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 this.go_forward(cx);
             },
         ))
+        .on_action(cx.listener(
+            |this, _: &patchwork_design_theme::actions::NextAttentionChat, _, cx| {
+                if !this.covered(cx) {
+                    this.open_next_attention(cx);
+                }
+            },
+        ))
         // The mouse's side buttons go back and forward, as in a browser.
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),

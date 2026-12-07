@@ -16,22 +16,29 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.method.ArrowKeyMovementMethod
 import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.QuoteSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
@@ -63,6 +70,7 @@ object Loom {
     const val DRAWER = 11
     const val DISMISS = 12
     const val SWIPE = 13
+    const val POPUP = 14
     private const val ARRIVE_MS = 150L
     private const val MORPH_MS = 330L
     private const val APPEAR_FROM = 0.6f
@@ -75,6 +83,10 @@ object Loom {
     private const val L_SCROLL = 16
 
     private const val CHIP = 32
+    private const val SCALE = 64
+    private const val MUTED = 128
+    private const val QUOTE = 256
+    private const val MARGIN = 512
 
     private const val K_TEXT = 3
     private const val K_IMAGE = 4
@@ -196,7 +208,10 @@ object Loom {
         var links: String? = null
         var linkColor: Int? = null
         var codeBackground: Int? = null
+        var mutedColor: Int? = null
+        var quoteColor: Int? = null
         var chipRadius = 0f
+        var lastTextKey: String? = null
         var src: String? = null
         var tint: Int? = null
         var value: String? = null
@@ -221,6 +236,7 @@ object Loom {
         var inputKind = "text"
         var multiline = false
         var maxLines = 0
+        var selectable = false
     }
 
     private fun node(view: View): N? {
@@ -273,7 +289,7 @@ object Loom {
         val view: View
         when (kind) {
             K_TEXT -> {
-                val text = TextView(cx)
+                val text = ShimmerTextView(cx)
                 text.includeFontPadding = false
                 view = text
             }
@@ -725,11 +741,34 @@ object Loom {
                 n.codeBackground = value as? Int
                 n.dirtyText = true
             }
+            "muted_color" -> {
+                n.mutedColor = value as? Int
+                n.dirtyText = true
+            }
+            "quote_color" -> {
+                n.quoteColor = value as? Int
+                n.dirtyText = true
+            }
             "chip_radius" -> {
                 n.chipRadius = px(num(value, 0f)).toFloat()
                 n.dirtyText = true
             }
             "foreground" -> view.setTextColor(if (value is Int) value else Color.BLACK)
+            "shimmer" -> {
+                if (view is ShimmerTextView) {
+                    view.setShimmer(true == value)
+                }
+            }
+            "shimmer_highlight" -> {
+                if (view is ShimmerTextView && value is Int) {
+                    view.setShimmerHighlight(value)
+                }
+            }
+            "shimmer_fallback" -> {
+                if (view is ShimmerTextView && value is Int) {
+                    view.setShimmerFallback(value)
+                }
+            }
             "caret_color" -> {
                 if (view is EditText && value is Int) {
                     caret(view, value)
@@ -776,7 +815,15 @@ object Loom {
                     } else {
                         Gravity.START
                     }
-            "selectable" -> view.setTextIsSelectable(true == value)
+            "selectable" -> {
+                val want = true == value
+                if (want != n.selectable) {
+                    n.selectable = want
+                    view.setTextIsSelectable(want)
+                    n.dirtyText = true
+                    n.dirtyListen = true
+                }
+            }
             "value" -> {
                 n.value = value as? String ?: ""
                 n.dirtyInput = true
@@ -919,9 +966,10 @@ object Loom {
 
     private fun listen(view: View, n: N) {
         val id = n.id
+        val keepSelect = view is TextView && view !is EditText && n.selectable
         if ((n.listen and L_ACTIVATE) != 0) {
             view.setOnClickListener { send(id, ACTIVATE, null, 0f, 0f) }
-        } else if (view !is EditText) {
+        } else if (view !is EditText && !keepSelect) {
             view.setOnClickListener(null)
             view.isClickable = false
         }
@@ -930,7 +978,7 @@ object Loom {
                 send(id, LONG, null, 0f, 0f)
                 true
             }
-        } else if (view !is EditText) {
+        } else if (view !is EditText && !keepSelect) {
             view.setOnLongClickListener(null)
             view.isLongClickable = false
         }
@@ -978,12 +1026,58 @@ object Loom {
         }
     }
 
+    private fun snapParagraph(text: String, rawStart: Int, rawEnd: Int): Pair<Int, Int> {
+        val len = text.length
+        var s = rawStart.coerceIn(0, len)
+        var e = rawEnd.coerceIn(s, len)
+        while (s > 0 && text[s - 1] != '\n') {
+            s--
+        }
+        if (e < len && (e == s || text[e - 1] != '\n')) {
+            val next = text.indexOf('\n', e)
+            e = if (next >= 0) next + 1 else len
+        }
+        return Pair(s, e)
+    }
+
     private fun spans(view: TextView, n: N) {
         val text = n.text ?: ""
         val runs = n.runs
+        val reportLinks = (n.listen and L_TEXT) != 0
+        val key =
+            buildString {
+                append(text)
+                append('\u0000')
+                append(runs ?: "")
+                append('\u0000')
+                append(n.links ?: "")
+                append('\u0000')
+                append(n.linkColor)
+                append(',')
+                append(n.codeBackground)
+                append(',')
+                append(n.mutedColor)
+                append(',')
+                append(n.quoteColor)
+                append(',')
+                append(n.chipRadius)
+                append(',')
+                append(n.selectable)
+                append(',')
+                append(reportLinks)
+            }
+        if (key == n.lastTextKey) {
+            return
+        }
+        n.lastTextKey = key
         if (runs == null || runs.isEmpty()) {
-            view.text = text
-            view.movementMethod = null
+            if (n.selectable) {
+                view.setText(text, TextView.BufferType.SPANNABLE)
+                view.movementMethod = ArrowKeyMovementMethod.getInstance()
+            } else {
+                view.text = text
+                view.movementMethod = null
+            }
             return
         }
         val spannable = SpannableString(text)
@@ -1006,7 +1100,49 @@ object Loom {
             } catch (bad: NumberFormatException) {
                 continue
             }
+            if (start >= end) {
+                continue
+            }
             val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            if ((style and QUOTE) != 0) {
+                val (pStart, pEnd) = snapParagraph(text, start, end)
+                if (pEnd > pStart) {
+                    val stripeColor = n.quoteColor ?: Color.GRAY
+                    spannable.setSpan(
+                        QuoteSpan(stripeColor, px(2.5f), px(12f)),
+                        pStart,
+                        pEnd,
+                        flags,
+                    )
+                }
+            }
+            if ((style and MARGIN) != 0 && parts.size >= 5) {
+                val firstDp = parts[3].toFloatOrNull()
+                val restDp = parts[4].toFloatOrNull()
+                if (firstDp != null && restDp != null) {
+                    val (pStart, pEnd) = snapParagraph(text, start, end)
+                    if (pEnd > pStart) {
+                        spannable.setSpan(
+                            LeadingMarginSpan.Standard(px(firstDp), px(restDp)),
+                            pStart,
+                            pEnd,
+                            flags,
+                        )
+                    }
+                }
+            }
+            if ((style and SCALE) != 0 && parts.size >= 4) {
+                val pct = parts[3].toIntOrNull()
+                if (pct != null && pct > 0) {
+                    spannable.setSpan(RelativeSizeSpan(pct / 100f), start, end, flags)
+                }
+            }
+            if ((style and MUTED) != 0) {
+                val muted = n.mutedColor
+                if (muted != null) {
+                    spannable.setSpan(ForegroundColorSpan(muted), start, end, flags)
+                }
+            }
             if ((style and 1) != 0) {
                 spannable.setSpan(StyleSpan(Typeface.BOLD), start, end, flags)
             }
@@ -1015,6 +1151,7 @@ object Loom {
             }
             if ((style and 4) != 0) {
                 spannable.setSpan(TypefaceSpan("monospace"), start, end, flags)
+                spannable.setSpan(RelativeSizeSpan(0.92f), start, end, flags)
                 val codeBackground = n.codeBackground
                 if (codeBackground != null) {
                     spannable.setSpan(BackgroundColorSpan(codeBackground), start, end, flags)
@@ -1035,11 +1172,10 @@ object Loom {
                 link++
                 val color = n.linkColor
                 val id = n.id
-                val report = (n.listen and L_TEXT) != 0
                 spannable.setSpan(
                     object : ClickableSpan() {
                         override fun onClick(widget: View) {
-                            if (report) {
+                            if (reportLinks) {
                                 send(id, TEXT, url, 0f, 0f)
                             } else {
                                 activity?.call("open_url", url)
@@ -1063,11 +1199,52 @@ object Loom {
                 clickable = true
             }
         }
-        view.text = spannable
-        view.movementMethod = if (clickable) LinkMovementMethod.getInstance() else null
-        if (clickable && (n.listen and L_ACTIVATE) == 0) {
-            view.isClickable = false
-            view.isLongClickable = false
+        if (n.selectable) {
+            view.setText(spannable, TextView.BufferType.SPANNABLE)
+            view.movementMethod =
+                if (clickable) {
+                    SelectableLinkMovementMethod
+                } else {
+                    ArrowKeyMovementMethod.getInstance()
+                }
+        } else {
+            view.text = spannable
+            view.movementMethod = if (clickable) LinkMovementMethod.getInstance() else null
+            if (clickable && (n.listen and L_ACTIVATE) == 0) {
+                view.isClickable = false
+                view.isLongClickable = false
+            }
+        }
+    }
+
+    private object SelectableLinkMovementMethod : ArrowKeyMovementMethod() {
+        override fun onTouchEvent(
+            widget: TextView,
+            buffer: Spannable,
+            event: MotionEvent,
+        ): Boolean {
+            if (event.action == MotionEvent.ACTION_UP &&
+                !widget.hasSelection() &&
+                event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+            ) {
+                val layout = widget.layout
+                if (layout != null) {
+                    val x = (event.x - widget.totalPaddingLeft + widget.scrollX).toInt()
+                    val y = (event.y - widget.totalPaddingTop + widget.scrollY).toInt()
+                    if (y in 0 until layout.height) {
+                        val line = layout.getLineForVertical(y)
+                        if (x >= layout.getLineLeft(line) && x <= layout.getLineRight(line)) {
+                            val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+                            val links = buffer.getSpans(offset, offset, ClickableSpan::class.java)
+                            if (links.isNotEmpty()) {
+                                links[0].onClick(widget)
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            return super.onTouchEvent(widget, buffer, event)
         }
     }
 

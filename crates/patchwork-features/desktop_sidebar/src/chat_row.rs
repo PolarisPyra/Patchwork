@@ -2,14 +2,15 @@
 
 // Rust guideline compliant 2026-11-28
 
+use std::time::Duration;
+
+use gpui::component::shimmer::ShimmerText;
 use patchwork_design_theme::text_tooltip;
-use gpui::component::Sizable as _;
-use patchwork_design_theme::icons::Spinner;
 use gpui::{
     AnyElement, ClickEvent, DragMoveEvent, Div, FontWeight, Role, SharedString, Stateful, div,
     prelude::*, px,
 };
-use patchwork_model::chats::{ApprovalStatus, Chat};
+use patchwork_model::chats::{ApprovalStatus, Chat, Standing};
 use patchwork_client::local::core::gateway::{ChatApps, Platform, Presence};
 use patchwork_client::local::core::worktree::WorktreeMark;
 use patchwork_client::AppState;
@@ -136,29 +137,71 @@ pub(crate) fn waits_for_approval(th: &Chat) -> bool {
     })
 }
 
-/// A shield while a chat waits for approval, else a spinner while it works, in a 20px box.
-pub(crate) fn work_mark(needs_approval: bool, busy: bool, t: &Theme) -> Option<AnyElement> {
-    let mark = if needs_approval {
-        icon(IconName::ShieldWarning, 15.)
-            .text_color(t.warning)
-            .into_any_element()
-    } else if busy {
-        Spinner::new()
-            .with_size(gpui::px(12.))
-            .color(t.accent_text)
-            .into_any_element()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowStatus {
+    Waiting,
+    Working,
+    Failed,
+    Unread,
+    Idle,
+}
+
+impl RowStatus {
+    pub(crate) fn of(th: &Chat, picked: bool) -> Self {
+        if waits_for_approval(th) {
+            Self::Waiting
+        } else if th.is_busy() {
+            Self::Working
+        } else if th.unread && !picked && th.standing() == Standing::Failed {
+            Self::Failed
+        } else if th.unread && !picked {
+            Self::Unread
+        } else {
+            Self::Idle
+        }
+    }
+
+    pub(crate) fn highest(statuses: impl IntoIterator<Item = Self>) -> Self {
+        let mut best = Self::Idle;
+        for status in statuses {
+            if status.rank() < best.rank() {
+                best = status;
+            }
+        }
+        best
+    }
+
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Waiting => 0,
+            Self::Working => 1,
+            Self::Failed => 2,
+            Self::Unread => 3,
+            Self::Idle => 4,
+        }
+    }
+}
+
+pub(crate) fn working_shimmer(
+    id: SharedString,
+    title: String,
+    base_color: gpui::Hsla,
+    bold: bool,
+    t: &Theme,
+    cx: &gpui::App,
+) -> ShimmerText {
+    let color = if cx.reduce_motion() {
+        t.accent_text
     } else {
-        return None;
+        base_color
     };
-    Some(
-        div()
-            .size_5()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark)
-            .into_any_element(),
-    )
+    ShimmerText::new(title)
+        .id(id)
+        .duration(Duration::from_millis(2500))
+        .min_w_0()
+        .truncate()
+        .text_color(color)
+        .when(bold, |s| s.font_weight(FontWeight::BOLD))
 }
 
 /// A chat or task with its time, or what it is waiting on, and its agent's mark.
@@ -172,13 +215,12 @@ pub(crate) fn chat_row(
     let t = *theme(cx);
     let target = Row::Chat(th.id.clone());
     let picked = selected == Some(th.id.as_str()) || w.is_picked(&target);
-    let needs_approval = waits_for_approval(th);
-    let busy = th.is_busy();
+    let status = RowStatus::of(th, picked);
     let title = display_title(&th.title);
-    let (ml, mr, pl, pr) = match depth {
-        0 => (-2., -4., 8., 8.),
-        1 => (4., -6., 6., 18.),
-        _ => (8., -6., 10., 18.),
+    let pl = match depth {
+        0 => 6.,
+        1 => 14.,
+        _ => 26.,
     };
     let group = SharedString::from(format!("row:{}", th.id));
     let id = th.id.clone();
@@ -210,43 +252,66 @@ pub(crate) fn chat_row(
     } else {
         None
     };
-    // The spinner and shield sit in the archive button's 20px box, so hovering swaps one for the
-    // other in place. The spinner shows a task working in a project whose tabs are not open.
-    let state: AnyElement = work_mark(needs_approval, busy, &t).unwrap_or_else(|| {
-        let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
-        div()
-            .h_5()
-            .flex()
-            .items_center()
-            .text_size(px(fs_sm()))
-            .line_height(px(fs_sm()))
-            .text_color(if picked { t.text_muted } else { t.text_subtle })
-            .font_features(tabular_figures())
-            .child(format_relative(at))
-            .into_any_element()
-    });
-    let unread = th.unread && !picked;
-    let name_color = if picked || busy || needs_approval || unread {
-        t.text
-    } else {
-        t.text_muted
-    };
+    let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
+    let state: AnyElement = div()
+        .h_5()
+        .flex()
+        .items_center()
+        .text_size(px(fs_sm()))
+        .line_height(px(fs_sm()))
+        .text_color(if picked { t.text_muted } else { t.text_subtle })
+        .font_features(tabular_figures())
+        .child(format_relative(at))
+        .into_any_element();
     let pick = target.clone();
     let renaming = w.rename_field(&target, cx);
     let drag = renaming.is_none().then(|| ChatDrag {
         chat: th.id.clone(),
         title: title.clone().into(),
     });
-    let name = renaming.unwrap_or_else(|| {
-        div()
+    let name = renaming.unwrap_or_else(|| match status {
+        RowStatus::Working => working_shimmer(
+            SharedString::from(format!("sidebar-working:{}", th.id)),
+            title.clone(),
+            if picked { t.text } else { t.text_muted },
+            false,
+            &t,
+            cx,
+        )
+        .flex_1()
+        .into_any_element(),
+        RowStatus::Waiting => div()
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_color(name_color)
-            .when(unread, |s| s.font_weight(FontWeight::BOLD))
+            .text_color(t.warning)
+            .font_weight(FontWeight::BOLD)
+            .child(title.clone())
+            .into_any_element(),
+        RowStatus::Failed => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(t.danger)
+            .font_weight(FontWeight::BOLD)
+            .child(title.clone())
+            .into_any_element(),
+        RowStatus::Unread => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(t.success)
+            .font_weight(FontWeight::BOLD)
+            .child(title.clone())
+            .into_any_element(),
+        RowStatus::Idle => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(if picked { t.text } else { t.text_muted })
             .group_hover(group.clone(), |s| s.text_color(t.text))
             .child(title.clone())
-            .into_any_element()
+            .into_any_element(),
     });
     let drop_here = cx.has_active_drag() && w.task_drop_before.as_deref() == Some(th.id.as_str());
     let (drop_onto, line_id) = (th.id.clone(), th.id.clone());
@@ -259,10 +324,12 @@ pub(crate) fn chat_row(
         Some((_, says)) => format!("{title}, {}", says.to_lowercase()),
         None => title.clone(),
     };
-    let label: SharedString = if unread {
-        format!("{label}, unread").into()
-    } else {
-        label.into()
+    let label: SharedString = match status {
+        RowStatus::Waiting => format!("{label}, waiting for approval").into(),
+        RowStatus::Working => format!("{label}, working").into(),
+        RowStatus::Failed => format!("{label}, failed").into(),
+        RowStatus::Unread => format!("{label}, unread").into(),
+        RowStatus::Idle => label.into(),
     };
     let row = div()
         .id(SharedString::from(format!("chat:{}", th.id)))
@@ -276,11 +343,10 @@ pub(crate) fn chat_row(
         .flex()
         .items_center()
         .gap_1p5()
-        .ml(px(ml))
-        .mr(px(mr))
+        .mx_1()
         .mb_0p5()
         .pl(px(pl))
-        .pr(px(pr))
+        .pr_1p5()
         .rounded(px(radius_sm()))
         .text_color(t.text)
         .bg(fill)
@@ -325,28 +391,24 @@ pub(crate) fn chat_row(
         .children(app_mark)
         .child(name)
         .child(
-            // The time, spinner and archive button share one centre, so they line up down the
-            // list, close to the agent's logo.
             div()
                 .relative()
                 .w_7()
                 .h_5()
-                .mr(px(-9.))
                 .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
+                .justify_end()
                 .when(!hovered, |s| {
                     s.child(div().flex().items_center().child(state))
                 })
-                // Over the time or spinner, centred whatever height the kit gives it.
                 .child(
                     div()
                         .absolute()
                         .inset_0()
                         .flex()
                         .items_center()
-                        .justify_center()
+                        .justify_end()
                         .child(
                             patchwork_design_theme::button(SharedString::from(format!(
                                 "archive:{}",

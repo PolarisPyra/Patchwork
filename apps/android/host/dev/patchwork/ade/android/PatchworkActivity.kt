@@ -2,6 +2,7 @@ package dev.patchwork.ade.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,6 +20,9 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -36,6 +40,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.regex.Pattern
+import org.json.JSONException
+import org.json.JSONObject
 
 /**
  * The app's activity. The Rust guest builds the screen out of Android views through Loom; this
@@ -46,6 +52,8 @@ import java.util.regex.Pattern
 class PatchworkActivity : Activity() {
     private var backCallback: OnBackInvokedCallback? = null
     private var waitingScanner: Scanner? = null
+    private var activeDialog: AlertDialog? = null
+    private var activeToast: Toast? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -101,6 +109,10 @@ class PatchworkActivity : Activity() {
             }
             "back_enabled" -> setBackEnabled("1" == arg)
             "bars" -> bars(arg)
+            "popup_menu" -> showPopupMenu(arg)
+            "popup_confirm" -> showPopupConfirm(arg)
+            "popup_dismiss" -> dismissPopup()
+            "toast" -> showToast(arg)
             "camera_settings" ->
                 startActivity(
                     Intent(
@@ -135,6 +147,130 @@ class PatchworkActivity : Activity() {
                 WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             controller.setSystemBarsAppearance(if (darkBars) 0 else light, light)
+        }
+    }
+
+    private fun dialogTheme(dark: Boolean): Int =
+        if (dark) {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+
+    private fun dismissPopup() {
+        activeDialog?.dismiss()
+        activeDialog = null
+    }
+
+    private fun showToast(arg: String?) {
+        val words = arg ?: return
+        if (words.isEmpty()) return
+        activeToast?.cancel()
+        val toast = Toast.makeText(this, words, Toast.LENGTH_SHORT)
+        activeToast = toast
+        toast.show()
+    }
+
+    private fun showPopupMenu(arg: String?) {
+        if (arg == null || isFinishing || isDestroyed) return
+        val json =
+            try {
+                JSONObject(arg)
+            } catch (bad: JSONException) {
+                Log.w("Patchwork", "bad popup_menu payload", bad)
+                return
+            }
+        val seq = json.optLong("seq", 0L)
+        val dark = json.optBoolean("dark", dark(resources.configuration))
+        val dangerColor = json.optLong("dangerColor", 0L).toInt()
+        val title = json.optString("title", "")
+        val rawItems = json.optJSONArray("items") ?: return
+        val labels = Array<CharSequence>(rawItems.length()) { index ->
+            val item = rawItems.optJSONObject(index)
+            val label = item?.optString("label", "") ?: ""
+            if (item?.optBoolean("danger", false) == true && dangerColor != 0) {
+                SpannableString(label).apply {
+                    setSpan(
+                        ForegroundColorSpan(dangerColor),
+                        0,
+                        length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
+            } else {
+                label
+            }
+        }
+        dismissPopup()
+        var answered = false
+        val builder = AlertDialog.Builder(this, dialogTheme(dark))
+        if (title.isNotEmpty()) {
+            builder.setTitle(title)
+        }
+        builder.setItems(labels) { _, which ->
+            answered = true
+            Loom.send(seq, Loom.POPUP, null, which.toFloat(), 0f)
+        }
+        val dialog = builder.create()
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) {
+                activeDialog = null
+            }
+            if (!answered) {
+                Loom.send(seq, Loom.POPUP, null, -1f, 0f)
+            }
+        }
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    private fun showPopupConfirm(arg: String?) {
+        if (arg == null || isFinishing || isDestroyed) return
+        val json =
+            try {
+                JSONObject(arg)
+            } catch (bad: JSONException) {
+                Log.w("Patchwork", "bad popup_confirm payload", bad)
+                return
+            }
+        val seq = json.optLong("seq", 0L)
+        val dark = json.optBoolean("dark", dark(resources.configuration))
+        val dangerColor = json.optLong("dangerColor", 0L).toInt()
+        val title = json.optString("title", "")
+        val message = json.optString("message", "")
+        val confirm = json.optString("confirm", "OK")
+        val cancel = json.optString("cancel", "Cancel")
+        val danger = json.optBoolean("danger", false)
+        dismissPopup()
+        var answered = false
+        val builder = AlertDialog.Builder(this, dialogTheme(dark))
+        if (title.isNotEmpty()) {
+            builder.setTitle(title)
+        }
+        if (message.isNotEmpty()) {
+            builder.setMessage(message)
+        }
+        builder.setPositiveButton(confirm) { _, _ ->
+            answered = true
+            Loom.send(seq, Loom.POPUP, null, 0f, 0f)
+        }
+        builder.setNegativeButton(cancel) { _, _ ->
+            answered = true
+            Loom.send(seq, Loom.POPUP, null, -1f, 0f)
+        }
+        val dialog = builder.create()
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) {
+                activeDialog = null
+            }
+            if (!answered) {
+                Loom.send(seq, Loom.POPUP, null, -1f, 0f)
+            }
+        }
+        activeDialog = dialog
+        dialog.show()
+        if (danger && dangerColor != 0) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(dangerColor)
         }
     }
 
@@ -489,6 +625,9 @@ class PatchworkActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dismissPopup()
+        activeToast?.cancel()
+        activeToast = null
         setBackEnabled(false)
         recognizer?.let {
             it.destroy()

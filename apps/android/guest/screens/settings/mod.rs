@@ -17,13 +17,9 @@ use patchwork_mobile::shared::{Haptic, haptic, install};
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, scroll, top_bar};
 
-/// What the screen keeps between frames.
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    /// The page shown.
     page: Page,
-    /// The unpairing waiting to be confirmed.
-    confirm: Confirm,
 }
 
 /// A page of Settings.
@@ -49,17 +45,6 @@ impl Page {
     }
 }
 
-/// An unpairing waiting to be confirmed.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-enum Confirm {
-    #[default]
-    Nothing,
-    /// Unpairing another device, by its id.
-    Device(String),
-    /// Unpairing this phone.
-    ThisPhone,
-}
-
 /// The screen.
 pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     page_view(shell, shell.screens.settings.page, cx)
@@ -73,7 +58,6 @@ pub(crate) fn first_page(shell: &Shell, cx: &App) -> Element {
 /// Page `page` of the screen.
 fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
     let t = theme(cx);
-    let state = &shell.screens.settings;
     let (bar, body) = match page {
         Page::Root => (
             top_bar(shell, Page::Root.title(), Vec::new(), cx),
@@ -81,7 +65,7 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
         ),
         Page::Devices => (
             kit::sub_bar(Page::Devices.title(), t, cx),
-            devices::view(&state.confirm, cx),
+            devices::view(cx),
         ),
         Page::Capabilities => (
             kit::sub_bar(Page::Capabilities.title(), t, cx),
@@ -110,13 +94,6 @@ fn open(shell: &mut Shell, page: Page, cx: &mut Cx<'_>) {
     }
     let state = &mut shell.screens.settings;
     state.page = page;
-    state.confirm = Confirm::Nothing;
-    shell.refresh();
-}
-
-/// Asks to confirm `confirm`, or drops the question with [`Confirm::Nothing`].
-fn ask(shell: &mut Shell, confirm: Confirm) {
-    shell.screens.settings.confirm = confirm;
     shell.refresh();
 }
 
@@ -127,7 +104,6 @@ pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
     }
     let state = &mut shell.screens.settings;
     state.page = Page::Root;
-    state.confirm = Confirm::Nothing;
     shell.refresh();
     true
 }

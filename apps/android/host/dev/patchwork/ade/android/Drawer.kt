@@ -15,6 +15,7 @@ import android.view.WindowInsetsAnimation
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -491,7 +492,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (layer == null) {
             return beginBack(x, opening)
         }
-        if (opening == open || (opening && scrollsBack(this, downX, downY))) {
+        if (opening == open || (opening && (scrollsBack(this, downX, downY) || hasSelectedText()))) {
             tracking = false
             return false
         }
@@ -507,7 +508,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     }
 
     private fun beginBack(x: Float, opening: Boolean): Boolean {
-        if (!opening || !canSwipeBack() || scrollsBack(this, downX, downY)) {
+        if (!opening || !canSwipeBack() || scrollsBack(this, downX, downY) || hasSelectedText()) {
             tracking = false
             return false
         }
@@ -523,6 +524,8 @@ class Drawer(context: Context) : FrameLayout(context) {
         Loom.send(0L, Loom.SWIPE, null, 1f, 0f)
         return true
     }
+
+    private fun hasSelectedText(): Boolean = (findFocus() as? TextView)?.hasSelection() == true
 
     private fun speed(event: MotionEvent): Float {
         val tracker = velocity ?: return 0f

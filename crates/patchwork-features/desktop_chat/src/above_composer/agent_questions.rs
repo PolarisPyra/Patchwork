@@ -21,6 +21,7 @@ use gpui::{
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{ApprovalStatus, MessageStatus, Role as MessageRole};
 use patchwork_design_theme::icons::{IconName, icon};
+use patchwork_design_theme::text::markdown::markdown;
 use patchwork_design_theme::{Theme, button, font_mono, fs_md, fs_sm, fs_xs};
 
 use crate::prelude::*;
@@ -907,7 +908,7 @@ pub fn choice_panel<W: ChatWindow>(
                         .line_height(px(20.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(t.text)
-                        .child(title_text),
+                        .child(markdown(title_text, format!("prompt-q-{}", prompt.key))),
                 )
                 .when_some(subtitle_text, |col, sub| {
                     col.child(

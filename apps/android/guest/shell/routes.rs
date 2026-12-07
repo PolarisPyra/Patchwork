@@ -138,8 +138,7 @@ impl Shell {
             loom_android::call("keyboard_hide", "");
         }
         self.nav.shown = screen;
-        self.menu = None;
-        self.prompt = None;
+        self.dismiss_popup();
         screens::shown(self, cx);
         self.refresh();
     }

@@ -85,6 +85,9 @@ impl Handler for Core {
                     core.chats()
                         .set_model(&p.chat_id, agent_kind(agent)?, p.model.clone())?;
                 }
+                if let Some(unread) = p.unread {
+                    core.chats().set_unread(&p.chat_id, unread)?;
+                }
                 Ok(())
             }),
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {

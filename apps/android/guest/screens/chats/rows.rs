@@ -4,13 +4,13 @@
 
 use std::collections::HashMap;
 
-use gpui::App;
+use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::PendingApproval;
-use patchwork_design_theme::{Theme, fs_md, fs_sm, fs_xs, radius_sm, theme};
+use patchwork_design_theme::{Theme, fs_md, fs_sm, radius_sm, theme};
 use patchwork_mobile::shared::actions::title_of;
 use patchwork_mobile::shared::time::ago_ms;
-use patchwork_mobile::shared::{MARK, TOUCH, model_name};
+use patchwork_mobile::shared::{MARK, RowStatus, TOUCH, model_name};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::shell::Shell;
@@ -40,19 +40,46 @@ pub(crate) fn waiting_words(count: usize) -> String {
     }
 }
 
-/// The bell and the number of approvals waiting, in the warning color.
 #[must_use]
-pub(crate) fn approval_badge(count: usize, t: &Theme) -> Element {
-    row()
-        .gap(4.0)
-        .with_child(icon("bell", 12.0, t.warning))
-        .with_child(text(count.to_string()).size(fs_xs()).bold().fg(t.warning))
-}
-
-/// The dot that marks an agent running a turn.
-#[must_use]
-pub(crate) fn live_dot(t: &Theme) -> Element {
-    col().w(8.0).h(8.0).radius(4.0).bg(t.accent_text)
+pub(crate) fn row_title(
+    title: impl Into<String>,
+    status: RowStatus,
+    base_color: Hsla,
+    base_bold: bool,
+    t: &Theme,
+) -> Element {
+    let base = |el: Element| if base_bold { el.bold() } else { el };
+    match status {
+        RowStatus::Working => base(
+            text(title)
+                .size(fs_md())
+                .fg(base_color)
+                .prop("shimmer", true)
+                .prop("shimmer_highlight", color(t.text))
+                .prop("shimmer_fallback", color(t.accent_text))
+                .lines(1)
+                .grow(1.0),
+        ),
+        RowStatus::Waiting => text(title)
+            .size(fs_md())
+            .bold()
+            .fg(t.warning)
+            .lines(1)
+            .grow(1.0),
+        RowStatus::Failed => text(title)
+            .size(fs_md())
+            .bold()
+            .fg(t.danger)
+            .lines(1)
+            .grow(1.0),
+        RowStatus::Unread => text(title)
+            .size(fs_md())
+            .bold()
+            .fg(t.success)
+            .lines(1)
+            .grow(1.0),
+        RowStatus::Idle => base(text(title).size(fs_md()).fg(base_color).lines(1).grow(1.0)),
+    }
 }
 
 /// A list row's mark: `glyph` in a round tile.
@@ -67,39 +94,20 @@ pub(crate) fn mark(glyph: &str, t: &Theme) -> Element {
         .with_child(icon(glyph, (MARK * 0.5).round(), t.text_muted))
 }
 
-/// One row of a list: the mark, the title with the time at its right and a live dot before the
-/// time when running, and a quiet line under them.
 #[must_use]
 pub(crate) fn list_row(
     mark: Element,
-    title: impl Into<String>,
+    title: Element,
     time: impl Into<String>,
     preview: Element,
-    live: bool,
     t: &Theme,
 ) -> Element {
-    let mut when = row().gap(6.0);
-    if live {
-        when = when.with_child(live_dot(t));
-    }
-    when = when.with_child(text(time).size(fs_sm()).fg(t.text_muted));
+    let when = text(time).size(fs_sm()).fg(t.text_muted).lines(1);
     row().gap(12.0).with_child(mark).with_child(
         col()
             .grow(1.0)
             .gap(2.0)
-            .with_child(
-                row()
-                    .gap(8.0)
-                    .with_child(
-                        text(title)
-                            .size(fs_md())
-                            .bold()
-                            .fg(t.text)
-                            .lines(1)
-                            .grow(1.0),
-                    )
-                    .with_child(when),
-            )
+            .with_child(row().gap(8.0).with_child(title).with_child(when))
             .with_child(preview),
     )
 }
@@ -109,10 +117,7 @@ pub(crate) fn list_row(
 fn preview(chat: &Chat, waiting: usize, t: &Theme) -> Element {
     let line = |words: String, tint| text(words).size(fs_sm()).fg(tint).lines(1);
     if waiting > 0 {
-        return row()
-            .gap(6.0)
-            .with_child(line(waiting_words(waiting), t.warning).grow(1.0))
-            .with_child(approval_badge(waiting, t));
+        return line(waiting_words(waiting), t.warning);
     }
     match chat.status {
         ChatStatus::Running => line("Working\u{2026}".to_string(), t.text_muted),
@@ -124,12 +129,8 @@ fn preview(chat: &Chat, waiting: usize, t: &Theme) -> Element {
 /// The content of chat `chat`'s row in a list, with `waiting` approvals in it.
 #[must_use]
 pub(crate) fn chat_row(chat: &Chat, waiting: usize, now: u64, t: &Theme) -> Element {
-    let live = chat.status == ChatStatus::Running;
-    let time = if live {
-        "Now".to_string()
-    } else {
-        ago_ms(chat.updated_at, now)
-    };
+    let status = RowStatus::of(chat, waiting, false);
+    let time = ago_ms(chat.updated_at, now);
     let glyph = if chat.pinned {
         "push-pin"
     } else if chat.archived_at.is_some() {
@@ -139,10 +140,9 @@ pub(crate) fn chat_row(chat: &Chat, waiting: usize, now: u64, t: &Theme) -> Elem
     };
     list_row(
         mark(glyph, t),
-        title_of(chat),
+        row_title(title_of(chat), status, t.text, true, t),
         time,
         preview(chat, waiting, t),
-        live && waiting == 0,
         t,
     )
 }

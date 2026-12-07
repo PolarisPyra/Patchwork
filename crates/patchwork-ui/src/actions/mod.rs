@@ -27,6 +27,7 @@ actions!(
         DeleteChat,
         GoBack,
         GoForward,
+        NextAttentionChat,
         SplitPaneRight,
         SplitPaneDown,
         FocusPaneLeft,

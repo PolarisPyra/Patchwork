@@ -7,6 +7,7 @@ mod overlays;
 mod routes;
 
 use std::cell::Cell;
+use std::collections::HashSet;
 
 use gpui::{App, Subscription, WindowAppearance};
 use loom_android::{FrameTimes, HostEvent, Surface};
@@ -14,8 +15,11 @@ use loom_core::Element;
 use patchwork_client::{Pairing, Session};
 use patchwork_design_theme::theme;
 use patchwork_mobile::shared::prefs::MobilePrefs;
+use patchwork_mobile::shared::{Haptic, haptic};
+use patchwork_protocol::chats::ChatStatus;
 
-pub(crate) use overlays::{Menu, MenuItem, Prompt, Toast};
+pub(crate) use overlays::{Confirm, Menu, MenuItem, Toast};
+use overlays::PendingPopup;
 pub(crate) use routes::Place;
 
 use crate::device::phone;
@@ -72,17 +76,23 @@ impl Nav {
     }
 }
 
+struct HapticState {
+    running_chats: HashSet<String>,
+    seen_approvals: HashSet<String>,
+}
+
 /// The app's root: the screens, what is over them, and the surface Java's views mirror.
 pub struct Shell {
     surface: Surface,
     pub(crate) nav: Nav,
     pub(crate) screens: Screens,
-    pub(crate) menu: Option<Menu>,
-    pub(crate) prompt: Option<Prompt>,
+    popup: Option<(u64, PendingPopup)>,
+    popups: u64,
     pub(crate) toast: Option<Toast>,
     toasts: u64,
     resuming: bool,
     paired: bool,
+    haptics: Option<HapticState>,
     dirty: bool,
     bars: String,
     back: Option<bool>,
@@ -122,12 +132,13 @@ impl Shell {
                 beneath: Cell::new(false),
             },
             screens: Screens::default(),
-            menu: None,
-            prompt: None,
+            popup: None,
+            popups: 0,
             toast: None,
             toasts: 0,
             resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
             paired: false,
+            haptics: None,
             dirty: true,
             bars: String::new(),
             back: None,
@@ -155,13 +166,68 @@ impl Shell {
             if paired {
                 self.new_chat(None, true, cx);
             } else {
+                self.haptics = None;
                 self.restart(Screen::Pairing, cx);
             }
+        }
+        if paired {
+            self.update_haptics(cx);
         }
         self.screens
             .approvals
             .prune(&Session::get(cx).approvals.list);
         self.refresh();
+    }
+
+    fn update_haptics(&mut self, cx: &mut Cx<'_>) {
+        let session = Session::get(cx);
+        let running: HashSet<String> = session
+            .chats
+            .list
+            .iter()
+            .filter(|c| c.archived_at.is_none() && c.status == ChatStatus::Running)
+            .map(|c| c.id.clone())
+            .collect();
+        let approvals: HashSet<String> = session
+            .approvals
+            .list
+            .iter()
+            .map(|a| a.id.clone())
+            .collect();
+        let Some(prev) = &mut self.haptics else {
+            if session.projects.loaded || !session.chats.list.is_empty() || !approvals.is_empty() {
+                self.haptics = Some(HapticState {
+                    running_chats: running,
+                    seen_approvals: approvals,
+                });
+            }
+            return;
+        };
+        let open = session.chats.open.as_deref();
+        let new_approval = approvals.iter().any(|id| !prev.seen_approvals.contains(id));
+        let mut finished_error = false;
+        let mut finished_idle = false;
+        for chat in &session.chats.list {
+            if chat.archived_at.is_none()
+                && open != Some(chat.id.as_str())
+                && prev.running_chats.contains(&chat.id)
+            {
+                match chat.status {
+                    ChatStatus::Error => finished_error = true,
+                    ChatStatus::Idle => finished_idle = true,
+                    ChatStatus::Running => {}
+                }
+            }
+        }
+        prev.running_chats = running;
+        prev.seen_approvals = approvals;
+        if new_approval {
+            haptic(Haptic::NotificationWarning, cx);
+        } else if finished_error {
+            haptic(Haptic::NotificationError, cx);
+        } else if finished_idle {
+            haptic(Haptic::NotificationSuccess, cx);
+        }
     }
 
     /// Runs what Java reported since the last turn, then sends Java what changed.
@@ -180,6 +246,7 @@ impl Shell {
                 HostEvent::Pause | HostEvent::Swipe { .. } => {}
                 HostEvent::Appearance { .. } => patchwork_design_theme::follow(appearance(), cx),
                 HostEvent::Attach => {
+                    self.popup = None;
                     self.surface.reset();
                     self.bars.clear();
                     self.back = None;
@@ -194,6 +261,9 @@ impl Shell {
                     } else if !open {
                         self.close_drawer();
                     }
+                }
+                HostEvent::Popup { seq, choice, .. } => {
+                    self.popup_answered(seq, choice, cx);
                 }
             }
         }
@@ -217,11 +287,7 @@ impl Shell {
             loom_android::call("bars", &bars);
             self.bars = bars;
         }
-        let back = self.nav.drawer
-            || self.menu.is_some()
-            || self.prompt.is_some()
-            || !self.nav.history.is_empty()
-            || screens::has_back(self);
+        let back = self.nav.drawer || !self.nav.history.is_empty() || screens::has_back(self);
         if self.back != Some(back) {
             loom_android::call("back_enabled", if back { "1" } else { "0" });
             self.back = Some(back);
@@ -230,9 +296,6 @@ impl Shell {
 
     fn back(&mut self, cx: &mut Cx<'_>) {
         self.nav.moves = self.nav.moves.wrapping_add(1);
-        if self.prompt.take().is_some() || self.menu.take().is_some() {
-            return;
-        }
         if self.nav.drawer {
             if !screens::drawer::back(self) {
                 self.close_drawer();
@@ -246,18 +309,11 @@ impl Shell {
     }
 
     fn drawer_allowed(&self) -> bool {
-        self.nav.shown != Screen::Pairing
-            && self.nav.history.is_empty()
-            && self.menu.is_none()
-            && self.prompt.is_none()
-            && !screens::has_back(self)
+        self.nav.shown != Screen::Pairing && self.nav.history.is_empty() && !screens::has_back(self)
     }
 
     fn swipe_allowed(&self) -> bool {
-        !self.nav.drawer
-            && self.menu.is_none()
-            && self.prompt.is_none()
-            && screens::swipes_back(self)
+        !self.nav.drawer && screens::swipes_back(self)
     }
 
     fn view(&self, cx: &App) -> Element {
@@ -277,12 +333,6 @@ impl Shell {
         );
         if self.nav.drawer || self.drawer_allowed() {
             root = root.with_child(overlays::drawer(self, cx));
-        }
-        if let Some(menu) = &self.menu {
-            root = root.with_child(menu.view(cx));
-        }
-        if let Some(prompt) = &self.prompt {
-            root = root.with_child(prompt.view(cx));
         }
         if let Some(toast) = &self.toast {
             root = root.with_child(toast.view(cx));

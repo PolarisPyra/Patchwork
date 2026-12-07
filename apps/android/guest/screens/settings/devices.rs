@@ -1,6 +1,4 @@
-//! Settings' paired devices: every device the Patchwork lets in, and unpairing them.
-
-// Rust guideline compliant 2026-10-09
+use std::rc::Rc;
 
 use gpui::App;
 use loom_core::Element;
@@ -10,14 +8,12 @@ use patchwork_mobile::shared::time::now_ms;
 use patchwork_mobile::shared::{Haptic, haptic, install};
 use patchwork_protocol::devices::Device;
 
-use super::kit::{group, item, note, small_button, text_button};
+use super::kit::{group, item, note, text_button};
 use super::status::{device_icon, device_lines, explain, gap};
-use super::{Confirm, ask};
-use crate::shell::{Menu, MenuItem, Shell};
-use crate::ui::{Cx, Ui as _, col, icon, row, text};
+use crate::shell::{Confirm, Menu, MenuItem, Shell};
+use crate::ui::{Cx, Ui as _, icon, row, text};
 
-/// The page's sections, top to bottom.
-pub(super) fn view(confirm: &Confirm, cx: &App) -> Vec<Element> {
+pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
     let session = Session::get(cx);
     let devices = &session.devices;
@@ -27,7 +23,7 @@ pub(super) fn view(confirm: &Confirm, cx: &App) -> Vec<Element> {
         .iter()
         .map(|device| {
             let this = session.connection.is_this_device(device);
-            device_row(device, this, confirm, now, t)
+            device_row(device, this, now, t)
         })
         .collect();
     if rows.is_empty() {
@@ -42,12 +38,11 @@ pub(super) fn view(confirm: &Confirm, cx: &App) -> Vec<Element> {
     }
     vec![
         group("Devices on this Patchwork", rows, t),
-        group("This phone", vec![this_phone(confirm, t)], t),
+        group("This phone", vec![this_phone(t)], t),
     ]
 }
 
-/// A paired device, and Unpair or its confirmation.
-fn device_row(device: &Device, this: bool, confirm: &Confirm, now: u64, t: &Theme) -> Element {
+fn device_row(device: &Device, this: bool, now: u64, t: &Theme) -> Element {
     let lines = device_lines(device, now)
         .into_iter()
         .map(|line| (line, t.text_muted))
@@ -56,61 +51,60 @@ fn device_row(device: &Device, this: bool, confirm: &Confirm, now: u64, t: &Them
         text("This phone").size(fs_sm()).fg(t.text_muted)
     } else {
         let id = device.id.clone();
-        text_button("Unpair", t.danger, t).tap(move |shell, cx| unpair(shell, id.clone(), cx))
+        let name = device.name.clone();
+        text_button("Unpair", t.danger, t)
+            .tap(move |shell, cx| unpair(shell, id.clone(), &name, cx))
     };
-    let row_ = item(
+    item(
         device_icon(&device.platform),
         &device.name,
         lines,
         vec![trailing],
         t,
-    );
-    let mut wrap = col()
-        .with_key(format!("device-{}", device.id))
-        .with_child(row_);
-    if *confirm == Confirm::Device(device.id.clone()) {
-        let id = device.id.clone();
-        wrap = wrap.with_child(confirmation(
-            format!(
-                "{} stops reaching this Patchwork at once. To use it again, pair it with a new code",
-                device.name
-            ),
-            t,
-            move |_, cx| {
-                haptic(Haptic::Confirm, cx);
-                Session::unpair_device(id.clone(), cx);
-            },
-        ));
-    }
-    wrap
+    )
+    .with_key(format!("device-{}", device.id))
 }
 
-/// Asks to unpair the device with `id`, once the Patchwork can.
-fn unpair(shell: &mut Shell, id: String, cx: &mut Cx<'_>) {
+fn unpair(shell: &mut Shell, id: String, name: &str, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
     let Some(gap) = gap("unpair other devices", Features::DEVICES, cx) else {
-        ask(shell, Confirm::Device(id));
+        shell.show_confirm(
+            Confirm {
+                title: format!("Unpair {name}?"),
+                message: Some(format!(
+                    "{name} stops reaching this Patchwork at once. To use it again, pair it with a new code."
+                )),
+                action: "Unpair".to_string(),
+                danger: true,
+                act: Rc::new(move |_, cx| {
+                    haptic(Haptic::Confirm, cx);
+                    Session::unpair_device(id.clone(), cx);
+                }),
+            },
+            cx,
+        );
         return;
     };
     match gap.update {
         Some(release) => {
             let url = release.download_url.clone();
-            shell.show_menu(Menu {
-                title: Some(gap.note),
-                items: vec![MenuItem::new(
-                    "arrow-down",
-                    format!("Update to {}", release.version),
-                    move |_, cx| install::start(&url, cx),
-                )],
-            });
+            shell.show_menu(
+                Menu {
+                    title: Some(gap.note),
+                    items: vec![MenuItem::new(
+                        format!("Update to {}", release.version),
+                        move |_, cx| install::start(&url, cx),
+                    )],
+                },
+                cx,
+            );
         }
         None => shell.toast(gap.note, None, cx),
     }
 }
 
-/// Unpairing this phone, and its confirmation.
-fn this_phone(confirm: &Confirm, t: &Theme) -> Element {
-    let button = row()
+fn this_phone(t: &Theme) -> Element {
+    row()
         .min_h(56.0)
         .pad_h(14.0)
         .gap(12.0)
@@ -121,44 +115,21 @@ fn this_phone(confirm: &Confirm, t: &Theme) -> Element {
         .press(t.bg_hover)
         .tap(|shell, cx| {
             haptic(Haptic::VirtualKey, cx);
-            ask(shell, Confirm::ThisPhone);
-        });
-    if *confirm != Confirm::ThisPhone {
-        return button;
-    }
-    col().with_child(button).with_child(confirmation(
-        "This phone forgets the Patchwork, and the Patchwork stops letting it in. To use it \
-         again, pair with a new code"
-            .to_string(),
-        t,
-        |_, cx| {
-            haptic(Haptic::Confirm, cx);
-            Session::unpair(cx);
-        },
-    ))
-}
-
-/// What unpairing does, in `words`, with Cancel and Unpair, which runs `act`.
-fn confirmation(
-    words: String,
-    t: &Theme,
-    act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static,
-) -> Element {
-    col()
-        .pad_h(14.0)
-        .pad_bottom(14.0)
-        .gap(12.0)
-        .with_child(text(words).size(fs_sm()).fg(t.text_muted))
-        .with_child(
-            row()
-                .gap(8.0)
-                .justify("end")
-                .with_child(small_button("Cancel", false, t).tap(|shell, _| {
-                    ask(shell, Confirm::Nothing);
-                }))
-                .with_child(text_button("Unpair", t.danger, t).tap(move |shell, cx| {
-                    ask(shell, Confirm::Nothing);
-                    act(shell, cx);
-                })),
-        )
+            shell.show_confirm(
+                Confirm {
+                    title: "Unpair this phone?".to_string(),
+                    message: Some(
+                        "This phone forgets the Patchwork, and the Patchwork stops letting it in. To use it again, pair with a new code."
+                            .to_string(),
+                    ),
+                    action: "Unpair".to_string(),
+                    danger: true,
+                    act: Rc::new(|_, cx| {
+                        haptic(Haptic::Confirm, cx);
+                        Session::unpair(cx);
+                    }),
+                },
+                cx,
+            );
+        })
 }
