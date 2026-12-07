@@ -8,7 +8,7 @@ use patchwork_client::Session;
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::lists::project_rows;
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{RowStatus, count};
+use crate::shared::{RowStatus, TOUCH, count};
 use patchwork_protocol::chats::Chat;
 
 use crate::screens::chats::{self, actions, rows};
@@ -122,7 +122,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         list = list.with_child(rows::placeholder_rows(t));
     } else if listed.is_empty() {
         list = list.with_child(rows::empty_state(
-            "No projects yet. Add a folder in Patchwork on your computer, or tap + to chat.",
+            "No projects yet. Add a folder in Patchwork on your computer, or tap the pencil to start a chat.",
             t,
         ));
     }
@@ -151,7 +151,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         let key = format!("project:{}", row.id.as_deref().unwrap_or_default());
         let item = match (picked, row.id) {
             (Some(picked), Some(id)) => {
-                let (glyph, tint) = if picked.contains(&id) {
+                let on = picked.contains(&id);
+                let (glyph, tint) = if on {
                     ("check-circle-fill", t.accent)
                 } else {
                     ("circle", t.text_subtle)
@@ -161,26 +162,37 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     key,
                     crate::ui::row()
                         .gap(12.0)
-                        .with_child(icon(glyph, 22.0, tint).prop("appear", true))
+                        .with_child(icon(glyph, 22.0, tint).prop("appear", true).label(if on {
+                            "Selected"
+                        } else {
+                            "Not selected"
+                        }))
                         .with_child(content.grow(1.0)),
                     t,
                 )
                 .tap(move |shell, cx| toggle(shell, &tap, cx))
                 .long_press(move |shell, cx| toggle(shell, &hold, cx))
             }
-            (Some(_), None) => rows::list_item(key, content, t),
+            (Some(_), None) => col().with_key(key).pad_h(16.0).pad_v(10.0).with_child(
+                crate::ui::row()
+                    .gap(12.0)
+                    .opacity(0.5)
+                    .with_child(crate::ui::row().w(22.0))
+                    .with_child(content.grow(1.0)),
+            ),
             (None, id) => {
                 let open = id.clone();
                 match id {
                     Some(id) => {
                         let new_in = id.clone();
+                        let new_label = format!("New task in {}", row.name);
                         let hold = id;
                         let body = crate::ui::row()
                             .gap(4.0)
                             .with_child(content.grow(1.0))
                             .with_child(icon_button(
                                 "plus",
-                                "New task",
+                                &new_label,
                                 t.text_muted,
                                 cx,
                                 move |shell, cx| {
@@ -194,10 +206,12 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                             })
                             .long_press(move |shell, cx| toggle(shell, &hold, cx))
                     }
-                    None => rows::list_item(key, content, t).tap(move |shell, cx| {
-                        chats::show(shell, open.clone(), cx);
-                        shell.open(Screen::Chats, cx);
-                    }),
+                    None => rows::list_item(key, content.pad_right(TOUCH + 4.0), t).tap(
+                        move |shell, cx| {
+                            chats::show(shell, open.clone(), cx);
+                            shell.open(Screen::Chats, cx);
+                        },
+                    ),
                 }
             }
         };

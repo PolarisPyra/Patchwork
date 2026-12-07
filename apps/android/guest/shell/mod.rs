@@ -293,13 +293,13 @@ impl Shell {
     }
 
     fn back(&mut self, cx: &mut Cx<'_>) {
-        self.nav.moves = self.nav.moves.wrapping_add(1);
         if self.nav.drawer {
             if !screens::drawer::back(self) {
                 self.close_drawer();
             }
             return;
         }
+        self.nav.moves = self.nav.moves.wrapping_add(1);
         if screens::back(self, cx) {
             return;
         }

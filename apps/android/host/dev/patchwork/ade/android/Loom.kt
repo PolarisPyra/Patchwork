@@ -40,6 +40,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -705,7 +706,25 @@ object Loom {
                 return
             }
             "label" -> {
-                view.contentDescription = value as? String
+                val words = value as? String
+                if (view is EditText) {
+                    view.accessibilityDelegate = if (words == null) null else object : View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.hintText = words
+                        }
+                    }
+                } else {
+                    view.contentDescription = words
+                }
+                return
+            }
+            "live" -> {
+                view.accessibilityLiveRegion = if (true == value) {
+                    View.ACCESSIBILITY_LIVE_REGION_POLITE
+                } else {
+                    View.ACCESSIBILITY_LIVE_REGION_NONE
+                }
                 return
             }
             else -> {}
@@ -753,7 +772,7 @@ object Loom {
                 n.chipRadius = px(num(value, 0f)).toFloat()
                 n.dirtyText = true
             }
-            "foreground" -> view.setTextColor(if (value is Int) value else Color.BLACK)
+            "foreground" -> view.setTextColor(if (value is Int) value else view.textColors.defaultColor)
             "shimmer" -> {
                 if (view is ShimmerTextView) {
                     view.setShimmer(true == value)
@@ -1527,10 +1546,8 @@ object Loom {
     private fun picture(view: ImageView, n: N) {
         val src = n.src
         var bitmap: Bitmap? = null
-        var tintable = false
         if (src != null && src.startsWith("icon:")) {
             bitmap = svg("icons/" + src.substring(5) + ".svg", n)
-            tintable = true
         } else if (src != null && src.startsWith("svg:")) {
             bitmap = svg(src.substring(4), n)
         } else if (src != null && src.startsWith("data:")) {
@@ -1538,9 +1555,7 @@ object Loom {
         }
         view.setImageBitmap(bitmap)
         val tint = n.tint
-        if (tintable && tint != null) {
-            view.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
-        } else if (tint != null) {
+        if (tint != null) {
             view.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
         } else {
             view.clearColorFilter()

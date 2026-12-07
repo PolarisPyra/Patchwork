@@ -63,7 +63,7 @@ fn offered(text: &str, cx: &App) -> Option<(usize, Vec<Offered>)> {
                 .project_id
                 .as_deref()
                 .and_then(|id| session.projects.find(id))
-                .map_or_else(|| "Chat".to_string(), |p| p.name.clone()),
+                .map_or_else(|| "No project".to_string(), |p| p.name.clone()),
         })
         .collect();
     (!chats.is_empty()).then_some((start, chats))
@@ -74,11 +74,11 @@ fn offered(text: &str, cx: &App) -> Option<(usize, Vec<Offered>)> {
 pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
     let t = theme(cx);
     let (start, chats) = offered(&shell.screens.chat.draft, cx)?;
-    let sigil = sigil(cx);
     let mut rows = col().pad(4.0);
     for (ix, chat) in chats.into_iter().enumerate() {
         let Offered { id, title, project } = chat;
         let name = title.clone();
+        let label = format!("Mention {title}, {project}");
         rows = rows.with_child(
             row()
                 .with_key(format!("mention-{ix}"))
@@ -87,8 +87,9 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
                 .gap(8.0)
                 .radius(radius_lg())
                 .press(t.bg_hover)
+                .label(&label)
                 .with_child(
-                    text(format!("{sigil} {title}"))
+                    text(format!("# {title}"))
                         .size(fs_md())
                         .fg(t.text)
                         .lines(1)

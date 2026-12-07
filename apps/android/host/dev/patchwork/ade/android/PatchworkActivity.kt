@@ -499,10 +499,10 @@ class PatchworkActivity : Activity() {
             session = null
         } catch (failure: Exception) {
             session?.abandon()
-            val why = failure.message
+            Log.w("Patchwork", "the update download failed", failure)
             reportInstall(
                 INSTALL_FAILED,
-                if (why != null && why.isNotEmpty()) why else "The update could not be downloaded.",
+                "The update could not be downloaded. Check your connection and try again.",
                 0f,
             )
         } finally {
@@ -532,9 +532,10 @@ class PatchworkActivity : Activity() {
             PackageInstaller.STATUS_FAILURE_ABORTED -> reportInstall(INSTALL_CANCELLED, null, 0f)
             else -> {
                 val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                Log.w("Patchwork", "the update did not install: $why")
                 reportInstall(
                     INSTALL_FAILED,
-                    if (why != null && why.isNotEmpty()) why else "Android did not install the update.",
+                    "Android did not install the update. Try again.",
                     0f,
                 )
             }

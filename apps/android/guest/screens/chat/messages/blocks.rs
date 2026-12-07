@@ -97,7 +97,7 @@ pub(super) fn formatted(source: &str, cx: &App) -> Vec<Element> {
 }
 
 /// Toggles key `key` among the opened tool runs and outputs.
-fn toggle(shell: &mut Shell, key: &str) {
+pub(super) fn toggle(shell: &mut Shell, key: &str) {
     let open = &mut shell.screens.chat.open;
     if !open.remove(key) {
         open.insert(key.to_string());
@@ -116,10 +116,21 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
         .filter(|c| c.status == ToolStatus::Failed)
         .count();
     let total = count(calls.len(), "tool", "tools");
+    let heading_label = format!(
+        "{} {total}{}, {}",
+        if live { "Running" } else { "Ran" },
+        if failed > 0 {
+            format!(", {failed} failed")
+        } else {
+            String::new()
+        },
+        if open { "hide tools" } else { "show tools" }
+    );
     let mut heading = row()
         .min_h(TOUCH)
-        .gap(6.0)
-        .label(if open { "Fold tools" } else { "Show tools" })
+        .gap(8.0)
+        .press(t.bg_hover)
+        .label(&heading_label)
         .with_child(icon(
             if open { "caret-down" } else { "caret-right" },
             14.0,
@@ -170,13 +181,23 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
             );
         if !output.is_empty() {
             call_row = call_row
+                .press(t.bg_hover)
+                .label(&format!(
+                    "{}, {}",
+                    tool_label(call.name, call.summary),
+                    if out_open {
+                        "hide output"
+                    } else {
+                        "show output"
+                    }
+                ))
                 .with_child(icon(
                     if out_open {
                         "caret-down"
                     } else {
                         "caret-right"
                     },
-                    12.0,
+                    14.0,
                     t.text_subtle,
                 ))
                 .tap(move |shell, _| toggle(shell, &out_key));
@@ -206,29 +227,33 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
             if !full_open {
                 out_text = out_text.lines(TOOL_OUTPUT_LINES);
             }
-            let mut panel = col().bg(t.bg_editor).radius(radius_sm()).pad(8.0).gap(4.0);
+            let mut panel = col().bg(t.bg_editor).radius(radius_sm()).pad(12.0).gap(6.0);
             if truncated {
-                let toggle_key = full_key.clone();
-                panel = panel.pad_top(0.0).with_child(
-                    row().h(TOUCH).align("center").with_child(
-                        row()
-                            .h(TOUCH)
-                            .pad_h(8.0)
-                            .align("center")
-                            .radius(radius_sm())
-                            .press(t.bg_hover)
-                            .label(if full_open { "Show less" } else { "Show all" })
-                            .with_child(
-                                text(if full_open { "Show less" } else { "Show all" })
-                                    .size(fs_xs())
-                                    .fg(t.accent_text),
-                            )
-                            .tap(move |shell, _| toggle(shell, &toggle_key)),
-                    ),
-                );
+                panel = panel
+                    .pad_top(0.0)
+                    .with_child(show_all(full_key.clone(), full_open, cx));
             }
             block = block.with_child(panel.with_child(out_text));
         }
     }
     block
+}
+
+pub(super) fn show_all(key: String, full_open: bool, cx: &App) -> Element {
+    let t = theme(cx);
+    row().h(TOUCH).align("center").with_child(
+        row()
+            .h(TOUCH)
+            .pad_h(8.0)
+            .align("center")
+            .radius(radius_sm())
+            .press(t.bg_hover)
+            .label(if full_open { "Show less" } else { "Show all" })
+            .with_child(
+                text(if full_open { "Show less" } else { "Show all" })
+                    .size(fs_xs())
+                    .fg(t.accent_text),
+            )
+            .tap(move |shell, _| toggle(shell, &key)),
+    )
 }

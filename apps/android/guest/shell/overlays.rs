@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::App;
 use loom_core::Element;
 use patchwork_ui::{fs_md, theme};
-use crate::shared::{CONTROL_RADIUS, Haptic, haptic};
+use crate::shared::{CONTROL_RADIUS, Haptic, TOUCH, haptic};
 
 use super::Shell;
 use crate::screens;
@@ -101,13 +101,22 @@ impl Toast {
             .gap(16.0)
             .align("center")
             .justify("center")
-            .with_child(text(self.text.clone()).size(fs_md()).fg(t.bg_app))
             .with_child(
-                text("Undo")
+                text(self.text.clone())
                     .size(fs_md())
-                    .bold()
                     .fg(t.bg_app)
-                    .pad_v(12.0)
+                    .lines(2)
+                    .grow(1.0),
+            )
+            .with_child(
+                row()
+                    .min_h(TOUCH)
+                    .pad_h(12.0)
+                    .justify("center")
+                    .radius(CONTROL_RADIUS)
+                    .press(t.bg_app.opacity(0.14))
+                    .label("Undo")
+                    .with_child(text("Undo").size(fs_md()).bold().fg(t.bg_app))
                     .tap(move |shell, cx| {
                         shell.toast = None;
                         undo(shell, cx);
@@ -120,6 +129,7 @@ impl Toast {
             .prop("right", 16.0_f32)
             .prop("bottom", 24.0_f32)
             .with_key("toast")
+            .prop("live", true)
             .justify("center")
             .with_child(note)
     }

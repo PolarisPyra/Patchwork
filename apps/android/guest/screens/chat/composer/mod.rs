@@ -39,7 +39,7 @@ const SIDE: f32 = INSET + (TOUCH - DISC) / 2.0;
 const COMPOSER_RADIUS: f32 = ROW / 2.0;
 const FRAME_INSET: f32 = 3.0;
 const FRAME_RADIUS: f32 = COMPOSER_RADIUS + FRAME_INSET;
-const STRIP_PAD: f32 = 18.0;
+const STRIP_PAD: f32 = FIELD_PAD;
 /// The room at the sides of a draft on its own line.
 const FIELD_PAD: f32 = 16.0;
 /// The room between the add button and the draft in the idle pill.
@@ -116,7 +116,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .collect();
     let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
-        let beside = SIDE + DISC * 2.0 + 16.0;
+        let beside = SIDE + DISC * 2.0 + TEXT_GAP;
         let above = ((ROW - LINE) / 2.0).max(0.0);
         field
             .min_h(ROW)
@@ -169,7 +169,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             if state.focused {
                 t.border_strong
             } else {
-                t.text.opacity(0.055)
+                t.border_tint()
             },
         )
         .radius(COMPOSER_RADIUS)
@@ -179,10 +179,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     }
     let card = card.with_child(field).with_child(controls);
     let head = frame_head(shell, goal, cx);
-    let frame = col()
-        .with_key("composer-frame")
-        .bg(t.text.opacity(0.025))
-        .border(1.0, t.border_tint())
+    let mut frame = col().with_key("composer-frame");
+    if !head.is_empty() {
+        frame = frame.bg(t.bg_tint()).border(1.0, t.border_tint());
+    }
+    let frame = frame
         .radius(FRAME_RADIUS)
         .pad_h(FRAME_INSET)
         .pad_top(if head.is_empty() { FRAME_INSET } else { 4.0 })

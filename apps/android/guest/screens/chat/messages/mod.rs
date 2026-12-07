@@ -10,11 +10,12 @@ use std::ops::{Range};
 use gpui::{App};
 use loom_core::{Element};
 use patchwork_client::{PendingApproval, Session};
-use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_lg, theme};
+use patchwork_ui::{fs_sm, theme};
+use crate::shared::TOUCH;
 use crate::shared::time::{now_ms};
 use super::{AWAY, NEAR_TOP, PAGE, WINDOW};
 use crate::shell::{Shell};
-use crate::ui::{markdown, Ui as _, col, scroll, text};
+use crate::ui::{Ui as _, col, scroll, text};
 
 use body::{message_row};
 pub(super) use text::single_line;
@@ -65,6 +66,9 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
                 .prop("text_align", "center")
                 .fill_w()
                 .pad_v(8.0)
+                .min_h(TOUCH)
+                .press(t.bg_hover)
+                .label("Show all messages")
                 .tap(|shell, _| {
                     shell.screens.chat.show_newest();
                     shell.refresh();
@@ -92,50 +96,25 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
             .collect();
         for waiting in child_approvals {
             let card = if waiting.secret {
-                col()
-                    .bg(t.bg_panel)
-                    .radius(radius_lg())
-                    .pad(12.0)
-                    .with_child(crate::screens::approvals::secret_notice(&waiting.title, cx))
+                approval::panel(
+                    crate::screens::approvals::secret_notice(&waiting.title, cx),
+                    cx,
+                )
             } else if !waiting.questions.is_empty() {
-                col()
-                    .bg(t.bg_panel)
-                    .radius(radius_lg())
-                    .pad(12.0)
-                    .with_child(crate::screens::approvals::questionnaire(
-                        shell, &waiting, true, cx,
-                    ))
+                approval::panel(
+                    crate::screens::approvals::questionnaire(shell, &waiting, true, cx),
+                    cx,
+                )
             } else {
-                let mut card = col()
-                    .bg(t.bg_panel)
-                    .radius(radius_lg())
-                    .pad(12.0)
-                    .gap(8.0)
-                    .with_child(
-                        text("Subagent waiting for approval")
-                            .size(fs_sm())
-                            .bold()
-                            .fg(t.warning),
-                    )
-                    .with_child(markdown::inline(
-                        &waiting.title,
-                        fs_lg(),
-                        t.text,
-                        false,
-                        true,
-                        cx,
-                    ));
-                if !waiting.detail.trim().is_empty() {
-                    card = card.with_child(
-                        text(waiting.detail.trim().to_string())
-                            .prop("font_family", "mono")
-                            .prop("selectable", true)
-                            .size(fs_xs())
-                            .fg(t.text_muted)
-                            .lines(8),
-                    );
-                }
-                card.with_child(crate::screens::approvals::answers(waiting.clone(), cx))
+                approval::pending_card(
+                    shell,
+                    "Subagent waiting for approval",
+                    &waiting.title,
+                    &waiting.detail,
+                    &format!("sub-approval:{}", waiting.id),
+                    Some(crate::screens::approvals::answers(waiting.clone(), cx)),
+                    cx,
+                )
             };
             rows = rows.with_child(card.with_key(format!("sub-approval:{}", waiting.id)));
         }

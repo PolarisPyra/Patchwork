@@ -9,12 +9,14 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::theme;
+use crate::shared::lists::OTHER_CHATS;
 use crate::shared::matches;
 use crate::shared::time::now_ms;
 
 use crate::shell::Shell;
 use crate::ui::{
-    Cx, Ui as _, col, icon, icon_button, picked_haptic, row, scroll, selection_bar, top_bar,
+    Cx, Ui as _, col, connection_banner, icon, icon_button, picked_haptic, row, scroll,
+    selection_bar, top_bar,
 };
 use patchwork_protocol::chats::Chat;
 use rows::{approval_counts, chat_row, empty_state, list_item, placeholder_rows, search_field};
@@ -170,22 +172,32 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let project = state.project.as_deref();
     let title = project
         .and_then(|id| session.projects.find(id))
-        .map_or_else(|| "Other chats".to_string(), |p| p.name.clone());
+        .map_or_else(|| OTHER_CHATS.to_string(), |p| p.name.clone());
     let query = state.query.trim().to_lowercase();
     let chats = listed(project, &query, cx);
     let pending = approval_counts(&session.approvals.list);
     let now = now_ms();
     let trailing = vec![
-        icon_button("magnifying-glass", "Search", t.text, cx, |shell, _| {
-            let state = &mut shell.screens.chats;
+        icon_button(
+            "magnifying-glass",
             if state.searching {
-                state.close_search();
-                loom_android::call("keyboard_hide", "");
+                "Close search"
             } else {
-                state.searching = true;
-            }
-            shell.refresh();
-        }),
+                "Search"
+            },
+            t.text,
+            cx,
+            |shell, _| {
+                let state = &mut shell.screens.chats;
+                if state.searching {
+                    state.close_search();
+                    loom_android::call("keyboard_hide", "");
+                } else {
+                    state.searching = true;
+                }
+                shell.refresh();
+            },
+        ),
         icon_button("plus", "New chat", t.text, cx, |shell, cx| {
             let project = shell.screens.chats.project.clone();
             shell.new_chat(project, None, false, cx);
@@ -218,7 +230,13 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     "Search chats",
                     true,
                     cx,
-                    |shell, query, _| shell.screens.chats.query = query,
+                    |shell, query, cx| {
+                        shell.screens.chats.query = query;
+                        if shell.screens.chats.picked.is_some() && listed_ids(shell, cx).is_empty()
+                        {
+                            stop(shell);
+                        }
+                    },
                     |shell, _| {
                         let state = &mut shell.screens.chats;
                         state.query.clear();
@@ -229,6 +247,19 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         );
     }
     let mut list = col().prop("animate_rows", true);
+    if let Some(notice) = session
+        .connection
+        .error
+        .as_ref()
+        .filter(|notice| !notice.trim().is_empty())
+    {
+        list = list.with_child(
+            col()
+                .pad_h(16.0)
+                .pad_top(8.0)
+                .with_child(connection_banner(notice.clone(), cx)),
+        );
+    }
     if chats.is_empty() && query.is_empty() && !session.projects.loaded {
         list = list.with_child(placeholder_rows(t));
     } else if chats.is_empty() {
@@ -236,7 +267,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             if query.is_empty() {
                 "No chats here yet. Tap + to start one."
             } else {
-                "No chats match"
+                "No chats match."
             },
             t,
         ));
@@ -257,7 +288,11 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 format!("chat:{tap}"),
                 row()
                     .gap(12.0)
-                    .with_child(icon(glyph, 22.0, tint).prop("appear", true))
+                    .with_child(icon(glyph, 22.0, tint).prop("appear", true).label(if on {
+                        "Selected"
+                    } else {
+                        "Not selected"
+                    }))
                     .with_child(content.grow(1.0)),
                 t,
             )

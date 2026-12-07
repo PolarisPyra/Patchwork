@@ -23,7 +23,7 @@ use self::render::{render_table, rich_text_element};
 const BOLD: u32 = 1;
 const ITALIC: u32 = 2;
 const CODE: u32 = 4;
-const LINK: u32 = 8;
+pub(crate) const LINK: u32 = 8;
 const STRIKE: u32 = 16;
 const SCALE: u32 = 64;
 const MUTED: u32 = 128;
@@ -160,9 +160,7 @@ pub(crate) fn blocks(
                 )
             }
             Block::Table(table) => render_table(table, selectable, cx),
-            Block::Rule => col()
-                .pad_v(4.0)
-                .with_child(col().h(1.0).fill_w().bg(t.border)),
+            Block::Rule => col().h(12.0),
         })
         .collect()
 }

@@ -69,6 +69,7 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
     for (ix, turn) in turns_of(messages).into_iter().enumerate() {
         let row = turn.row;
         let preview = preview_text(turn.ask).unwrap_or_else(|| "Files".to_string());
+        let label = format!("Turn {}: {preview}. Show chat from here", ix + 1);
         list = list.with_child(
             col()
                 .with_key(format!("turn-{row}"))
@@ -77,6 +78,7 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
                 .pad_h(20.0)
                 .pad_v(8.0)
                 .press(t.bg_hover)
+                .label(&label)
                 .with_child(
                     text(format!("Turn {}", ix + 1))
                         .size(fs_sm())

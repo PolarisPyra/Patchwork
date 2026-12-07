@@ -114,11 +114,11 @@ pub(crate) fn list_row(
 fn preview(chat: &Chat, waiting: usize, t: &Theme) -> Element {
     let line = |words: String, tint| text(words).size(fs_sm()).fg(tint).lines(1);
     if waiting > 0 {
-        return line(waiting_words(waiting), t.warning);
+        return line(waiting_words(waiting), t.text_muted);
     }
     match chat.status {
         ChatStatus::Running => line("Working\u{2026}".to_string(), t.text_muted),
-        ChatStatus::Error => line("Failed".to_string(), t.danger),
+        ChatStatus::Error => line("Failed".to_string(), t.text_muted),
         ChatStatus::Idle => line(model_name(&chat.agent, chat.model.as_deref()), t.text_muted),
     }
 }
@@ -174,12 +174,17 @@ pub(crate) fn placeholder_rows(t: &Theme) -> Element {
     (0..6).fold(col().with_key("placeholder"), |rows, at| {
         let width = if at % 2 == 0 { 180.0 } else { 140.0 };
         rows.with_child(
-            col()
+            row()
                 .pad_h(16.0)
-                .pad_v(14.0)
-                .gap(8.0)
-                .with_child(line(width, 14.0))
-                .with_child(line(240.0, 12.0)),
+                .pad_v(10.0)
+                .gap(12.0)
+                .with_child(col().w(MARK).h(MARK).radius(MARK / 2.0).bg(t.bg_panel))
+                .with_child(
+                    col()
+                        .gap(8.0)
+                        .with_child(line(width, 14.0))
+                        .with_child(line(240.0, 12.0)),
+                ),
         )
     })
 }
@@ -224,6 +229,8 @@ pub(crate) fn search_field(
                 .w(TOUCH)
                 .h(TOUCH)
                 .justify("center")
+                .radius(TOUCH / 2.0)
+                .press(t.bg_hover)
                 .label("Clear search")
                 .with_child(icon("x", 16.0, t.text_muted))
                 .tap(clear),

@@ -16,8 +16,6 @@ pub(crate) enum Place {
     OpenChat(String),
     /// Show this project's chats, or with `None` the chats in no project.
     OpenProject(Option<String>),
-    /// Show the projects.
-    Projects,
     /// Show the approvals waiting.
     Approvals,
     /// Show the archived chats.
@@ -49,7 +47,6 @@ impl Shell {
                 self.restart(Screen::Projects, cx);
                 self.open(Screen::Chats, cx);
             }
-            Place::Projects => self.restart(Screen::Projects, cx),
             Place::Approvals => self.restart(Screen::Approvals, cx),
             Place::Archived => self.restart(Screen::Archived, cx),
             Place::Settings => {

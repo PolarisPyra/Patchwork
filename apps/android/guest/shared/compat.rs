@@ -71,7 +71,7 @@ fn compat_gap(
             (!feature.is_empty() && !server.has_feature(feature)).then(|| {
                 let missing = missing_feature_label(server.capabilities, feature);
                 Gap {
-                    title: "Feature not supported on computer".into(),
+                    title: "Feature not supported on your computer".into(),
                     note: format!(
                         "Patchwork on your computer ({desktop}) doesn't support {missing} yet. \
                          Update Patchwork on your computer to {action}."

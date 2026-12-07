@@ -19,9 +19,9 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, Global, Subscription};
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
-use patchwork_ui::{fs_lg, fs_sm, fs_xl, radius_lg, theme};
+use patchwork_ui::{fs_lg, fs_sm, radius_lg, theme};
 use loom_android::Speech;
-use crate::shared::{TOUCH, UNTITLED, compat, model_name, title_of};
+use crate::shared::{CONTROL_RADIUS, TOUCH, UNTITLED, compat, model_name, title_of};
 use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::MessageStatus;
 
@@ -442,7 +442,7 @@ fn header(shell: &Shell, cx: &App) -> Element {
     let lead = if shell.nav.rooted() {
         icon_button(
             "list-bullets",
-            "Menu",
+            crate::ui::menu_label(cx),
             crate::ui::menu_tint(cx),
             cx,
             |shell, cx| {
@@ -454,14 +454,24 @@ fn header(shell: &Shell, cx: &App) -> Element {
             shell.leave(cx);
         })
     };
+    let label = subtitle
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .map(|subtitle| format!("{title}, {subtitle}. Choose model"));
     let mut middle = col()
         .grow(1.0)
         .min_h(TOUCH)
         .justify("center")
         .with_child(text(title).size(fs_lg()).bold().fg(t.text).lines(1));
-    let choosing = subtitle.as_ref().is_some_and(|s| !s.is_empty());
     if let Some(subtitle) = subtitle.filter(|s| !s.is_empty()) {
         middle = middle.with_child(text(subtitle).size(fs_sm()).fg(t.text_muted).lines(1));
+    }
+    if let Some(label) = label {
+        middle = middle
+            .press(t.bg_hover)
+            .radius(CONTROL_RADIUS)
+            .label(&label)
+            .tap(models::open);
     }
     let mut bar = row()
         .h(56.0)
@@ -469,16 +479,10 @@ fn header(shell: &Shell, cx: &App) -> Element {
         .gap(4.0)
         .with_child(lead)
         .with_child(middle);
-    if choosing {
-        bar = bar
-            .press(t.bg_hover)
-            .label("Choose model")
-            .tap(models::open);
-    }
     if rail::has_turns(&session.messages.list) {
         bar = bar.with_child(icon_button(
             "list-numbers",
-            "Turns",
+            "Show turns",
             t.text,
             cx,
             |shell, _| {
@@ -503,7 +507,7 @@ fn greeting(cx: &App) -> Element {
         .pad_h(32.0)
         .with_child(
             text("How can I help?")
-                .size(fs_xl())
+                .size(fs_lg())
                 .fg(t.text_muted)
                 .prop("text_align", "center"),
         );
@@ -518,7 +522,7 @@ fn greeting(cx: &App) -> Element {
                 .radius(TOUCH / 2.0)
                 .bg(t.bg_selected_muted)
                 .press(t.bg_hover)
-                .label("Choose project")
+                .label(&format!("Project {where_}. Choose project"))
                 .with_child(icon("folder-simple", 18.0, t.text_muted))
                 .with_child(text(where_).size(fs_sm()).fg(t.text).lines(1))
                 .with_child(icon("caret-down", 14.0, t.text_muted))
@@ -535,7 +539,7 @@ fn jump(cx: &App) -> Element {
     row()
         .absolute()
         .prop("right", 16.0_f32)
-        .prop("bottom", 12.0_f32)
+        .prop("bottom", 16.0_f32)
         .w(TOUCH)
         .h(TOUCH)
         .justify("center")
@@ -554,24 +558,29 @@ fn jump(cx: &App) -> Element {
 fn connection_banner(cx: &App) -> Option<Element> {
     let session = Session::get(cx);
     let online = session.connection.is_online();
-    let message = match session.connection.error.as_deref() {
-        Some(err) if !err.trim().is_empty() => err.to_string(),
-        _ if !online => "Reconnecting".to_string(),
+    let t = theme(cx);
+    let (message, tint) = match session.connection.error.as_deref() {
+        Some(err) if !err.trim().is_empty() => (err.to_string(), t.danger),
+        _ if !online => ("Reconnecting".to_string(), t.text_muted),
         _ => return None,
     };
-    let t = theme(cx);
     Some(
-        row()
+        col()
             .with_key("chat-connection-banner")
             .fill_w()
-            .min_h(36.0)
             .pad_h(16.0)
-            .pad_v(8.0)
-            .gap(8.0)
-            .align("center")
-            .bg(t.bg_elevated)
-            .with_child(icon("shield-warning", 16.0, t.danger))
-            .with_child(text(message).size(fs_sm()).fg(t.text).grow(1.0)),
+            .pad_top(8.0)
+            .with_child(
+                row()
+                    .fill_w()
+                    .pad(12.0)
+                    .gap(10.0)
+                    .align("start")
+                    .bg(t.bg_panel)
+                    .radius(radius_lg())
+                    .with_child(icon("shield-warning", 18.0, tint))
+                    .with_child(text(message).size(fs_sm()).fg(t.text).grow(1.0)),
+            ),
     )
 }
 
@@ -616,8 +625,10 @@ fn image_overlay(key: &str, name: &str, cx: &App) -> Element {
                     Element::new(ElementKind::Image)
                         .with_prop("src", format!("data:{key}"))
                         .fill_w()
-                        .fill_h(),
+                        .fill_h()
+                        .label(name),
                 )
+                .label("Close")
                 .tap(|shell, _| {
                     shell.screens.chat.sheet = None;
                     shell.refresh();
@@ -632,9 +643,9 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let session = Session::get(cx);
     let empty = session.messages.list.is_empty();
     let mut middle = depth().grow(1.0);
-    if empty {
+    if empty && state.chat.is_none() {
         middle = middle.with_child(greeting(cx));
-    } else {
+    } else if !empty {
         middle = middle.with_child(messages::list(shell, cx));
         if state.away || state.from.is_some() {
             middle = middle.with_child(jump(cx));

@@ -69,6 +69,11 @@ fn target_row(
     };
     let indent = if target.1.is_some() { 24.0 } else { 0.0 };
     let (project_id, folder_id) = target;
+    let label = if chosen {
+        format!("{name}, selected")
+    } else {
+        name.clone()
+    };
     let mut line = row()
         .with_key(key)
         .h(ROW)
@@ -76,6 +81,7 @@ fn target_row(
         .pad_right(20.0)
         .gap(12.0)
         .press(t.bg_hover)
+        .label(&label)
         .with_child(icon(glyph, 18.0, t.text_muted))
         .with_child(text(name).size(fs_md()).fg(t.text).lines(1).grow(1.0));
     if chosen {
@@ -98,6 +104,15 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
         (None, None),
         cx,
     ));
+    if !session.projects.loaded {
+        list = list.with_child(
+            text("Loading projects")
+                .size(fs_md())
+                .fg(t.text_muted)
+                .pad_h(20.0)
+                .pad_v(14.0),
+        );
+    }
     for project in &session.projects.list {
         let on_root =
             picked_project.as_deref() == Some(project.id.as_str()) && picked_folder.is_none();

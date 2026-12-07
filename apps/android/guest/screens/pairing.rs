@@ -136,12 +136,14 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
             .on_submit(pair),
         t,
     );
+    let ready = !connecting && filled(&state.address, &state.code).is_some();
     let pair_button = button(
         if connecting { "Connecting" } else { "Pair" },
         None,
         false,
         t,
     )
+    .opacity(if ready { 1.0 } else { 0.5 })
     .tap(pair);
     col()
         .with_child(col().pad_top(32.0).with_child(scan))
@@ -157,7 +159,9 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
                 .pad_top(24.0)
                 .gap(12.0)
                 .with_child(pair_button)
-                .with_children(reason.map(|reason| text(reason).size(fs_sm()).fg(t.danger))),
+                .with_children(
+                    reason.map(|reason| text(reason).size(fs_sm()).fg(t.danger).prop("live", true)),
+                ),
         )
 }
 
@@ -188,12 +192,12 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
                 .prop("left", 40.0_f32)
                 .prop("right", 40.0_f32)
                 .prop("bottom", 40.0_f32)
-                .radius(12.0)
+                .radius(CONTROL_RADIUS)
                 .border(2.0, t.text_on_accent),
         );
     } else {
         let words = if failed {
-            "Allow camera access to scan the code"
+            "Couldn't open the camera. Allow camera access, or type the address instead."
         } else {
             "Opening the camera"
         };
@@ -225,6 +229,7 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
                 .with_child(
                     plain_button("Open Android settings", t)
                         .with_key("camera-settings")
+                        .pad_h(16.0)
                         .tap(|_, _| loom_android::call("camera_settings", "")),
                 );
         }
@@ -239,6 +244,7 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
                 .with_key("camera-stray")
                 .size(fs_sm())
                 .fg(t.text_muted)
+                .prop("live", true)
         }))
         .with_child(
             plain_button("Type the address instead", t)
@@ -254,6 +260,7 @@ fn field(label: &str, field: Element, t: &Theme) -> Element {
         .with_child(text(label).size(fs_sm()).fg(t.text_muted))
         .with_child(
             field
+                .label(label)
                 .fill_w()
                 .h(TOUCH)
                 .pad_h(12.0)
@@ -303,6 +310,9 @@ fn filled(address: &str, code: &str) -> Option<(String, String)> {
 
 /// Claims the code at the address.
 fn pair(shell: &mut Shell, cx: &mut Cx<'_>) {
+    if matches!(Session::get(cx).connection.pairing, Pairing::Connecting) {
+        return;
+    }
     let state = &shell.screens.pairing;
     let Some((address, code)) = filled(&state.address, &state.code) else {
         return;

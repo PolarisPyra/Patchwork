@@ -13,10 +13,9 @@ use patchwork_protocol::messages::Message;
 
 use super::mention::context_name;
 
-use crate::ui::markdown::web_url_ranges;
+use crate::ui::markdown::{LINK, web_url_ranges};
 use crate::ui::{Ui as _, argb, color};
 
-const LINK: u8 = 8;
 const CHIP: u8 = 32;
 
 /// Where each of `chats`, a chat's `# Title`, stands in `line` as a word of its own.

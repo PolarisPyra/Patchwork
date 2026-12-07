@@ -7,7 +7,9 @@ use patchwork_protocol::messages::{ApprovalState, Question};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, text};
 
+use super::blocks::{show_all};
 use super::text::{single_line};
+use super::{TOOL_OUTPUT_LINES, TOOL_OUTPUT_MAX};
 
 #[derive(Clone, Copy)]
 pub(super) struct ApprovalView<'a> {
@@ -97,11 +99,7 @@ pub(super) fn approval(
         ApprovalState::Pending => {}
     }
     if secret {
-        return col()
-            .bg(t.bg_panel)
-            .radius(radius_lg())
-            .pad(12.0)
-            .with_child(crate::screens::approvals::secret_notice(title, cx));
+        return panel(crate::screens::approvals::secret_notice(title, cx), cx);
     }
     let waiting = Session::get(cx)
         .approvals
@@ -121,41 +119,69 @@ pub(super) fn approval(
             secret: false,
             parent_chat_id: None,
         });
-        return col()
-            .bg(t.bg_panel)
-            .radius(radius_lg())
-            .pad(12.0)
-            .with_child(crate::screens::approvals::questionnaire(
-                shell,
-                &pending,
-                interactive,
-                cx,
-            ));
+        return panel(
+            crate::screens::approvals::questionnaire(shell, &pending, interactive, cx),
+            cx,
+        );
     }
+    pending_card(
+        shell,
+        "Waiting for approval",
+        title,
+        detail,
+        &format!("{message_id}:{id}"),
+        waiting.map(|waiting| crate::screens::approvals::answers(waiting, cx)),
+        cx,
+    )
+}
+
+pub(super) fn panel(child: Element, cx: &App) -> Element {
+    let t = theme(cx);
+    col()
+        .bg(t.bg_panel)
+        .radius(radius_lg())
+        .pad(12.0)
+        .with_child(child)
+}
+
+pub(super) fn pending_card(
+    shell: &Shell,
+    heading: &str,
+    title: &str,
+    detail: &str,
+    key: &str,
+    answers: Option<Element>,
+    cx: &App,
+) -> Element {
+    let t = theme(cx);
     let mut card = col()
         .bg(t.bg_panel)
         .radius(radius_lg())
         .pad(12.0)
         .gap(8.0)
-        .with_child(
-            text("Waiting for approval")
-                .size(fs_sm())
-                .bold()
-                .fg(t.warning),
-        )
+        .with_child(text(heading.to_string()).size(fs_sm()).bold().fg(t.warning))
         .with_child(markdown::inline(title, fs_lg(), t.text, false, true, cx));
-    if !detail.trim().is_empty() {
-        card = card.with_child(
-            text(detail.trim().to_string())
-                .prop("font_family", "mono")
-                .prop("selectable", true)
-                .size(fs_xs())
-                .fg(t.text_muted)
-                .lines(8),
-        );
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        let full_key = format!("{key}:detail");
+        let full_open = shell.screens.chat.open.contains(&full_key);
+        let truncated = detail.len() > TOOL_OUTPUT_MAX
+            || detail.lines().count() > usize::try_from(TOOL_OUTPUT_LINES).unwrap_or(usize::MAX);
+        let mut words = text(detail.to_string())
+            .prop("font_family", "mono")
+            .prop("selectable", true)
+            .size(fs_xs())
+            .fg(t.text_muted);
+        if !full_open {
+            words = words.lines(TOOL_OUTPUT_LINES);
+        }
+        card = card.with_child(words);
+        if truncated {
+            card = card.with_child(show_all(full_key, full_open, cx));
+        }
     }
-    if let Some(waiting) = waiting {
-        card = card.with_child(crate::screens::approvals::answers(waiting, cx));
+    if let Some(answers) = answers {
+        card = card.with_child(answers);
     }
     card
 }

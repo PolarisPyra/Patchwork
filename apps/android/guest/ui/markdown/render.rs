@@ -27,7 +27,7 @@ pub(super) fn rich_text_element(
             .prop("runs", rich.runs_prop.clone())
             .prop("links", rich.links_prop.clone())
             .prop("link_color", color(t.accent_text))
-            .prop("code_background", color(t.text.opacity(0.11)))
+            .prop("code_background", color(crate::shared::lit(t)))
             .prop("muted_color", color(t.text_muted))
             .prop("quote_color", color(t.border_strong));
     }
@@ -92,7 +92,7 @@ pub(super) fn render_table(table: &TableData, selectable: bool, cx: &App) -> Ele
                     .prop("text_align", align_prop(align)),
                 None => text("").size(fs_sm()),
             };
-            line = line.with_child(col().w(w).pad_h(10.0).pad_v(7.0).with_child(cell_el));
+            line = line.with_child(col().w(w).pad_h(10.0).pad_v(8.0).with_child(cell_el));
         }
         grid = grid.with_child(line);
     }
