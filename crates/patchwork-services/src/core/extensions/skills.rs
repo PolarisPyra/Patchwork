@@ -13,11 +13,13 @@
 use crate::core::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use notify::RecursiveMode;
+use notify::{RecommendedWatcher, RecursiveMode};
 
-use crate::core::projects::watch::settled;
+use crate::core::projects::watch::BURST;
+use crate::core::system::Locked;
 use serde::Serialize;
 
 use crate::core::provider::{AgentKind, ProviderKind, SkillCall};
@@ -406,7 +408,7 @@ pub fn folders(settings: &Settings) -> Vec<PathBuf> {
     out
 }
 
-/// The folders whose skills Patchwork lists: its own and those of the CLIs that exist.
+/// The folders whose skills Patchwork lists: its own and the CLIs', whether or not they exist yet.
 #[must_use]
 pub fn watched(settings: &Settings) -> Vec<PathBuf> {
     let home = home();
@@ -416,7 +418,6 @@ pub fn watched(settings: &Settings) -> Vec<PathBuf> {
                 .iter()
                 .filter_map(|s| Some(home.as_ref()?.join(s.home_folder()?))),
         )
-        .filter(|folder| folder.is_dir())
         .collect()
 }
 
@@ -511,19 +512,99 @@ fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
 /// Watches the skills folders until dropped.
 #[derive(Debug)]
 pub struct Watcher {
-    _watcher: notify::RecommendedWatcher,
+    _watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
 }
+
+type Shared = Arc<Mutex<Box<dyn Fn() + Send>>>;
 
 /// Watches `dirs` and everything in them, following links, and runs `on_change` on a thread of
 /// its own once each burst of changes settles.
+///
+/// A folder that does not exist yet is waited for in
+/// the nearest folder above it that does, and watched once it appears.
 ///
 /// # Errors
 ///
 /// Returns an error when the watcher cannot be created, cannot watch a folder, or its chat cannot
 /// be started.
 pub fn watch(dirs: &[PathBuf], on_change: impl Fn() + Send + 'static) -> Result<Watcher, Error> {
-    let watcher = settled("skills-watch", dirs, RecursiveMode::Recursive, on_change)?;
-    Ok(Watcher { _watcher: watcher })
+    let slot = Arc::new(Mutex::new(None));
+    let on_change: Shared = Arc::new(Mutex::new(Box::new(on_change)));
+    let watcher = arm(dirs.into(), on_change, Arc::downgrade(&slot))?;
+    *slot.locked() = Some(watcher);
+    Ok(Watcher { _watcher: slot })
+}
+
+fn arm(
+    dirs: Arc<[PathBuf]>,
+    on_change: Shared,
+    slot: Weak<Mutex<Option<RecommendedWatcher>>>,
+) -> Result<RecommendedWatcher, Error> {
+    use notify::Watcher as _;
+    let present: Vec<bool> = dirs.iter().map(|d| d.is_dir()).collect();
+    let roots: Vec<PathBuf> = dirs.iter().filter(|d| d.is_dir()).cloned().collect();
+    let mut parents: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|d| !d.is_dir())
+        .filter_map(|d| d.ancestors().skip(1).find(|a| a.is_dir()))
+        .filter(|a| !roots.iter().any(|r| a.starts_with(r)))
+        .map(Path::to_path_buf)
+        .collect();
+    parents.sort();
+    parents.dedup();
+    let inside = roots.clone();
+    let (tx, rx) = channel::<bool>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let in_root = match &res {
+            Ok(e) if matches!(e.kind, notify::EventKind::Access(_)) => return,
+            Ok(e) => e
+                .paths
+                .iter()
+                .any(|p| inside.iter().any(|r| p.starts_with(r))),
+            Err(_) => true,
+        };
+        let _ = tx.send(in_root);
+    })
+    .map_err(|e| e.to_string())?;
+    for dir in &roots {
+        watcher
+            .watch(dir, RecursiveMode::Recursive)
+            .map_err(|e| format!("Could not watch {}: {e}", dir.display()))?;
+    }
+    for dir in &parents {
+        watcher
+            .watch(dir, RecursiveMode::NonRecursive)
+            .map_err(|e| format!("Could not watch {}: {e}", dir.display()))?;
+    }
+    std::thread::Builder::new()
+        .name("skills-watch".into())
+        .spawn(move || {
+            while let Ok(first) = rx.recv() {
+                let mut changed = first;
+                while let Ok(more) = rx.recv_timeout(BURST) {
+                    changed |= more;
+                }
+                let now: Vec<bool> = dirs.iter().map(|d| d.is_dir()).collect();
+                if now != present
+                    && let Some(slot) = slot.upgrade()
+                {
+                    match arm(Arc::clone(&dirs), Arc::clone(&on_change), Arc::downgrade(&slot)) {
+                        Ok(watcher) => {
+                            *slot.locked() = Some(watcher);
+                            changed = true;
+                        }
+                        Err(e) => {
+                            log::warn!(error:% = e; "could not watch a new skills folder: {{error}}");
+                        }
+                    }
+                }
+                if changed {
+                    (on_change.locked())();
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(watcher)
 }
 
 /// What Patchwork's own agent is told about the skills, which it reads with its file tools.

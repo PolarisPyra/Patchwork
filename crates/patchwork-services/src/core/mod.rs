@@ -103,6 +103,7 @@ pub struct Core {
     skills_watch: std::sync::Mutex<Option<skills::Watcher>>,
     /// Links the skills into the CLIs' folders as they change; see `share_with_clis`.
     share_watch: std::sync::Mutex<Option<skills::Watcher>>,
+    follow_watch: std::sync::Mutex<Option<skills::Watcher>>,
     themes_watch: std::sync::Mutex<Option<themes::Watcher>>,
     /// The custom agents that `&name` summons.
     pub agents: Arc<extensions::agents::Library>,
@@ -217,6 +218,7 @@ impl Core {
             project_watch: std::sync::Mutex::default(),
             skills_watch: std::sync::Mutex::default(),
             share_watch: std::sync::Mutex::default(),
+            follow_watch: std::sync::Mutex::default(),
             themes_watch: std::sync::Mutex::default(),
             agents,
             terminals: terminal::Terminals::default(),
@@ -232,6 +234,7 @@ impl Core {
         core.purge_removed_backgrounds();
         core.install_handlers();
         core.share_with_clis();
+        core.follow_skills();
         std::thread::spawn(vault::take_old);
         core.lock_when_idle();
         core.connect_ready_agents();

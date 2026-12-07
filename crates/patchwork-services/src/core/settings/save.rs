@@ -42,6 +42,31 @@ impl Core {
         });
     }
 
+    pub(crate) fn follow_skills(self: &Arc<Self>) {
+        let settings = self.store.settings();
+        let mut current = self.follow_watch.locked();
+        *current = None;
+        let core = Arc::downgrade(self);
+        let last = std::sync::Mutex::new(skill_set(&skills::all(&settings)));
+        match skills::watch(&skills::watched(&settings), move || {
+            let Some(core) = core.upgrade() else {
+                return;
+            };
+            let now = skill_set(&skills::all(&core.store.settings()));
+            let mut last = last.locked();
+            if *last != now {
+                *last = now;
+                log::info!("skills changed, idle agents restart on their next message");
+                core.runner.retire_all_idle();
+            }
+        }) {
+            Ok(watcher) => *current = Some(watcher),
+            Err(e) => {
+                log::warn!(error:% = e; "new skills will reach running agents only after a restart: {{error}}");
+            }
+        }
+    }
+
     /// Watches the skills folders in place of any watch before, passing the skills to
     /// `on_change` after each settled burst of changes.
     ///
@@ -142,6 +167,11 @@ impl Core {
         {
             core.share_with_clis();
         }
+        if old.skills_dir != new.skills_dir
+            && let Some(core) = &core
+        {
+            core.follow_skills();
+        }
         // Keeping or dropping the key that opens a vault that never locks waits on the keychain.
         if old.vault.timeout != new.vault.timeout {
             let never = new.vault.timeout == crate::core::vault::VaultTimeout::Never;
@@ -154,6 +184,12 @@ impl Core {
             std::thread::spawn(move || core.restart_gateway());
         }
     }
+}
+
+fn skill_set(list: &[skills::Skill]) -> Vec<(String, String, Option<String>)> {
+    list.iter()
+        .map(|s| (s.name.clone(), s.path.clone(), s.description.clone()))
+        .collect()
 }
 
 /// Hands the agent paths to the code that reads them outside the settings; called whenever the
