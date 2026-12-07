@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.30] - 2026-12-07
+
+## What's Changed
+* chore(deps): bump notify from 8.2.0 to 8.2.2 in the cargo-minor-patch group by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/559
+* fix: match the CHATS + to the sidebar row buttons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/578
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.29...26.12.30
+
 ## [26.12.29] - 2026-12-07
 
 ## What's Changed
