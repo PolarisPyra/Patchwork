@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.35] - 2026-12-07
+
+## What's Changed
+* fix(deps): update serde_json to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650 by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/583
+* chore(deps): bump polling from 3.11.0 to 3.12.0 in the cargo-minor-patch group by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/584
+* feat(android): tidy the update buttons and drop the composer's folder chip by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/585
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.34...26.12.35
+
 ## [26.12.34] - 2026-12-07
 
 ## What's Changed
