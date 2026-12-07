@@ -52,11 +52,12 @@ pub trait TabsExt: ChatWindow {
     fn new_task_tab(
         &mut self,
         project: Option<String>,
+        folder: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.new_tab = true;
-        self.new_chat_in(project, None, window, cx);
+        self.new_chat_in(project, folder, window, cx);
         self.new_tab = false;
     }
 

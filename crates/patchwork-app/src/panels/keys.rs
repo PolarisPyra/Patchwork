@@ -168,7 +168,12 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(cx.listener(
             |this, _: &patchwork_design_theme::actions::NewChat, window, cx| {
                 let project = this.project(cx).map(|p| p.id.clone());
-                this.new_chat_in(project, None, window, cx);
+                let folder = this
+                    .chat
+                    .as_ref()
+                    .filter(|c| c.project_id == project)
+                    .and_then(|c| c.folder_id.clone());
+                this.new_chat_in(project, folder.as_deref(), window, cx);
             },
         ))
         .on_action(cx.listener(

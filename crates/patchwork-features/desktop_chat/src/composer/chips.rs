@@ -95,8 +95,14 @@ impl Composer {
             Menu::Access => self.access_items(picks.access, cx),
             Menu::Account => self.account_items(picks.account.as_deref(), cx),
             Menu::Project => {
-                let current = self.host.project(cx).map(|p| p.id.clone());
-                self.project_rows(&AppState::get(cx).settings, current.as_deref(), cx)
+                let current_project = self.host.project(cx).map(|p| p.id.clone());
+                let current_folder = self.host.chat(cx).and_then(|t| t.folder_id.clone());
+                self.project_rows(
+                    &AppState::get(cx).settings,
+                    current_project.as_deref(),
+                    current_folder.as_deref(),
+                    cx,
+                )
             }
             _ => self.rows(menu, picks, can_compact, t, cx),
         }
@@ -204,9 +210,8 @@ impl Composer {
     ///
     /// The picks go to the open chat, or to the draft of the next one.
     pub(super) fn commit(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        if let Pick::Project(project) = pick {
-            // As picking it in the sidebar does: its newest chat opens, or a new one in it.
-            cx.emit(ChatEvent::SelectProject(project));
+        if let Pick::Project(project, folder) = pick {
+            cx.emit(ChatEvent::SelectProject(project, folder));
             return;
         }
         let chat = self.host.chat(cx).map(|t| t.id.clone());
@@ -247,7 +252,7 @@ impl Composer {
                 | Pick::Account(_)
                 | Pick::Invite(_)
                 | Pick::SendMode(_)
-                | Pick::Project(_)
+                | Pick::Project(_, _)
                 | Pick::Attach(_)
                 | Pick::Format(..)
                 | Pick::Insert(_) => {}
@@ -275,7 +280,7 @@ impl Composer {
             Pick::SendMode(_)
             | Pick::Account(_)
             | Pick::Invite(_)
-            | Pick::Project(_)
+            | Pick::Project(_, _)
             | Pick::Attach(_)
             | Pick::Format(..)
             | Pick::Insert(_) => Ok(()),
@@ -415,30 +420,58 @@ pub(super) fn fill_ring(fill: f32, t: &Theme) -> AnyElement {
 }
 
 impl Composer {
-    /// The project menu's rows, as the web composer's `ProjectSelector`: the projects under a
-    /// "Projects" heading, then "No project" below a line.
     fn project_rows(
         &self,
         settings: &Settings,
-        current: Option<&str>,
+        current_project: Option<&str>,
+        current_folder: Option<&str>,
         cx: &Context<Self>,
     ) -> Vec<Choice> {
-        let row = |id: Option<String>, name: &str, glyph: IconName| {
-            let checked = current == id.as_deref();
-            self.pick_row(Pick::Project(id), name.to_string(), cx)
-                .icon(glyph)
-                .radio(checked)
-        };
+        let folders = &AppState::get(cx).projects;
         let mut rows: Vec<Choice> = settings
             .projects
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let row = row(Some(p.id.clone()), &p.name, IconName::Folder);
+                let project_folders: Vec<_> =
+                    folders.iter().filter(|f| f.project_id == p.id).collect();
+                let row = if project_folders.is_empty() {
+                    let checked =
+                        current_project == Some(p.id.as_str()) && current_folder.is_none();
+                    self.pick_row(Pick::Project(Some(p.id.clone()), None), p.name.clone(), cx)
+                        .icon(IconName::Folder)
+                        .radio(checked)
+                } else {
+                    let root_checked =
+                        current_project == Some(p.id.as_str()) && current_folder.is_none();
+                    let mut sub = vec![
+                        self.pick_row(Pick::Project(Some(p.id.clone()), None), "Project root", cx)
+                            .icon(IconName::Folder)
+                            .radio(root_checked),
+                    ];
+                    for (fi, f) in project_folders.into_iter().enumerate() {
+                        let checked = current_folder == Some(f.id.as_str());
+                        let item = self
+                            .pick_row(
+                                Pick::Project(Some(p.id.clone()), Some(f.id.clone())),
+                                f.name.clone(),
+                                cx,
+                            )
+                            .icon(IconName::FolderSimple)
+                            .radio(checked);
+                        sub.push(if fi == 0 { item.separated() } else { item });
+                    }
+                    Choice::submenu(p.name.clone(), sub)
+                        .icon(IconName::Folder)
+                        .radio(current_project == Some(p.id.as_str()))
+                };
                 if i == 0 { row.heading("Projects") } else { row }
             })
             .collect();
-        let none = row(None, "No project", IconName::ChatCircle);
+        let none = self
+            .pick_row(Pick::Project(None, None), "No project", cx)
+            .icon(IconName::ChatCircle)
+            .radio(current_project.is_none());
         rows.push(if rows.is_empty() {
             none
         } else {

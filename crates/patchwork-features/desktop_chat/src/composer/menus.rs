@@ -52,7 +52,7 @@ pub enum Pick {
     /// Whether the next send while a turn runs queues.
     SendMode(bool),
     /// The project for the chats a request starts, or none.
-    Project(Option<String>),
+    Project(Option<String>, Option<String>),
     /// Opens the file picker for files, or for a folder when true.
     Attach(bool),
     /// The marks to put before and after the selection; with nothing after, the mark starts the

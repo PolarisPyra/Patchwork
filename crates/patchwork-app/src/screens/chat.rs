@@ -136,10 +136,8 @@ impl Workspace {
             ChatEvent::DismissUsage => self.dismiss_usage(cx),
             ChatEvent::Command(command) => self.send_command(command, cx),
             ChatEvent::NewChat => self.new_chat(cx),
-            ChatEvent::SelectProject(Some(id)) => self.select_project(id, cx),
-            ChatEvent::SelectProject(None) => {
-                self.remember_project(None, cx);
-                self.new_chat(cx);
+            ChatEvent::SelectProject(project, folder) => {
+                self.pick_location(project.clone(), folder.clone(), window, cx);
             }
             ChatEvent::Reload => self.reload(cx),
             ChatEvent::OpenSettings(page) => self.open_settings(Some(page), window, cx),

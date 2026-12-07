@@ -309,6 +309,17 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
         .as_ref()
         .map_or_else(|| AppState::get(cx).settings.default_agent(), |t| t.agent);
     let project = w.project(cx);
+    let folder = w
+        .chat
+        .as_ref()
+        .and_then(|t| t.folder_id.as_deref())
+        .and_then(|id| {
+            AppState::get(cx)
+                .projects
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| f.name.as_str())
+        });
     let suggestions: &[&str] = if project.is_some() {
         &[
             "Explain this codebase",
@@ -340,9 +351,11 @@ pub(super) fn empty_chat<W: ChatWindow>(w: &W, t: &Theme, cx: &gpui::App) -> Div
             div()
                 .text_size(px(fs_xl()))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(match project {
-                    Some(p) => format!("What should we build in {}?", p.name),
-                    None => "What's on your mind?".into(),
+                .text_center()
+                .child(match (project, folder) {
+                    (Some(p), Some(f)) => format!("What should we build in {} / {f}?", p.name),
+                    (Some(p), None) => format!("What should we build in {}?", p.name),
+                    (None, _) => "What's on your mind?".into(),
                 }),
         )
         .when(project.is_none(), |c| {
