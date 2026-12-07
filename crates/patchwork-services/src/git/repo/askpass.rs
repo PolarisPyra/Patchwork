@@ -5,8 +5,6 @@
 //! prints the answer for git to read. A command nobody watches, such as the fetch on a timer,
 //! names none and fails instead of asking.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;

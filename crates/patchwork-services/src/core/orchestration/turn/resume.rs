@@ -6,8 +6,6 @@
 //! that session with a note saying what happened, and its reply follows the one that was cut off.
 //! A goal the turn was pursuing, which the closing paused, is pursued again with it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use crate::core::events::ChatEvent;

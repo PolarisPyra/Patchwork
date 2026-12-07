@@ -1,7 +1,5 @@
 //! The text field itself: its text, its selection, and where each offset is drawn.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::{

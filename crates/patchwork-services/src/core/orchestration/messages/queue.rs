@@ -1,8 +1,6 @@
 //! Messages sent while a turn runs: steered into it, or queued for the next turn, and taking a
 //! queued one back, editing it, or sending it later or as a steer.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;

@@ -1,15 +1,12 @@
 //! The chat apps (Discord, Slack, Mattermost) in the desktop store: which chats they are on, and
 //! where each connection stands.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use patchwork_services::core::Core;
 use patchwork_services::core::gateway::{ChatApps, Platform, Status};
-use patchwork_services::gateway::CoreHandoff;
 
 use super::AppState;
 

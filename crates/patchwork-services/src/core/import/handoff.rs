@@ -2,8 +2,6 @@
 //! resumes its session there, and the turns taken there read from the session's file into the
 //! chat afterwards.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{MessageExt};
 use std::fs::File;
 use std::io::BufReader;
@@ -38,65 +36,6 @@ pub fn hands_off(agent: AgentKind) -> bool {
 }
 
 impl Core {
-    /// The command that resumes chat `chat_id`'s session in its agent's CLI. Its idle agent is
-    /// stopped first, so the two never write to the session at once.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the chat is unknown, is replying, has no session yet, runs an agent
-    /// whose CLI cannot resume it, or the CLI is not installed.
-    pub fn continue_in_cli(&self, chat_id: &str) -> Result<CliHandoff, Error> {
-        let chat = self.chat(chat_id)?;
-        if !hands_off(chat.agent) {
-            return Err("Only Claude Code and Codex chats can be continued in their CLI.".into());
-        }
-        if self.runner.is_running(chat_id) {
-            return Err("Wait for the reply to finish, or stop it, first.".into());
-        }
-        if self.room(chat_id).is_some() {
-            return Err("A shared chat can't be continued in a terminal.".into());
-        }
-        // The terminal would run on Claude Code's own account, which has no such session.
-        if chat.agent == AgentKind::Claude && self.chat_account(chat_id)?.is_some() {
-            return Err("Chats on an added account can't be continued in a terminal.".into());
-        }
-        let session = chat
-            .session_id
-            .clone()
-            .ok_or("Send a message first, so the chat has a session to resume.")?;
-        let program = provider::agent_binary(chat.agent)?
-            .to_string_lossy()
-            .into_owned();
-        let (args, label) = match chat.agent {
-            AgentKind::Codex => (vec!["resume".to_owned(), session], "Codex"),
-            _ => (vec!["--resume".to_owned(), session], "Claude Code"),
-        };
-        // After an undo or a fork, the next turn picks the session up at an earlier message, or
-        // branches it; the CLI would carry on from its newest instead.
-        if self.resume_point(chat_id).is_some() {
-            return Err(
-                "Send one message here first: the chat was undone or forked, and the CLI would \
-                 resume it from before that."
-                    .into(),
-            );
-        }
-        let cwd = self.chat_root(chat_id)?;
-        if crate::core::system::ssh::is_remote(&cwd) {
-            return Err("Chats on an SSH host cannot be continued in a terminal here.".into());
-        }
-        self.runner.retire_idle(chat_id);
-        self.store.set_state(
-            &format!("{HANDOFF_KEY}{chat_id}"),
-            &crate::core::system::now_ms().to_string(),
-        )?;
-        Ok(CliHandoff {
-            program,
-            args,
-            cwd,
-            label,
-        })
-    }
-
     /// Whether chat `chat_id` went to its CLI and has not been brought back.
     #[must_use]
     pub fn in_cli(&self, chat_id: &str) -> bool {

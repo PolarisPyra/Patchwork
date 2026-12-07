@@ -1,7 +1,5 @@
 //! The files a turn changed, and each one's diff, read from the trees kept at its start and end.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::fmt::Write as _;
 use serde::Serialize;

@@ -1,7 +1,5 @@
 //! The chats a client lists, and which one is open.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 
 use patchwork_protocol::chats::{Chat, ChatStatus};

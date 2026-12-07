@@ -201,8 +201,8 @@ with their next message.
 | `confirm` | Cannot be taken back: deleting a chat, a color scheme or a scheduled task, removing a project or an MCP server, removing a pairing, installing an update or an agent, turning a chat app on or off, making a pairing code | Asks | Asks |
 
 A `change` that widens what Patchwork may do also asks outside Supervised (`Ctx::escalate`): the
-settings `gateway.access`, `computerUse`, `systemPrompts`, `unlimitedSteps`,
-`turnTokenLimit` and `integrations`, raising a chat's access with `set_chat_options`, turning an
+settings `gateway.access`, `systemPrompts`, `unlimitedSteps`, `turnTokenLimit`
+and `integrations`, raising a chat's access with `set_chat_options`, turning an
 MCP server or a hook bundle on, adding a folder as a project (its files can then be listed, sent
 and worked on), and sending a file whose path looks like it holds secrets (`SECRETS` in
 `capabilities/navigate.rs`). A sent file's name keeps only letters, digits, `.`, `-`, `_` and
@@ -222,7 +222,7 @@ answer it. A denied call fails with "The user declined this call", and nothing i
 | `projects` | `list_projects`, `list_project_files`, `add_project`, `rename_project`, `remove_project` |
 | `settings` | `get_settings`, `set_setting` |
 | `navigation` | `open_project`, `open_file`, `open_settings` |
-| `files` | `send_project_file`, `send_picture`, `send_screenshot`, `send_chat_changes` |
+| `files` | `send_project_file`, `send_picture`, `send_chat_changes` |
 | `import-export` | `export_chat`, `scan_imports`, `import_chats` |
 | `themes` | `list_themes`, `read_theme`, `preview_theme`, `save_theme`, `apply_theme`, `delete_theme` |
 | `usage` | `usage_limits`, `resume_chat_at_reset` |
@@ -294,11 +294,6 @@ that looks like it holds secrets. A picture over 8 MB is saved again as a JPEG, 
 2560 pixels when that is not enough. Telegram gets pictures through `sendPhoto`, and a picture it
 refuses there goes through `sendDocument`.
 
-`send_screenshot` sends a screenshot of the screen. It and `/screenshot` work only while "Let
-the agent see the screen" is on in Settings → Permissions (`seeScreen`). That setting is apart
-from computer use: it lets agents see the screen, and lets none click or type. A chat app cannot
-change it with `set_setting`.
-
 `send_chat_changes` sends a chat's changes as a diff file, and `export_chat` sends a chat as
 Markdown. `scan_imports` counts the chats other agent apps left on the computer and `import_chats`
 brings them in.
@@ -333,11 +328,10 @@ connected after the restart, the conversation is told Patchwork is back and on w
 
 ### Slash commands
 
-Five are left, for what acts on the conversation itself and needs no model: `/help`, `/new`
+Four are left, for what acts on the conversation itself and needs no model: `/help`, `/new`
 (start the conversation over, or `/new <project>` to talk straight to a new chat in a project),
 `/stop`, `/clear` (start the conversation over and delete its messages in the chat app; only
-Discord deletes them, and in a direct message only Patchwork's own) and `/screenshot` (send a
-screenshot, while the agent may see the screen). The buttons under notices send their own (`/answer`, `/mute`, `/resume`). The
+Discord deletes them, and in a direct message only Patchwork's own). The buttons under notices send their own (`/answer`, `/mute`, `/resume`). The
 others (`/status`, `/running`, `/threads`, `/use`, `/projects`, `/diff`, `/model`, `/agent`,
 `/plan`, `/access`, `/unmute`) are gone: sent now, they reach the dispatcher as words, which does
 the same through the capabilities. `pass_on` takes the leading slash off a dispatcher's message,

@@ -1,7 +1,5 @@
 //! The lines an agy edit adds and removes, from the diff it reports or the text it replaces.
 
-// Rust guideline compliant 2026-11-23
-
 use serde_json::Value;
 
 use crate::core::chats::EditLines;

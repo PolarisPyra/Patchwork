@@ -1,7 +1,5 @@
 //! Subscription usage limits per connected agent, loaded on demand from the host.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 
 use patchwork_protocol::usage::{AgentUsage, UsageSnapshot};

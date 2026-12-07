@@ -7,8 +7,6 @@
 //! Patchwork's own agent has no sub agents of its own, so it is offered the tool in every chat, and
 //! its sub agents run on itself unless the chat names another agent.
 
-// Rust guideline compliant 2026-11-23
-
 use serde_json::{Value, json};
 
 use super::granular::{AgentPick, sub_agent_of};

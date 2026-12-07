@@ -1,7 +1,5 @@
 //! The control requests Claude Code sends while a turn runs: permission prompts and questions, read into approvals.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 use crate::harness::target::claude_target;
 use crate::core::chats::Question;

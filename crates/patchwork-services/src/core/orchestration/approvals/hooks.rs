@@ -2,8 +2,6 @@
 //! `permissions::hook`): a deny rule refuses the call, and an ask rule holds it until the user
 //! answers in the transcript, like any approval.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{ApprovalExt};
 use crate::core::system::Locked;
 use std::collections::HashMap;

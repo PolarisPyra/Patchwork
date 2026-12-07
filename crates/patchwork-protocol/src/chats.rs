@@ -1,13 +1,11 @@
 //! Chats as clients see them, and the params that pick or make one.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 /// What an agent may do without asking. The protocol writes it by the names clients use
 /// (`autoAcceptEdits`), and falls back to [`AccessMode::default`] for names added by a newer
 /// build.
-pub use patchwork_model::chats::{AccessMode, ChatStatus};
+pub use patchwork_domain::chats::{AccessMode, ChatStatus};
 
 /// Forward-compatible wire serde for [`AccessMode`]: writes client names, and reads unknown
 /// future mode names as [`AccessMode::default`] instead of failing the payload.

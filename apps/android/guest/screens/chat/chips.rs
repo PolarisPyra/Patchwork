@@ -1,16 +1,14 @@
 //! The chips of what the person types and sends: `/goal` as the first word, `$skill`, `&agent`,
 //! `@path` and a chat named with `#`, each in the colors Patchwork for PC draws it in.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::text::display_title;
-use patchwork_design_theme::text::markdown::chip_spans;
-use patchwork_design_theme::{radius_sm, theme};
+use patchwork_ui::text::display_title;
+use patchwork_ui::text::markdown::chip_spans;
+use patchwork_ui::{radius_sm, theme};
 use patchwork_protocol::messages::Message;
 
 use super::mention::context_name;

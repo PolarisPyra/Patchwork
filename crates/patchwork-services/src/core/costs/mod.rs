@@ -10,8 +10,6 @@
 //! - `ledger`: the replies counted, live and deleted, and keeping a reply's cost as it goes.
 //! - `report`: adding them up over a range, and the report as CSV.
 
-// Rust guideline compliant 2026-10-09
-
 mod ledger;
 mod prices;
 mod report;

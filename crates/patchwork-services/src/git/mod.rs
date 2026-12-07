@@ -3,8 +3,6 @@
 //! All functions in this crate are blocking and operate on local or SSH-remote project paths
 //! through `crate::platform`.
 
-// Rust guideline compliant 2026-10-09
-
 mod conflicts;
 mod repo;
 mod hunks;

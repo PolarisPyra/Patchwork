@@ -1,8 +1,6 @@
 //! Errors agy reports outside JSON-RPC errors: usage-limit notices it writes as reply text, and
 //! failed model calls it records only in its session log while ending the reply normally.
 
-// Rust guideline compliant 2026-11-23
-
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;

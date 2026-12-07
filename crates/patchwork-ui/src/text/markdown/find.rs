@@ -1,7 +1,5 @@
 //! Find in chat: where a needle is in a rendered text, and how its matches are marked.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::base::text::RangeHighlight;

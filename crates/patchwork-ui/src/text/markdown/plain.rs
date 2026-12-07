@@ -1,7 +1,5 @@
 //! Markdown as the text it reads as, without the marks it is written in.
 
-// Rust guideline compliant 2026-11-30
-
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// `source` as the chat draws it, in plain text: what a copy of all of it takes.

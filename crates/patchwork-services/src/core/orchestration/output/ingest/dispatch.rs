@@ -1,7 +1,5 @@
 //! What each event the provider parsed from a line does to the turn.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

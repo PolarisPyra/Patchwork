@@ -1,5 +1,5 @@
-use patchwork_model::capability::{Capabilities, CapabilityVersion, Features};
-use patchwork_model::device::{CodeGrant, Device, DeviceAbout, PairedDevice};
+use patchwork_domain::capability::{Capabilities, CapabilityVersion, Features};
+use patchwork_domain::device::{CodeGrant, Device, DeviceAbout, PairedDevice};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features";

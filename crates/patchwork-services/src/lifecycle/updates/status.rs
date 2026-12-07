@@ -1,7 +1,5 @@
 //! Where updating stands, as Settings and the update card show it.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 /// How Patchwork keeps itself up to date.

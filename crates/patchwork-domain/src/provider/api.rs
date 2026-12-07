@@ -1,7 +1,5 @@
 //! What a saved API provider is, and how the settings see and change one.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

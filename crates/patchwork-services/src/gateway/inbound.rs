@@ -1,8 +1,6 @@
 //! What Patchwork does with a message from a chat app: pairing a stranger, answering the
 //! agent's request, or sending it on to the chat's chat.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,11 +13,6 @@ use crate::core::permissions::{Effect, PermissionRule, PermissionScope, RuleRef}
 use crate::platform::new_id;
 use crate::core::chats::{Approval, ApprovalStatus, Question};
 use crate::core::{Error, Core};
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// How many taken messages the gateway remembers, to know one that arrives again.
@@ -97,59 +90,9 @@ pub(super) fn answers(
     Ok(out)
 }
 
-/// The core's inbound methods the gateway calls.
-pub(crate) trait Inbound {
-    /// Handles a message from a chat app, on the chat of its connection.
-    fn gateway_incoming(self: &Arc<Self>, message: &Incoming);
-
-    /// Whether the gateway took this message already, and notes it when it did not.
-    ///
-    /// A chat app sends a message again when its connection drops before Patchwork's answer
-    /// reaches it, and acting on both would run what the person asked for twice.
-    fn repeated(&self, message: &Incoming) -> bool;
-
-    /// Pairs the sender when the message is the pairing code, and otherwise tells them once how
-    /// to pair.
-    fn pair(&self, message: &Incoming);
-
-    fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval>;
-
-    /// Answers the agent's request with the user's reply.
-    fn answer(
-        self: &Arc<Self>,
-        platform: Platform,
-        conversation: &str,
-        chat_id: &str,
-        approval: &Approval,
-        text: &str,
-    );
-
-    /// Allows the agent's request and saves rules that allow requests like it from now on, in
-    /// the chat's project or, outside one, in every chat.
-    fn allow_always(
-        self: &Arc<Self>,
-        platform: Platform,
-        conversation: &str,
-        chat_id: &str,
-        approval: &Approval,
-    );
-
-    /// Sends the message to `chat`, or to a new chat when the chat has none.
-    fn pass_on(self: &Arc<Self>, message: &Incoming, chat: Option<String>);
-
-    /// Binds a chat app conversation to the platform's chat, and returns the chat's id and
-    /// whether it was made for this message. The chat is made with the platform's first
-    /// conversation; `/new` starts another.
-    fn open_gateway_chat(
-        self: &Arc<Self>,
-        platform: Platform,
-        conversation: &str,
-    ) -> Result<(String, bool), Error>;
-}
-
-impl Inbound for Core {
-    fn gateway_incoming(self: &Arc<Self>, message: &Incoming) {
-        if self.repeated(message) {
+impl Core {
+    pub(super) fn gateway_incoming(self: &Arc<Self>, message: &Incoming) {
+        if Self::repeated(message) {
             log::info!(
                 platform:? = message.platform, id:? = message.id;
                 "dropped a chat app message that arrived twice"
@@ -195,7 +138,7 @@ impl Inbound for Core {
                 }
                 [_, ..] => {
                     if is_approval_word(text) {
-                        self.say(
+                        Self::say(
                             platform,
                             conversation,
                             "Several requests are waiting. Press a button on the request you want to answer.",
@@ -215,7 +158,7 @@ impl Inbound for Core {
         self.pass_on(message, chat);
     }
 
-    fn repeated(&self, message: &Incoming) -> bool {
+    fn repeated(message: &Incoming) -> bool {
         if message.id.is_none() {
             let trimmed = message.text.trim();
             if is_approval_word(trimmed) || trimmed.starts_with("/answer") {
@@ -252,9 +195,9 @@ impl Inbound for Core {
 
     fn pair(&self, message: &Incoming) {
         let (platform, conversation) = (message.platform, message.conversation.as_str());
-        if self.take_gateway_code(&message.text) {
+        if Self::take_gateway_code(&message.text) {
             match self.add_pairing(platform, &message.sender, &message.name, conversation) {
-                Ok(()) => self.say(
+                Ok(()) => Self::say(
                     platform,
                     conversation,
                     "Paired. Send a message to start a chat in Patchwork, or /help for what else you can do.",
@@ -267,7 +210,7 @@ impl Inbound for Core {
         }
         let first = HUB.lock().told.insert((platform, message.sender.clone()));
         if first {
-            self.say(
+            Self::say(
                 platform,
                 conversation,
                 "To use Patchwork here, make a pairing code in Settings → Gateway on your computer and send it here.",
@@ -275,7 +218,7 @@ impl Inbound for Core {
         }
     }
 
-    fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval> {
+    pub(super) fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval> {
         let running = self.turn_running(chat_id);
         let Some(chat) = self.store().chat(chat_id) else {
             return Vec::new();
@@ -289,7 +232,7 @@ impl Inbound for Core {
             .collect()
     }
 
-    fn answer(
+    pub(super) fn answer(
         self: &Arc<Self>,
         platform: Platform,
         conversation: &str,
@@ -298,7 +241,7 @@ impl Inbound for Core {
         text: &str,
     ) {
         if approval.secret.is_some() {
-            self.say(
+            Self::say(
                 platform,
                 conversation,
                 "Enter the secret in Patchwork on your computer. Chat apps never carry it.",
@@ -313,7 +256,7 @@ impl Inbound for Core {
                     self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
                 {
                     HUB.clear_answered_if(&approval.id, platform, conversation);
-                    self.say(
+                    Self::say(
                         platform,
                         conversation,
                         &format!("Patchwork could not answer: {error}"),
@@ -324,14 +267,14 @@ impl Inbound for Core {
             let parsed = match answers(&approval.questions, text) {
                 Ok(parsed) => parsed,
                 Err(reason) => {
-                    self.say(platform, conversation, &reason);
+                    Self::say(platform, conversation, &reason);
                     return;
                 }
             };
             HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
             if let Err(error) = self.respond_approval(chat_id, &approval.id, true, parsed, None) {
                 HUB.clear_answered_if(&approval.id, platform, conversation);
-                self.say(
+                Self::say(
                     platform,
                     conversation,
                     &format!("Patchwork could not answer: {error}"),
@@ -351,7 +294,7 @@ impl Inbound for Core {
             None
         };
         let Some(allow) = decision else {
-            self.say(platform, conversation, "Reply allow or deny.");
+            Self::say(platform, conversation, "Reply allow or deny.");
             return;
         };
         HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
@@ -359,7 +302,7 @@ impl Inbound for Core {
             self.respond_approval(chat_id, &approval.id, allow, HashMap::new(), None)
         {
             HUB.clear_answered_if(&approval.id, platform, conversation);
-            self.say(
+            Self::say(
                 platform,
                 conversation,
                 &format!("Patchwork could not answer: {error}"),
@@ -407,7 +350,7 @@ impl Inbound for Core {
         if let Err(error) = self.respond_approval(chat_id, &approval.id, true, HashMap::new(), rule)
         {
             HUB.clear_answered_if(&approval.id, platform, conversation);
-            self.say(
+            Self::say(
                 platform,
                 conversation,
                 &format!("Patchwork could not answer: {error}"),
@@ -419,7 +362,7 @@ impl Inbound for Core {
             Ok(()) => format!("Patchwork will allow this in {name} from now on."),
             Err(error) => format!("Allowed this once. Patchwork could not save the rule: {error}"),
         };
-        self.say(platform, conversation, &saved);
+        Self::say(platform, conversation, &saved);
     }
 
     fn pass_on(self: &Arc<Self>, message: &Incoming, chat: Option<String>) {
@@ -438,7 +381,7 @@ impl Inbound for Core {
             None => match self.open_gateway_chat(platform, conversation) {
                 Ok(opened) => opened,
                 Err(error) => {
-                    self.say(
+                    Self::say(
                         platform,
                         conversation,
                         &format!("Patchwork could not start a chat: {error}"),
@@ -487,7 +430,7 @@ impl Inbound for Core {
                     self.unbind_chat(&id);
                     self.chats().discard(&id);
                 }
-                self.say(
+                Self::say(
                     platform,
                     conversation,
                     &format!("Patchwork could not send that: {error}"),

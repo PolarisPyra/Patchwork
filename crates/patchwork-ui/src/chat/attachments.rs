@@ -1,7 +1,5 @@
 //! The chip a dropped file, folder or picture is shown as, in a message and before it is sent.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 
 use gpui::component::Sizable as _;
@@ -11,7 +9,7 @@ use gpui::component::attachment::{
 use gpui::{ElementId, ObjectFit, SharedString, img, prelude::*};
 use crate::icons::{IconName, icon};
 use crate::Theme;
-use patchwork_model::chats::{Attachment, AttachmentKind};
+use patchwork_domain::chats::{Attachment, AttachmentKind};
 
 fn kind_name(kind: AttachmentKind) -> IconName {
     match kind {

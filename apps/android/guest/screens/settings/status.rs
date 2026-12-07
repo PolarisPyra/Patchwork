@@ -1,12 +1,10 @@
 //! How this app and the computer's Patchwork stand: compatibility, updates and their words.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Session, is_newer};
-use patchwork_mobile::shared::compat::{self, VERSION};
-use patchwork_mobile::shared::install::Progress;
-use patchwork_mobile::shared::time::short_ms;
+use crate::shared::compat::{self, VERSION};
+use crate::shared::install::Progress;
+use crate::shared::time::short_ms;
 use patchwork_protocol::app::DesktopUpdateState;
 use patchwork_protocol::devices::Device;
 

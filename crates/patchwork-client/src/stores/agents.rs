@@ -1,7 +1,5 @@
 //! The agents a Patchwork offers and the models each one has, loaded as pickers need them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 
 use patchwork_protocol::app::{AgentInfo, ModelInfo};

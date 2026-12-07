@@ -1,8 +1,6 @@
 //! The vault's recovery key: a second way in for a vault with a password, shown once when
 //! the password is set, for the day the password is lost.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 use chacha20poly1305::aead::OsRng;

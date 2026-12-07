@@ -1,14 +1,13 @@
 //! Request caller authentication, scope checks, and server-owned RPC methods (pairing, devices,
 //! and the event sequence log). Every other method is dispatched to the [`Handler`].
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use patchwork_protocol::devices::{Claimed, Device, DeviceAbout, EventsSince, PairingCode, PairingInfo};
 use patchwork_protocol::methods::{GetServerInfo, ListDevices};
-use patchwork_protocol::pushes::Push;
 use patchwork_protocol::{Capabilities, Compatibility, Features, Method};
+use crate::core::Core;
+use crate::core::persistence::Store;
 use crate::platform::Error;
 use serde::Serialize;
 use serde_json::Value;
@@ -20,120 +19,8 @@ use super::{PairedDevice, now_ms, pairing, scopes};
 /// request without a token may call: a device has no token until it has called it.
 pub(crate) const CLAIM: &str = "auth.pair.claim";
 
-/// What a pairing code grants: the scopes, and the name it was made with, when it was given one.
 pub type CodeGrant = (Vec<String>, Option<String>);
 
-/// Persistence interface for paired devices and single-use pairing codes.
-pub trait PairingStore: Send + Sync {
-    /// Lists paired devices, newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be read.
-    fn paired_devices(&self) -> Result<Vec<PairedDevice>, Error>;
-
-    /// Looks up the paired device whose token hashes to `token_hash`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be read.
-    fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<PairedDevice>, Error>;
-
-    /// Looks up the paired device with `id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be read.
-    fn paired_device(&self, id: &str) -> Result<Option<PairedDevice>, Error>;
-
-    /// Stores a newly paired device with the SHA-256 hex hash of its token.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn add_device(&self, paired: &PairedDevice, token_hash: &str) -> Result<(), Error>;
-
-    /// Removes a paired device by `id`, returning whether it existed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn remove_device(&self, id: &str) -> Result<bool, Error>;
-
-    /// Updates a device's name and/or scopes, returning the updated record if it existed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn update_device(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        scopes: Option<&[String]>,
-    ) -> Result<Option<PairedDevice>, Error>;
-
-    /// Notes that a device connected at `now_ms`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn touch_device(&self, id: &str, now_ms: i64) -> Result<(), Error>;
-
-    /// Keeps what device `id` says about itself; a part it leaves out keeps what it said before.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error>;
-
-    /// Keeps the capability version range and feature bitmask advertised by device `id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn set_device_capabilities(&self, id: &str, caps: Capabilities) -> Result<(), Error>;
-
-    /// Saves a pairing code, expiring any older codes at or before `now_ms`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be written.
-    fn add_pair_code(
-        &self,
-        code: &str,
-        scopes: &[String],
-        name: Option<&str>,
-        expires_at_ms: i64,
-        now_ms: i64,
-    ) -> Result<(), Error>;
-
-    /// Consumes a pairing code, returning its grant if it existed and had not expired by `now_ms`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the backing store cannot be read or written.
-    fn take_pair_code(&self, code: &str, now_ms: i64) -> Result<Option<CodeGrant>, Error>;
-}
-
-/// What the server needs from the host application: a [`PairingStore`], RPC dispatch for
-/// application methods, and push frame generation for touched chats.
-pub trait Handler: Send + Sync {
-    /// The store devices and pairing codes are kept in.
-    fn pairing_store(&self) -> &dyn PairingStore;
-
-    /// Answers `method`, whose scope was already checked.
-    ///
-    /// # Errors
-    ///
-    /// Returns the message the client shows: bad params, a method this app does not have, or
-    /// what went wrong doing it.
-    fn call(self: Arc<Self>, method: &str, params: &Value) -> Result<Value, Error>;
-
-    /// The pushes that bring a client up to date after the change `touched` describes.
-    fn pushes(&self, touched: &Touched) -> Vec<Push>;
-}
-
-/// What changed in one chat since its last pushes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Touched {
     pub chat_id: String,
@@ -204,7 +91,7 @@ impl Caller {
 /// carries capabilities that differ from what is stored, they are persisted to SQLite.
 pub(crate) fn caller(
     live: &Live,
-    store: &dyn PairingStore,
+    store: &Store,
     token: Option<&str>,
     peer: Option<Capabilities>,
 ) -> Option<Caller> {
@@ -241,13 +128,13 @@ pub(crate) fn caller(
 /// Returns the message the client shows.
 pub(crate) fn dispatch(
     live: &Live,
-    backend: &Arc<dyn Handler>,
+    backend: &Arc<Core>,
     caller: Option<&Caller>,
     peer: Option<Capabilities>,
     method: &str,
     params: &Value,
 ) -> Result<Value, Error> {
-    let store = backend.pairing_store();
+    let store = backend.store();
     if method == CLAIM {
         let (token, paired) = pairing::claim(
             store,
@@ -335,7 +222,7 @@ pub(crate) fn dispatch(
             })
         }
         _ => {
-            let mut result = Arc::clone(backend).call(method, params)?;
+            let mut result = Arc::clone(backend).rpc_call(method, params)?;
             if method == "messages.list"
                 && peer.is_some_and(|caps| !caps.has_feature(Features::APPROVAL_SYNC))
             {
@@ -392,12 +279,7 @@ fn unpairs_itself(caller: &Caller, method: &str, params: &Value) -> bool {
             .is_some_and(|id| params["id"].as_str() == Some(id))
 }
 
-fn update_device(
-    live: &Live,
-    store: &dyn PairingStore,
-    method: &str,
-    params: &Value,
-) -> Result<Value, Error> {
+fn update_device(live: &Live, store: &Store, method: &str, params: &Value) -> Result<Value, Error> {
     let id = text(params, method, "id")?;
     let name = params["name"]
         .as_str()

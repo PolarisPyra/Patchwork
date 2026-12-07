@@ -1,10 +1,8 @@
 //! How one record reads in a log file: its time, level, source and text.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 use chrono::{Local, TimeZone};
-use patchwork_model::logging::LogLevel;
+use patchwork_domain::logging::LogLevel;
 use super::scrub::{MAX_TEXT_CHARS, cut, redact, scrubbed};
 use super::{Data, Json, Record, Source, may_report_error};
 

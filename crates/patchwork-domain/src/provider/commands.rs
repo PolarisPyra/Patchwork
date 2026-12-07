@@ -1,7 +1,5 @@
 //! The commands a message can be that the app reads itself: `/compact` and `/goal`.
 
-// Rust guideline compliant 2026-11-27
-
 /// `/goal`, alone or with arguments, which runs as a turn of its own.
 #[must_use]
 pub fn is_goal_command(text: &str) -> bool {

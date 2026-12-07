@@ -3,8 +3,6 @@
 //! with the terminal. Every signal reaches only the process that was seen, never a later one
 //! given the same pid.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::sidecars::system::Locked;
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -1,7 +1,5 @@
 //! Claude Code transcripts: `~/.claude/projects/<escaped cwd>/<session id>.jsonl`.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 
 use super::{Session, SessionMessage, ilog, push_merged};

@@ -4,8 +4,6 @@
 //! scenes folder. Patchwork comes with some of each, which it writes into those folders at launch, and a person or an agent writes
 //! the rest.
 
-// Rust guideline compliant 2026-10-09
-
 mod applied;
 mod background_sync;
 mod foreign;

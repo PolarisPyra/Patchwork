@@ -1,7 +1,5 @@
 //! A message and what it carries: its parts, tool calls, approvals, attachments and usage.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};

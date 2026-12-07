@@ -1,7 +1,5 @@
 //! Branches, tags and remotes: listing them, and making, switching, renaming and deleting them.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use crate::git::model::GitBranch;
 

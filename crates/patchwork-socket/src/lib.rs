@@ -4,8 +4,6 @@
 //! its own to send, which another thread hands it. A [`Waiter`] sleeps until either happens, so
 //! the thread neither wakes on a timer to look nor leaves what it was handed waiting for one.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::ops::ControlFlow;

@@ -1,8 +1,6 @@
 //! Turn-specific OpenCode configuration (`OPENCODE_CONFIG_CONTENT`) for permissions, instructions,
 //! skills, todos, and subagents.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 
 use crate::core::chats::AccessMode;

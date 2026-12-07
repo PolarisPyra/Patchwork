@@ -1,7 +1,5 @@
 //! API rates by model, and pricing a model request or a finished reply with them.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::provider::AgentKind;
 use crate::core::chats::TokenUsage;
 

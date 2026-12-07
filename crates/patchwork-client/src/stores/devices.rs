@@ -1,7 +1,5 @@
 //! The devices paired with the Patchwork, as Settings lists them.
 
-// Rust guideline compliant 2026-10-09
-
 use patchwork_protocol::devices::Device;
 
 /// The paired devices as last loaded, and why loading or unpairing failed.

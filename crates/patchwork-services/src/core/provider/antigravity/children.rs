@@ -3,8 +3,6 @@
 //! The call that starts them returns at once, and they work on alone. Their steps are not sent
 //! over ACP, so they are read from the transcript agy writes for each conversation.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

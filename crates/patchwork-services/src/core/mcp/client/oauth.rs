@@ -7,8 +7,6 @@
 //! code, which it trades for a token. The token, and the refresh token that renews it, are kept
 //! in the vault, and every request to the server carries it.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};

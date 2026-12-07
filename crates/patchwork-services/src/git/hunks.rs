@@ -1,8 +1,6 @@
 //! One change of a file's diff at a time: staging it, taking it back out of the index, or
 //! discarding it from the file, and which of a file's changes are staged.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::Write;
 use std::process::Stdio;
 

@@ -30,6 +30,7 @@ from the titles and the start of each PR's description.
 
 ## Setup
 
-[Development](docs/development.md) covers building and checking the code, and
-[Architecture](docs/architecture.md) where things live. A change to how an agent CLI is started,
+[Development](docs/development.md) covers building and checking the code; run
+`scripts/check.sh` before you open a PR. [Architecture](docs/architecture.md) starts with a table
+of where to find things. A change to how an agent CLI is started,
 read or approved also updates [Agent CLIs](docs/agent-clis.md).

@@ -1,8 +1,6 @@
 //! The app's root: which screen shows, the menu over it, and the loop that turns what Java
 //! reports into actions and each change into a frame for Java.
 
-// Rust guideline compliant 2026-10-09
-
 mod overlays;
 mod routes;
 
@@ -13,9 +11,9 @@ use gpui::{App, Subscription, WindowAppearance};
 use loom_android::{FrameTimes, HostEvent, Surface};
 use loom_core::Element;
 use patchwork_client::{Pairing, Session};
-use patchwork_design_theme::theme;
-use patchwork_mobile::shared::prefs::MobilePrefs;
-use patchwork_mobile::shared::{Haptic, haptic};
+use patchwork_ui::theme;
+use crate::shared::prefs::MobilePrefs;
+use crate::shared::{Haptic, haptic};
 use patchwork_protocol::chats::ChatStatus;
 
 pub(crate) use overlays::{Confirm, Menu, MenuItem, Toast};
@@ -117,7 +115,7 @@ impl Shell {
         let mut subscriptions = vec![
             cx.observe_global::<Session>(Self::session_changed),
             cx.observe_global::<MobilePrefs>(|shell, cx| {
-                patchwork_design_theme::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
+                patchwork_ui::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
                 shell.refresh();
             }),
         ];
@@ -244,7 +242,7 @@ impl Shell {
                 HostEvent::Back => self.back(cx),
                 HostEvent::Resume => Session::reload_approvals(cx),
                 HostEvent::Pause | HostEvent::Swipe { .. } => {}
-                HostEvent::Appearance { .. } => patchwork_design_theme::follow(appearance(), cx),
+                HostEvent::Appearance { .. } => patchwork_ui::follow(appearance(), cx),
                 HostEvent::Attach => {
                     self.popup = None;
                     self.surface.reset();

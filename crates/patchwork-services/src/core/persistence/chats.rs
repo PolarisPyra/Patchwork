@@ -1,7 +1,5 @@
 //! The `chats`, `messages` and `folders` tables.
 
-// Rust guideline compliant 2026-11-23
-
 use std::sync::Arc;
 use std::collections::HashMap;
 

@@ -1,9 +1,7 @@
 //! The agents new chats start on, and the models each one offers.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, BorrowAppContext as _};
-use patchwork_model::provider::AgentKind;
+use patchwork_domain::provider::AgentKind;
 use patchwork_protocol::NoParams;
 use patchwork_protocol::app::AgentParams;
 use patchwork_protocol::chats::UpdateChatParams;

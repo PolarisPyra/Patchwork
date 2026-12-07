@@ -3,8 +3,6 @@
 //! What sets one agent's output apart is kept by its provider's line reader and capabilities, so
 //! nothing here asks which agent the turn runs.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 use std::process::{Child, ChildStdout};
 use std::sync::atomic::Ordering;

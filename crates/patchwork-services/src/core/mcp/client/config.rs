@@ -1,7 +1,5 @@
 //! The servers in `mcp/`: reading and saving them, their stored secrets, and matching a CLI's servers against them.
 
-// Rust guideline compliant 2026-11-29
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::BTreeMap;

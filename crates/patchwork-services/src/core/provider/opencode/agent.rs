@@ -1,8 +1,6 @@
 //! OpenCode behind the provider interface. What it can do depends on its version: 2.x runs
 //! through Patchwork's bridge to `opencode serve`, 1.x as one `opencode run` per turn.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::provider::cli_info::{
     CliFeature, CliPage, CliReading, CliRows, InfoCommand, untagged_models,
 };

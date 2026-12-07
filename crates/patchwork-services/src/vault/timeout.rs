@@ -5,8 +5,6 @@
 //! opens only the vault it was taken from: a new password seals the vault under a new one, and
 //! the old one is then dropped as it fails.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 

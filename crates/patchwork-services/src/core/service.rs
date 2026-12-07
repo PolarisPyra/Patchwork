@@ -6,8 +6,6 @@
 //! all hear of it the same way whichever surface did it. What a surface checks before it acts,
 //! such as a chat tool refusing to message a chat that is replying, stays with that surface.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

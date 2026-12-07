@@ -1,8 +1,6 @@
 //! The text field drawn: its lines shaped and wrapped, the selection and the caret. A single-line
 //! field never wraps; it scrolls sideways to keep the caret in view.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::{

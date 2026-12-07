@@ -1,7 +1,5 @@
 //! What an animated background's file holds: a sky, dust and sprites drawn in text characters.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

@@ -1,7 +1,5 @@
 //! Finding the conversations other apps saved, and importing the ones asked for.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::collections::HashSet;
 use std::path::Path;

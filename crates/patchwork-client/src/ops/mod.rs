@@ -2,8 +2,6 @@
 //!
 //! [`Session`]: crate::Session
 
-// Rust guideline compliant 2026-10-09
-
 mod agents;
 mod approvals;
 mod cache;

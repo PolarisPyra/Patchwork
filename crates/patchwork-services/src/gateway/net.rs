@@ -1,7 +1,5 @@
 //! The HTTP requests and websockets the chat app connectors talk over.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::net::TcpStream;

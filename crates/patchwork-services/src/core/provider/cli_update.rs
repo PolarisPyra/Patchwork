@@ -8,8 +8,6 @@
 //! too old to have an update command. Homebrew, winget, bun, pnpm and yarn installs get the command
 //! to run by hand, so Patchwork never fights a package manager.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};

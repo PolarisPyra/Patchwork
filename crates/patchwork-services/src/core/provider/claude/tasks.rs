@@ -1,7 +1,5 @@
 //! Claude Code's background tasks and subagents: their status, and a subagent's own frames read for its chat.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 use crate::core::events::ChatEvent;
 use crate::core::system::now_ms;

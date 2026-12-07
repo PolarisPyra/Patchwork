@@ -1,7 +1,5 @@
 //! Answers to Patchwork's own JSON-RPC requests: sessions, settings, and finished prompts.
 
-// Rust guideline compliant 2026-11-23
-
 use serde_json::Value;
 
 use crate::core::chats::TokenUsage;

@@ -1,8 +1,6 @@
 //! Keeping the values of the terminal's and the agent CLIs' variables out of the saved settings:
 //! the values go in the vault, and the settings keep each variable's name.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 
 use zeroize::Zeroizing;

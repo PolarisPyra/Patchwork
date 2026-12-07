@@ -1,7 +1,5 @@
 //! Fetching each agent's usage, and the cache that throttles it.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

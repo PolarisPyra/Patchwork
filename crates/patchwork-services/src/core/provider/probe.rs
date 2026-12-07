@@ -1,8 +1,6 @@
 //! Asking an agent CLI about itself: running it briefly with a time limit, and reading its
 //! version, sign-in, and models.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 use std::time::Duration;
 

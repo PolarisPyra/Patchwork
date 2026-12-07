@@ -1,10 +1,8 @@
 //! The chats in the store, as the task list reads them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
-use patchwork_model::chats::Chat;
+use patchwork_domain::chats::Chat;
 
 use super::AppState;
 

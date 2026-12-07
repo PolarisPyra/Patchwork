@@ -1,8 +1,6 @@
 //! A turn the agent's usage limit ended: when that limit resets, and resuming the turn then
 //! when the user asks for it.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,7 +1,5 @@
 //! Showing what the disk cache kept of a Patchwork, and keeping what changes there.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;

@@ -1,7 +1,5 @@
 //! Locating `agy`, checking its version, and running its read-only diagnostics.
 
-// Rust guideline compliant 2026-11-23
-
 use std::path::PathBuf;
 use std::process::Command;
 

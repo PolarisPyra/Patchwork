@@ -9,8 +9,6 @@
 //! from `assets/icons/` on disk, so an edited icon shows on the next launch without a rebuild,
 //! falling back to the packed blob whenever the source tree is unavailable.
 
-// Rust guideline compliant 2026-10-09
-
 mod icon;
 mod spinner;
 

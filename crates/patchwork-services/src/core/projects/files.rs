@@ -1,8 +1,6 @@
 //! Project folders and the files in them: creating, resolving, and reading. All functions are
 //! blocking.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::io::Read;
 use std::path::{Path, PathBuf};

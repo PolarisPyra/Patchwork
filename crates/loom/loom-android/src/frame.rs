@@ -1,12 +1,4 @@
-//! The byte frames that carry a render's operations to Java.
-
-// Rust guideline compliant 2026-10-09
-
-use std::error::Error;
-use std::fmt;
-
-use loom_core::{ElementId, ElementKind, Op, PropValue, Properties, PropsPatch};
-use loom_platform::{HostError, Scene};
+use loom_core::{ElementId, ElementKind, Op, PropValue};
 
 pub const MAGIC: [u8; 4] = *b"LOOM";
 pub const VERSION: u8 = 1;
@@ -21,38 +13,6 @@ const INT: u8 = 1;
 const FLOAT: u8 = 2;
 const TEXT: u8 = 3;
 const COLOR: u8 = 4;
-
-/// Why a frame could not be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FrameError {
-    BadMagic,
-    UnsupportedVersion(u8),
-    Truncated,
-    BadTag(u8),
-    BadUtf8,
-    TooLarge,
-    TrailingBytes(usize),
-    Rejected(HostError),
-}
-
-impl fmt::Display for FrameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadMagic => f.write_str("not a Loom frame"),
-            Self::UnsupportedVersion(version) => {
-                write!(f, "frame version {version} is not supported")
-            }
-            Self::Truncated => f.write_str("the frame ends early"),
-            Self::BadTag(tag) => write!(f, "unknown tag {tag}"),
-            Self::BadUtf8 => f.write_str("a string is not UTF-8"),
-            Self::TooLarge => f.write_str("a number does not fit this platform"),
-            Self::TrailingBytes(count) => write!(f, "{count} bytes follow the last operation"),
-            Self::Rejected(error) => write!(f, "the operations do not apply: {error}"),
-        }
-    }
-}
-
-impl Error for FrameError {}
 
 fn kind_tag(kind: ElementKind) -> u8 {
     ElementKind::ALL
@@ -121,8 +81,6 @@ impl Writer {
     }
 }
 
-/// Encodes one render's operations as a frame: the magic, the version, the operation count, then
-/// each operation. Numbers are little-endian, lengths and ids 64-bit, strings length-prefixed.
 #[must_use]
 pub fn encode_frame(ops: &[Op]) -> Vec<u8> {
     let mut w = Writer::default();
@@ -170,152 +128,4 @@ pub fn encode_frame(ops: &[Op]) -> Vec<u8> {
         }
     }
     w.0
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> Result<[u8; N], FrameError> {
-        let (head, rest) = self
-            .0
-            .split_first_chunk::<N>()
-            .ok_or(FrameError::Truncated)?;
-        self.0 = rest;
-        Ok(*head)
-    }
-
-    fn u8(&mut self) -> Result<u8, FrameError> {
-        Ok(self.take::<1>()?[0])
-    }
-
-    fn u32(&mut self) -> Result<u32, FrameError> {
-        self.take().map(u32::from_le_bytes)
-    }
-
-    fn u64(&mut self) -> Result<u64, FrameError> {
-        self.take().map(u64::from_le_bytes)
-    }
-
-    fn len(&mut self) -> Result<usize, FrameError> {
-        usize::try_from(self.u64()?)
-            .ok()
-            .ok_or(FrameError::TooLarge)
-    }
-
-    fn str(&mut self) -> Result<String, FrameError> {
-        let len = self.len()?;
-        if len > self.0.len() {
-            return Err(FrameError::Truncated);
-        }
-        let (bytes, rest) = self.0.split_at(len);
-        self.0 = rest;
-        String::from_utf8(bytes.to_vec())
-            .ok()
-            .ok_or(FrameError::BadUtf8)
-    }
-
-    fn value(&mut self) -> Result<PropValue, FrameError> {
-        Ok(match self.u8()? {
-            BOOL => PropValue::Bool(self.u8()? != 0),
-            INT => PropValue::Int(self.take().map(i64::from_le_bytes)?),
-            FLOAT => PropValue::Float(f32::from_bits(self.u32()?)),
-            TEXT => PropValue::Text(self.str()?),
-            COLOR => PropValue::Color(self.u32()?),
-            tag => return Err(FrameError::BadTag(tag)),
-        })
-    }
-
-    fn props(&mut self) -> Result<Vec<(String, PropValue)>, FrameError> {
-        let count = self.len()?;
-        let mut props = Vec::with_capacity(count.min(self.0.len()));
-        for _ in 0..count {
-            props.push((self.str()?, self.value()?));
-        }
-        Ok(props)
-    }
-
-    fn op(&mut self) -> Result<Op, FrameError> {
-        Ok(match self.u8()? {
-            INSERT => {
-                let parent = Some(self.u64()?).filter(|p| *p != 0).map(ElementId::new);
-                let index = self.len()?;
-                let id = ElementId::new(self.u64()?);
-                let tag = self.u8()?;
-                let kind = *ElementKind::ALL
-                    .get(usize::from(tag))
-                    .ok_or(FrameError::BadTag(tag))?;
-                let props: Properties = self.props()?.into_iter().collect();
-                Op::Insert {
-                    parent,
-                    index,
-                    id,
-                    kind,
-                    props,
-                }
-            }
-            REMOVE => Op::Remove {
-                id: ElementId::new(self.u64()?),
-            },
-            MOVE => Op::Move {
-                parent: ElementId::new(self.u64()?),
-                id: ElementId::new(self.u64()?),
-                index: self.len()?,
-            },
-            UPDATE => {
-                let id = ElementId::new(self.u64()?);
-                let set = self.props()?;
-                let count = self.len()?;
-                let mut removed = Vec::with_capacity(count.min(self.0.len()));
-                for _ in 0..count {
-                    removed.push(self.str()?);
-                }
-                Op::Update {
-                    id,
-                    patch: PropsPatch { set, removed },
-                }
-            }
-            tag => return Err(FrameError::BadTag(tag)),
-        })
-    }
-}
-
-/// Reads a frame back into its operations.
-///
-/// # Errors
-///
-/// A [`FrameError`] for anything that is not a whole, well-formed frame.
-pub fn decode_frame(bytes: &[u8]) -> Result<Vec<Op>, FrameError> {
-    let mut r = Reader(bytes);
-    if r.take::<4>()? != MAGIC {
-        return Err(FrameError::BadMagic);
-    }
-    let version = r.u8()?;
-    if version != VERSION {
-        return Err(FrameError::UnsupportedVersion(version));
-    }
-    let count = r.len()?;
-    let mut ops = Vec::with_capacity(count.min(bytes.len()));
-    for _ in 0..count {
-        ops.push(r.op()?);
-    }
-    if r.0.is_empty() {
-        Ok(ops)
-    } else {
-        Err(FrameError::TrailingBytes(r.0.len()))
-    }
-}
-
-/// Rebuilds the scene Java would hold after applying `frames` in order.
-///
-/// # Errors
-///
-/// A [`FrameError`] for a malformed frame or operations that do not apply.
-pub fn replay<'a>(frames: impl IntoIterator<Item = &'a [u8]>) -> Result<Scene, FrameError> {
-    let mut scene = Scene::new();
-    for frame in frames {
-        scene
-            .apply_all(&decode_frame(frame)?)
-            .map_err(FrameError::Rejected)?;
-    }
-    Ok(scene)
 }

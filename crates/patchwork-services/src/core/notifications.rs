@@ -3,8 +3,6 @@
 //! The chat apps' side of sending is in
 //! `crate::core::gateway`; the desktop shows the [`DesktopNotice`]s this sends it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;

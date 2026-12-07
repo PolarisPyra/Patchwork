@@ -1,7 +1,5 @@
 //! The end of the agent's output: its exit, what it left running, and the turn's final status.
 
-// Rust guideline compliant 2026-10-09
-
 use std::process::Child;
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;

@@ -1,12 +1,12 @@
 //! What making a message, an approval or an attachment needs beyond its data: a new id, the
-//! time, the disk, and the saved secrets. The types live in `patchwork_model`.
-
-// Rust guideline compliant 2026-11-27
+//! time, the disk, and the saved secrets. The types live in `patchwork_domain`.
 
 use std::collections::HashMap;
 
 use crate::core::Error;
-use patchwork_model::chats::{Approval, ApprovalStatus, Attachment, Message, MessageStatus, Part, Role};
+use patchwork_domain::chats::{
+    Approval, ApprovalStatus, Attachment, Message, MessageStatus, Part, Role,
+};
 
 /// Making an approval request.
 pub(crate) trait ApprovalExt {

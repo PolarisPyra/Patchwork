@@ -1,7 +1,5 @@
 //! How a turn ends: its final status saved and published, the turn hooks, and the next queued message started.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::collections::HashMap;
 use std::sync::Arc;

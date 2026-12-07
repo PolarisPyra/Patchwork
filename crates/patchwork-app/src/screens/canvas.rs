@@ -1,8 +1,5 @@
 //! The canvas beside the chat and what opens in it.
 
-// Rust guideline compliant 2026-11-28
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::GitModel;
 use gpui::{App, WeakEntity, Window, prelude::*};
 use patchwork_services::core::chats::Message;
@@ -10,7 +7,7 @@ use patchwork_services::core::source_control::FileChange;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use patchwork_desktop_canvas::{Canvas, CanvasEvent, CanvasHost, CanvasTab};
+use crate::canvas::{Canvas, CanvasEvent, CanvasHost, CanvasTab};
 use crate::window::Workspace;
 
 /// The canvas's view of the workspace: the open chat's messages and the project's changes.

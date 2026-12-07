@@ -1,15 +1,13 @@
 //! Where provider secrets are kept: the vault, and behind it the system credential store,
 //! where earlier versions kept them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::platform::{Error, Locked, keychain};
 use crate::vault;
 
-use patchwork_model::provider::api::{ApiProvider, KeyStore};
+use patchwork_domain::provider::api::{ApiProvider, KeyStore};
 
 /// The credential store's service name for every key Patchwork saves.
 const SERVICE: &str = "dev.patchwork.ade";

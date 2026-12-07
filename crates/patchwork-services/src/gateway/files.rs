@@ -1,11 +1,9 @@
 //! What goes to chat apps as a file: a reply too long to read as messages, the diff of what a
-//! reply changed, a picture, and a screenshot of the screen.
-
-// Rust guideline compliant 2026-10-09
+//! reply changed, and a picture.
 
 use image::imageops::FilterType;
 
-pub(crate) use crate::core::gateway::{FILE_LIMIT, SCREENSHOTS_OFF};
+pub(crate) use crate::core::gateway::FILE_LIMIT;
 
 use super::net::{chunks, mime};
 use crate::core::provider::clip;
@@ -13,11 +11,6 @@ use super::platform::Platform;
 use crate::core::{Core, Error};
 use crate::core::orchestration::changes::turn_files::turn_file_diff;
 use crate::core::chats::Role;
-#[allow(
-    unused_imports,
-    reason = "each file takes the core's gateway methods it calls"
-)]
-use crate::gateway::prelude::*;
 use crate::gateway::hub::HUB;
 
 /// The most messages a reply is split into before it is sent as a file instead.
@@ -30,7 +23,7 @@ const CAPTION_LIMIT: usize = 300;
 const DIFF_TEXT_LIMIT: usize = 6000;
 
 /// The quality a picture over `FILE_LIMIT` is saved again at, as a JPEG: high enough that the
-/// text in a screenshot stays readable.
+/// text in it stays readable.
 const JPEG_QUALITY: u8 = 85;
 
 /// The longest side a picture is scaled down to when it is over `FILE_LIMIT` even as a JPEG.
@@ -82,88 +75,28 @@ fn to_jpeg(picture: &image::DynamicImage) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// The core's files methods the gateway calls.
-pub(crate) trait Files {
-    /// Sends `text` to `chat`, as the file `reply.md` with its opening beside it when it would
-    /// take more than a couple of messages.
-    fn say_long(&self, platform: Platform, conversation: &str, text: &str);
-
-    /// Sends the diff of the files the latest reply of `chat_id` changed, as `changes.patch`,
-    /// and returns what to tell the chat when there is none to send.
-    fn send_diff(
-        &self,
-        platform: Platform,
-        conversation: &str,
-        chat_id: Option<&str>,
-    ) -> Option<String>;
-
-    /// Sends the file `name` to every conversation that talks to `chat_id`, with `caption`
-    /// beside it, and returns how many took it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when no conversation talks to the chat, or none of their chat apps
-    /// took the file; the error is the last chat app's.
-    fn send_file_to_chats(
-        &self,
-        chat_id: &str,
-        name: &str,
-        bytes: &[u8],
-        caption: &str,
-    ) -> Result<usize, Error>;
-
-    /// Sends the picture `bytes` to every conversation that talks to `chat_id`, as the file
-    /// `stem` with the extension of what it is, and returns the file's name and how many
-    /// conversations took it. A picture over `FILE_LIMIT` is made smaller first.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `bytes` are not a picture chat apps show, it cannot be made small
-    /// enough, or no conversation took it.
-    fn send_picture_to_chats(
-        &self,
-        chat_id: &str,
-        stem: &str,
-        bytes: Vec<u8>,
-        caption: &str,
-    ) -> Result<(String, usize), Error>;
-
-    /// Takes a screenshot and sends it to the conversation `conversation`, and says what
-    /// happened. Called off the chat app's thread, since the desktop may ask the person before
-    /// the first screenshot.
-    fn send_screenshot(&self, platform: Platform, conversation: &str);
-
-    /// Sends `text` to `chat` as the file `name` with `caption` beside it, and says whether the
-    /// chat app took it.
-    fn say_file(
-        &self,
-        platform: Platform,
-        conversation: &str,
-        name: &str,
-        text: &str,
-        caption: &str,
-    ) -> bool;
-}
-
-impl Files for Core {
-    fn say_long(&self, platform: Platform, conversation: &str, text: &str) {
+impl Core {
+    pub(super) fn say_long(platform: Platform, conversation: &str, text: &str) {
         if chunks(text, platform.limit()).len() <= MESSAGES {
-            self.say(platform, conversation, text);
+            Self::say(platform, conversation, text);
             return;
         }
         let opening = text.trim().split("\n\n").next().unwrap_or_default();
         let caption = clip(opening, CAPTION_LIMIT);
-        if !self.say_file(platform, conversation, "reply.md", text, &caption) {
-            self.say(platform, conversation, text);
+        if !Self::say_file(platform, conversation, "reply.md", text, &caption) {
+            Self::say(platform, conversation, text);
         }
     }
 
-    fn send_diff(
+    pub(crate) fn send_diff(
         &self,
         platform: Platform,
         conversation: &str,
         chat_id: Option<&str>,
     ) -> Option<String> {
+        if !self.has_gateway() {
+            return Some("Chat apps are not running.".to_string());
+        }
         let Some(chat) = chat_id.and_then(|id| self.store().chat(id)) else {
             return Some("No chat yet. Your next message starts one.".to_string());
         };
@@ -201,8 +134,8 @@ impl Files for Core {
             format!("{} files", files.len())
         };
         let caption = format!("{}: {count} changed", chat.title);
-        if !self.say_file(platform, conversation, "changes.patch", &diff, &caption) {
-            self.say(
+        if !Self::say_file(platform, conversation, "changes.patch", &diff, &caption) {
+            Self::say(
                 platform,
                 conversation,
                 &format!("{caption}\n\n{}", clip(&diff, DIFF_TEXT_LIMIT)),
@@ -211,13 +144,16 @@ impl Files for Core {
         None
     }
 
-    fn send_file_to_chats(
+    pub(crate) fn send_file_to_chats(
         &self,
         chat_id: &str,
         name: &str,
         bytes: &[u8],
         caption: &str,
     ) -> Result<usize, Error> {
+        if !self.has_gateway() {
+            return Err("Chat apps are not running".into());
+        }
         if bytes.len() > FILE_LIMIT {
             return Err(format!(
                 "The file is larger than the {} MB chat apps take",
@@ -244,41 +180,23 @@ impl Files for Core {
         }
     }
 
-    fn send_picture_to_chats(
+    pub(crate) fn send_picture_to_chats(
         &self,
         chat_id: &str,
         stem: &str,
         bytes: Vec<u8>,
         caption: &str,
     ) -> Result<(String, usize), Error> {
+        if !self.has_gateway() {
+            return Err("Chat apps are not running".into());
+        }
         let (bytes, extension) = fit_picture(bytes)?;
         let name = format!("{stem}.{extension}");
         let took = self.send_file_to_chats(chat_id, &name, &bytes, caption)?;
         Ok((name, took))
     }
 
-    fn send_screenshot(&self, platform: Platform, conversation: &str) {
-        let shot = self
-            .agent_screenshot()
-            .and_then(|shot| fit_picture(shot.png));
-        let sent = shot.and_then(|(bytes, extension)| {
-            let connector = HUB
-                .connector(platform)
-                .ok_or_else(|| Error::from("That chat app is not connected"))?;
-            let name = format!("screenshot.{extension}");
-            connector.send_file(conversation, &name, &bytes, "The screen now")
-        });
-        if let Err(error) = sent {
-            self.say(
-                platform,
-                conversation,
-                &format!("Patchwork could not send a screenshot: {error}"),
-            );
-        }
-    }
-
-    fn say_file(
-        &self,
+    pub(super) fn say_file(
         platform: Platform,
         conversation: &str,
         name: &str,

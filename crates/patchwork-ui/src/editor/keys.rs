@@ -1,7 +1,5 @@
 //! What the keys do to the text field: moving, selecting, editing, pasting.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::{ClipboardItem, EntityInputHandler, Window, point, prelude::*, px};

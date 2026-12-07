@@ -1,8 +1,6 @@
 //! The caret's blink: it follows gpui-kit's app-wide caret policy (`Theme::cursor_blink`), lit
 //! again whenever the caret moves or the text changes, and steady when the policy says so.
 
-// Rust guideline compliant 2026-11-28
-
 use std::time::{Duration, Instant};
 
 use gpui::base::input::CursorBlink;

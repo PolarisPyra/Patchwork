@@ -1,7 +1,5 @@
 //! Connecting the agent CLIs the user signed in to, so none is left out of the pickers.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use crate::core::Core;

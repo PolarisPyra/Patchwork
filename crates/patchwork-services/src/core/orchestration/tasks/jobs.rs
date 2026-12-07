@@ -4,8 +4,6 @@
 //! `job_output` and stops with `job_kill`, and the user stops from the list. What a command
 //! leaves running after it exits is held too, and every job is stopped when the app quits.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::HashMap;

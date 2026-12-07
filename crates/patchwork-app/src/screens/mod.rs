@@ -1,8 +1,6 @@
 //! What makes one area answer another's events: each screen the window holds, made with its
 //! view of the window's state and what it asks of the window.
 
-// Rust guideline compliant 2026-10-09
-
 pub(crate) mod background;
 mod canvas;
 mod chat;

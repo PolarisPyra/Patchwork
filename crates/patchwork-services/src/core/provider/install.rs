@@ -6,8 +6,6 @@
 //! script for the system (Auggie, and Kimi Code on Windows) is installed with npm. Each CLI lands
 //! in the folder its installer picks by default, which Patchwork already searches.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

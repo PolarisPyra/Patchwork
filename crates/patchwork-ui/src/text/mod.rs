@@ -1,8 +1,6 @@
 //! Patchwork's text: Markdown through gpui-kit's text view, syntax highlighting, selection, and
 //! how times, sizes and paths are written.
 
-// Rust guideline compliant 2026-11-27
-
 pub mod format;
 pub mod highlight;
 pub mod links;

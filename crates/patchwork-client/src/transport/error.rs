@@ -1,7 +1,5 @@
 //! What goes wrong calling a Patchwork.
 
-// Rust guideline compliant 2026-10-09
-
 use thiserror::Error;
 
 /// Why a call to a Patchwork failed.

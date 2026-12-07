@@ -1,7 +1,5 @@
 //! Whether a provider's endpoint answers, and which local model servers are running.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

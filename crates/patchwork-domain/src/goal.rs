@@ -1,7 +1,5 @@
 //! Telling the messages the app sends on its own from work for the agent.
 
-// Rust guideline compliant 2026-11-27
-
 use crate::provider::{GoalCommand, goal_command, is_compact_command};
 
 /// How the message that carries a goal on starts.

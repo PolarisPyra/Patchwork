@@ -3,8 +3,6 @@
 //! Delegates encryption, key management, and password/recovery flows to `crate::vault` while
 //! wiring log scrubbing, settings unsealing, gateways, and agent secret requests (`requests`).
 
-// Rust guideline compliant 2026-10-09
-
 pub mod requests;
 
 use std::path::Path;

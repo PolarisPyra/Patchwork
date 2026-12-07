@@ -1,8 +1,6 @@
 //! What this phone says about itself to the Patchwork it pairs with: its maker and model, its
 //! Android version, and the app's version, read from `android.os.Build`.
 
-// Rust guideline compliant 2026-10-09
-
 use patchwork_client::DeviceAbout;
 
 /// The app's version, the workspace's.

@@ -4,8 +4,6 @@
 //! One file holds what it takes to work out what went wrong in the chat, and like the logs it has
 //! no secrets and names no user.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

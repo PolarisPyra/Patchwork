@@ -9,8 +9,6 @@
 //!
 //! Nothing here reads the window or the client.
 
-// Rust guideline compliant 2026-11-27
-
 mod attachments;
 pub mod chat_drag;
 pub mod image_markdown;

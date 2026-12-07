@@ -2,8 +2,6 @@
 
 pub use crate::harness::images::{Image, load_images};
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::HashMap;
 use serde_json::Value;
 use crate::core::chats::{AccessMode, AttachmentKind, Attachment};
@@ -146,7 +144,7 @@ pub fn goal_line(agent: AgentKind, chat_id: &str, request: GoalRequest<'_>) -> O
     agent.provider().goal_line(chat_id, request)
 }
 
-pub use patchwork_model::provider::{
+pub use patchwork_domain::provider::{
     GoalCommand, goal_argument, goal_command, is_compact_command, is_goal_command,
 };
 

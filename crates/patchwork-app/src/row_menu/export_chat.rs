@@ -2,16 +2,14 @@
 //! then writes its transcript there as Markdown; and the transcript as plain text, which Ctrl+A in
 //! the chat copies.
 
-// Rust guideline compliant 2026-11-28
-
 use patchwork_client::AppState;
-use patchwork_design_theme::logos::agent_label;
+use patchwork_ui::logos::agent_label;
 use std::sync::Arc;
 use gpui::{prelude::*};
 use patchwork_services::core::chats::{Message, Part, Role, Chat};
 
-use patchwork_design_theme::text::markdown::{plain_text, with_chips};
-use patchwork_design_theme::text::{display_title, slug_file_name};
+use patchwork_ui::text::markdown::{plain_text, with_chips};
+use patchwork_ui::text::{display_title, slug_file_name};
 use crate::window::Workspace;
 
 /// A reply as Markdown: its text and plans, with each tool call as a list line.

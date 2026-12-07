@@ -1,7 +1,5 @@
 //! Crash containment and panic recording for Patchwork processes.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io;
 use std::sync::Once;
 

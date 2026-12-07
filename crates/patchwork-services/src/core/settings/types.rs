@@ -1,7 +1,5 @@
 //! The shape of the app's settings.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +11,7 @@ use crate::core::permissions::PermissionSettings;
 use crate::core::projects::Project;
 use crate::core::provider::AgentKind;
 use crate::core::themes::{Follow, ProjectLook};
-use patchwork_model::themes::{BackdropChoice, Color, Density, TextSize};
+use patchwork_domain::themes::{BackdropChoice, Color, Density, TextSize};
 use crate::core::chats::AgentPick;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,12 +150,6 @@ pub struct Settings {
     pub hooks_dir: Option<String>,
     /// Hook bundles switched off in Settings, by folder name.
     pub disabled_hooks: Vec<String>,
-    /// Whether Patchwork's own agent may drive the pointer and keyboard.
-    pub computer_use: bool,
-    /// Whether agents may see the screen: Patchwork's own agent's `computer_screenshot`, and a
-    /// paired chat app conversation's `/screenshot` and `send_screenshot`. Apart from
-    /// `computer_use`: seeing the screen lets no agent click or type.
-    pub see_screen: bool,
     /// Whether a project's own check command runs after every task.
     pub checks: CheckSettings,
     /// Where a fork works, and when a task's worktree is cleaned up.
@@ -226,8 +218,6 @@ impl Default for Settings {
             tasks_in_new_tab: false,
             hooks_dir: None,
             disabled_hooks: Vec::new(),
-            computer_use: false,
-            see_screen: false,
             checks: CheckSettings::default(),
             worktrees: WorktreeSettings::default(),
             share_with_clis: false,
@@ -434,7 +424,7 @@ pub enum KeepWorktrees {
     AnyFiles,
 }
 
-pub use patchwork_model::terminal::{CursorStyle, DetectLocale, RightClickBehavior, TerminalSettings};
+pub use patchwork_domain::terminal::{CursorStyle, DetectLocale, RightClickBehavior, TerminalSettings};
 
 pub use crate::lifecycle::logging::{LOG_LEVELS, LogLevel, LoggingSettings};
 pub use crate::lifecycle::updates::UpdateSettings;

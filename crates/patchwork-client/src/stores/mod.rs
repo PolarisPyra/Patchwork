@@ -3,8 +3,6 @@
 //! keeps its own part current
 //! from what a [`crate::Transport`] answers and pushes.
 
-// Rust guideline compliant 2026-10-09
-
 mod agents;
 mod approvals;
 mod chats;

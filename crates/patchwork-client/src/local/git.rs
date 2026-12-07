@@ -1,8 +1,6 @@
 //! Where the open project's git stands: its branch, its root, the files changed in it, and the
 //! files each reply in the open chat changed.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, AppContext as _, Context, Entity, Global};

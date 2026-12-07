@@ -1,7 +1,5 @@
 //! The logos and names of agents, API providers and chat apps, from the model's types.
 
-// Rust guideline compliant 2026-11-27
-
 mod files;
 mod marks;
 

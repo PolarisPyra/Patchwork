@@ -1,17 +1,13 @@
 //! The building blocks the screens are made of: Loom elements styled with the design tokens,
 //! and handlers that run an action on the [`Shell`] when the person acts on a view.
 
-// Rust guideline compliant 2026-10-09
-
 use std::rc::Rc;
 
 use gpui::{App, Hsla, Rgba};
 use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
 use patchwork_client::{Features, Session};
-use patchwork_design_theme::{fs_sm, radius_lg, theme};
-use patchwork_mobile::shared::{
-    CONTROL_RADIUS, DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install,
-};
+use patchwork_ui::{fs_sm, radius_lg, theme};
+use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install};
 
 use crate::shell::Shell;
 
@@ -135,10 +131,10 @@ pub(crate) fn icon_button(
 ) -> Element {
     let t = theme(cx);
     row()
-        .w(patchwork_mobile::shared::TOUCH)
-        .h(patchwork_mobile::shared::TOUCH)
+        .w(crate::shared::TOUCH)
+        .h(crate::shared::TOUCH)
         .justify("center")
-        .radius(patchwork_mobile::shared::TOUCH / 2.0)
+        .radius(crate::shared::TOUCH / 2.0)
         .press(t.bg_hover)
         .label(label)
         .with_child(icon(name, 22.0, tint))
@@ -311,7 +307,7 @@ pub(crate) fn top_bar(shell: &Shell, title: &str, trailing: Vec<Element>, cx: &A
         .with_child(lead)
         .with_child(
             text(title)
-                .size(patchwork_design_theme::fs_lg())
+                .size(patchwork_ui::fs_lg())
                 .bold()
                 .fg(t.text)
                 .lines(1)

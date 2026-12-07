@@ -1,8 +1,6 @@
 //! Starting a turn: the agent's command, arguments and input built from the chat, its process
 //! spawned, and the watch that retires it once it has sat idle.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use super::running::Starting;

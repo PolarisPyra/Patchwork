@@ -3,8 +3,6 @@
 //! the default branch, so it has nothing of its own and stops showing as unmerged however the
 //! default branch changes those lines later.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 
 use crate::core::system::ssh;

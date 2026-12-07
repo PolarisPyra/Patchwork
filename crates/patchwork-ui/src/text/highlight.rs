@@ -5,13 +5,9 @@
 //! gpui-kit's syntax theme only when it is drawn, so a change of theme does not read the code
 //! again. Diffs and chat code blocks are highlighted by gpui-kit itself.
 
-// Rust guideline compliant 2026-10-09
-
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::FromStr;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::LazyLock;
 
 use gpui::{FontStyle, HighlightStyle};
 use syntect::highlighting::ScopeSelectors;
@@ -22,10 +18,6 @@ use crate::Theme;
 
 /// Files longer than this are shown without highlighting.
 pub const MAX_HIGHLIGHT_LINES: usize = 5000;
-
-/// Code blocks whose colours are kept, so a transcript redraws without reading them again. Past
-/// this the cache starts over; it is about one long chat's worth of blocks.
-const MAX_CACHED_BLOCKS: usize = 256;
 
 /// What a run of code is; gpui-kit's syntax theme picks its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,9 +121,6 @@ static SCOPES: LazyLock<Vec<(ScopeSelectors, Option<Token>)>> = LazyLock::new(||
     .collect()
 });
 
-/// Code blocks already read, by a hash of their language and text.
-static BLOCKS: LazyLock<Mutex<HashMap<u64, Arc<[Run]>>>> = LazyLock::new(Mutex::default);
-
 /// Loads the grammars, so the first file or code block shown does not wait on them.
 pub fn warm() {
     LazyLock::force(&SYNTAXES);
@@ -223,61 +212,6 @@ pub fn highlight_file(path: &str, lines: &[&str]) -> Vec<Vec<Run>> {
         Some(syntax) => highlight_lines(syntax, lines),
         None => vec![Vec::new(); lines.len()],
     }
-}
-
-/// A code block's runs, with offsets into `code`, for the language its fence names. Empty when the
-/// language is not named or not known. A block read before is not read again.
-pub fn highlight_code(code: &str, lang: &str) -> Arc<[Run]> {
-    let Some(syntax) = syntax_for_lang(lang) else {
-        return Arc::from([]);
-    };
-    let mut hasher = DefaultHasher::new();
-    (lang, code).hash(&mut hasher);
-    let key = hasher.finish();
-    if let Some(runs) = BLOCKS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&key)
-    {
-        return Arc::clone(runs);
-    }
-    let lines: Vec<&str> = code.split('\n').collect();
-    let mut runs = Vec::new();
-    let mut at = 0;
-    for (line, line_runs) in lines.iter().zip(highlight_lines(syntax, &lines)) {
-        runs.extend(
-            line_runs
-                .into_iter()
-                .map(|(r, token)| (r.start + at..r.end + at, token)),
-        );
-        at += line.len() + 1;
-    }
-    let runs: Arc<[Run]> = runs.into();
-    let mut blocks = BLOCKS.lock().unwrap_or_else(PoisonError::into_inner);
-    if blocks.len() >= MAX_CACHED_BLOCKS {
-        blocks.clear();
-    }
-    blocks.insert(key, Arc::clone(&runs));
-    runs
-}
-
-/// The grammar a code fence's language names, by its name or extension.
-fn syntax_for_lang(lang: &str) -> Option<&'static SyntaxReference> {
-    let lang = lang.trim().to_lowercase();
-    let token = match lang.as_str() {
-        "" | "text" | "plaintext" | "txt" => return None,
-        "shell" | "console" | "shellscript" | "zsh" => "sh",
-        "node" => "js",
-        "python3" => "py",
-        "golang" => "go",
-        "c++" => "cpp",
-        "csharp" | "c#" => "cs",
-        "kotlin" => "kt",
-        "powershell" | "pwsh" => "ps1",
-        "jsonc" => "json",
-        other => other,
-    };
-    SYNTAXES.find_syntax_by_token(token)
 }
 
 /// Reads `lines` in order with `syntax`, one list of runs per line. A line the grammar cannot read

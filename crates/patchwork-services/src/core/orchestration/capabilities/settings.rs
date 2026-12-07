@@ -4,8 +4,6 @@
 //! holds secrets is never shown, and what decides which programs run or what agents may do
 //! unasked is not changed from a chat app.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 
 use crate::core::orchestration::tasks::chats::text;
@@ -14,7 +12,7 @@ use crate::core::Error;
 use crate::core::events::WindowCommand;
 use crate::core::settings::{Settings, Theme as ThemeSetting};
 use crate::core::themes::THEME_FORMAT;
-use patchwork_model::themes::ThemeFile;
+use patchwork_domain::themes::ThemeFile;
 
 /// The settings that are never shown: they may hold keys and passwords.
 const HIDDEN: &[&str] = &["terminal.env", "gateway.platforms"];
@@ -51,10 +49,6 @@ const LOCKED: &[(&str, &str)] = &[
         "chat app accounts are connected in Settings on the computer",
     ),
     (
-        "seeScreen",
-        "letting the agent see the screen is turned on in Settings → Permissions on the computer",
-    ),
-    (
         "defaultMachine",
         "it is changed in Settings on the computer",
     ),
@@ -66,7 +60,6 @@ const LOCKED: &[(&str, &str)] = &[
 /// in every access mode.
 const WIDENING: &[&str] = &[
     "gateway.access",
-    "computerUse",
     "systemPrompts",
     "unlimitedSteps",
     "turnTokenLimit",

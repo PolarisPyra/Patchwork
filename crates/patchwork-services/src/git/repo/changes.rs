@@ -1,7 +1,5 @@
 //! The working tree: its files, what changed in them, and keeping or reverting a change.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use crate::platform::Error;
 use std::collections::{HashMap, HashSet};

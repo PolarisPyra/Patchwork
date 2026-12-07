@@ -1,8 +1,6 @@
 //! Chat backgrounds: the one every chat shows, kept in Settings, a chat's own, and the pictures
 //! picked for them or drawn by an agent, which Patchwork keeps in its own folder.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 
 use image::{GenericImageView, ImageFormat, imageops::FilterType};
@@ -12,10 +10,10 @@ use sha2::{Digest, Sha256};
 use crate::core::logging::THEME_LOG;
 use crate::core::settings::LogLevel;
 use crate::core::themes::slug;
-use patchwork_model::themes::{SceneFile, Scheme};
+use patchwork_domain::themes::{SceneFile, Scheme};
 use crate::core::{Error, Core};
 
-pub use patchwork_model::backgrounds::ChatBackground;
+pub use patchwork_domain::backgrounds::ChatBackground;
 
 /// Whether the text over the preset `id` is that of a light window or a dark one. None for a
 /// preset drawn on the window's own color, and for an id that is no preset.

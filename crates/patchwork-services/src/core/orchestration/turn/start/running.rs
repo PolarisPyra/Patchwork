@@ -1,7 +1,5 @@
 //! What a turn that is running holds, and what one is asked to send.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64};

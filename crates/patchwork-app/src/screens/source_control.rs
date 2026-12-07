@@ -1,9 +1,6 @@
 //! Source Control in the window: its view of the open project and chat, and what it asks of the
 //! workspace.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,7 +8,7 @@ use gpui::{App, Entity, WeakEntity, Window, prelude::*};
 use patchwork_services::core::chats::Chat;
 use patchwork_services::core::orchestration::changes::turn_files::TurnFileState;
 use patchwork_services::core::source_control::FileChange;
-use patchwork_desktop_source_control::{ChangesView, SourceControlEvent, SourceControlHost};
+use crate::source_control::{ChangesView, SourceControlEvent, SourceControlHost};
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 

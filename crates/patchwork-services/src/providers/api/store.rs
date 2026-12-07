@@ -1,7 +1,5 @@
 //! The saved providers in `providers.json`: reading, saving, moving and removing them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -10,7 +8,7 @@ use crate::platform::{Error, Locked};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use patchwork_model::provider::api::{ApiProvider, KeyChange, ProviderView};
+use patchwork_domain::provider::api::{ApiProvider, KeyChange, ProviderView};
 use super::secrets::{delete_secret, headers_secret, store_secret, with_headers};
 use super::servers;
 

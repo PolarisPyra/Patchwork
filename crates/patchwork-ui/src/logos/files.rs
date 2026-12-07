@@ -2,8 +2,6 @@
 //!
 //! The files are served by `crate::Assets`; this draws them.
 
-// Rust guideline compliant 2026-11-27
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 

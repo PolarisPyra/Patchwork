@@ -1,18 +1,16 @@
 //! Other chats mentioned in the composer with the chats sigil: the chats offered for the word
 //! being typed, and what a mentioned chat sends along as context.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cmp::Reverse;
 use std::fmt::Write as _;
 
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::chat::sigils::{SigilKind, Sigils, chat_token, referenced_chats};
-use patchwork_design_theme::text::display_title;
-use patchwork_design_theme::{fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile::shared::{Haptic, TOUCH, agent_name, haptic};
+use patchwork_ui::chat::sigils::{SigilKind, Sigils, chat_token, referenced_chats};
+use patchwork_ui::text::display_title;
+use patchwork_ui::{fs_md, fs_sm, radius_lg, theme};
+use crate::shared::{Haptic, TOUCH, agent_name, haptic};
 use patchwork_protocol::chats::Chat;
 use patchwork_protocol::messages::{Message, Part, Role};
 

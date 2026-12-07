@@ -145,17 +145,6 @@ impl Tree {
         order
     }
 
-    /// The first node, in walk order, keyed `key`.
-    #[must_use]
-    pub fn find_by_key(&self, key: &str) -> Option<ElementId> {
-        self.walk().into_iter().find(|id| {
-            self.nodes
-                .get(id)
-                .and_then(Node::key)
-                .is_some_and(|k| k.as_str() == key)
-        })
-    }
-
     /// `id` and its ancestors up to the root.
     #[must_use]
     pub fn ancestry(&self, id: ElementId) -> Vec<ElementId> {

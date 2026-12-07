@@ -5,8 +5,6 @@
 //! value never enters the chat, the logs or the model's context. Each file is deleted a day after
 //! it was written.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::HashMap;
@@ -20,7 +18,7 @@ use serde_json::{Value, json};
 use crate::core::Core;
 pub use crate::harness::own_tools::secret::{DESCRIPTION, TOOL, input_schema};
 
-pub use patchwork_model::secrets::{Secret, SecretStatus};
+pub use patchwork_domain::secrets::{Secret, SecretStatus};
 
 /// The folder in Patchwork's state folder the files are written to.
 const FOLDER: &str = "secrets";

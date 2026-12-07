@@ -1,7 +1,5 @@
 //! What an agent is told to write a color scheme or an animated background from a description.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 use super::library::{SCENES, THEMES};

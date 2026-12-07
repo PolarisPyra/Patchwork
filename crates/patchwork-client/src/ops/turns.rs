@@ -1,7 +1,5 @@
 //! Drafting, sending, steering and stopping turns.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};

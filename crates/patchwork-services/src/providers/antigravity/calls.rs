@@ -3,8 +3,6 @@
 //! A `tool_call_update` or permission request may carry only what changed, so each is filled in
 //! from what the call already had.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};

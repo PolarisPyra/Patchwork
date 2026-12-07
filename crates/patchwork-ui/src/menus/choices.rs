@@ -3,8 +3,6 @@
 //! They are built where the composer's state is in hand, compared to tell when a menu needs
 //! making again, and filled into the kit menu once it opens.
 
-// Rust guideline compliant 2026-11-28
-
 use std::rc::Rc;
 
 use gpui::component::menu::{PopupMenu, PopupMenuItem};

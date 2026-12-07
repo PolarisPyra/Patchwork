@@ -1,8 +1,6 @@
 //! OpenAI-compatible API providers: catalog store, vault-backed secrets, local server discovery,
 //! health checks, and model listing.
 
-// Rust guideline compliant 2026-11-23
-
 mod health;
 mod models;
 mod secrets;
@@ -10,7 +8,7 @@ pub mod servers;
 mod store;
 
 #[doc(inline)]
-pub use patchwork_model::provider::api::{
+pub use patchwork_domain::provider::api::{
     ApiModel, ApiProvider, Header, KeyChange, KeyStore, ProviderView,
 };
 #[doc(inline)]

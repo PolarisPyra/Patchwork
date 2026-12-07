@@ -6,8 +6,6 @@
 //! imported as transcripts, which the first turn of the chat sends to the agent as context.
 //! The database is only ever opened read-only.
 
-// Rust guideline compliant 2026-10-09
-
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 

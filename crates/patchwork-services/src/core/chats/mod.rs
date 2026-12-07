@@ -1,7 +1,5 @@
 //! Chats: chats and tasks, their messages, and creating, changing and removing them.
 
-// Rust guideline compliant 2026-10-09
-
 mod attachments;
 pub mod tools;
 pub mod delegate;
@@ -14,7 +12,7 @@ pub(crate) mod title;
 mod types;
 
 #[doc(inline)]
-pub use patchwork_model::chats::{
+pub use patchwork_domain::chats::{
     Approval, ApprovalStatus, Attachment, AttachmentKind, BackgroundTask, CheckFailure,
     CheckStatus, EditLines, MAX_TOOL_OUTPUT, Message, MessageStatus, Part, PlanStep, Question,
     QuestionOption, Refusal, ReviewStatus, Role, StepStatus, SubAgent, TaskStatus, TokenUsage,
@@ -28,12 +26,12 @@ pub(crate) use granular::{project_key, sub_agent_of};
 #[doc(inline)]
 pub use lifecycle::NewChat;
 #[doc(inline)]
-pub use patchwork_model::chats::{Ask, AskKind, Standing, asks};
+pub use patchwork_domain::chats::{Ask, AskKind, Standing, asks};
 #[doc(inline)]
 pub use attachments::is_long_paste;
 pub use title::{title_from, without_leading_attachments};
 #[doc(inline)]
-pub use patchwork_model::chats::{
+pub use patchwork_domain::chats::{
     AccessMode, Chat, ChatParent, Goal, GoalStatus, LastPlace, ResumePoint,
 };
 pub(crate) use types::{ChatExt, NOT_FOUND};

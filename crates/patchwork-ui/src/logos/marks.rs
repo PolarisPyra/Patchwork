@@ -2,16 +2,14 @@
 //!
 //! The model says which logo each has; [`logo_file`](crate::logos::logo_file) draws the file or mark.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{AnyElement, IntoElement};
-use patchwork_model::platform::Platform;
-use patchwork_model::import::ImportSource;
-use patchwork_model::provider::api::ApiProvider;
-use patchwork_model::provider::{AgentKind, Logo};
+use patchwork_domain::platform::Platform;
+use patchwork_domain::import::ImportSource;
+use patchwork_domain::provider::api::ApiProvider;
+use patchwork_domain::provider::{AgentKind, Logo};
 use crate::icons::icon_by_name;
 
 use crate::logos::files::{logo_file, provider_logo};
@@ -114,7 +112,7 @@ pub fn api_model_place(model: &str) -> Option<String> {
 }
 
 /// The agents in the order the pickers and the task list show them (`AGENT_KINDS`).
-pub const AGENT_KINDS: [AgentKind; 8] = patchwork_model::provider::DISPLAY_ORDER;
+pub const AGENT_KINDS: [AgentKind; 8] = patchwork_domain::provider::DISPLAY_ORDER;
 
 /// The agent's name, as `AGENT_LABELS` gives it.
 #[must_use]

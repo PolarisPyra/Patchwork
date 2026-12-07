@@ -3,8 +3,6 @@
 //! each time the shell shows its prompt and each time it runs a command. Output never counts as
 //! either.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::sidecars::system::Locked;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

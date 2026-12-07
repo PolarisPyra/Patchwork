@@ -3,8 +3,6 @@
 //! prompt. The listener only takes connections from this computer; a service elsewhere reaches
 //! it through a tunnel the person sets up.
 
-// Rust guideline compliant 2026-10-09
-
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;

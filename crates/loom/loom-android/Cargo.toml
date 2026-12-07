@@ -20,7 +20,6 @@ futures = { workspace = true, default-features = true }
 gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
 log = { workspace = true, default-features = true }
 loom-core.workspace = true
-loom-platform.workspace = true
 resvg = { workspace = true, default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]

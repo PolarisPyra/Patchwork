@@ -1,7 +1,5 @@
 //! The chat list and a chat's place in it: order, name, archive, favorite and pin.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 use crate::core::Error;
 use crate::core::system::now_ms;

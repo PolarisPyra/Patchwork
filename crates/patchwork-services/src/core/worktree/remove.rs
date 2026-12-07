@@ -1,8 +1,6 @@
 //! Removing a task's worktree: with its task, by the cleanup rules, or when it is no longer
 //! Patchwork's, and sweeping folders no record names.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::core::system::ssh;

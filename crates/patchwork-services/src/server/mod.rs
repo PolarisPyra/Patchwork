@@ -12,8 +12,6 @@
 //! - `events`: the pushes a chat event becomes.
 //! - `wire`: the core's chats and messages in the protocol's shapes.
 
-// Rust guideline compliant 2026-10-09
-
 mod events;
 mod http;
 mod listener;
@@ -27,12 +25,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, Once, Weak};
 
 use crate::platform::Locked;
-use patchwork_protocol::Capabilities;
-use patchwork_protocol::devices::DeviceAbout;
 use patchwork_protocol::pushes::Push;
 
 pub use listener::{DEFAULT_PORT, Options};
-pub use rpc::{CodeGrant, Handler, PairingStore, Touched};
+pub use rpc::{CodeGrant, Touched};
 
 pub use crate::core::persistence::{Device, PairedDevice};
 use crate::core::Core;
@@ -133,7 +129,7 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
-    fn start(&self, handler: Weak<dyn Handler>, options: Options) -> Result<u16, Error> {
+    fn start(&self, handler: Weak<Core>, options: Options) -> Result<u16, Error> {
         self.listener.start(handler, options)
     }
 
@@ -198,174 +194,28 @@ fn observe(core: &Core) {
     });
 }
 
-impl PairingStore for Store {
-    fn paired_devices(&self) -> Result<Vec<PairedDevice>, Error> {
-        Store::paired_devices(self)
-    }
-
-    fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<PairedDevice>, Error> {
-        Store::device_by_token_hash(self, token_hash)
-    }
-
-    fn paired_device(&self, id: &str) -> Result<Option<PairedDevice>, Error> {
-        Store::paired_device(self, id)
-    }
-
-    fn add_device(&self, paired: &PairedDevice, token_hash: &str) -> Result<(), Error> {
-        Store::add_device(self, paired, token_hash)
-    }
-
-    fn remove_device(&self, id: &str) -> Result<bool, Error> {
-        Store::remove_device(self, id)
-    }
-
-    fn update_device(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        scopes: Option<&[String]>,
-    ) -> Result<Option<PairedDevice>, Error> {
-        Store::update_device(self, id, name, scopes)
-    }
-
-    fn touch_device(&self, id: &str, now_ms: i64) -> Result<(), Error> {
-        Store::touch_device(self, id, now_ms)
-    }
-
-    fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error> {
-        Store::describe_device(self, id, about)
-    }
-
-    fn set_device_capabilities(&self, id: &str, caps: Capabilities) -> Result<(), Error> {
-        Store::set_device_capabilities(self, id, caps)
-    }
-
-    fn add_pair_code(
-        &self,
-        code: &str,
-        scopes: &[String],
-        name: Option<&str>,
-        expires_at_ms: i64,
-        now_ms: i64,
-    ) -> Result<(), Error> {
-        Store::add_pair_code(self, code, scopes, name, expires_at_ms, now_ms)
-    }
-
-    fn take_pair_code(&self, code: &str, now_ms: i64) -> Result<Option<CodeGrant>, Error> {
-        Store::take_pair_code(self, code, now_ms)
-    }
-}
-
-/// The server's methods on the core: starting it, its addresses, and pairing devices.
-pub trait CoreServer {
+impl Core {
     /// Starts the server, when this is the Patchwork that owns the data folder: a second one
     /// beside it would answer for chats the first one runs. Listens on this computer only, or on
     /// the network when Settings → Devices allows it.
-    fn start_server(self: &Arc<Self>);
-
-    /// Starts the server with explicit binding options.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if another Patchwork owns the data folder or if no port can be bound.
-    fn start_server_with(
-        self: &Arc<Self>,
-        port: u16,
-        network: bool,
-        web_dir: Option<PathBuf>,
-    ) -> Result<ServerInfo, Error>;
-
-    /// Hands `sink` every push from now on, as a client in this process takes them.
-    fn subscribe_pushes(&self, sink: PushSink);
-
-    /// The running server's addresses and token.
-    #[must_use]
-    fn server_info(&self) -> ServerInfo;
-
-    /// Makes a pairing code that lasts five minutes.
-    ///
-    /// # Errors
-    /// When the code cannot be saved.
-    fn pair_start(&self, name: Option<String>) -> Result<PairCode, Error>;
-
-    /// The paired devices, newest first.
-    ///
-    /// # Errors
-    /// When the database cannot be read.
-    fn devices(&self) -> Result<Vec<Device>, Error>;
-
-    /// Revokes a device's token; it is cut off at once.
-    ///
-    /// # Errors
-    /// When the database cannot be written.
-    fn revoke_device(&self, id: &str) -> Result<(), Error>;
-
-    /// Renames a paired device.
-    ///
-    /// # Errors
-    /// When the database cannot be written.
-    fn rename_device(&self, id: &str, name: &str) -> Result<(), Error>;
-
-    /// Saves whether devices on the network may connect. Takes effect after a restart.
-    ///
-    /// # Errors
-    /// When the setting cannot be saved.
-    fn set_server_network(&self, on: bool) -> Result<(), Error>;
-}
-
-impl CoreServer for Core {
-    /// Starts the server, when this is the Patchwork that owns the data folder: a second one
-    /// beside it would answer for chats the first one runs. Listens on this computer only, or on
-    /// the network when Settings → Devices allows it.
-    fn start_server(self: &Arc<Self>) {
+    pub fn start_server(self: &Arc<Self>) {
         if !self.store().owns_data() {
             log::info!("not starting the server: another Patchwork owns the data folder");
             return;
         }
         observe(self);
-        let backend: Weak<dyn Handler> = Arc::downgrade(self) as Weak<Core>;
         let options = Options {
             port: DEFAULT_PORT,
             network: self.store().settings().devices_on_network,
             web_dir: std::env::var_os(WEB_DIR_VAR).map(PathBuf::from),
         };
         // The error is kept for Settings → Devices to show, and logged where it happened.
-        let _ = SERVER.start(backend, options);
-    }
-
-    /// Starts the server with explicit binding options.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if another Patchwork owns the data folder or if no port can be bound.
-    fn start_server_with(
-        self: &Arc<Self>,
-        port: u16,
-        network: bool,
-        web_dir: Option<PathBuf>,
-    ) -> Result<ServerInfo, Error> {
-        if !self.store().owns_data() {
-            return Err("another Patchwork instance owns the data folder".into());
-        }
-        observe(self);
-        let backend: Weak<dyn Handler> = Arc::downgrade(self) as Weak<Core>;
-        let options = Options {
-            port,
-            network,
-            web_dir,
-        };
-        SERVER.start(backend, options)?;
-        Ok(SERVER.info(network, true))
-    }
-
-    /// Hands `sink` every push from now on, as a client in this process takes them.
-    fn subscribe_pushes(&self, sink: PushSink) {
-        observe(self);
-        SERVER.local.locked().push(sink);
+        let _ = SERVER.start(Arc::downgrade(self), options);
     }
 
     /// The running server's addresses and token.
-    fn server_info(&self) -> ServerInfo {
+    #[must_use]
+    pub fn server_info(&self) -> ServerInfo {
         SERVER.info(
             self.store().settings().devices_on_network,
             self.store().owns_data(),
@@ -376,12 +226,12 @@ impl CoreServer for Core {
     ///
     /// # Errors
     /// When the code cannot be saved.
-    fn pair_start(&self, name: Option<String>) -> Result<PairCode, Error> {
+    pub fn pair_start(&self, name: Option<&str>) -> Result<PairCode, Error> {
         // A device paired from the app can use it as the window does, but not pair others.
         let scopes = [scopes::READ, scopes::WRITE, scopes::TERMINAL]
             .map(String::from)
             .to_vec();
-        let made = pairing::start(self.store(), scopes, name.as_deref(), now_ms())?;
+        let made = pairing::start(self.store(), scopes, name, now_ms())?;
         Ok(PairCode {
             link: SERVER.pair_link(&made.code),
             code: made.code,
@@ -393,7 +243,7 @@ impl CoreServer for Core {
     ///
     /// # Errors
     /// When the database cannot be read.
-    fn devices(&self) -> Result<Vec<Device>, Error> {
+    pub fn devices(&self) -> Result<Vec<Device>, Error> {
         Ok(self
             .store()
             .paired_devices()?
@@ -406,30 +256,15 @@ impl CoreServer for Core {
     ///
     /// # Errors
     /// When the database cannot be written.
-    fn revoke_device(&self, id: &str) -> Result<(), Error> {
+    pub fn revoke_device(&self, id: &str) -> Result<(), Error> {
         SERVER.revoke(self.store(), id)
-    }
-
-    /// Renames a paired device.
-    ///
-    /// # Errors
-    /// When the database cannot be written.
-    fn rename_device(&self, id: &str, name: &str) -> Result<(), Error> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("A device needs a name".into());
-        }
-        self.store()
-            .update_device(id, Some(name), None)?
-            .map(|_| ())
-            .ok_or_else(|| "No such device".into())
     }
 
     /// Saves whether devices on the network may connect. Takes effect after a restart.
     ///
     /// # Errors
     /// When the setting cannot be saved.
-    fn set_server_network(&self, on: bool) -> Result<(), Error> {
+    pub fn set_server_network(&self, on: bool) -> Result<(), Error> {
         self.update_settings(|s| s.devices_on_network = on)
     }
 }

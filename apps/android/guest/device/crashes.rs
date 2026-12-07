@@ -1,8 +1,6 @@
 //! The crash log kept on the phone: each panic is written to a file in the app's data folder.
 //! Nothing sends it anywhere.
 
-// Rust guideline compliant 2026-10-09
-
 use std::backtrace::Backtrace;
 use std::path::{Path, PathBuf};
 use std::sync::Once;

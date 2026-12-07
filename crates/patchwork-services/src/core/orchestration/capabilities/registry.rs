@@ -4,8 +4,6 @@
 //! This is the only way from a chat app's agent into Patchwork: the dispatcher's tools are the
 //! capabilities in `table`.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 use std::sync::Arc;
 

@@ -1,8 +1,6 @@
 //! The replies a report counts: those in the chats there are, and those the ledger kept as their
 //! chat was deleted or the reply undone.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 
 use crate::core::Core;

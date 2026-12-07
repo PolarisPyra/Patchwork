@@ -7,8 +7,6 @@
 //! Patchwork's own git commands here run with the repository's hooks and file monitor turned
 //! off: an agent can write those, and they would otherwise run when the user clicks Merge.
 
-// Rust guideline compliant 2026-10-09
-
 mod cleanup;
 mod condition;
 mod create;

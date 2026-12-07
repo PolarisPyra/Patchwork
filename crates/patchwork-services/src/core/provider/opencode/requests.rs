@@ -1,7 +1,5 @@
 //! What a turn asks of OpenCode's server: the request, its permissions, steering and approvals.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use serde_json::{Value, json};
 use crate::core::provider::ProviderSlashCommand;
@@ -124,8 +122,7 @@ pub(in crate::core::provider::opencode) fn action(kind: PermissionKind) -> Optio
         PermissionKind::Command => Some("shell"),
         PermissionKind::Folder => Some("external_directory"),
         PermissionKind::Web => Some("webfetch"),
-        // OpenCode asks for no screen access; only Patchwork's own agent uses the screen.
-        PermissionKind::Mcp | PermissionKind::Screen => None,
+        PermissionKind::Mcp => None,
     }
 }
 

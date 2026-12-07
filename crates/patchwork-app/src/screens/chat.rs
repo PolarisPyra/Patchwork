@@ -1,18 +1,15 @@
 //! The composer: made with its view of the window, and what the window does when it asks.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use std::rc::Rc;
 
 use gpui::{App, Entity, FocusHandle, WeakEntity, Window, prelude::*};
 use patchwork_services::core::chats::Chat;
 use patchwork_services::core::projects::Project;
-use patchwork_desktop_chat::{ChatEvent, ChatHost, Composer, Outgoing, WorktreeParts};
-use patchwork_design_theme::Theme;
+use crate::chat::{ChatEvent, ChatHost, Composer, Outgoing, WorktreeParts};
+use patchwork_ui::Theme;
 
-use patchwork_desktop_chat::above_composer::worktree_status::worktree_strip;
-use patchwork_desktop_chat::worktree_switch::{worktree_pick_chip, worktree_told_line};
+use crate::chat::above_composer::worktree_status::worktree_strip;
+use crate::chat::worktree_switch::{worktree_pick_chip, worktree_told_line};
 use crate::window::Workspace;
 
 /// The composer's view of the workspace: the open chat, its project, and the panels above the
@@ -26,10 +23,6 @@ impl ChatHost for Host {
 
     fn project<'a>(&self, cx: &'a App) -> Option<&'a Project> {
         self.0.upgrade()?.read(cx).project(cx)
-    }
-
-    fn machine(&self, cx: &App) -> Option<String> {
-        self.0.upgrade()?.read(cx).machine_host(cx)
     }
 
     fn folder_missing(&self, cx: &App) -> bool {
@@ -101,7 +94,7 @@ impl ChatHost for Host {
 
     fn tasks_listed_elsewhere(&self, cx: &App) -> Vec<String> {
         self.0.upgrade().map_or_else(Vec::new, |w| {
-            patchwork_desktop_chat::top_right::subagent_list::running_ids(w.read(cx))
+            crate::chat::top_right::subagent_list::running_ids(w.read(cx))
         })
     }
 }

@@ -1,22 +1,20 @@
 //! The update notification, the restart into an installed update, and the
 //! desktop notice of a newer agent CLI.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::button::ButtonVariants as _;
-use patchwork_design_theme::logos::agent_label;
+use patchwork_ui::logos::agent_label;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::component::notification::Notification;
 use gpui::component::WindowExt as _;
 use gpui::{App, PromptLevel, Window, prelude::*, px};
-use patchwork_design_theme::fs_md;
+use patchwork_ui::fs_md;
 use patchwork_services::core::Core;
 use patchwork_services::core::updates::{RELEASES_URL, RestartResult, UpdateState};
 use patchwork_services::lifecycle::restart::restart_path;
 
-use patchwork_design_theme::icons::IconName;
+use patchwork_ui::icons::IconName;
 use crate::window::Workspace;
 
 /// The tag before a CLI update notice's agent, which a click on it recognizes.
@@ -158,7 +156,7 @@ impl Workspace {
                 let acting = acting.clone();
                 // gpui-kit makes a notification's action small; this one is the point of the
                 // notice, so it is drawn larger, over the kit's sizing.
-                patchwork_design_theme::button("update-action")
+                patchwork_ui::button("update-action")
                     .primary()
                     .h_8()
                     .px_4()

@@ -1,7 +1,5 @@
 //! What a chat runs with, as it is changed from a chat app: its agent, model and access.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::json;
 
 use crate::core::provider::AgentKind;

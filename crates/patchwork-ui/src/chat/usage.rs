@@ -1,9 +1,7 @@
 //! The chat's token use, as the line under the composer shows it.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{Div, div, prelude::*, px};
-use patchwork_model::chats::Chat;
+use patchwork_domain::chats::Chat;
 use crate::text::format_tokens;
 use crate::icons::{IconName, icon};
 use crate::{Theme, fs_xs, tabular_figures};

@@ -1,8 +1,6 @@
 //! Waiting on another chat's turn: a sub agent's, or a chat an agent started or
 //! messaged, until it ends with a reply.
 
-// Rust guideline compliant 2026-11-23
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

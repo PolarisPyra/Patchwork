@@ -1,14 +1,12 @@
 //! Sharing a color scheme as one file, and taking in a file someone shared.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::foreign::{from_base16, from_color_theme, from_zed_family, relaxed};
 use super::library::{SCENES, THEMES};
-use patchwork_model::themes::{SceneFile, ThemeFile};
+use patchwork_domain::themes::{SceneFile, ThemeFile};
 use crate::core::logging::THEME_LOG;
 use crate::core::{Error, Core};
 

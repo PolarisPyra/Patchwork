@@ -4,8 +4,6 @@
 //!
 //! The index is only ever opened read-only.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};

@@ -4,8 +4,6 @@
 //! into a compressed binary pool. Icons with a `<name>.secondary.svg` companion automatically
 //! paint their duotone secondary layer underneath the primary path.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, Hsla, IntoElement, SharedString, StyleRefinement, Window, canvas, prelude::*, px};
 use crate::icons::IconName;
 

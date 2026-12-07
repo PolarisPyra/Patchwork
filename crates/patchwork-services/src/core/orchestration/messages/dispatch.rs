@@ -1,8 +1,6 @@
 //! Sending a request where the person sent it: to a chat already there, or to a chat started for
 //! it in a project, or one in each of several.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use crate::core::chats::{Attachment, NewChat};

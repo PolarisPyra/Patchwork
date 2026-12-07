@@ -1,7 +1,5 @@
 //! Git reads and writes for a project folder. All functions are blocking.
 
-// Rust guideline compliant 2026-10-09
-
 mod askpass;
 mod branches;
 mod changes;

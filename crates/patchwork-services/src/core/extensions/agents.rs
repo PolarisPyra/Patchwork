@@ -6,8 +6,6 @@
 //! a model and a mode, and the text below it is the role's instructions. A `primary` agent stays
 //! the chat's agent once summoned; any other is summoned for one message.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::hash::{Hash, Hasher};

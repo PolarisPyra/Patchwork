@@ -4,8 +4,6 @@
 //! prompt layer only holds an empty view that answers the caller. Cancel is the default: Enter,
 //! Escape and a press on the scrim all keep things as they are.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::{
     App, EventEmitter, FocusHandle, Focusable, PromptButton, PromptHandle, PromptLevel,
     PromptResponse, RenderablePromptHandle, Role, SharedString, WeakEntity, Window, div,

@@ -1,7 +1,5 @@
 //! Watching a started agent: telling the chat when it goes quiet, and noticing when it exits.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::system::Locked;
 use super::running::Pending;
 use std::sync::Arc;

@@ -6,8 +6,6 @@
 //! in the plugin, else they are in the plugin's `.mcp.json`. Claude Code knows each server as
 //! `plugin:<plugin>:<server>`, and fills in `${CLAUDE_PLUGIN_ROOT}` and other variables.
 
-// Rust guideline compliant 2026-11-29
-
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};

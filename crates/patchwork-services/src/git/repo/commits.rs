@@ -1,7 +1,5 @@
 //! Commits: staging and writing one, and reading the log.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use std::collections::{HashMap, HashSet};
 

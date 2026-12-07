@@ -1,8 +1,6 @@
-//! The capabilities that show things in Patchwork's window, send a project's files, pictures, a
-//! screenshot and a chat's changes to the chat app, and bring conversations in and out of
+//! The capabilities that show things in Patchwork's window, send a project's files, pictures and
+//! a chat's changes to the chat app, and bring conversations in and out of
 //! Patchwork.
-
-// Rust guideline compliant 2026-10-09
 
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -275,29 +273,6 @@ pub(super) fn send_picture(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error>
         .core
         .send_picture_to_chats(&ctx.caller.id, &stem, bytes, caption)?;
     Ok(json!({"sent": name, "from": path, "conversations": took}).to_string())
-}
-
-/// Takes a screenshot of the screen and sends it to the conversation.
-pub(super) fn send_screenshot(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
-    // Nothing is captured that has nowhere to go.
-    if ctx.core.bound_conversations(&ctx.caller.id).is_empty() {
-        return Err("No chat app conversation talks to this chat".into());
-    }
-    let shot = ctx.core.agent_screenshot()?;
-    let caption = match text(args, "caption").trim() {
-        "" => "The screen now",
-        given => given,
-    };
-    let (name, took) =
-        ctx.core
-            .send_picture_to_chats(&ctx.caller.id, "screenshot", shot.png, caption)?;
-    Ok(json!({
-        "sent": name,
-        "width": shot.width,
-        "height": shot.height,
-        "conversations": took,
-    })
-    .to_string())
 }
 
 /// The picture at the whole path `given` on the computer: its path with links followed, and its

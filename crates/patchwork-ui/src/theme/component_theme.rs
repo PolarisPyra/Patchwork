@@ -1,8 +1,6 @@
 //! Patchwork's theme, mirrored into gpui-component's, so the kit's buttons, checkboxes,
 //! tooltips and lists draw in the window's palette, fonts and corners.
 
-// Rust guideline compliant 2026-11-29
-
 use gpui::base::input::CursorBlink;
 use gpui::component::highlighter::HighlightTheme;
 use gpui::component::theme::{Theme as KitTheme, ThemeMode};

@@ -1,7 +1,5 @@
 //! A Markdown text drawn by gpui-kit's text view, in Patchwork's look.
 
-// Rust guideline compliant 2026-11-28
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 

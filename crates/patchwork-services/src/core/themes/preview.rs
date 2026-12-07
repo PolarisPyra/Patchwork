@@ -1,10 +1,8 @@
 //! A picture of the app drawn in a color scheme, for where the app itself cannot be seen.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 
-use patchwork_model::themes::{Color, ThemeFile};
+use patchwork_domain::themes::{Color, ThemeFile};
 use crate::core::Error;
 
 /// The picture's size, in pixels.

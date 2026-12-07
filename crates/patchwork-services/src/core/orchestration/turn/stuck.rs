@@ -2,8 +2,6 @@
 //! and again and getting the same answer, so the turn can be stopped before it burns through
 //! tokens. Agents have their own guards for this, but not every model or plugin trips them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use crate::core::chats::ToolCall;

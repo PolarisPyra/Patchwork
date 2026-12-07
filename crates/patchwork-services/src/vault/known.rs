@@ -1,8 +1,6 @@
 //! The values the open vault holds, handed to the log's scrubber so that none of them is
 //! written down: not in a log, and not in a reply Patchwork saves.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::OnceLock;
 
 use serde_json::Value;

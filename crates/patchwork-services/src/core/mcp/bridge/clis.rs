@@ -8,8 +8,6 @@
 //! asks before using a server from a project's `.mcp.json`, and Codex reads a project's
 //! `.codex/config.toml` only in a project the user trusts.
 
-// Rust guideline compliant 2026-11-29
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::{BTreeMap, HashMap};

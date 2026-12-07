@@ -1,7 +1,5 @@
 //! Patchwork's own agent, run against an API provider, behind the provider interface.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use serde_json::Value;

@@ -1,7 +1,5 @@
 //! Streaming agent output to the frontend, and saving events onto the stored chat.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::chats::{MessageExt};
 use std::sync::Arc;
 use crate::core::Error;

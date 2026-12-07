@@ -1,8 +1,6 @@
 //! The butterfly: where it flies, which follows what the chats are doing, and its picture, a
 //! pair of bending wings shaded in small characters around a body.
 
-// Rust guideline compliant 2026-10-09
-
 use std::f32::consts::TAU;
 
 use super::field::{Grid, Ink, scatter};

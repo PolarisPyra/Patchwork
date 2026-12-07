@@ -1,8 +1,6 @@
 //! A chat being dragged, from a pane's tabs or the sidebar's task tree, and what follows the
 //! pointer while it is.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, px};
 use crate::{fs_sm, radius, theme};
 

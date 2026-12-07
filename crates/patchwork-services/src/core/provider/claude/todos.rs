@@ -1,8 +1,6 @@
 //! Claude Code's task list, which it keeps with `TaskCreate` and `TaskUpdate` and Patchwork shows as
 //! the reply's plan.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use serde_json::Value;

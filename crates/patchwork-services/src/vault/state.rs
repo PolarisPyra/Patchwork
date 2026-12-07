@@ -1,8 +1,6 @@
 //! The vault's state for the run: whether it is open, what keeps its key, and opening it as
 //! the app starts.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;

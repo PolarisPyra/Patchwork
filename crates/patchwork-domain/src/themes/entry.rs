@@ -1,7 +1,5 @@
 //! A theme or scene file that can be picked, and one that cannot be read.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::themes::scene::SceneFile;
 use crate::themes::theme_file::ThemeFile;
 

@@ -4,8 +4,6 @@
 //! user's own index and branches are untouched, and kept alive by a ref under `refs/patchwork`. The
 //! pair around a turn is what the turn changed, whatever happens to the files later.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::io::Write;
 use std::path::{Path, PathBuf};

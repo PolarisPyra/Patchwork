@@ -1,16 +1,8 @@
-//! What the core knows of the files chat apps are sent: the largest one, what kind each is, and
-//! the screenshot an agent sends.
-
-// Rust guideline compliant 2026-10-09
-
-use crate::core::{Core, Error};
+//! What the core knows of the files chat apps are sent: the largest one and what kind each is.
 
 /// The largest file Patchwork sends to a chat app, in bytes. Discord takes 10 MiB from a bot and
 /// Telegram 10 MB as a photo; staying under both lets every connector take it whole.
 pub const FILE_LIMIT: usize = 8 * 1024 * 1024;
-
-/// What a chat app is told when it asks for a screenshot while they are off.
-pub const SCREENSHOTS_OFF: &str = "Screenshots are off. Turn on \u{201c}Let the agent see the screen\u{201d} in Settings → Permissions on the computer";
 
 /// The media type of a file Patchwork sends, read from its first bytes: one of the pictures chat
 /// apps show inline, text when it is UTF-8 without a NUL, and plain bytes otherwise.
@@ -38,19 +30,4 @@ pub fn mime(bytes: &[u8]) -> &'static str {
 #[must_use]
 pub fn is_picture(bytes: &[u8]) -> bool {
     mime(bytes).starts_with("image/")
-}
-
-impl Core {
-    /// A screenshot of the screen for a chat app, as PNG, while Settings → Permissions lets the
-    /// agent see the screen. Computer use is a setting of its own and need not be on.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when seeing the screen is off, or the screen cannot be captured.
-    pub fn agent_screenshot(&self) -> Result<crate::core::computer::Screenshot, Error> {
-        if !self.store.settings().see_screen {
-            return Err(SCREENSHOTS_OFF.into());
-        }
-        crate::core::computer::look()
-    }
 }

@@ -1,7 +1,5 @@
 //! Runs GPUI's tasks: the main queue on the guest thread, the rest on worker threads.
 
-// Rust guideline compliant 2026-10-09
-
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::sync::mpsc;

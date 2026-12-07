@@ -1,8 +1,6 @@
 //! Running the check command for a reply: who may start a run, the run itself, and what the
 //! reply's card shows while it runs and once it ends.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::sync::Arc;

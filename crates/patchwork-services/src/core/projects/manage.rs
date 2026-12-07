@@ -1,8 +1,6 @@
 //! Adding, opening and removing projects and their folders, and watching the folder Source
 //! Control shows.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use crate::core::provider::AgentKind;

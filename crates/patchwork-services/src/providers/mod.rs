@@ -1,11 +1,6 @@
-#[cfg(feature = "engine")]
 pub mod acp;
-#[cfg(feature = "engine")]
 pub mod antigravity;
-#[cfg(feature = "engine")]
 pub mod api;
-pub mod claude;
-#[cfg(feature = "engine")]
 pub mod codex;
-pub mod core;
-pub mod opencode;
+
+pub use patchwork_runtime::providers::{claude, core, opencode};

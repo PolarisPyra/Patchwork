@@ -5,8 +5,6 @@
 //! It is worked out once per launch, written to the launch's `system.json`, and put in exported
 //! logs and each chat's report. It names no user or machine, and the home folder reads `~`.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 use std::sync::OnceLock;
 

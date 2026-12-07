@@ -1,8 +1,6 @@
 //! Answering the approvals a turn waits on: by the user, or by the permission rules once they
 //! change.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::HashMap;

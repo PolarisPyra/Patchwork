@@ -1,7 +1,5 @@
 //! What Patchwork sends Claude Code: its arguments, and the lines it writes to its stdin.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use serde_json::Value;

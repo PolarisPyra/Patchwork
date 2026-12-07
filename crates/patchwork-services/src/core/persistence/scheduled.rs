@@ -1,8 +1,6 @@
 //! The `scheduled_tasks` table: a prompt, its schedule, and when it last and next runs; and
 //! `scheduled_task_runs`, the newest few runs of each.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::Error;
 use std::collections::HashMap;
 

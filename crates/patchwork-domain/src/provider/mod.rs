@@ -1,8 +1,6 @@
 //! The agents and providers: which agents there are, what each offers, and the saved API
 //! providers.
 
-// Rust guideline compliant 2026-11-27
-
 pub mod api;
 mod commands;
 mod identity;

@@ -3,8 +3,6 @@
 //! An id never changes once a release has it: the chat apps' agents and the log name
 //! capabilities by it.
 
-// Rust guideline compliant 2026-10-09
-
 use super::types::{Capability, Permission, flag, json, needed, text};
 use super::chat_table::CHATS;
 use super::control_table::CONTROL;

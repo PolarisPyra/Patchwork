@@ -1,7 +1,5 @@
 //! Whether a task branch's work reached the project, and the marks the sidebar shows for it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::Path;
 use std::collections::{HashMap, HashSet};
 use crate::core::system::ssh;

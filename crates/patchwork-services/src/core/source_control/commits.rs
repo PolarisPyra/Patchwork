@@ -1,7 +1,5 @@
 //! Committing and pulling from Source Control, and which task and replies each commit came from.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};

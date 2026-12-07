@@ -1,7 +1,5 @@
 //! Telegram, through the Bot API: a long poll for messages and button presses.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};

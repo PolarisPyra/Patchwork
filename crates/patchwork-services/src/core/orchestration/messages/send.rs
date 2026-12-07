@@ -1,7 +1,5 @@
 //! Sending messages and running turns: naming the chat, approvals, stopping.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{MessageExt};
 use crate::core::Error;
 use std::collections::HashMap;

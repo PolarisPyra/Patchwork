@@ -9,8 +9,6 @@
 //! Linux adds a watch per folder git keeps; FSEvents and `ReadDirectoryChangesW` watch a whole tree
 //! for the price of one, so other platforms watch the root and drop ignored paths as they arrive.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::BTreeMap;

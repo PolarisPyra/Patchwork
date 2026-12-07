@@ -1,7 +1,5 @@
 //! A scheduled task, a run of it, and when it is set to run.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 use crate::core::provider::AgentKind;
 use crate::core::chats::AccessMode;

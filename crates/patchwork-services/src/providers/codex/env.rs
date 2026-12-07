@@ -1,7 +1,5 @@
 //! The environment variables Codex reads that its Details page offers.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::providers::core::cli_info::EnvOption;
 
 /// Codex's variables, most asked for first.

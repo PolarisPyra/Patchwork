@@ -1,7 +1,5 @@
 //! Creating, forking, clearing and deleting chats.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{ChatExt};
 use std::sync::Arc;
 use crate::core::Error;

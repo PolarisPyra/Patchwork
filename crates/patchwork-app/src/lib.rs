@@ -5,20 +5,29 @@
     reason = "a view acts through its `Context<Self>`, so some of its methods never read the view itself"
 )]
 
-// Rust guideline compliant 2026-11-28
-
+mod background;
+mod background_picker;
 mod bars;
+mod canvas;
+mod chat;
 mod dialogs;
+mod dock;
 mod machines;
 mod nav;
+mod onboarding;
+mod orchestrator;
 mod panels;
 mod shortcuts;
 mod row_menu;
+mod search;
+mod settings;
+mod sidebar;
+mod source_control;
 mod updates;
+mod usage;
 mod window;
 mod screens;
 
-use patchwork_desktop_chat::prelude::*;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,12 +39,11 @@ use gpui::{
 };
 use gpui::component::Root;
 use patchwork_services::core::Core;
-use patchwork_services::server::CoreServer;
 use patchwork_services::platform::Dirs;
 
-use patchwork_design_theme::chat::sigils;
-use patchwork_design_theme::actions::{APP_TITLE, Quit};
-use patchwork_design_theme as theme;
+use patchwork_ui::chat::sigils;
+use patchwork_ui::actions::{APP_TITLE, Quit};
+use patchwork_ui as theme;
 use crate::window::Workspace;
 
 /// How often a scheduled task is looked for. A tick that finds nothing to start does no work.
@@ -144,10 +152,6 @@ fn with_workspace<C: gpui::AppContext, R>(
 pub fn run() -> i32 {
     // Before anything holds a key: the app, and the helpers that are handed one.
     let dumps = patchwork_services::lifecycle::crash::harden_process();
-    // The screen and input Patchwork's own agent uses, in the app and in the bridge it starts.
-    patchwork_services::core::harness::computer::install(Box::new(
-        patchwork_services::core::computer::Hands,
-    ));
     // Agents start this binary as a helper, without the window: a hook, a relay or a bridge.
     if let Some(code) = run_helper() {
         return code;
@@ -196,7 +200,7 @@ pub fn run() -> i32 {
         }
     };
     // The logos crate names an API model's provider from the providers saved in Patchwork's data.
-    patchwork_design_theme::logos::set_api_provider_loader(
+    patchwork_ui::logos::set_api_provider_loader(
         patchwork_services::core::provider::api::providers,
     );
     // The chat apps: the core reaches them through the hooks this sets, and the Patchwork that
@@ -217,13 +221,13 @@ pub fn run() -> i32 {
             // gpui-kit's components and their theme, which `theme::apply` fills in.
             gpui::init(cx);
             prewarm_fonts(cx);
-            cx.background_spawn(async { patchwork_design_theme::text::highlight::warm() })
+            cx.background_spawn(async { patchwork_ui::text::highlight::warm() })
                 .detach();
             // Grayscale text, which reads lighter than subpixel on the dark theme.
             cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
-            patchwork_desktop_settings::settings::bind_keys(&core, cx);
+            crate::settings::bind_keys(&core, cx);
             cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));
-            patchwork_desktop_settings::settings::show_app_icon(&core.settings(), cx);
+            crate::settings::show_app_icon(&core.settings(), cx);
             cx.set_prompt_builder(theme::prompt_dialog);
             cx.on_action(|_: &Quit, cx| cx.quit());
             let quitting = Arc::clone(&core);
@@ -267,14 +271,14 @@ pub fn run() -> i32 {
             };
             // A click on a file a reply links opens it in the file panel. The click lands while the
             // window is being handled, so the panel opens just after.
-            patchwork_design_theme::text::links::on_file_link(cx, move |path, _, cx| {
+            patchwork_ui::text::links::on_file_link(cx, move |path, _, cx| {
                 cx.defer(move |cx| {
                     let _ = with_workspace(window, cx, |workspace, window, cx| {
                         workspace.open_linked_file(&path, window, cx);
                     });
                 });
             });
-            patchwork_design_theme::text::links::on_chat_link(cx, move |id, _, cx| {
+            patchwork_ui::text::links::on_chat_link(cx, move |id, _, cx| {
                 cx.defer(move |cx| {
                     let _ = with_workspace(window, cx, |workspace, _, cx| {
                         workspace.open_chat(&id, cx);

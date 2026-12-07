@@ -1,7 +1,5 @@
 //! The agent going idle between messages: whether it can, and the turn's end when it does.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;

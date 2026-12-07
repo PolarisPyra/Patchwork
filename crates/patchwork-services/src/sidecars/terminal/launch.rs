@@ -1,13 +1,11 @@
 //! The shell a terminal starts, with its arguments, folder and environment.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::TerminalShell;
 use crate::sidecars::Error;
-use patchwork_model::terminal::{DetectLocale, TerminalSettings};
+use patchwork_domain::terminal::{DetectLocale, TerminalSettings};
 
 /// A shell to start.
 #[derive(Debug, Clone)]

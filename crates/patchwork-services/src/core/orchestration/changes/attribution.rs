@@ -9,8 +9,6 @@
 //! than a file in none, since the Changes view still lists it. A change no call covers yet waits,
 //! since some agents report a call only once it is done.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;

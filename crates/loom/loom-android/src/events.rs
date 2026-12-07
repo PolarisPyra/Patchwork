@@ -1,8 +1,6 @@
 //! What Java sends the guest: what the person did to a view, the activity's comings and goings,
 //! and what the microphone, the file picker, the installer and the camera gave back.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};

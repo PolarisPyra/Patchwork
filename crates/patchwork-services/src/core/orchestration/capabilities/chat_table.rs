@@ -2,8 +2,6 @@
 //!
 //! An id never changes once a release has it (see `table`).
 
-// Rust guideline compliant 2026-10-09
-
 use super::chats;
 use super::types::{Capability, Permission, flag, needed, text};
 

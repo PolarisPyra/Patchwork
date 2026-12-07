@@ -1,13 +1,11 @@
 //! What picked chats or projects offer: pin, archive with Undo, restore and delete chats, and
 //! remove projects.
 
-// Rust guideline compliant 2026-10-09
-
 use std::rc::Rc;
 
 use gpui::App;
 use patchwork_client::{Features, Session};
-use patchwork_mobile::shared::{Haptic, compat, haptic};
+use crate::shared::{Haptic, compat, haptic};
 
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};

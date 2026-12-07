@@ -1,7 +1,5 @@
 //! The last error an action hit, as the store keeps it.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 
 use super::AppState;

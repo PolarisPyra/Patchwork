@@ -1,8 +1,6 @@
 //! The calls an agent asks to make: those its access mode runs without asking, the tools Patchwork
 //! serves it, and the approvals the user answers.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{ApprovalExt};
 use crate::core::system::Locked;
 use std::collections::HashMap;

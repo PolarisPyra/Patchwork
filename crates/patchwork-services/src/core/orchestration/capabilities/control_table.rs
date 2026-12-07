@@ -3,8 +3,6 @@
 //!
 //! An id never changes once a release has it (see `table`).
 
-// Rust guideline compliant 2026-10-09
-
 use super::types::{Arg, Capability, Kind, Permission, flag, needed, text};
 use super::{integrations, navigate, settings, tasks};
 
@@ -129,19 +127,6 @@ pub(super) const CONTROL: &[Capability] = &[
         asynchronous: false,
         events: &[],
         run: navigate::send_picture,
-    },
-    Capability {
-        id: "send_screenshot",
-        area: "files",
-        about: "Take a screenshot of the computer's screen and send it to this conversation as a picture. Use it when the person asks to see the screen or how something looks now. It works only while \u{201c}Let the agent see the screen\u{201d} is on in Settings → Permissions, which the person turns on at the computer; computer use need not be on. The first one may wait for the person to allow screenshots on the computer. Give each another caption, since the same call twice in a row sends once.",
-        args: &[text("caption", "What to say beside the screenshot.")],
-        returns: "The screenshot's name and size, and how many conversations took it.",
-        resources: &["file"],
-        permission: Permission::Change,
-        reversible: false,
-        asynchronous: false,
-        events: &[],
-        run: navigate::send_screenshot,
     },
     Capability {
         id: "send_chat_changes",

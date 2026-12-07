@@ -7,8 +7,6 @@
 //! Only one selection is kept at a time across the chat, the text fields and the terminal:
 //! [`claim`] makes one the latest, and the others drop theirs.
 
-// Rust guideline compliant 2026-11-30
-
 mod marks;
 mod owner;
 mod text;

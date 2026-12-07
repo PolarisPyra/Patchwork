@@ -1,7 +1,5 @@
 //! Tokens each model request used, summed per message.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::TokenUsage;
 
 /// How the id of the main agent's output that its requests left uncounted starts. It is kept out

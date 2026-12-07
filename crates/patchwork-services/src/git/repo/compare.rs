@@ -1,8 +1,6 @@
 //! A branch against the commit it left another branch at: every file it changed since, committed
 //! or not, and one file's diff over that span.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use std::collections::HashMap;
 

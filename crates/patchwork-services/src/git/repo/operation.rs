@@ -1,8 +1,6 @@
 //! A rebase, merge, cherry-pick or revert: starting one, and continuing or aborting one that
 //! stopped on conflicts. Also taking the last commit back and moving the branch.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Error;
 use crate::git::model::Operation;
 

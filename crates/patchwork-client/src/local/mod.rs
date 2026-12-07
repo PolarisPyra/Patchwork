@@ -7,8 +7,6 @@
 //! [`core`] is the one way the desktop's screens reach the core's operations and types; no
 //! screen crate depends on the core itself.
 
-// Rust guideline compliant 2026-10-09
-
 mod chat_apps;
 mod chats;
 mod errors;
@@ -20,7 +18,7 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use patchwork_services::core::Core;
-use patchwork_model::chats::Chat;
+use patchwork_domain::chats::Chat;
 
 pub use chat_apps::ChatAppsStore;
 pub use git::{GitModel, ReplyFiles};
@@ -32,14 +30,10 @@ pub mod core {
     pub use patchwork_services::core::*;
 }
 
-/// The server phones and browsers connect to, whose methods [`server::CoreServer`] adds to the
-/// core.
 pub mod server {
     pub use patchwork_services::server::*;
 }
 
-/// The chat apps the core talks through, whose methods [`gateway::CoreControl`] and
-/// [`gateway::CoreHandoff`] add to the core.
 pub mod gateway {
     pub use patchwork_services::gateway::*;
 }

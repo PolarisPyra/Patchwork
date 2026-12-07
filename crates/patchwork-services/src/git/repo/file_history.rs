@@ -1,7 +1,5 @@
 //! One file's past: who last changed each of its lines, and the commits that changed it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use crate::platform::Error;

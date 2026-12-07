@@ -1,10 +1,8 @@
 //! What making a chat needs beyond its data: a new id and the time. The types live in
-//! `patchwork_model`.
-
-// Rust guideline compliant 2026-11-27
+//! `patchwork_domain`.
 
 use crate::core::provider::AgentKind;
-use patchwork_model::chats::{AccessMode, Chat};
+use patchwork_domain::chats::{AccessMode, Chat};
 
 /// The error for a chat or task that no longer exists. People see chat for either.
 pub(crate) const NOT_FOUND: &str = "Chat not found";

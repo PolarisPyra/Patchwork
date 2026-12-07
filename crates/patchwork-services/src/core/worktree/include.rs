@@ -1,7 +1,5 @@
 //! The ignored files a new worktree starts with: those the project's `.worktreeinclude` names.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashSet;
 use std::path::Path;
 

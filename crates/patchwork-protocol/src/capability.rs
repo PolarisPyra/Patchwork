@@ -1,9 +1,7 @@
 //! Wire constants and re-exported capability types for compatibility and feature gating between
 //! Patchwork peers.
 
-// Rust guideline compliant 2026-10-09
-
-pub use patchwork_model::capability::{Capabilities, CapabilityVersion, Compatibility, Features};
+pub use patchwork_domain::capability::{Capabilities, CapabilityVersion, Compatibility, Features};
 
 /// The HTTP header carrying a client's current [`CapabilityVersion`].
 pub const CAP_HEADER: &str = "x-patchwork-cap";

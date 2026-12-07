@@ -1,8 +1,6 @@
 //! One interface over every agent CLI: what it is called, what it can do, and how a turn talks
 //! to it. Code outside the provider modules reads capabilities, never the agent kind.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt::Debug;

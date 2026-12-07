@@ -1,7 +1,5 @@
 //! What agents may do without asking, by scope.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -47,8 +45,6 @@ pub enum PermissionKind {
     Folder,
     Web,
     Mcp,
-    /// The screen: a screenshot, or the pointer and keyboard.
-    Screen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

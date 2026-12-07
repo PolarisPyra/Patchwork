@@ -1,7 +1,5 @@
 //! A transport over a Patchwork's socket, as the phone reaches the desktop.
 
-// Rust guideline compliant 2026-10-09
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::ErrorKind;

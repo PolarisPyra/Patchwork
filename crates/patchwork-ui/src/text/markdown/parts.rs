@@ -1,7 +1,5 @@
 //! Cutting a long text into parts a list can lay out one at a time.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, Tag};

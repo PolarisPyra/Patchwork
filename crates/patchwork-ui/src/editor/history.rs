@@ -1,8 +1,6 @@
 //! Undo and redo: the text and its selection before each change, with a run of typing kept as one
 //! step.
 
-// Rust guideline compliant 2026-10-09
-
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{Window, base::UndoHistory, prelude::*};

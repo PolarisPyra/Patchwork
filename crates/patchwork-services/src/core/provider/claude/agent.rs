@@ -1,7 +1,5 @@
 //! Claude Code behind the provider interface.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 

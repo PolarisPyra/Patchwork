@@ -1,15 +1,13 @@
 //! Settings' list: the computer, the look, the app, and the versions.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Capabilities, Compatibility, Features, Pairing, Session};
-use patchwork_design_theme::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
-use patchwork_mobile::shared::compat::VERSION;
-use patchwork_mobile::shared::prefs::{ColorMode, MobilePrefs};
-use patchwork_mobile::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, TOUCH, haptic, install};
-use patchwork_model::themes::TextSize;
+use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
+use crate::shared::compat::VERSION;
+use crate::shared::prefs::{ColorMode, MobilePrefs};
+use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, TOUCH, haptic, install};
+use patchwork_domain::themes::TextSize;
 
 use super::kit::{group, ink, item, small_button, switch};
 use super::status::{

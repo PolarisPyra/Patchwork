@@ -1,7 +1,5 @@
 //! How times, sizes, titles and paths are written, so text reads the same everywhere.
 
-// Rust guideline compliant 2026-10-09
-
 /// `title` as a file name, as `slugFileName` makes it.
 #[must_use]
 pub fn slug_file_name(title: &str, fallback: &str) -> String {

@@ -2,8 +2,6 @@
 //! their look, and the marks that make them stay visible, dimmed, so the text is still what is
 //! sent.
 
-// Rust guideline compliant 2026-11-10
-
 use std::ops::Range;
 use std::rc::Rc;
 

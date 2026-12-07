@@ -2,8 +2,6 @@
 //! answer. A reply quotes the message it answers, which QQ requires within a few minutes of it in
 //! groups. QQ has no edits or buttons here.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::platform::Locked;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

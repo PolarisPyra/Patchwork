@@ -1,9 +1,6 @@
 //! Removing rows from the task tree: archiving chats and tasks, removing
 //! projects and folders once asked, and deleting archived ones for good.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 
@@ -11,7 +8,7 @@ use gpui::{AppContext as _, Context, PromptButton, PromptLevel, Window};
 use patchwork_services::core::chats::Chat;
 
 use super::Target;
-use patchwork_design_theme::text::display_title;
+use patchwork_ui::text::display_title;
 use crate::window::Workspace;
 
 impl Workspace {
@@ -50,7 +47,7 @@ impl Workspace {
             .map(|t| t.id.clone())
             .collect();
         self.sidebar
-            .update(cx, patchwork_desktop_sidebar::Sidebar::clear_picked);
+            .update(cx, crate::sidebar::Sidebar::clear_picked);
         let (title, message) = match (projects.as_slice(), folders.as_slice()) {
             ([], []) => {
                 for id in &chats {

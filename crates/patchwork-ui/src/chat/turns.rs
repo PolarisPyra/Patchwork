@@ -1,10 +1,8 @@
 //! A chat's turns: each message the person sent with the reply text after it, as the rail down
 //! the transcript's edge lists them, and where each turn's strip sits.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_model::chats::{Message, Role as MessageRole};
-use patchwork_model::goal::{Upkeep, is_goal_continuation, upkeep};
+use patchwork_domain::chats::{Message, Role as MessageRole};
+use patchwork_domain::goal::{Upkeep, is_goal_continuation, upkeep};
 
 /// The least room a strip keeps. Turns closer than this share a strip.
 const PACKED: f32 = 6.;

@@ -1,7 +1,5 @@
 //! The tasks that share one worktree: a task and its forks, and whether any of them is working.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::{Core, Error};
 use super::state::{Worktree, brief_key, key};
 

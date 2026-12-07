@@ -2,8 +2,6 @@
 //! helpers turned off, and what they read: the worktrees a repository lists, and whether a
 //! checkout is busy.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Path, PathBuf};
 use std::fs::File;
 use crate::core::source_control::{self};

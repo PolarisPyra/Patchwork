@@ -1,7 +1,5 @@
 //! Draws the app's SVG icons into pixels for Java.
 
-// Rust guideline compliant 2026-10-09
-
 use resvg::{tiny_skia, usvg};
 
 /// Draws `svg` into a `side` by `side` square, as ARGB pixels that are not premultiplied,

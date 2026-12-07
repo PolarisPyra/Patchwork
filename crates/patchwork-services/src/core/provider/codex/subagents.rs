@@ -1,7 +1,5 @@
 //! What Codex says about the subagents and background tasks a turn starts.
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::Value;
 use super::parse::codex_item;
 use crate::core::events::ChatEvent;

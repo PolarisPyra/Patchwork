@@ -3,8 +3,6 @@
 //! and each event starts the task once. The events already there when a task is first watched
 //! are only noted, so saving a task does not start it for every open pull request.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

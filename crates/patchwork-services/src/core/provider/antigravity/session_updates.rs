@@ -1,7 +1,5 @@
 //! `session/update` notifications: text, thoughts, plans, tool calls, and session state.
 
-// Rust guideline compliant 2026-11-23
-
 use serde_json::Value;
 
 use crate::core::chats::{PlanStep, TokenUsage};

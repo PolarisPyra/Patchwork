@@ -1,8 +1,6 @@
 //! The chips of a user message: `/goal` as the first word, `$skill`, `&agent`, `@path` and a
 //! chat named with `#`.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use crate::text::links::CHAT_SCHEME;

@@ -1,7 +1,5 @@
 //! Whether a rule's patterns cover a request: paths inside folders, hosts, and command prefixes, compared unit by unit.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::{Component, Path, PathBuf};
 use globset::GlobBuilder;
 use crate::core::system::files::paths::{home_dir, real, resolve};
@@ -167,12 +165,6 @@ pub(super) fn units(target: &Target, root: &Path) -> (Vec<Unit>, bool, Vec<Strin
             .map(|r| Unit::Host(host(r)))
             .collect(),
         PermissionKind::Mcp => target
-            .resources
-            .iter()
-            .map(|r| Unit::Tool(r.clone()))
-            .collect(),
-        // The screen is one resource, named `screen`, and a rule either covers it or not.
-        PermissionKind::Screen => target
             .resources
             .iter()
             .map(|r| Unit::Tool(r.clone()))

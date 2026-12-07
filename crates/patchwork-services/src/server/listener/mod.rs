@@ -1,0 +1,426 @@
+//! The listening socket and the connections it takes: one thread a connection, each answering one
+//! HTTP request or serving one WebSocket, and one thread that turns changes into pushes for every
+//! open socket.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use patchwork_protocol::pushes::Push;
+use patchwork_socket::Waker;
+use crate::platform::{Error, Locked};
+use tungstenite::Utf8Bytes;
+
+use super::pairing::{self, Guesses};
+use crate::core::Core;
+use crate::core::persistence::Store;
+use super::rpc::Touched;
+use super::ServerInfo;
+
+mod answers;
+mod pushes;
+mod requests;
+mod socket;
+
+use pushes::{downgrade_expired, push_changes, push_frame};
+use requests::accept;
+
+/// The port the server listens on when it is free.
+///
+/// A development build has its own, so it and the installed app never trade ports with the order
+/// they are launched in, and a paired device always reaches the one it paired with.
+pub const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 7704 } else { 7703 };
+
+/// How many ports after the wanted one are tried when it is taken.
+const NEARBY_PORTS: u16 = 16;
+
+/// The most connections served at once. Each has a thread; a client that opens more than this is
+/// misbehaving, and the extra ones are closed.
+const MAX_CONNECTIONS: usize = 64;
+
+/// How long a connection may take to send its request before it is dropped, so a client that
+/// connects and says nothing does not keep a thread.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a client may say nothing before it is asked whether it is still there. Longer than
+/// a client of this build stays quiet, so it is the older ones that are asked.
+const QUIET: Duration = Duration::from_secs(45);
+
+/// How long a client has to answer that before its socket is closed and its thread freed.
+const SILENT: Duration = Duration::from_secs(30);
+
+/// How long a closing socket waits for each frame of the client's answer.
+const CLOSE_POLL: Duration = Duration::from_millis(50);
+
+/// How long writing to a client may block before it is given up on.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The largest WebSocket message taken: a message with pasted files fits.
+const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+
+/// The least time between two rounds of pushes: the events of a burst, such as a streaming
+/// reply's text, are gathered into one round. Short enough that a reply still reads as streaming.
+const GATHER: Duration = Duration::from_millis(16);
+
+/// How long a change that comes after a quiet spell waits for the changes made with it, so one
+/// action's events go out as one round, and at once.
+const SETTLE: Duration = Duration::from_millis(1);
+
+const MAX_IN_FLIGHT: usize = 8;
+
+/// The most streaming messages whose last push is remembered, to send only what they gained.
+const REMEMBERED: usize = 256;
+
+/// How long a closing socket waits for the client to answer the close.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+/// The close code a socket gets when its token is wrong or was revoked, signalling the client to
+/// stop reconnecting.
+const UNAUTHORIZED: u16 = 4401;
+
+/// Binding options for starting a [`Server`].
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The port to try first; `0` lets the system choose.
+    pub port: u16,
+    /// Listen on every address, rather than only this machine's loopback interface.
+    pub network: bool,
+    /// A folder of web files to serve alongside the API.
+    pub web_dir: Option<PathBuf>,
+}
+
+/// The embedded RPC server. It does nothing until [`Server::start`].
+#[derive(Debug, Default)]
+pub struct Server {
+    shared: Arc<Shared>,
+}
+
+/// What every connection's thread shares.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    /// Where the server listens, once it does.
+    bound: Mutex<Option<Bound>>,
+    /// Why it could not start, when it could not.
+    error: Mutex<Option<String>>,
+    /// The open sockets, by a number of the server's own.
+    sockets: Mutex<HashMap<u64, Socket>>,
+    next_socket: AtomicU64,
+    /// The sequence number of the last push.
+    seq: AtomicU64,
+    /// Wrong pairing codes tried lately.
+    pub guesses: Guesses,
+    /// Where changes go to become pushes, once the server runs.
+    touches: Mutex<Option<Sender<Touched>>>,
+    /// The connections being served.
+    connections: AtomicUsize,
+}
+
+/// Where the server listens and the token it was started with.
+#[derive(Clone)]
+struct Bound {
+    port: u16,
+    network: bool,
+    token: String,
+}
+
+impl std::fmt::Debug for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Bound")
+            .field("port", &self.port)
+            .field("network", &self.network)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An open WebSocket, to send to.
+#[derive(Debug)]
+struct Socket {
+    /// The paired device it is, when it is one, so revoking the device closes it.
+    device: Option<String>,
+    out: Sender<Outgoing>,
+    /// Wakes the socket's thread to send what `out` was handed.
+    waker: Waker,
+    /// Whether the client takes the text a streaming message gained in place of the message.
+    deltas: bool,
+    approval_sync: bool,
+}
+
+impl Socket {
+    /// Hands the socket's thread something to send, now.
+    fn send(&self, outgoing: Outgoing) {
+        // A socket that is gone is removed by its own thread.
+        if self.out.send(outgoing).is_ok() {
+            self.waker.wake();
+        }
+    }
+}
+
+/// What a socket's thread is asked to send.
+#[derive(Debug)]
+enum Outgoing {
+    /// A frame, shared by every socket it goes to.
+    Text(Utf8Bytes),
+    Close(u16, &'static str),
+}
+
+/// The running server, as its threads see it.
+pub(crate) struct Live {
+    pub shared: Arc<Shared>,
+    backend: Weak<Core>,
+    /// The server's own token, made fresh at start.
+    pub token: String,
+    /// Whether it listens on the network.
+    pub network: bool,
+    port: u16,
+    web_dir: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Live")
+            .field("port", &self.port)
+            .field("network", &self.network)
+            .field("web_dir", &self.web_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Live {
+    /// The addresses other devices reach the server at.
+    pub fn urls(&self) -> Vec<String> {
+        urls(self.network, self.port)
+    }
+}
+
+/// The address this computer has on its network, as other devices see it. A UDP socket
+/// "connected" to an outside address sends nothing; it only makes the system pick the interface
+/// it would route through.
+fn lan_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(8, 8, 8, 8), 80)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+fn urls(network: bool, port: u16) -> Vec<String> {
+    if !network {
+        return Vec::new();
+    }
+    lan_ip()
+        .map(|ip| vec![format!("http://{ip}:{port}")])
+        .unwrap_or_default()
+}
+
+impl Server {
+    /// Starts listening and returns the bound port. A second call while running returns the same
+    /// port without rebinding.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no port can be bound or when worker threads cannot be spawned.
+    pub fn start(&self, backend: Weak<Core>, options: Options) -> Result<u16, Error> {
+        let mut bound = self.shared.bound.locked();
+        if let Some(b) = bound.as_ref() {
+            return Ok(b.port);
+        }
+        let ip = if options.network {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        let listener = match TcpListener::bind((ip, options.port)) {
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse && options.port != 0 => {
+                log::warn!(
+                    port = options.port;
+                    "port {{port}} is taken, so the server listens on the next one free"
+                );
+                // The ports right after are tried in order, so a second Patchwork on this
+                // machine gets the same one each launch and its paired devices find it again.
+                (1..=NEARBY_PORTS)
+                    .filter_map(|step| options.port.checked_add(step))
+                    .find_map(|port| TcpListener::bind((ip, port)).ok())
+                    .map_or_else(|| TcpListener::bind((ip, 0)), Ok)
+            }
+            other => other,
+        };
+        let listener = listener.and_then(|l| l.local_addr().map(|a| (l, a.port())));
+        let (listener, port) = match listener {
+            Ok(found) => found,
+            Err(e) => {
+                log::error!(error:% = e; "the server could not listen: {{error}}");
+                let message = format!("The server could not listen: {e}");
+                *self.shared.error.locked() = Some(message.clone());
+                return Err(message.into());
+            }
+        };
+        let token = pairing::new_token(32);
+        let live = Arc::new(Live {
+            shared: Arc::clone(&self.shared),
+            backend,
+            token: token.clone(),
+            network: options.network,
+            port,
+            web_dir: options.web_dir,
+        });
+        let (touches, changes) = mpsc::channel();
+        *self.shared.touches.locked() = Some(touches);
+        let pushing = Arc::clone(&live);
+        let started = std::thread::Builder::new()
+            .name("server-pushes".into())
+            .spawn(move || push_changes(&pushing, &changes))
+            .and_then(|_| {
+                let accepting = Arc::clone(&live);
+                std::thread::Builder::new()
+                    .name("server".into())
+                    .spawn(move || accept(&accepting, &listener))
+            });
+        if let Err(e) = started {
+            let message = format!("The server could not start: {e}");
+            *self.shared.error.locked() = Some(message.clone());
+            return Err(message.into());
+        }
+        *bound = Some(Bound {
+            port,
+            network: options.network,
+            token,
+        });
+        *self.shared.error.locked() = None;
+        log::info!(
+            port = port,
+            network = options.network;
+            "the server listens on port {{port}} (network: {{network}})"
+        );
+        Ok(port)
+    }
+
+    /// Where the server listens and its token. `saved_network` is the saved setting; `owns_data`
+    /// indicates whether this instance owns the data directory.
+    #[must_use]
+    pub fn info(&self, saved_network: bool, owns_data: bool) -> ServerInfo {
+        let Some(bound) = self.shared.bound.locked().clone() else {
+            let error = if owns_data {
+                self.shared
+                    .error
+                    .locked()
+                    .clone()
+                    .unwrap_or_else(|| "The server has not started.".into())
+            } else {
+                "Another Patchwork is running with the same data, and its server answers devices."
+                    .into()
+            };
+            return ServerInfo {
+                network: saved_network,
+                error: Some(error),
+                ..ServerInfo::default()
+            };
+        };
+        ServerInfo {
+            address: format!("http://127.0.0.1:{}", bound.port),
+            urls: urls(bound.network, bound.port),
+            token: bound.token,
+            network: saved_network,
+            restart_needed: saved_network != bound.network,
+            error: None,
+        }
+    }
+
+    /// The link that pairs a device with `code` in one step: on the network address when there
+    /// is one, since that is the one a phone can open.
+    #[must_use]
+    pub fn pair_link(&self, code: &str) -> String {
+        let Some(bound) = self.shared.bound.locked().clone() else {
+            return String::new();
+        };
+        let base = urls(bound.network, bound.port)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", bound.port));
+        format!("{base}/pair?code={code}")
+    }
+
+    /// Forgets the device with `id` and closes its sockets.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the backing store cannot be written.
+    pub fn revoke(&self, store: &Store, id: &str) -> Result<(), Error> {
+        self.shared.revoke(store, id)
+    }
+
+    /// Whether at least one WebSocket client is currently connected.
+    #[must_use]
+    pub fn has_sockets(&self) -> bool {
+        !self.shared.sockets.locked().is_empty()
+    }
+
+    /// Enqueues a chat change to be pushed to open sockets.
+    pub fn touch(&self, touched: Touched) {
+        self.shared.touch(touched);
+    }
+}
+
+impl Shared {
+    fn touch(&self, touched: Touched) {
+        if let Some(touches) = self.touches.locked().as_ref() {
+            // The pusher only stops with the process.
+            let _ = touches.send(touched);
+        }
+    }
+
+    /// The sequence number the next push gets.
+    pub fn next_seq(&self) -> u64 {
+        self.seq.load(Ordering::SeqCst) + 1
+    }
+
+    /// Forgets the device with `id` and closes its sockets at once.
+    pub fn revoke(&self, store: &Store, id: &str) -> Result<(), Error> {
+        if store.remove_device(id)? {
+            log::info!(device:% = id; "revoked device {{device}}");
+        }
+        self.close_device(id);
+        Ok(())
+    }
+
+    /// Closes the sockets of the device with `id`, telling them their token no longer works.
+    pub fn close_device(&self, id: &str) {
+        for socket in self.sockets.locked().values() {
+            if socket.device.as_deref() == Some(id) {
+                socket.send(Outgoing::Close(UNAUTHORIZED, "Unauthorized"));
+            }
+        }
+    }
+
+    /// Sends `push` to every open socket, or `gained` in its place to the sockets that take
+    /// what a streaming message gained. Each is written once, however many sockets it goes to.
+    fn broadcast(&self, push: &Push, gained: Option<&Push>) {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (mut whole, mut legacy, mut part) = (None, None, None);
+        let has_expired = matches!(
+            push,
+            Push::MessageUpserted(m) if m.parts.iter().any(|p| matches!(
+                p,
+                patchwork_protocol::messages::Part::Approval {
+                    state: patchwork_protocol::messages::ApprovalState::Expired,
+                    ..
+                }
+            ))
+        );
+        for socket in self.sockets.locked().values() {
+            let frame = match gained {
+                Some(gained) if socket.deltas => {
+                    part.get_or_insert_with(|| push_frame(gained, seq))
+                }
+                _ if has_expired && !socket.approval_sync => {
+                    legacy.get_or_insert_with(|| push_frame(&downgrade_expired(push), seq))
+                }
+                _ => whole.get_or_insert_with(|| push_frame(push, seq)),
+            };
+            socket.send(Outgoing::Text(frame.clone()));
+        }
+    }
+}

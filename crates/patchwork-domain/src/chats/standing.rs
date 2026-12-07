@@ -1,8 +1,6 @@
 //! How a chat stands, read from its messages: whether its agent is at work, waiting on the
 //! person, or done, the line it last wrote, and what it is waiting to be told.
 
-// Rust guideline compliant 2026-10-09
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

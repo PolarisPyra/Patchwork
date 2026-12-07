@@ -7,8 +7,6 @@
 //! which nobody types into: a sign-in that is not finished in the browser is stopped after
 //! [`SIGN_IN_TIMEOUT`], or when the user cancels it.
 
-// Rust guideline compliant 2026-11-29
-
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};

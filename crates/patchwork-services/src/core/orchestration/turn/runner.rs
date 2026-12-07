@@ -1,8 +1,6 @@
 //! The `Runner`: the agent processes up in each chat, and handing a message to one, stopping
 //! one, or stopping them all.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};

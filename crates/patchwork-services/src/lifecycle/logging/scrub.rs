@@ -1,7 +1,5 @@
 //! Keeping secrets and bulk out of the logs: keys and tokens are redacted, and long strings and texts are cut.
 
-// Rust guideline compliant 2026-10-09
-
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{LazyLock, PoisonError, RwLock};

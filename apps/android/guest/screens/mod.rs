@@ -1,7 +1,5 @@
 //! The screens, each a state the shell keeps and a view drawn from it and the session.
 
-// Rust guideline compliant 2026-10-09
-
 pub(crate) mod approvals;
 pub(crate) mod archived;
 pub(crate) mod chat;

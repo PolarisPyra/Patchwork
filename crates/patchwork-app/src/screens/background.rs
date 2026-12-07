@@ -1,9 +1,6 @@
 //! A chat's own background as the window drives it: opening the picker's card,
 //! saving each pick, and closing it.
 
-// Rust guideline compliant 2026-10-09
-
-use patchwork_desktop_chat::prelude::*;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use gpui::{Window, prelude::*};
@@ -11,9 +8,9 @@ use gpui::{Window, prelude::*};
 use patchwork_services::core::backgrounds::ChatBackground;
 
 use crate::window::Workspace;
-use patchwork_desktop_settings::background_picker::{BackgroundPicker, PickerEvent};
-use patchwork_desktop_settings::background::{BackgroundDialog, Closed};
-use patchwork_design_theme::text::display_title;
+use crate::background_picker::{BackgroundPicker, PickerEvent};
+use crate::background::{BackgroundDialog, Closed};
+use patchwork_ui::text::display_title;
 
 /// Whose background the dialog picks.
 #[derive(Clone)]

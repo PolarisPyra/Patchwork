@@ -1,10 +1,8 @@
 //! The page that fills the window in place of the chat: the orchestrator over its backdrop.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::{Div, Stateful, StyleRefinement, div, prelude::*};
 
-use patchwork_design_theme::{applied, in_scheme};
+use patchwork_ui::{applied, in_scheme};
 use crate::window::Workspace;
 
 impl Workspace {

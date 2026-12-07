@@ -1,7 +1,5 @@
 //! Sessions found in another agent's files, and turning one into a chat.
 
-// Rust guideline compliant 2026-10-09
-
 /// `format!`s a line into the import log, `logging::IMPORT_LOG`.
 macro_rules! ilog {
     ($($arg:tt)*) => {

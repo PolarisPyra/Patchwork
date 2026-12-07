@@ -1,7 +1,5 @@
 //! The text field as the platform's input method sees it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 use gpui::{

@@ -1,8 +1,6 @@
 //! What an agent is told when it starts: to keep its checklist with its own tool, which shell
 //! runs its commands, and the system prompt the user gave it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::fmt::Write as _;
 use crate::core::provider::{AgentKind, ProviderKind};
 use crate::core::settings::Settings;

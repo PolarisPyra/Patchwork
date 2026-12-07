@@ -1,8 +1,6 @@
 //! The pairings and the chats bound to chats, kept in the app state table so they last
 //! across launches.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 
 use serde::Serialize;

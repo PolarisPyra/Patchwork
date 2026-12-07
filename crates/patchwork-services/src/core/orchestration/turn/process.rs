@@ -1,7 +1,5 @@
 //! Starting and stopping the agent process, reading its output, and writing to its stdin.
 
-// Rust guideline compliant 2026-11-23
-
 use crate::core::system::Locked;
 use std::io::BufRead;
 use std::io::BufReader;

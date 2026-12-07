@@ -1,7 +1,5 @@
 //! Restart coordination and relaunch target resolution.
 
-// Rust guideline compliant 2026-10-09
-
 use std::path::PathBuf;
 
 /// Whether the app may restart into an installed update right now.

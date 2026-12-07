@@ -1,8 +1,6 @@
 //! The steps the user takes on a worktree, one at a time: merging it, updating it from the
 //! project, discarding its changes, and switching it back to its branch.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::fs::File;
 use crate::core::system::ssh;

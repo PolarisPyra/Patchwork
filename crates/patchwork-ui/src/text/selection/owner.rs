@@ -1,8 +1,6 @@
 //! Whose selection is the latest, of the chat's, the text fields' and the terminal's, and the
 //! primary selection a middle click pastes.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::base::TextSelection;
 use gpui::{App, EntityId};
 

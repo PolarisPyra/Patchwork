@@ -1,7 +1,5 @@
 //! The repository actions of Source Control: branches, stashes, tags, remotes and the rest.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::source_control::RepoAction;
 use crate::core::{Core, Error};
 

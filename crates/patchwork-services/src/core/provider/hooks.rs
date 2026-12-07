@@ -4,8 +4,6 @@
 //! Patchwork's own binary as a hook, where each CLI reads its hooks from, what it puts in a
 //! call, and the answer it expects.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::system::Locked;
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
@@ -42,7 +40,7 @@ pub fn opencode_call(kind: PermissionKind, resource: &str) -> Option<(String, Va
         PermissionKind::Edit => Some(("Edit".into(), json!({ "file_path": resource }))),
         PermissionKind::Web => Some(("WebFetch".into(), json!({ "url": resource }))),
         PermissionKind::Mcp => Some((resource.to_string(), json!({}))),
-        PermissionKind::Folder | PermissionKind::Screen => None,
+        PermissionKind::Folder => None,
     }
 }
 

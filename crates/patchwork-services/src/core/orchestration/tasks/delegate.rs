@@ -2,8 +2,6 @@
 //! `run_sub_agent` tool (see `crate::core::chats::delegate`), and the work runs as a turn in a chat of
 //! the other agent's, whose last reply is the tool's result.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::core::chats::{ChatExt};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;

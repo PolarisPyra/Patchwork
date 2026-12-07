@@ -1,13 +1,11 @@
 //! The commands offered while a slash command is typed as the whole draft: `/goal`, which keeps
 //! the agent working until a condition is met.
 
-// Rust guideline compliant 2026-10-09
-
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
-use patchwork_design_theme::{fs_md, fs_sm, radius_lg, theme};
-use patchwork_mobile::shared::{Haptic, TOUCH, haptic};
+use patchwork_ui::{fs_md, fs_sm, radius_lg, theme};
+use crate::shared::{Haptic, TOUCH, haptic};
 
 use super::models;
 use crate::shell::Shell;

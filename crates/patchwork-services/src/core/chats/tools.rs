@@ -8,8 +8,6 @@
 //! A chat app's dispatcher has Patchwork's capabilities instead, which hold these and reach every
 //! project (see `crate::core::orchestration::capabilities`).
 
-// Rust guideline compliant 2026-10-09
-
 use serde_json::{Value, json};
 
 use super::Chat;
@@ -81,7 +79,7 @@ imports and updates with their capabilities. When the person names a chat, proje
 setting or color scheme loosely, find it first; when several fit, show them and ask which.
 - To show the person something on their computer, open it in Patchwork's window with \
 open_chat, open_project, open_file or open_settings; never answer with a path or a link \
-instead. To show it to them here, send it: send_project_file, send_picture, send_screenshot, \
+instead. To show it to them here, send it: send_project_file, send_picture, \
 send_chat_changes, export_chat.
 - After install_update returns, say Patchwork is restarting and end your reply; it restarts \
 once the reply is sent and says here when it is back.

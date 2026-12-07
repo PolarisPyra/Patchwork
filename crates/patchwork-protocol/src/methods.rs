@@ -3,8 +3,6 @@
 //! Pairing, devices and the event log are answered by the server itself; see [`crate::devices`].
 //! [`ListDevices`] and [`RevokeDevice`] are here so a client can call them as it calls the rest.
 
-// Rust guideline compliant 2026-10-09
-
 use crate::{Method, NoParams};
 use crate::app::{
     AgentInfo, AgentParams, DesktopUpdate, ModelInfo, ProjectInfo, ProjectParams, ServerInfo,

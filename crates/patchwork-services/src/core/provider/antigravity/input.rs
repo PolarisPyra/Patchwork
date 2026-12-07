@@ -1,8 +1,6 @@
 //! What Patchwork sends an ACP agent (`agy acp` and the listed ones): arguments, JSON-RPC
 //! handshake, prompts, steering, and replies.
 
-// Rust guideline compliant 2026-11-23
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -1,8 +1,6 @@
 //! The client store: a Patchwork's projects and chats, the open chat's messages, the approvals
 //! waiting, the paired devices, and how the connection stands, kept current from a [`Transport`].
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

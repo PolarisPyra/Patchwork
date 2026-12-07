@@ -1,8 +1,6 @@
 //! The chat's panel: gpui-kit's dock area with the chat in its center, the details in its right
 //! dock and the terminals and logs in its bottom dock.
 
-// Rust guideline compliant 2026-11-28
-
 use gpui::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui::{
     AnyView, App, Div, EventEmitter, FocusHandle, Focusable, Stateful, StyleRefinement, Window,

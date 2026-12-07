@@ -1,7 +1,5 @@
 //! Words in text, as a double click takes them.
 
-// Rust guideline compliant 2026-10-09
-
 use std::ops::Range;
 
 /// The word around byte `at` of `text`, or the run of blanks or of punctuation it is in, within

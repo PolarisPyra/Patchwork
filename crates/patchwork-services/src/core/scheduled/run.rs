@@ -1,7 +1,5 @@
 //! Saving scheduled tasks and running the ones that are due.
 
-// Rust guideline compliant 2026-10-09
-
 use super::times::prepare;
 use super::types::Task;
 use crate::core::Error;

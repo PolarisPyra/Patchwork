@@ -3,8 +3,6 @@
 //! Java's `Loom` class owns the views. The guest sends it frames with [`frame`], pictures with
 //! [`image`] and requests for system services with [`call`]. Off Android these do nothing.
 
-// Rust guideline compliant 2026-10-09
-
 #[cfg(target_os = "android")]
 pub use self::android::{Assets, call, frame, image, start, static_string};
 

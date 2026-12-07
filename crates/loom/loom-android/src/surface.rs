@@ -1,7 +1,5 @@
 //! The guest's copy of the Loom tree, and the frames that bring Java's views in line with it.
 
-// Rust guideline compliant 2026-10-09
-
 use std::collections::HashMap;
 
 use loom_core::{Context, Element, ElementId, Event, EventKind, Op, PropValue, PropsPatch, Tree};

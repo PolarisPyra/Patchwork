@@ -1,7 +1,5 @@
 //! Subscription usage limits per connected agent, as shown in the Usage popup.
 
-// Rust guideline compliant 2026-10-09
-
 use serde::{Deserialize, Serialize};
 
 /// Params for `usage.list`.
