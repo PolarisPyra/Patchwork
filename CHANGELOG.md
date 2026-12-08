@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.37] - 2026-12-08
+
+## What's Changed
+* feat(android): slim the composer buttons and use regular Phosphor icons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/588
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.36...26.12.37
+
 ## [26.12.36] - 2026-12-07
 
 ## What's Changed
