@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gpui::base::slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
 use gpui::{
     App, Axis, BoxShadow, Div, Entity, FocusHandle, FontWeight, Hsla, KeyDownEvent, ListOffset,
-    Stateful, Window, div, point, prelude::*, px,
+    Stateful, Window, deferred, div, point, prelude::*, px,
 };
 use patchwork_client::local::core::chats::Message;
 use patchwork_ui::chat::{
@@ -484,6 +484,6 @@ pub fn turn_rail(
                         .children(thumb),
                 ),
         )
-        .children(preview),
+        .children(preview.map(|card| deferred(card).with_priority(1))),
     )
 }
