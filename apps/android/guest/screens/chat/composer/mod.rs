@@ -28,7 +28,7 @@ const PLACEHOLDER: &str = "Ask anything";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
-const DISC: f32 = TOUCH;
+const DISC: f32 = 36.0;
 /// How tall the row of buttons is: a touch target and a little room around it.
 const ROW: f32 = TOUCH + 2.0 * INSET;
 /// The room between the box's edge and a button's touch target.
@@ -49,11 +49,9 @@ const LINE: f32 = 24.0;
 /// The least height of the field while it is open: a line and the room around it.
 const OPEN_FIELD: f32 = LINE + 30.0;
 /// How big the add button's and the model chip's glyphs are.
-const QUIET_GLYPH: f32 = 20.0;
+const QUIET_GLYPH: f32 = 18.0;
 /// How big the send arrow is.
-const SEND_GLYPH: f32 = 22.0;
-/// How big the stop square is.
-const STOP_SQUARE: f32 = 10.0;
+const SEND_GLYPH: f32 = 20.0;
 /// The tallest the field grows before it scrolls, in dp.
 const FIELD_MOST: f32 = 200.0;
 /// The size of a picked picture's preview.
