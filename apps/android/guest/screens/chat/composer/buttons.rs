@@ -5,10 +5,10 @@ use patchwork_ui::{fs_sm, theme};
 use crate::shared::{Haptic, agent_kind, haptic, model_name};
 use patchwork_domain::provider::{Logo};
 use crate::screens::chat::{State, gate, models, running};
-use crate::ui::{Ui as _, col, color, icon, row, text};
+use crate::ui::{Ui as _, color, icon, row, text};
 
 use super::send::{send};
-use super::{DISC, QUIET_GLYPH, SEND_GLYPH, STOP_SQUARE};
+use super::{DISC, QUIET_GLYPH, SEND_GLYPH};
 
 /// The button at the composer's right: send, stop while a turn runs with nothing to send, or
 /// nothing to do.
@@ -30,20 +30,13 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
             } else {
                 "Send message"
             })
-            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
+            .with_child(icon("arrow-up", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
             .tap(send)
     } else if busy || goal {
         disc.bg(t.text)
             .press(t.text_muted)
             .label(if busy { "Stop" } else { "Stop goal" })
-            .with_child(
-                col()
-                    .with_key("stop-square")
-                    .w(STOP_SQUARE)
-                    .h(STOP_SQUARE)
-                    .radius(2.0)
-                    .bg(t.bg_editor),
-            )
+            .with_child(icon("stop", SEND_GLYPH, t.bg_editor).with_key("stop-square"))
             .tap(|shell, cx| {
                 if gate(shell, "stop replies", Features::STREAMING, cx) {
                     haptic(Haptic::VirtualKey, cx);
@@ -53,7 +46,7 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
     } else {
         disc.bg(t.bg_selected_muted)
             .label("Send message, unavailable until you type or attach something")
-            .with_child(icon("arrow-up-bold", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
+            .with_child(icon("arrow-up", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
     }
 }
 
@@ -69,7 +62,7 @@ pub(super) fn add_button(cx: &App) -> Element {
         .bg(t.bg_selected_muted)
         .press(t.bg_hover)
         .label("Add files")
-        .with_child(icon("plus-bold", QUIET_GLYPH, t.text))
+        .with_child(icon("plus", QUIET_GLYPH, t.text))
         .tap(|shell, cx| {
             if gate(shell, "send attachments", Features::ATTACHMENTS, cx) {
                 haptic(Haptic::VirtualKey, cx);
