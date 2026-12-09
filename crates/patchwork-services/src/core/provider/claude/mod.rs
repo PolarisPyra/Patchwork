@@ -16,8 +16,8 @@ pub use crate::providers::claude::{
 pub(crate) use crate::providers::claude::{credentials, mcp_signed_in, refresh_sign_in};
 #[doc(inline)]
 pub use input::{
-    approval_reply, background_task, interrupt, set_permission_mode, steer_message, stop_task,
-    turn_args, user_message,
+    approval_reply, background_task, interrupt, set_effort, set_model, set_permission_mode,
+    steer_message, stop_task, turn_args, user_message,
 };
 #[doc(inline)]
 pub use stream::parse;

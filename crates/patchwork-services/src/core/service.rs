@@ -158,8 +158,10 @@ impl Chats<'_> {
         Ok(())
     }
 
-    /// Moves a chat to `agent` and `model`. A reply that failed, such as on the old agent's
-    /// usage limit, is resumed with the new agent, which is told the conversation so far.
+    /// Moves a chat to `agent` and `model`. A same-agent model change is sent to Claude while it
+    /// is replying; other agents that cannot change live take the choice on their next turn. A
+    /// reply that failed, such as on the old agent's usage limit, is resumed with the new agent,
+    /// which is told the conversation so far.
     ///
     /// # Errors
     ///
@@ -183,7 +185,8 @@ impl Chats<'_> {
         Ok(())
     }
 
-    /// Sets a chat's effort, or its agent's default with None, from its next turn.
+    /// Sets a chat's effort, or its agent's default with None. Claude applies it while replying;
+    /// other agents take it from their next turn.
     ///
     /// # Errors
     ///

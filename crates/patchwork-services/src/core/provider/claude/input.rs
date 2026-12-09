@@ -144,6 +144,29 @@ pub fn set_permission_mode(mode: AccessMode) -> String {
     .to_string()
 }
 
+#[must_use]
+pub fn set_model(model: Option<&str>) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": crate::core::system::new_id(),
+        "request": {"subtype": "set_model", "model": model.unwrap_or("")},
+    })
+    .to_string()
+}
+
+#[must_use]
+pub fn set_effort(effort: Option<&str>) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": crate::core::system::new_id(),
+        "request": {
+            "subtype": "apply_flag_settings",
+            "settings": {"effortLevel": effort},
+        },
+    })
+    .to_string()
+}
+
 /// Answers go back in the tool's input, each under its question's text, with several picks
 /// joined by commas.
 #[must_use]

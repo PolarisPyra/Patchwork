@@ -10,7 +10,8 @@ use std::sync::Arc;
 use super::lifecycle::note;
 
 impl Core {
-    /// Sets the chat's model. A new agent is given the conversation so far at its first turn.
+    /// Sets the chat's model. Claude accepts a same-agent model change during a reply; a new
+    /// agent is given the conversation so far at its first turn.
     ///
     /// # Errors
     ///
@@ -120,7 +121,7 @@ impl Core {
         Ok(())
     }
 
-    /// Takes effect from the chat's next turn.
+    /// Claude applies effort changes during a reply; other agents use them from the next turn.
     ///
     /// # Errors
     ///
