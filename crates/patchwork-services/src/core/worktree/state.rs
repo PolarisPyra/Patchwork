@@ -95,6 +95,10 @@ pub(super) fn brief_key(chat_id: &str) -> String {
 }
 
 impl Core {
+    pub fn has_worktree_record(&self, chat_id: &str) -> bool {
+        self.worktree_record(chat_id).is_some()
+    }
+
     /// The worktree task `chat_id` works in, while it is one Patchwork made and its folder is
     /// there.
     #[must_use]

@@ -3,6 +3,7 @@
 use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
 use gpui::component::Colorize as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::Sizable as _;
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use patchwork_ui::icons::{IconName, icon};
@@ -66,41 +67,71 @@ pub(crate) fn render(
                 .hover(t.bg_hover.mix_oklab(t.bg_input, 0.35))
                 .active(t.bg_hover.mix_oklab(t.bg_input, 0.6));
             s.child(
-                patchwork_ui::button("search")
-                    .custom(field)
-                    .accessibility_label("Search…")
+                div()
                     .mx_2()
                     .mt_3()
                     .mb_0p5()
                     .h_8()
                     .flex_none()
-                    .rounded(px(radius_sm()))
-                    .bg(t.bg_input)
-                    .px_2()
-                    .text_color(t.text_muted)
+                    .flex()
+                    .gap_1()
                     .child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_size(px(fs_md()))
-                            .child(icon(IconName::MagnifyingGlass, 18.))
-                            .child("Search…")
-                            .children(
-                                gpui::Keystroke::parse("ctrl-k")
-                                    .ok()
-                                    .map(|stroke| Kbd::new(stroke).ml_auto()),
-                            ),
+                        patchwork_ui::button("search")
+                            .custom(field)
+                            .accessibility_label("Search…")
+                            .h_8()
+                            .flex_1()
+                            .rounded(px(radius_sm()))
+                            .bg(t.bg_input)
+                            .px_2()
+                            .text_color(t.text_muted)
+                            .child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(fs_md()))
+                                    .child(icon(IconName::MagnifyingGlass, 18.))
+                                    .child("Search…")
+                                    .children(
+                                        gpui::Keystroke::parse("ctrl-k")
+                                            .ok()
+                                            .map(|stroke| Kbd::new(stroke).ml_auto()),
+                                    ),
+                            )
+                            .on_click(cx.listener(|_, e: &ClickEvent, window, cx| {
+                                if !e.is_keyboard() {
+                                    window.blur(cx);
+                                }
+                                cx.emit(SidebarEvent::Search);
+                            })),
                     )
-                    .on_click(cx.listener(|_, e: &ClickEvent, window, cx| {
-                        // A click leaves no focus behind, so the palette hands focus back to
-                        // nothing and the field never wears the focus ring; Tab still shows it.
-                        if !e.is_keyboard() {
-                            window.blur(cx);
-                        }
-                        cx.emit(SidebarEvent::Search);
-                    })),
+                    .when(view == View::Tasks, |row| {
+                        row.child(
+                            patchwork_ui::button("needs-attention")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Bell)
+                                .accessibility_label(if w.attention_only {
+                                    "Show all chats"
+                                } else {
+                                    "Show chats needing attention only"
+                                })
+                                .tooltip(if w.attention_only {
+                                    "Show all chats"
+                                } else {
+                                    "Needs attention"
+                                })
+                                .size_8()
+                                .mr(px(-patchwork_ui::roomy(2.)))
+                                .when(w.attention_only, |b| b.text_color(t.warning))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.attention_only = !this.attention_only;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
         })
         .child(body)

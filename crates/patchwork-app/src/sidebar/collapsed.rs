@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use patchwork_client::AppState;
 
 use crate::sidebar::Sidebar;
 
@@ -12,15 +11,6 @@ impl Sidebar {
     pub(crate) fn toggle_collapsed(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.collapsed.remove(id) {
             self.collapsed.insert(id.to_owned());
-        }
-        self.save_collapsed(cx);
-        cx.notify();
-    }
-
-    /// Folds every project away.
-    pub(crate) fn collapse_all(&mut self, cx: &mut Context<Self>) {
-        for project in &AppState::get(cx).settings.projects {
-            self.collapsed.insert(project.id.clone());
         }
         self.save_collapsed(cx);
         cx.notify();
