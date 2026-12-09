@@ -41,6 +41,7 @@ impl ChatExt for Chat {
             favorite: false,
             pinned: false,
             unread: false,
+            model_changes: Vec::new(),
         }
     }
 }

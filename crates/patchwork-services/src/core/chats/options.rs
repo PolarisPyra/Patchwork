@@ -3,6 +3,7 @@
 use crate::core::Error;
 use crate::core::provider::AgentKind;
 use crate::core::chats::{AccessMode, Chat};
+use patchwork_domain::chats::ModelChoice;
 use crate::core::Core;
 use std::sync::Arc;
 
@@ -75,7 +76,13 @@ impl Core {
             self.set_resume_point(&chat.id, None)?;
             self.cancel_limit_resume(&chat.id)?;
         }
+        let to = ModelChoice {
+            agent,
+            model: model.clone(),
+            effort: effort.clone(),
+        };
         self.store.update_chat(&chat.id, |t| {
+            t.note_model_change(to, crate::core::system::now_ms());
             t.agent = agent;
             t.model = model;
             t.effort = effort;
@@ -120,8 +127,14 @@ impl Core {
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub(crate) fn set_chat_effort(&self, id: &str, effort: Option<&str>) -> Result<(), Error> {
         let chat = self.chat(id)?;
-        self.store
-            .update_chat(id, |t| t.effort = effort.map(String::from))?;
+        self.store.update_chat(id, |t| {
+            let to = ModelChoice {
+                effort: effort.map(String::from),
+                ..t.choice()
+            };
+            t.note_model_change(to, crate::core::system::now_ms());
+            t.effort = effort.map(String::from);
+        })?;
         // An idle agent that cannot change effort was started with the old one.
         if chat.effort.as_deref() != effort {
             note(id, format!("effort {}", effort.unwrap_or("default")));

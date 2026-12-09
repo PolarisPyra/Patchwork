@@ -4,7 +4,7 @@ use crate::window::Workspace;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::ActiveTheme as _;
-use gpui::component::marker::{Marker, MarkerContent, MarkerVariant};
+use gpui::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::component::IconName;
 use patchwork_client::AppState;
@@ -18,6 +18,7 @@ use gpui::{
 };
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
+use patchwork_domain::chats::ModelChange;
 
 use patchwork_ui::{fs_xs, Theme};
 use patchwork_ui::text::format_tokens;
@@ -271,7 +272,11 @@ pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
             .zip(rows[same..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
+        let kept_last = old.len().checked_sub(1).filter(|&last| last < same);
         list.splice(same..old.len() - tail, rows.len() - same - tail);
+        if let Some(last) = kept_last {
+            list.remeasure_items(last..last + 1);
+        }
     } else {
         // Only the rows in view are laid out, from the end, so a long chat opens in one frame;
         // the rest are measured for the scrollbar over the frames after.
@@ -385,6 +390,44 @@ pub(crate) fn compaction_marker(
         .text_size(px(fs_xs()))
         .text_color(t.text_muted)
         .content(MarkerContent::new().text(text))
+}
+
+/// The changes of model or thinking level in `changes`, each as a line across the transcript
+/// saying what the chat moved from and to. None when there are none.
+fn model_changes<'a>(
+    changes: impl Iterator<Item = &'a ModelChange>,
+    w: &Workspace,
+    t: &Theme,
+    cx: &gpui::App,
+) -> Option<AnyElement> {
+    let composer = w.composer.read(cx);
+    let markers: Vec<Marker> = changes
+        .map(|change| {
+            let text = format!(
+                "Changed from {} to {}",
+                composer.choice_label(&change.from),
+                composer.choice_label(&change.to)
+            );
+            Marker::new()
+                .id(SharedString::from(format!("model-change-{}", change.at)))
+                .role(Role::Status)
+                .with_variant(MarkerVariant::Plain)
+                .alignment(MarkerAlignment::Center)
+                .text_size(px(fs_xs()))
+                .text_color(t.text_muted)
+                .content(MarkerContent::new().text(text))
+        })
+        .collect();
+    (!markers.is_empty()).then(|| {
+        div()
+            .px_6()
+            .pb_5()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(markers)
+            .into_any_element()
+    })
 }
 
 /// Chat `chat`'s transcript. Drawn for `pane` out
@@ -663,12 +706,28 @@ fn transcript_row(
     });
     // Whatever the chat's first message draws as keeps the gap above it.
     let top = first && message == 0;
+    let changed = |after: u64, until: u64| {
+        chat.model_changes
+            .iter()
+            .filter(move |c| c.at > after && c.at <= until)
+    };
+    let above = first
+        .then(|| {
+            let after = previous.map_or(0, |p| p.created_at);
+            model_changes(changed(after, m.created_at), w, t, cx)
+        })
+        .flatten();
+    let below = (last && next.is_none())
+        .then(|| model_changes(changed(m.created_at, u64::MAX), w, t, cx))
+        .flatten();
     if m.role == MessageRole::User && patchwork_ui::chat::turns::is_goal_upkeep(&m.text) {
         // The goal above the composer already shows what the command did, and a continuation
         // only carries the goal on.
         return div()
             .id(row)
             .when(top, |d| d.pt(px(TOP_GAP)))
+            .children(above)
+            .children(below)
             .into_any_element();
     }
     if m.role == MessageRole::User && upkeep(&m.text) == Some(Upkeep::Compact) {
@@ -677,7 +736,16 @@ fn transcript_row(
             .copied()
             .flatten()
             .filter(|_| AppState::get(cx).settings.tokens.show_usage);
-        return compacted_divider(row, compaction_state(next, busy), was, top, t)
+        return div()
+            .children(above)
+            .child(compacted_divider(
+                row,
+                compaction_state(next, busy),
+                was,
+                top,
+                t,
+            ))
+            .children(below)
             .into_any_element();
     }
     // The divider above a /compact already says how it went, so its reply shows nothing more
@@ -691,7 +759,11 @@ fn transcript_row(
             p.role == MessageRole::User && upkeep(&p.text) == Some(Upkeep::Compact)
         })
     {
-        return div().id(row).into_any_element();
+        return div()
+            .id(row)
+            .children(above)
+            .children(below)
+            .into_any_element();
     }
     let entered = arrival_is_recent(
         &w.transcript.entered_messages,
@@ -737,17 +809,22 @@ fn transcript_row(
         (false, false) => None,
     };
     div()
-        .id(row)
-        .when_some(label, |d, label| d.role(Role::Article).aria_label(label))
-        .px_6()
+        .children(above)
         .child(
             div()
-                .flex()
-                .flex_col()
-                .when(last, gpui::Styled::pb_5)
-                .when(top, |d| d.pt(px(TOP_GAP)))
-                .when(m.role != MessageRole::User, |d| d.max_w(px(REPLY_MAX_W)))
-                .child(body),
+                .id(row)
+                .when_some(label, |d, label| d.role(Role::Article).aria_label(label))
+                .px_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(last, gpui::Styled::pb_5)
+                        .when(top, |d| d.pt(px(TOP_GAP)))
+                        .when(m.role != MessageRole::User, |d| d.max_w(px(REPLY_MAX_W)))
+                        .child(body),
+                ),
         )
+        .children(below)
         .into_any_element()
 }

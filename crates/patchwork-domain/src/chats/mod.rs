@@ -6,7 +6,8 @@ mod standing;
 
 #[doc(inline)]
 pub use chat::{
-    AccessMode, Chat, ChatParent, Goal, GoalStatus, LastPlace, ResumePoint, client_access_mode,
+    AccessMode, Chat, ChatParent, Goal, GoalStatus, LastPlace, ModelChange, ModelChoice,
+    ResumePoint, client_access_mode,
 };
 #[doc(inline)]
 pub use messages::{

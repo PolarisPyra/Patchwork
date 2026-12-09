@@ -151,6 +151,33 @@ pub struct Chat {
     /// A reply finished while another chat was open, and the chat has not been opened since.
     #[serde(default)]
     pub unread: bool,
+    /// Where its model or thinking level changed once the conversation had started, oldest
+    /// first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_changes: Vec<ModelChange>,
+}
+
+/// What a chat runs on: its agent, model and thinking level.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChoice {
+    pub agent: AgentKind,
+    /// None for the agent's default.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// None for the model's default.
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// A move from one model or thinking level to another, partway through a chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChange {
+    /// Unix epoch milliseconds.
+    pub at: u64,
+    pub from: ModelChoice,
+    pub to: ModelChoice,
 }
 
 /// Where a subagent's chat came from.
@@ -266,6 +293,43 @@ impl Chat {
             favorite: self.favorite,
             pinned: self.pinned,
             unread: self.unread,
+            model_changes: self.model_changes.clone(),
+        }
+    }
+
+    /// What the chat runs on now.
+    #[must_use]
+    pub fn choice(&self) -> ModelChoice {
+        ModelChoice {
+            agent: self.agent,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+
+    /// Notes that the chat moves to `to` at `at`, once it has a message sent.
+    ///
+    /// A change with no message sent since the one before joins it, and is forgotten when it
+    /// comes back to where that one started.
+    pub fn note_model_change(&mut self, to: ModelChoice, at: u64) {
+        let from = self.choice();
+        let sent = |after: u64| {
+            self.messages
+                .iter()
+                .any(|m| !m.queued && m.created_at > after)
+        };
+        if from == to || !sent(0) {
+            return;
+        }
+        let joins = self.model_changes.last().is_some_and(|last| !sent(last.at));
+        match self.model_changes.last_mut() {
+            Some(last) if joins => {
+                last.to = to;
+                if last.from == last.to {
+                    self.model_changes.pop();
+                }
+            }
+            _ => self.model_changes.push(ModelChange { at, from, to }),
         }
     }
 
