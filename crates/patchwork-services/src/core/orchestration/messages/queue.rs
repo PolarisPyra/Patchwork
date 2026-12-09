@@ -320,6 +320,7 @@ impl Core {
         };
         let queued = [next];
         let next = &queued[0];
+        self.activate_queued_goal(chat_id, &next.text)?;
         // A queued `/goal` reaches the agent as the goal's brief.
         let text = orchestration::goal::agent_text(&self.store, chat_id, next.text.clone());
         let text = self.chat_app_context(chat_id, text);
@@ -374,6 +375,9 @@ impl Core {
         let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {
             return Err("Message not found".into());
         };
+        if message.queued {
+            self.activate_queued_goal(chat_id, &message.text)?;
+        }
         let subagents: Vec<String> = chat
             .messages
             .iter()
