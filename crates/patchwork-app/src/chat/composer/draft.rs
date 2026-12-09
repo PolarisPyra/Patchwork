@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, Window, prelude::*};
+use patchwork_domain::chats::ModelChoice;
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
 use patchwork_client::local::core::chats::{AccessMode, Attachment, NewChat};
@@ -303,6 +304,26 @@ impl Composer {
                 .default_model
                 .as_deref()
         })
+    }
+
+    /// `choice` as the model chip names it: the model, then its thinking level when it takes one.
+    pub fn choice_label(&self, choice: &ModelChoice) -> String {
+        let models = self.models_of(choice.agent);
+        let runs_on = self.runs_on(choice.agent, choice.model.as_deref());
+        let model = models
+            .and_then(|list| list.iter().find(|m| m.id.as_deref() == runs_on))
+            .map(|m| m.label.clone())
+            .or_else(|| choice.model.clone())
+            .unwrap_or_else(|| "Default".into());
+        let levels = choice.agent.model_efforts(choice.model.as_deref(), models);
+        if levels.is_empty() {
+            return model;
+        }
+        let effort = choice
+            .effort
+            .as_deref()
+            .filter(|e| levels.iter().any(|l| l == e));
+        format!("{model} ({})", super::model_picker::effort_name(effort))
     }
 
     /// Asks again for the models of each of `agents` that offered only its CLI default, and
