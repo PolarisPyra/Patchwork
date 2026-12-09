@@ -76,6 +76,32 @@ fn answer_questions_and_resume(
 }
 
 impl Core {
+    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<(), Error> {
+        let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
+            provider::goal_command(text)
+        else {
+            return Ok(());
+        };
+        orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+        orchestration::goal::reset_stall(&self.store, chat_id)?;
+        orchestration::goal::reset_blocked(&self.store, chat_id)?;
+        let current = self.store.chat(chat_id).and_then(|chat| chat.goal);
+        let goal = if let provider::GoalCommand::Set(objective) = command {
+            orchestration::goal::new_goal(current.as_ref(), objective)
+        } else {
+            current
+                .ok_or("There is no goal to resume")?
+                .with_status(GoalStatus::Active, crate::core::system::now_ms())
+        };
+        orchestration::goal::clear_dismissal(&self.store, chat_id)?;
+        if self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) == Some(false)
+        {
+            return Err("The agent did not take the goal, so it was not set".into());
+        }
+        orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+        Ok(())
+    }
+
     fn record_goal_message(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
         let msg = user_message(text, Vec::new());
         let m = msg.clone();
@@ -317,6 +343,8 @@ impl Core {
         }
         // In a shared chat, whoever the message addresses answers it.
         self.address_room(chat_id, &text)?;
+        let defer_goal_command =
+            queue && self.runner.is_running(chat_id) && provider::is_goal_command(&text);
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.
@@ -325,27 +353,32 @@ impl Core {
         }
         // Patchwork runs the goal itself, the same for every agent: a pause or a clear is
         // answered here, and a new goal or a resume is sent as the goal's brief.
-        if matches!(
-            provider::goal_command(&text),
-            Some(provider::GoalCommand::Show)
-        ) {
+        if !defer_goal_command
+            && matches!(
+                provider::goal_command(&text),
+                Some(provider::GoalCommand::Show)
+            )
+        {
             let message = self.record_goal_message(chat_id, &text)?;
             self.record_goal_status(chat_id)?;
             return Ok(message);
         }
-        let goal_local = provider::goal_command(&text).and_then(|command| match command {
-            provider::GoalCommand::Clear => Some(self.stop_goal(chat_id).map(|()| {
-                self.send_goal(chat_id, provider::GoalRequest::Clear);
-            })),
-            provider::GoalCommand::Pause => {
-                self.pause_goal(chat_id);
-                self.send_goal(chat_id, provider::GoalRequest::Pause);
-                Some(Ok(()))
-            }
-            provider::GoalCommand::Show
-            | provider::GoalCommand::Set(_)
-            | provider::GoalCommand::Resume => None,
-        });
+        let goal_local = (!defer_goal_command)
+            .then(|| provider::goal_command(&text))
+            .flatten()
+            .and_then(|command| match command {
+                provider::GoalCommand::Clear => Some(self.stop_goal(chat_id).map(|()| {
+                    self.send_goal(chat_id, provider::GoalRequest::Clear);
+                })),
+                provider::GoalCommand::Pause => {
+                    self.pause_goal(chat_id);
+                    self.send_goal(chat_id, provider::GoalRequest::Pause);
+                    Some(Ok(()))
+                }
+                provider::GoalCommand::Show
+                | provider::GoalCommand::Set(_)
+                | provider::GoalCommand::Resume => None,
+            });
         if let Some(done) = goal_local {
             done?;
             orchestration::goal::clear_question_pause(&self.store, chat_id)?;
@@ -353,7 +386,7 @@ impl Core {
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
-        if let Some(command) = provider::goal_command(&text) {
+        if !defer_goal_command && let Some(command) = provider::goal_command(&text) {
             orchestration::goal::clear_question_pause(&self.store, chat_id)?;
             orchestration::goal::reset_stall(&self.store, chat_id)?;
             orchestration::goal::reset_blocked(&self.store, chat_id)?;
