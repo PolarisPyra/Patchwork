@@ -89,6 +89,7 @@ impl Features {
     /// Updating Patchwork on the computer from a paired device (`update.status`, `update.install`).
     pub const UPDATES: Self = Self(1 << 9);
     pub const APPROVAL_SYNC: Self = Self(1 << 10);
+    pub const EFFORT: Self = Self(1 << 11);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -103,6 +104,7 @@ impl Features {
         (Self::DELTAS, "Incremental streaming"),
         (Self::UPDATES, "Desktop updates"),
         (Self::APPROVAL_SYNC, "Approval sync & status"),
+        (Self::EFFORT, "Thinking effort"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -119,7 +121,12 @@ impl Features {
 
     /// Every feature this build supports.
     pub const ALL_CURRENT: Self = Self(
-        Self::BASELINE.0 | Self::USAGE.0 | Self::DELTAS.0 | Self::UPDATES.0 | Self::APPROVAL_SYNC.0,
+        Self::BASELINE.0
+            | Self::USAGE.0
+            | Self::DELTAS.0
+            | Self::UPDATES.0
+            | Self::APPROVAL_SYNC.0
+            | Self::EFFORT.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.

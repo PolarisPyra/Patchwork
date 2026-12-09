@@ -199,6 +199,7 @@ object Loom {
         var borderColor: Int? = null
         var press: Int? = null
         var radius = 0f
+        var flatBottom = false
         var borderWidth = 0f
         var clip = false
         var goal = false
@@ -601,6 +602,11 @@ object Loom {
                 n.dirtyBox = true
                 return
             }
+            "flat_bottom" -> {
+                n.flatBottom = value == true
+                n.dirtyBox = true
+                return
+            }
             "border_width" -> {
                 n.borderWidth = if (value == null) 0f else px(num(value, 0f)).toFloat()
                 n.dirtyBox = true
@@ -680,6 +686,12 @@ object Loom {
             "sheet" -> {
                 if (view is Flex && view.sheet == null) {
                     view.sheet = Sheet(view, n.id)
+                }
+                return
+            }
+            "closing" -> {
+                if (view is Flex && value == true) {
+                    view.sheet?.close()
                 }
                 return
             }
@@ -1006,13 +1018,22 @@ object Loom {
         }
     }
 
+    private fun round(shape: GradientDrawable, n: N) {
+        if (n.flatBottom) {
+            val r = n.radius
+            shape.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        } else {
+            shape.cornerRadius = n.radius
+        }
+    }
+
     private fun box(view: View, n: N) {
         val pressable = (n.listen and L_ACTIVATE) != 0 || (n.listen and L_KEY) != 0
         var content: Drawable? = null
         if (n.background != null || n.borderColor != null) {
             val shape = GradientDrawable()
             shape.setColor(n.background ?: Color.TRANSPARENT)
-            shape.cornerRadius = n.radius
+            round(shape, n)
             val borderColor = n.borderColor
             if (borderColor != null && n.borderWidth > 0) {
                 shape.setStroke(Math.round(n.borderWidth), borderColor)
@@ -1023,7 +1044,7 @@ object Loom {
         if (pressable && press != null && view !is EditText) {
             val mask = GradientDrawable()
             mask.setColor(Color.WHITE)
-            mask.cornerRadius = n.radius
+            round(mask, n)
             view.background = RippleDrawable(ColorStateList.valueOf(press), content, mask)
         } else if (content != null) {
             view.background = content

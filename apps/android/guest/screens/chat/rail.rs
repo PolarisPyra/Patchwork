@@ -89,8 +89,7 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
                     let state = &mut shell.screens.chat;
                     state.from = Some(row);
                     state.away = false;
-                    state.sheet = None;
-                    shell.refresh();
+                    super::close_sheet(shell);
                 }),
         );
     }

@@ -23,8 +23,6 @@ pub(super) const PLACEHOLDER: &str = "Ask anything, @ to mention, / for actions"
 /// What a new chat starts with, picked before its first message is sent.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Draft {
-    pub(crate) agent: Option<AgentKind>,
-    pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
     #[serde(default)]
     pub(crate) effort_picked: bool,
@@ -260,8 +258,6 @@ impl Composer {
             clis: AppState::get(cx).clis,
             api_providers: AppState::get(cx).api_providers,
             draft: Draft {
-                agent: None,
-                model: None,
                 effort: None,
                 effort_picked: false,
                 access: AccessMode::FullAccess,
@@ -319,19 +315,19 @@ impl Composer {
                 t.role.clone(),
             )
         } else {
-            let agent = self.draft.agent.unwrap_or(default_agent);
+            let agent = default_agent;
+            let tokens = &AppState::get(cx).settings.tokens;
+            let model = tokens.default_models.get(&agent).cloned();
             let saved = if self.draft.effort_picked {
                 None
             } else {
-                AppState::get(cx)
-                    .settings
-                    .tokens
-                    .default_effort(agent, self.draft.model.as_deref())
+                tokens
+                    .default_effort(agent, model.as_deref())
                     .map(String::from)
             };
             (
                 agent,
-                self.draft.model.clone(),
+                model,
                 saved.or_else(|| self.draft.effort.clone()),
                 self.draft.access,
                 self.draft.compact,

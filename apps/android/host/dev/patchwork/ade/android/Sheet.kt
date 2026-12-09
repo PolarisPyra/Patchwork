@@ -16,8 +16,9 @@ import kotlin.math.min
 /**
  * A panel the guest marks with a `sheet` property, which rises from the bottom of the screen
  * when it appears and follows the finger down. Let go far enough or fast enough and it slides
- * away and the guest hears `dismiss`; otherwise it settles back. The scrim is the view before
- * the panel in its parent, and fades as the panel goes.
+ * away and the guest hears `dismiss`; otherwise it settles back. The guest asks it to slide away
+ * with `closing`. When it grows it eases to its new height. The scrim is the view before the
+ * panel in its parent, and fades as the panel goes.
  */
 class Sheet(private val panel: Flex, private val id: Long) {
     private val slop: Int = ViewConfiguration.get(panel.context).scaledTouchSlop
@@ -31,17 +32,86 @@ class Sheet(private val panel: Flex, private val id: Long) {
     private var dragging = false
     private var risen = false
     private var gone = false
+    private var laidTop = 0f
+    private var rising = false
+    private var riseFrom = 0f
 
     init {
         panel.visibility = View.INVISIBLE
         panel.addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ ->
-            if (!risen && b > t) {
-                risen = true
-                panel.visibility = View.VISIBLE
-                place((b - t).toFloat())
-                settleTo(0f, RISE_MS, false)
+            if (b <= t) {
+                return@addOnLayoutChangeListener
             }
+            val top = layoutTop()
+            if (!risen) {
+                risen = true
+                laidTop = top
+                panel.visibility = View.VISIBLE
+                rise()
+                return@addOnLayoutChangeListener
+            }
+            val rose = laidTop - top
+            laidTop = top
+            if (rose <= 0f || dragging || gone) {
+                return@addOnLayoutChangeListener
+            }
+            val left = if (rising) settle?.animatedValue as? Float ?: 0f else 0f
+            if (left > MIN_LEFT) {
+                riseFrom += rose / left
+                place(panel.translationY + rose)
+                return@addOnLayoutChangeListener
+            }
+            place(panel.translationY + rose)
+            settleTo(0f, SETTLE_MS, EASE, false)
         }
+    }
+
+    /** Brings the panel up from below the window, keeping one pace when it grows on the way. */
+    private fun rise() {
+        stopSettling()
+        riseFrom = hidden()
+        place(riseFrom)
+        val animator = ValueAnimator.ofFloat(1f, 0f)
+        animator.duration = RISE_MS
+        animator.interpolator = EASE
+        animator.addUpdateListener { a -> place(riseFrom * (a.animatedValue as Float)) }
+        animator.addListener(
+            object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    rising = false
+                }
+            }
+        )
+        rising = true
+        settle = animator
+        animator.start()
+    }
+
+    /** Where the panel's top is laid out in the window, leaving out how far it is moved. */
+    private fun layoutTop(): Float {
+        val at = IntArray(2)
+        panel.getLocationInWindow(at)
+        return at[1] - panel.translationY
+    }
+
+    /** How far down the panel goes to be out of sight below the window. */
+    private fun hidden(): Float {
+        return max(panel.height.toFloat(), panel.rootView.height - layoutTop())
+    }
+
+    /** Slides the panel away, then tells the guest it is gone. */
+    fun close() {
+        if (gone) {
+            return
+        }
+        gone = true
+        dragging = false
+        tracking = false
+        if (!risen) {
+            panel.post { Loom.send(id, Loom.DISMISS, null, 0f, 0f) }
+            return
+        }
+        settleTo(hidden(), CLOSE_MS, LEAVE, true)
     }
 
     private fun scrim(): View? {
@@ -60,17 +130,18 @@ class Sheet(private val panel: Flex, private val id: Long) {
     }
 
     private fun stopSettling() {
+        rising = false
         settle?.let {
             it.cancel()
             settle = null
         }
     }
 
-    private fun settleTo(target: Float, ms: Long, away: Boolean) {
+    private fun settleTo(target: Float, ms: Long, ease: PathInterpolator, away: Boolean) {
         stopSettling()
         val animator = ValueAnimator.ofFloat(panel.translationY, target)
         animator.duration = ms
-        animator.interpolator = EASE
+        animator.interpolator = ease
         animator.addUpdateListener { a -> place(a.animatedValue as Float) }
         if (away) {
             animator.addListener(
@@ -157,9 +228,9 @@ class Sheet(private val panel: Flex, private val id: Long) {
                             (speed >= -FLING_DP && panel.translationY > height * AWAY))
                 if (away) {
                     gone = true
-                    settleTo(height, SETTLE_MS, true)
+                    settleTo(hidden(), SETTLE_MS, EASE, true)
                 } else {
-                    settleTo(0f, SETTLE_MS, false)
+                    settleTo(0f, SETTLE_MS, EASE, false)
                 }
                 return true
             }
@@ -191,9 +262,12 @@ class Sheet(private val panel: Flex, private val id: Long) {
     private companion object {
         private const val FLING_DP = 800f
         private const val AWAY = 0.3f
-        private const val RISE_MS = 300L
+        private const val RISE_MS = 320L
         private const val SETTLE_MS = 250L
-        private val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
+        private const val CLOSE_MS = 200L
+        private const val MIN_LEFT = 0.1f
+        private val EASE = PathInterpolator(0f, 0f, 0.2f, 1f)
+        private val LEAVE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
 
         /** Whether a view under `x`, `y` in `group` can scroll back up. */
         private fun scrollsUp(group: ViewGroup, x: Float, y: Float): Boolean {

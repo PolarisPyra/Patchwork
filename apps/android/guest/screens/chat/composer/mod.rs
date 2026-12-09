@@ -19,7 +19,7 @@ use crate::ui::{Ui as _, col, color, input, row, spacer};
 
 use attach::{files};
 use dock::{frame_head};
-use buttons::{send_button, add_button, model_chip};
+use buttons::{send_button, add_button, effort_chip, model_chip};
 pub(super) use attach::attach;
 pub(super) use buttons::agent_mark;
 
@@ -144,6 +144,9 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .gap(8.0)
         .with_child(add_button(cx));
     if !pill && let Some(chip) = model_chip(cx) {
+        controls = controls.with_child(chip);
+    }
+    if !pill && let Some(chip) = effort_chip(cx) {
         controls = controls.with_child(chip);
     }
     controls = controls

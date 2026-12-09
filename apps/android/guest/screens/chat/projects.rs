@@ -43,6 +43,7 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
     }
     loom_android::call("keyboard_hide", "");
     Session::load_projects(cx);
+    shell.screens.chat.closing = false;
     shell.screens.chat.sheet = Some(Sheet::Project);
     shell.refresh();
 }
@@ -50,8 +51,7 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
 fn pick(shell: &mut Shell, project_id: Option<String>, folder_id: Option<String>, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
     Session::pick_draft_location(project_id, folder_id, cx);
-    shell.screens.chat.sheet = None;
-    shell.refresh();
+    super::close_sheet(shell);
 }
 
 fn target_row(

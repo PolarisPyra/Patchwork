@@ -476,6 +476,12 @@ pub(crate) trait Ui: Sized {
         self.prop("radius", dp)
     }
 
+    /// Rounds only the top corners, as a panel resting on the bottom edge.
+    #[must_use]
+    fn flat_bottom(self) -> Self {
+        self.prop("flat_bottom", true)
+    }
+
     /// Cuts children off at the rounded corners.
     #[must_use]
     fn clip(self) -> Self {

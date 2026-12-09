@@ -89,6 +89,8 @@ pub struct Settings {
     pub terminal_shell: Option<String>,
     #[serde(default)]
     pub terminal_font_size: u32,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub default_models: std::collections::HashMap<String, String>,
 }
 
 /// An agent, as `agents.list` lists it.
@@ -127,6 +129,32 @@ pub struct ModelInfo {
     /// Superseded by a newer model.
     #[serde(default)]
     pub legacy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
+    /// The thinking level new chats on it start with, saved as its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// The params of `models.default`: makes `agent` the one new chats start on, with `model`, or
+/// its own default when `model` is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultModelParams {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The params of `models.defaultEffort`: saves the thinking level new chats on a model start
+/// with, or forgets it when `effort` is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultEffortParams {
+    pub agent: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// Where updating Patchwork on the computer stands, as `update.status` answers it.

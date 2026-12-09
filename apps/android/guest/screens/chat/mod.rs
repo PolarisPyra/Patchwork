@@ -7,6 +7,7 @@
 mod chips;
 mod commands;
 mod composer;
+mod effort;
 mod mention;
 mod messages;
 mod models;
@@ -74,6 +75,8 @@ pub(crate) enum Sheet {
         agent: String,
         legacy: bool,
     },
+    /// The thinking levels of the chat's model.
+    Effort,
     /// The chat's turns.
     Turns,
     Project,
@@ -107,6 +110,8 @@ pub(crate) struct State {
     pub(crate) plan_open: bool,
     pub(crate) queue_collapsed: bool,
     pub(crate) sheet: Option<Sheet>,
+    /// Whether the sheet is sliding away, to be dropped once it is gone.
+    pub(crate) closing: bool,
     /// Whether the messages are scrolled away from the newest.
     pub(crate) away: bool,
     /// Bumped to scroll the messages to the newest.
@@ -132,6 +137,7 @@ impl State {
         self.plan_open = false;
         self.queue_collapsed = false;
         self.sheet = None;
+        self.closing = false;
         self.away = false;
         self.from = None;
         self.older = 0;
@@ -363,7 +369,18 @@ pub(crate) fn switch_to(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
 }
 
 /// A sheet over the screen holding `rows`, with a scrim above it that closes it.
-pub(crate) fn sheet(rows: Vec<Element>, cx: &App) -> Element {
+/// Slides the sheet away, then drops it; a picture goes at once.
+pub(crate) fn close_sheet(shell: &mut Shell) {
+    let state = &mut shell.screens.chat;
+    match state.sheet {
+        Some(Sheet::Image { .. }) => state.sheet = None,
+        Some(_) => state.closing = true,
+        None => {}
+    }
+    shell.refresh();
+}
+
+pub(crate) fn sheet(rows: Vec<Element>, closing: bool, cx: &App) -> Element {
     let t = theme(cx);
     col()
         .absolute()
@@ -381,10 +398,7 @@ pub(crate) fn sheet(rows: Vec<Element>, cx: &App) -> Element {
                 .prop("bottom", 0.0_f32)
                 .bg(t.shadow)
                 .label("Close")
-                .tap(|shell, _| {
-                    shell.screens.chat.sheet = None;
-                    shell.refresh();
-                }),
+                .tap(|shell, _| close_sheet(shell)),
         )
         .with_child(
             col()
@@ -393,11 +407,14 @@ pub(crate) fn sheet(rows: Vec<Element>, cx: &App) -> Element {
                 .prop("right", 0.0_f32)
                 .prop("bottom", 0.0_f32)
                 .prop("sheet", true)
+                .prop("closing", closing)
                 .bg(t.bg_elevated)
                 .radius(radius_lg())
+                .flat_bottom()
                 .pad_bottom(16.0)
                 .on_key("dismiss", |shell, _| {
                     shell.screens.chat.sheet = None;
+                    shell.screens.chat.closing = false;
                     shell.refresh();
                 })
                 .with_child(
@@ -487,6 +504,7 @@ fn header(shell: &Shell, cx: &App) -> Element {
             cx,
             |shell, _| {
                 loom_android::call("keyboard_hide", "");
+                shell.screens.chat.closing = false;
                 shell.screens.chat.sheet = Some(Sheet::Turns);
                 shell.refresh();
             },
@@ -660,12 +678,16 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .with_child(middle)
         .with_child(composer::bottom(shell, cx));
     let mut screen = depth().bg(t.bg_app).with_child(main);
+    let closing = state.closing;
     match &state.sheet {
         Some(Sheet::Models { agent, legacy }) => {
-            screen = screen.with_child(sheet(models::rows(agent, *legacy, cx), cx));
+            screen = screen.with_child(sheet(models::rows(agent, *legacy, cx), closing, cx));
         }
-        Some(Sheet::Turns) => screen = screen.with_child(sheet(rail::rows(cx), cx)),
-        Some(Sheet::Project) => screen = screen.with_child(sheet(projects::rows(cx), cx)),
+        Some(Sheet::Effort) => screen = screen.with_child(sheet(effort::rows(cx), closing, cx)),
+        Some(Sheet::Turns) => screen = screen.with_child(sheet(rail::rows(cx), closing, cx)),
+        Some(Sheet::Project) => {
+            screen = screen.with_child(sheet(projects::rows(cx), closing, cx));
+        }
         Some(Sheet::Image { key, name }) => {
             screen = screen.with_child(image_overlay(key, name, cx));
         }
@@ -676,8 +698,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
 
 /// Takes the back gesture to put a sheet away. Returns whether it did.
 pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
-    if shell.screens.chat.sheet.take().is_some() {
-        shell.refresh();
+    if shell.screens.chat.sheet.is_some() {
+        close_sheet(shell);
         return true;
     }
     false
@@ -694,6 +716,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
     let state = &mut shell.screens.chat;
     if state.chat == open {
         state.sheet = None;
+        state.closing = false;
     } else {
         state.follow(open, false);
     }

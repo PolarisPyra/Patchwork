@@ -30,6 +30,7 @@ impl Session {
                 folder_id,
                 agent: picked.agent,
                 model: picked.model,
+                effort: picked.effort,
             });
         });
     }
@@ -138,6 +139,7 @@ impl Session {
             folder_id: draft.folder_id.clone(),
             agent: draft.agent.clone(),
             model: draft.model.clone(),
+            effort: draft.effort.clone(),
             ..NewChatParams::default()
         };
         let source = Arc::downgrade(&transport);

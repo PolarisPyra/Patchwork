@@ -28,6 +28,8 @@ const MUTATING: &[&str] = &[
     "projects.remove",
     "projects.reorder",
     "settings.set",
+    "models.defaultEffort",
+    "models.default",
     "sourceControl.",
     "worktree.",
     "checkpoint.restore",

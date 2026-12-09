@@ -138,6 +138,9 @@ pub struct UpdateChatParams {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
+    /// The chat's thinking level; empty for the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// The params of `chats.create`; what is left out comes from the settings.

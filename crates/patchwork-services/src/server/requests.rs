@@ -10,8 +10,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
-    AgentInfo, AgentParams, DesktopUpdate, DesktopUpdateState, ModelInfo, ProjectFolderInfo,
-    ProjectInfo, ProjectParams, ServerInfo, Settings,
+    AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate,
+    DesktopUpdateState, ModelInfo, ProjectFolderInfo, ProjectInfo, ProjectParams, ServerInfo,
+    Settings,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -19,8 +20,8 @@ use patchwork_protocol::chats::{
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUpdate,
     GetUsage, InstallUpdate, ListAgents, ListApprovals, ListChats, ListMessages, ListModels,
-    ListProjects, ListProviders, RemoveProject, SendTurn, SteerTurn, StopTurn, UnqueueTurn,
-    UpdateChat,
+    ListProjects, ListProviders, RemoveProject, SendTurn, SetDefaultEffort, SetDefaultModel,
+    SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -76,6 +77,10 @@ impl Core {
                 if let Some(agent) = &p.agent {
                     core.chats()
                         .set_model(&p.chat_id, agent_kind(agent)?, p.model.clone())?;
+                }
+                if let Some(effort) = &p.effort {
+                    let effort = Some(effort.as_str()).filter(|e| !e.is_empty());
+                    core.chats().set_effort(&p.chat_id, effort)?;
                 }
                 if let Some(unread) = p.unread {
                     core.chats().set_unread(&p.chat_id, unread)?;
@@ -192,6 +197,14 @@ impl Core {
                     show_thoughts: true,
                     terminal_shell: None,
                     terminal_font_size: 12,
+                    default_models: core
+                        .store()
+                        .settings()
+                        .tokens
+                        .default_models
+                        .iter()
+                        .map(|(kind, model)| (agent_id(*kind), model.clone()))
+                        .collect(),
                 })
             }),
             ListAgents::NAME => answer::<ListAgents>(params, |_| {
@@ -211,14 +224,49 @@ impl Core {
                     .collect())
             }),
             ListModels::NAME => answer::<ListModels>(params, |p: AgentParams| {
-                Ok(crate::core::provider::list_models(agent_kind(&p.agent)?)
+                let kind = agent_kind(&p.agent)?;
+                let tokens = core.settings().tokens;
+                Ok(crate::core::provider::list_models(kind)
                     .into_iter()
                     .map(|m| ModelInfo {
+                        default_effort: tokens
+                            .default_effort(kind, m.id.as_deref())
+                            .map(String::from),
                         id: m.id,
                         label: m.label,
                         legacy: m.is_legacy,
+                        efforts: m.efforts,
                     })
                     .collect())
+            }),
+            SetDefaultEffort::NAME => {
+                answer::<SetDefaultEffort>(params, |p: DefaultEffortParams| {
+                    let kind = agent_kind(&p.agent)?;
+                    core.update_settings(|s| {
+                        s.tokens.set_default_effort(kind, &p.model, p.effort);
+                    })?;
+                    core.reload_window_settings();
+                    Ok(())
+                })
+            }
+            SetDefaultModel::NAME => answer::<SetDefaultModel>(params, |p: DefaultModelParams| {
+                let kind = agent_kind(&p.agent)?;
+                core.update_settings(|s| {
+                    if s.agents.contains(&kind) {
+                        s.agents.retain(|k| *k != kind);
+                        s.agents.insert(0, kind);
+                    }
+                    match p.model {
+                        Some(model) => {
+                            s.tokens.default_models.insert(kind, model);
+                        }
+                        None => {
+                            s.tokens.default_models.remove(&kind);
+                        }
+                    }
+                })?;
+                core.reload_window_settings();
+                Ok(())
             }),
             ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
             GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
