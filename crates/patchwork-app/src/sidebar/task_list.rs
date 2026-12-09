@@ -324,7 +324,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .group(group.clone())
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
-            .pl_2p5()
+            .pl_0p5()
             .pr_1()
             .gap_1()
             .child(
