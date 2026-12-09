@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.39] - 2026-12-09
+
+## What's Changed
+* fix: apply a model's default effort when it is picked again by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/592
+* feat: effort picker on Android and a global default model synced with the phone by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/593
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.38...26.12.39
+
 ## [26.12.38] - 2026-12-09
 
 ## What's Changed
