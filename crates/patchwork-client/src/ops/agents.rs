@@ -88,11 +88,11 @@ impl Session {
                 .default_effort(&agent, model.as_deref())
                 .map(String::from);
             session.chats.update(&chat_id, |c| {
-                c.agent.clone_from(&agent);
-                c.model.clone_from(&model);
-                if saved.is_some() {
+                if saved.is_some() || c.agent != agent || c.model != model {
                     c.effort.clone_from(&saved);
                 }
+                c.agent.clone_from(&agent);
+                c.model.clone_from(&model);
             });
         });
         let params = UpdateChatParams {

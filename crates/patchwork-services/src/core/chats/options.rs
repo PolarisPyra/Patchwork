@@ -33,7 +33,11 @@ impl Core {
         if chat.agent == agent && chat.model == model && (saved.is_none() || saved == chat.effort) {
             return Ok(());
         }
-        let effort = saved.or_else(|| chat.effort.clone());
+        let effort = if chat.agent == agent && chat.model == model {
+            saved.or_else(|| chat.effort.clone())
+        } else {
+            saved
+        };
         let live = self
             .runner
             .set_choice(id, agent, model.as_deref(), effort.as_deref());
