@@ -26,6 +26,8 @@ pub struct Draft {
     pub agent: Option<String>,
     /// The model the chat is made on; the agent's default when `None`.
     pub model: Option<String>,
+    /// The thinking level the chat is made with; the model's default when `None`.
+    pub effort: Option<String>,
 }
 
 impl ChatsStore {

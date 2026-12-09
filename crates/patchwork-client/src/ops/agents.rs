@@ -3,9 +3,11 @@
 use gpui::{App, BorrowAppContext as _};
 use patchwork_domain::provider::AgentKind;
 use patchwork_protocol::NoParams;
-use patchwork_protocol::app::AgentParams;
+use patchwork_protocol::app::{AgentParams, DefaultEffortParams, DefaultModelParams};
 use patchwork_protocol::chats::UpdateChatParams;
-use patchwork_protocol::methods::{GetSettings, ListAgents, ListModels, UpdateChat};
+use patchwork_protocol::methods::{
+    GetSettings, ListAgents, ListModels, SetDefaultEffort, SetDefaultModel, UpdateChat,
+};
 
 use crate::session::Session;
 
@@ -20,6 +22,7 @@ impl Session {
         Self::call_then::<GetSettings>(NoParams {}, cx, |session, answer| {
             if let Ok(settings) = answer {
                 session.agents.default_agent = Some(settings.default_agent);
+                session.agents.default_models = settings.default_models;
             }
         });
     }
@@ -32,6 +35,19 @@ impl Session {
         if (agents.models.contains_key(&agent) && !refreshes) || agents.loading.contains(&agent) {
             return;
         }
+        Self::fetch_models(agent, cx);
+    }
+
+    /// Loads the models agent `agent` offers again, unless they are on their way, so the
+    /// defaults saved on the computer show.
+    pub fn refresh_models(agent: String, cx: &mut App) {
+        if Self::get(cx).agents.loading.contains(&agent) {
+            return;
+        }
+        Self::fetch_models(agent, cx);
+    }
+
+    fn fetch_models(agent: String, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
             session.agents.loading.insert(agent.clone());
         });
@@ -58,6 +74,7 @@ impl Session {
             if let Some(draft) = session.chats.draft.as_mut() {
                 draft.agent = Some(agent);
                 draft.model = model;
+                draft.effort = None;
             }
         });
     }
@@ -66,15 +83,94 @@ impl Session {
     /// loads the chats again.
     pub fn set_chat_model(chat_id: String, agent: String, model: Option<String>, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
+            let saved = session
+                .agents
+                .default_effort(&agent, model.as_deref())
+                .map(String::from);
             session.chats.update(&chat_id, |c| {
                 c.agent.clone_from(&agent);
                 c.model.clone_from(&model);
+                if saved.is_some() {
+                    c.effort.clone_from(&saved);
+                }
             });
         });
         let params = UpdateChatParams {
             chat_id,
             agent: Some(agent),
             model,
+            ..Default::default()
+        };
+        Self::change::<UpdateChat>(params, cx);
+    }
+
+    /// Makes agent `agent` and model `model` what new chats start on, on every device; `None`
+    /// for the agent's own default. The draft follows it.
+    pub fn set_default_model(agent: String, model: Option<String>, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.agents.default_agent = Some(agent.clone());
+            match &model {
+                Some(model) => {
+                    session
+                        .agents
+                        .default_models
+                        .insert(agent.clone(), model.clone());
+                }
+                None => {
+                    session.agents.default_models.remove(&agent);
+                }
+            }
+            if let Some(draft) = session.chats.draft.as_mut() {
+                draft.agent = None;
+                draft.model = None;
+                draft.effort = None;
+            }
+        });
+        let params = DefaultModelParams { agent, model };
+        Self::change::<SetDefaultModel>(params, cx);
+    }
+
+    /// Saves `effort` as the thinking level new chats on model `model` of agent `agent` start
+    /// with, or forgets it when `None`.
+    pub fn set_default_effort(agent: String, model: String, effort: Option<String>, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(models) = session.agents.models.get_mut(&agent)
+                && let Some(entry) = models
+                    .iter_mut()
+                    .find(|m| m.id.as_deref() == Some(model.as_str()))
+            {
+                entry.default_effort.clone_from(&effort);
+            }
+        });
+        let params = DefaultEffortParams {
+            agent,
+            model,
+            effort,
+        };
+        Self::change::<SetDefaultEffort>(params, cx);
+    }
+
+    /// Picks the thinking level the chat being drafted is made with; `None` for the model's
+    /// default.
+    pub fn pick_draft_effort(effort: Option<String>, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(draft) = session.chats.draft.as_mut() {
+                draft.effort = effort;
+            }
+        });
+    }
+
+    /// Sets chat `chat_id`'s thinking level, `None` for its agent's default. The list shows it
+    /// at once, and a refusal loads the chats again.
+    pub fn set_chat_effort(chat_id: String, effort: Option<String>, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session
+                .chats
+                .update(&chat_id, |c| c.effort.clone_from(&effort));
+        });
+        let params = UpdateChatParams {
+            chat_id,
+            effort: Some(effort.unwrap_or_default()),
             ..Default::default()
         };
         Self::change::<UpdateChat>(params, cx);

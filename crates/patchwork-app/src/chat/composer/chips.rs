@@ -234,8 +234,23 @@ impl Composer {
         let Some(id) = chat else {
             match pick {
                 Pick::Model(agent, model) => {
-                    self.draft.agent = Some(agent);
-                    self.draft.model = model;
+                    let core = Arc::clone(AppState::get(cx).core());
+                    let saved = core.update_settings(|s| {
+                        s.agents.retain(|k| *k != agent);
+                        s.agents.insert(0, agent);
+                        match model {
+                            Some(model) => {
+                                s.tokens.default_models.insert(agent, model);
+                            }
+                            None => {
+                                s.tokens.default_models.remove(&agent);
+                            }
+                        }
+                    });
+                    if let Err(e) = saved {
+                        AppState::set_error(cx, Some(e.to_string()));
+                    }
+                    AppState::update(cx, AppState::reload_settings);
                     self.draft.effort_picked = false;
                 }
                 Pick::Effort(effort) => {

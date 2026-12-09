@@ -11,6 +11,8 @@ pub struct AgentsStore {
     pub list: Vec<AgentInfo>,
     /// The agent new chats start on, by its id, once the settings load.
     pub default_agent: Option<String>,
+    /// The model new chats on each agent start with, by agent id, once the settings load.
+    pub default_models: HashMap<String, String>,
     /// The models each agent offers, by agent id, its default first.
     pub models: HashMap<String, Vec<ModelInfo>>,
     /// Agent ids whose models are on their way.
@@ -29,9 +31,26 @@ impl AgentsStore {
             .or_else(|| self.list.first().map(|agent| agent.id.as_str()))
     }
 
+    /// The model new chats on agent `id` start with, when one is saved.
+    #[must_use]
+    pub fn default_model(&self, id: &str) -> Option<&str> {
+        self.default_models.get(id).map(String::as_str)
+    }
+
     /// The models agent `id` offers, once loaded.
     #[must_use]
     pub fn models(&self, id: &str) -> Option<&[ModelInfo]> {
         self.models.get(id).map(Vec::as_slice)
+    }
+
+    /// The thinking level saved as model `model`'s default on agent `agent`, once loaded.
+    #[must_use]
+    pub fn default_effort(&self, agent: &str, model: Option<&str>) -> Option<&str> {
+        let model = model?;
+        self.models(agent)?
+            .iter()
+            .find(|m| m.id.as_deref() == Some(model))?
+            .default_effort
+            .as_deref()
     }
 }

@@ -4,7 +4,7 @@ use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::{Haptic, agent_kind, haptic, model_name};
 use patchwork_domain::provider::{Logo};
-use crate::screens::chat::{State, gate, models, running};
+use crate::screens::chat::{State, effort, gate, models, running};
 use crate::ui::{Ui as _, color, icon, row, text};
 
 use super::send::{send};
@@ -113,6 +113,40 @@ pub(super) fn model_chip(cx: &App) -> Option<Element> {
             .tap(|shell, cx| {
                 haptic(Haptic::VirtualKey, cx);
                 models::open(shell, cx);
+            }),
+    )
+}
+
+/// The chip naming the chat's thinking level, which opens the effort picker; none when the
+/// model takes no level.
+pub(super) fn effort_chip(cx: &App) -> Option<Element> {
+    let t = theme(cx);
+    if effort::levels(cx).is_empty() {
+        return None;
+    }
+    Some(
+        row()
+            .with_key("effort")
+            .h(DISC)
+            .pad_h(12.0)
+            .gap(6.0)
+            .radius(DISC / 2.0)
+            .bg(t.bg_selected_muted)
+            .press(t.bg_hover)
+            .label("Choose effort")
+            .with_child(icon("gauge", QUIET_GLYPH, t.text))
+            .with_child(
+                text(effort::label(cx))
+                    .size(fs_sm())
+                    .fg(t.text)
+                    .lines(1)
+                    .max_w(120.0),
+            )
+            .tap(|shell, cx| {
+                if gate(shell, "change effort", Features::EFFORT, cx) {
+                    haptic(Haptic::VirtualKey, cx);
+                    effort::open(shell, cx);
+                }
             }),
     )
 }

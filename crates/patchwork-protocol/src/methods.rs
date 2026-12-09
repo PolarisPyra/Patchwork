@@ -5,8 +5,8 @@
 
 use crate::{Method, NoParams};
 use crate::app::{
-    AgentInfo, AgentParams, DesktopUpdate, ModelInfo, ProjectInfo, ProjectParams, ServerInfo,
-    Settings,
+    AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
+    ProjectInfo, ProjectParams, ServerInfo, Settings,
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
@@ -97,6 +97,15 @@ method!(
 method!(
     /// `models.list`: the models one agent offers, its default first.
     ListModels, "models.list", AgentParams, Vec<ModelInfo>
+);
+method!(
+    /// `models.defaultEffort`: saves or forgets the thinking level new chats on a model start
+    /// with.
+    SetDefaultEffort, "models.defaultEffort", DefaultEffortParams, ()
+);
+method!(
+    /// `models.default`: makes an agent and model what new chats start on.
+    SetDefaultModel, "models.default", DefaultModelParams, ()
 );
 method!(
     /// `auth.devices`: the paired devices, newest first.

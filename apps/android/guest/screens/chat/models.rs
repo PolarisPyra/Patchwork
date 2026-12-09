@@ -3,12 +3,12 @@
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_client::Session;
+use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_lg, fs_md, fs_sm, radius_lg, theme};
-use crate::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, haptic};
+use crate::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, compat, haptic};
 use patchwork_protocol::app::ModelInfo;
 
-use super::Sheet;
+use super::{Sheet, close_sheet};
 use super::composer::agent_mark;
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, icon, row, scroll, spacer, text};
@@ -35,11 +35,12 @@ pub(super) fn choice(cx: &App) -> Option<(ModelTarget, String, Option<String>)> 
         ));
     }
     let draft = session.chats.draft.as_ref()?;
-    let agent = draft
-        .agent
-        .clone()
-        .or_else(|| session.agents.fallback().map(str::to_owned))?;
-    Some((ModelTarget::Draft, agent, draft.model.clone()))
+    if let Some(agent) = draft.agent.clone() {
+        return Some((ModelTarget::Draft, agent, draft.model.clone()));
+    }
+    let agent = session.agents.fallback()?.to_owned();
+    let model = session.agents.default_model(&agent).map(str::to_owned);
+    Some((ModelTarget::Draft, agent, model))
 }
 
 /// Shows agent `agent`'s models in the sheet, loading them when they are not yet.
@@ -59,6 +60,7 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
     };
     loom_android::call("keyboard_hide", "");
     Session::load_agents(cx);
+    shell.screens.chat.closing = false;
     browse(shell, agent, cx);
 }
 
@@ -66,12 +68,16 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
 fn pick(shell: &mut Shell, agent: String, model: Option<String>, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
     match choice(cx).map(|(target, _, _)| target) {
+        Some(ModelTarget::Draft)
+            if compat::check("save a default model", Features::EFFORT, cx).is_none() =>
+        {
+            Session::set_default_model(agent, model, cx);
+        }
         Some(ModelTarget::Draft) => Session::pick_draft_model(agent, model, cx),
         Some(ModelTarget::Chat(id)) => Session::set_chat_model(id, agent, model, cx),
         None => {}
     }
-    shell.screens.chat.sheet = None;
-    shell.refresh();
+    close_sheet(shell);
 }
 
 /// The models to list for agent `id`: the loaded ones, or the default alone when the Patchwork
@@ -86,6 +92,8 @@ fn listed(id: &str, cx: &App) -> Option<Vec<ModelInfo>> {
             id: None,
             label: "Default".into(),
             legacy: false,
+            efforts: None,
+            default_effort: None,
         }]
     })
 }
