@@ -25,15 +25,15 @@ impl Core {
         if chat.agent != agent && self.runner.is_running(id) {
             return Err("The agent can't change while a reply is running".into());
         }
-        if chat.agent == agent && chat.model == model {
-            return Ok(());
-        }
-        let effort = self
+        let saved = self
             .settings()
             .tokens
             .default_effort(agent, model.as_deref())
-            .map(String::from)
-            .or_else(|| chat.effort.clone());
+            .map(String::from);
+        if chat.agent == agent && chat.model == model && (saved.is_none() || saved == chat.effort) {
+            return Ok(());
+        }
+        let effort = saved.or_else(|| chat.effort.clone());
         let live = self
             .runner
             .set_choice(id, agent, model.as_deref(), effort.as_deref());
