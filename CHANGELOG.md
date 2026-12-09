@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.41] - 2026-12-09
+
+## What's Changed
+* feat: mark where a chat's model or effort changed in the transcript by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/595
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.40...26.12.41
+
 ## [26.12.40] - 2026-12-09
 
 ## What's Changed
