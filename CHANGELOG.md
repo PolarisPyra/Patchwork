@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.38] - 2026-12-09
+
+## What's Changed
+* fix: paint the turn rail preview over the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/589
+* feat: save a default reasoning effort per model by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/591
+* feat: use regular Phosphor icons for the desktop composer's send and stop buttons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/590
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.37...26.12.38
+
 ## [26.12.37] - 2026-12-08
 
 ## What's Changed
