@@ -200,7 +200,7 @@ impl Composer {
                         .rounded_full()
                         .bg(bg)
                         .text_color(t.text)
-                        .child(icon(IconName::StopFill, 16.))
+                        .child(icon(IconName::Stop, 16.))
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(crate::chat::host::ChatEvent::Stop);
                         })),
@@ -337,7 +337,7 @@ impl Composer {
             .flex()
             .items_center()
             .justify_center()
-            .child(icon(IconName::ArrowUpBold, 16.));
+            .child(icon(IconName::ArrowUp, 16.));
         let glyph_el = if self.motion.send_seq > 0 {
             glyph_el
                 .with_animation(
