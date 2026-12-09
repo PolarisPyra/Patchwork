@@ -28,7 +28,12 @@ impl Core {
         if chat.agent == agent && chat.model == model {
             return Ok(());
         }
-        let effort = chat.effort.clone();
+        let effort = self
+            .settings()
+            .tokens
+            .default_effort(agent, model.as_deref())
+            .map(String::from)
+            .or_else(|| chat.effort.clone());
         let live = self
             .runner
             .set_choice(id, agent, model.as_deref(), effort.as_deref());

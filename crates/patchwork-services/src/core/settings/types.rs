@@ -476,6 +476,8 @@ pub struct TokenSettings {
     pub antigravity_compact_window: u64,
     /// Model for new tasks, per agent. A missing agent uses the CLI's own default.
     pub default_models: HashMap<AgentKind, String>,
+    /// Effort for new chats on a model, per agent and model id.
+    pub default_efforts: HashMap<AgentKind, HashMap<String, String>>,
     /// Names a new chat or task with a title its provider writes from the first message,
     /// rather than that message's first line.
     pub generate_titles: bool,
@@ -499,6 +501,7 @@ impl Default for TokenSettings {
             opencode_compact_window: 0,
             antigravity_compact_window: 0,
             default_models: HashMap::new(),
+            default_efforts: HashMap::new(),
             generate_titles: true,
             title_model: None,
             titles_local_only: false,
@@ -507,6 +510,34 @@ impl Default for TokenSettings {
 }
 
 impl TokenSettings {
+    /// The effort saved as `model`'s default on `agent`.
+    #[must_use]
+    pub fn default_effort(&self, agent: AgentKind, model: Option<&str>) -> Option<&str> {
+        self.default_efforts
+            .get(&agent)?
+            .get(model?)
+            .map(String::as_str)
+    }
+
+    /// Saves `effort` as `model`'s default on `agent`, or forgets it when None.
+    pub fn set_default_effort(&mut self, agent: AgentKind, model: &str, effort: Option<String>) {
+        match effort {
+            Some(effort) => {
+                self.default_efforts
+                    .entry(agent)
+                    .or_default()
+                    .insert(model.to_string(), effort);
+            }
+            None => {
+                if let Some(models) = self.default_efforts.get_mut(&agent) {
+                    models.remove(model);
+                    if models.is_empty() {
+                        self.default_efforts.remove(&agent);
+                    }
+                }
+            }
+        }
+    }
     /// The context size at which `agent` compacts by default; 0 leaves it to the agent.
     #[must_use]
     pub fn compact_window(&self, agent: AgentKind) -> u64 {
