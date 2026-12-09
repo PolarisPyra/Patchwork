@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.42] - 2026-12-09
+
+## What's Changed
+* feat(sidebar): improve chat and project management by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/597
+* feat(chat): switch Claude model during a reply by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/596
+* fix(chat): preserve fallback chat titles by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/598
+* fix(sidebar): align project chevrons with section headers by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/599
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.41...26.12.42
+
 ## [26.12.41] - 2026-12-09
 
 ## What's Changed
