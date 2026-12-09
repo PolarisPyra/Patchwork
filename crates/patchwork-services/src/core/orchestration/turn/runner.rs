@@ -321,8 +321,8 @@ impl Runner {
         });
     }
 
-    /// Hands the chat's new model and effort to its Antigravity agent, which takes them at its
-    /// next reply. False when the chat's agent needs a new process for them.
+    /// Hands the chat's new model and effort to agents that can change them while running.
+    /// False when the chat's agent needs a new process for them.
     pub(crate) fn set_choice(
         &self,
         chat_id: &str,
@@ -331,7 +331,25 @@ impl Runner {
         effort: Option<&str>,
     ) -> bool {
         self.with_turn(chat_id, |turn| {
-            if turn.agent != provider::AgentKind::Antigravity || agent != turn.agent {
+            if agent != turn.agent {
+                return false;
+            }
+            if turn.agent == provider::AgentKind::Claude {
+                let model_changed = turn.settings.locked().model.as_deref() != model;
+                let effort_changed = turn.settings.locked().effort.as_deref() != effort;
+                if model_changed && !write_line(&turn.stdin, &provider::claude::set_model(model)) {
+                    return false;
+                }
+                if effort_changed && !write_line(&turn.stdin, &provider::claude::set_effort(effort))
+                {
+                    return false;
+                }
+                let mut settings = turn.settings.locked();
+                settings.model = model.map(str::to_owned);
+                settings.effort = effort.map(str::to_owned);
+                return true;
+            }
+            if turn.agent != provider::AgentKind::Antigravity {
                 return false;
             }
             let mut settings = turn.settings.locked();
