@@ -244,9 +244,10 @@ impl Composer {
             .and_then(|chat| chat.goal.as_ref())
             .is_some_and(|goal| goal_runs(goal.status));
         let agent = picks.agent;
+        let runs_on = self.runs_on(agent, picks.model.as_deref());
         let model_label = self
             .models_of(agent)
-            .and_then(|list| list.iter().find(|m| m.id == picks.model))
+            .and_then(|list| list.iter().find(|m| m.id.as_deref() == runs_on))
             .map(|m| m.label.clone())
             .or_else(|| picks.model.clone())
             .unwrap_or_else(|| "Default".into());

@@ -46,10 +46,9 @@ impl AgentsStore {
     /// The thinking level saved as model `model`'s default on agent `agent`, once loaded.
     #[must_use]
     pub fn default_effort(&self, agent: &str, model: Option<&str>) -> Option<&str> {
-        let model = model?;
         self.models(agent)?
             .iter()
-            .find(|m| m.id.as_deref() == Some(model))?
+            .find(|m| m.id.as_deref() == model)?
             .default_effort
             .as_deref()
     }

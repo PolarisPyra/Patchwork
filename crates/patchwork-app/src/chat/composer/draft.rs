@@ -289,6 +289,22 @@ impl Composer {
         self.models.get(&kind).map(Vec::as_slice)
     }
 
+    /// The model `model` of `kind` runs on: itself, or for the agent's default, the model its CLI
+    /// names as default.
+    pub(super) fn runs_on<'a>(
+        &'a self,
+        kind: AgentKind,
+        model: Option<&'a str>,
+    ) -> Option<&'a str> {
+        model.or_else(|| {
+            self.models_of(kind)?
+                .iter()
+                .find(|m| m.id.is_none())?
+                .default_model
+                .as_deref()
+        })
+    }
+
     /// Asks again for the models of each of `agents` that offered only its CLI default, and
     /// always for the API agent, whose providers can change while the app runs.
     ///
@@ -318,17 +334,17 @@ impl Composer {
             let agent = default_agent;
             let tokens = &AppState::get(cx).settings.tokens;
             let model = tokens.default_models.get(&agent).cloned();
-            let saved = if self.draft.effort_picked {
-                None
+            let effort = if self.draft.effort_picked {
+                self.draft.effort.clone()
             } else {
                 tokens
-                    .default_effort(agent, model.as_deref())
+                    .default_effort(agent, self.runs_on(agent, model.as_deref()))
                     .map(String::from)
             };
             (
                 agent,
                 model,
-                saved.or_else(|| self.draft.effort.clone()),
+                effort,
                 self.draft.access,
                 self.draft.compact,
                 self.draft.role.clone(),
@@ -357,16 +373,18 @@ impl Composer {
     pub fn new_chat(&self, project_id: Option<String>, settings: &Settings) -> NewChat {
         let agent = settings.default_agent();
         let model = settings.tokens.default_models.get(&agent).cloned();
-        let effort = settings
-            .tokens
-            .default_effort(agent, model.as_deref())
-            .map(String::from)
-            .or_else(|| {
-                self.draft
-                    .effort
-                    .clone()
-                    .filter(|e| agent.model_efforts(None, self.models_of(agent)).contains(e))
-            });
+        let effort = if self.draft.effort_picked {
+            self.draft.effort.clone().filter(|e| {
+                agent
+                    .model_efforts(model.as_deref(), self.models_of(agent))
+                    .contains(e)
+            })
+        } else {
+            settings
+                .tokens
+                .default_effort(agent, self.runs_on(agent, model.as_deref()))
+                .map(String::from)
+        };
         NewChat {
             id: None,
             project_id,

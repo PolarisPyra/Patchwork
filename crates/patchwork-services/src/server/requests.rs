@@ -230,7 +230,7 @@ impl Core {
                     .into_iter()
                     .map(|m| ModelInfo {
                         default_effort: tokens
-                            .default_effort(kind, m.id.as_deref())
+                            .default_effort(kind, m.id.as_deref().or(m.default_model.as_deref()))
                             .map(String::from),
                         id: m.id,
                         label: m.label,
@@ -387,9 +387,15 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         .model
         .or_else(|| settings.tokens.default_models.get(&agent).cloned());
     let effort = new.effort.or_else(|| {
+        let runs_on = model.clone().or_else(|| {
+            crate::core::provider::list_models(agent)
+                .into_iter()
+                .find(|m| m.id.is_none())
+                .and_then(|m| m.default_model)
+        });
         settings
             .tokens
-            .default_effort(agent, model.as_deref())
+            .default_effort(agent, runs_on.as_deref())
             .map(String::from)
     });
     // Announced as starting a chat elsewhere is, so the window and other clients list it.
