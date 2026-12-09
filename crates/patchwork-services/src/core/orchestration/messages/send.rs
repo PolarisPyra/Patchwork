@@ -147,18 +147,45 @@ impl Core {
         };
         std::thread::spawn(move || {
             let first_line = title_from(&text);
-            let generated = if !enabled || first_line.starts_with('/') || text.trim().is_empty() {
-                None
-            } else {
-                title::generate(&text, agent, model.as_deref(), &writer)
+            let Some(strong) = core.upgrade() else {
+                return;
             };
-            let generated = generated.unwrap_or(first_line);
+            let mut fallback_saved = false;
+            if !first_line.is_empty() {
+                let saved = strong.store.update_chat(&chat_id, |t| {
+                    if t.title == placeholder {
+                        t.title.clone_from(&first_line);
+                        fallback_saved = true;
+                    }
+                });
+                if let Err(e) = &saved {
+                    log::warn!(chat:% = chat_id, error:% = e; "could not save the title of {{chat}}: {{error}}");
+                }
+                if fallback_saved && saved.is_ok() {
+                    strong.emit(ChatEventEnvelope {
+                        chat_id: chat_id.clone(),
+                        event: ChatEvent::TitleUpdated {
+                            title: first_line.clone(),
+                        },
+                    });
+                }
+            }
+            if !enabled || first_line.starts_with('/') || text.trim().is_empty() {
+                return;
+            }
+            drop(strong);
+            let Some(generated) = title::generate(&text, agent, model.as_deref(), &writer) else {
+                return;
+            };
+            if generated == first_line {
+                return;
+            }
             let Some(core) = core.upgrade() else {
                 return;
             };
             let mut renamed = false;
             let saved = core.store.update_chat(&chat_id, |t| {
-                if t.title == placeholder {
+                if t.title == first_line {
                     t.title.clone_from(&generated);
                     renamed = true;
                 }
