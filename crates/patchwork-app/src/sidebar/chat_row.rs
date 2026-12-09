@@ -14,7 +14,6 @@ use patchwork_client::local::core::worktree::WorktreeMark;
 use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_ui::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
-use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use patchwork_ui::text::{display_title, format_relative};
 use patchwork_ui::icons::{IconName, icon};
@@ -77,9 +76,9 @@ pub(crate) fn plain_tree_row(
         .aria_expanded(open)
         .aria_selected(picked)
         .relative()
-        .mx_1()
-        .mb_0p5()
-        .h(px(patchwork_ui::roomy(28.)))
+        .mx_2()
+        .mb_0()
+        .h(px(patchwork_ui::roomy(24.)))
         .flex_none()
         .flex()
         .items_center()
@@ -94,7 +93,8 @@ pub(crate) fn plain_tree_row(
 pub(crate) fn plus_button(id: &str, label: String) -> Button {
     patchwork_ui::button(SharedString::from(format!("reveal:{id}")))
         .ghost()
-        .small()
+        .size_6()
+        .p_0()
         .icon(IconName::Plus)
         .tooltip(label.clone())
         .accessibility_label(label)
@@ -146,6 +146,10 @@ pub(crate) fn waits_for_approval(th: &Chat) -> bool {
             .iter()
             .any(|a| a.status == ApprovalStatus::Pending)
     })
+}
+
+pub(crate) fn needs_attention(th: &Chat) -> bool {
+    waits_for_approval(th) || th.standing() == Standing::Failed || th.unread
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,9 +233,9 @@ pub(crate) fn chat_row(
     let status = RowStatus::of(th, picked);
     let title = display_title(&th.title);
     let pl = match depth {
-        0 => 6.,
-        1 => 14.,
-        _ => 26.,
+        0 => 10.,
+        1 => 34.,
+        _ => 50.,
     };
     let group = SharedString::from(format!("row:{}", th.id));
     let id = th.id.clone();
@@ -240,6 +244,7 @@ pub(crate) fn chat_row(
         w.hovered_row.as_deref() == Some(th.id.as_str()),
         th.id.clone(),
     );
+    let show_actions = hovered || w.is_cursor(&target);
     let (fill, hover) = if picked {
         (t.bg_accent_soft, t.tree_selected)
     } else if w.is_cursor(&target) {
@@ -272,6 +277,7 @@ pub(crate) fn chat_row(
         .line_height(px(fs_sm()))
         .text_color(if picked { t.text_muted } else { t.text_subtle })
         .font_features(tabular_figures())
+        .flex_none()
         .child(format_relative(at))
         .into_any_element();
     let pick = target.clone();
@@ -349,13 +355,13 @@ pub(crate) fn chat_row(
         .aria_level(depth + 1)
         .aria_selected(picked)
         .aria_label(label)
-        .h(px(patchwork_ui::roomy(28.)))
+        .h(px(patchwork_ui::roomy(24.)))
         .flex_none()
         .flex()
         .items_center()
         .gap_1p5()
-        .mx_1()
-        .mb_0p5()
+        .mx_2()
+        .mb_0()
         .pl(px(pl))
         .pr_1p5()
         .rounded(px(radius_sm()))
@@ -404,14 +410,22 @@ pub(crate) fn chat_row(
         .child(
             div()
                 .relative()
-                .w_7()
+                .w_12()
                 .h_5()
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_end()
-                .when(!hovered, |s| {
-                    s.child(div().flex().items_center().child(state))
+                .when(!show_actions, |s| {
+                    s.child(
+                        div()
+                            .w_5()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(state),
+                    )
                 })
                 .child(
                     div()
@@ -419,7 +433,17 @@ pub(crate) fn chat_row(
                         .inset_0()
                         .flex()
                         .items_center()
+                        .gap_1()
                         .justify_end()
+                        .when(show_actions, |s| {
+                            s.child(w.menu_button(
+                                &th.id,
+                                target.clone(),
+                                format!("Actions for {title}"),
+                                &t,
+                                cx,
+                            ))
+                        })
                         .child(
                             patchwork_ui::button(SharedString::from(format!("archive:{}", th.id)))
                                 .ghost()

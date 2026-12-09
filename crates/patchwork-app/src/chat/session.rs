@@ -410,6 +410,7 @@ impl Workspace {
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         AppState::update(cx, AppState::reload_chats);
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
+            let old_project = self.chat.as_ref().and_then(|chat| chat.project_id.clone());
             // While the chat's tool outputs are read in, it is taken as it is held, so the
             // read stays off the UI thread.
             if self.outputs_loading.as_deref() == Some(id.as_str()) {
@@ -426,6 +427,14 @@ impl Workspace {
                     }
                     Err(_) => self.close_chat(cx),
                 }
+            }
+            if self.chat.as_ref().and_then(|chat| chat.project_id.clone()) != old_project
+                && let Some(chat) = self.chat.as_ref()
+            {
+                self.remember_project(chat.project_id.clone(), cx);
+                self.load_git(cx);
+                self.load_worktree(cx);
+                self.sync_panel(cx);
             }
         }
         self.reload_pane_chats();

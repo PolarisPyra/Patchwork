@@ -71,7 +71,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
             )
         });
 
-    let mut groups = div().mx(px(-8.)).flex_none();
+    let mut groups = div().mx(px(-patchwork_ui::roomy(4.))).flex_none();
     if !chats.is_empty() {
         let mut rows = Vec::new();
         for th in &chats {
@@ -157,8 +157,9 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .gap(px(1.))
         .size_full()
         .p_2()
+        .pl_1()
         // Rows end where the Tasks tree's do.
-        .pr(px(8. + TREE_GUTTER))
+        .pr(px(patchwork_ui::roomy(4.) + TREE_GUTTER))
         .when(empty, |s| {
             s.child(empty_row("Nothing archived", &t).mt(px(-10.)).px_1())
         })

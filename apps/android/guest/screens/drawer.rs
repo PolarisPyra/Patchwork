@@ -33,6 +33,10 @@ pub(crate) struct State {
     query: String,
     /// Bumped to put `query` into the field.
     seq: u64,
+    /// Whether the unassigned chats are folded away.
+    chats_folded: bool,
+    /// Whether the project groups are folded away.
+    projects_folded: bool,
     /// The projects whose chats a tap on their heading folded away.
     folded: HashSet<Option<String>>,
     folded_folders: HashSet<String>,
@@ -89,6 +93,74 @@ fn heading(words: &str, t: &Theme) -> Element {
         .pad_h(12.0)
         .pad_top(12.0)
         .pad_bottom(4.0)
+}
+
+fn chats_heading(folded: bool, t: &Theme) -> Element {
+    let label = if folded {
+        "Expand chats"
+    } else {
+        "Collapse chats"
+    };
+    row()
+        .with_key("chats-heading")
+        .h(HEADING)
+        .pad_h(12.0)
+        .gap(4.0)
+        .label(label)
+        .with_child(
+            icon(
+                if folded { "caret-right" } else { "caret-down" },
+                12.0,
+                t.text_muted,
+            )
+            .label(if folded { "Collapsed" } else { "Expanded" }),
+        )
+        .with_child(
+            text("CHATS")
+                .size(fs_sm())
+                .bold()
+                .fg(t.text_subtle)
+                .lines(1)
+                .grow(1.0),
+        )
+        .tap(|shell, _| {
+            shell.screens.drawer.chats_folded = !shell.screens.drawer.chats_folded;
+            shell.refresh();
+        })
+}
+
+fn projects_heading(folded: bool, t: &Theme) -> Element {
+    let label = if folded {
+        "Expand projects"
+    } else {
+        "Collapse projects"
+    };
+    row()
+        .with_key("projects-heading")
+        .h(HEADING)
+        .pad_h(12.0)
+        .gap(4.0)
+        .label(label)
+        .with_child(
+            icon(
+                if folded { "caret-right" } else { "caret-down" },
+                12.0,
+                t.text_muted,
+            )
+            .label(if folded { "Collapsed" } else { "Expanded" }),
+        )
+        .with_child(
+            text("PROJECTS")
+                .size(fs_sm())
+                .bold()
+                .fg(t.text_subtle)
+                .lines(1)
+                .grow(1.0),
+        )
+        .tap(|shell, _| {
+            shell.screens.drawer.projects_folded = !shell.screens.drawer.projects_folded;
+            shell.refresh();
+        })
 }
 
 /// A row of the menu, `ROW` tall with rounded corners.
@@ -200,6 +272,9 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
     let session = Session::get(cx);
     let query = state.query.trim();
     if pick == Pick::Projects {
+        if state.projects_folded && query.is_empty() {
+            return Vec::new();
+        }
         return session
             .projects
             .list
@@ -215,27 +290,33 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
             .collect();
     }
     let parts = groups(&session.chats.list, &session.projects.list);
-    let mut ids: Vec<String> = parts.chats.iter().map(|chat| chat.id.clone()).collect();
-    for group in &parts.projects {
-        let GroupKey::Project(id) = &group.key;
-        if !state.folded.contains(id) {
-            let folder_ids: HashSet<&str> = id
-                .as_deref()
-                .and_then(|pid| session.projects.find(pid))
-                .map(|p| p.folders.iter().map(|f| f.id.as_str()).collect())
-                .unwrap_or_default();
-            ids.extend(
-                group
-                    .chats
-                    .iter()
-                    .filter(|chat| {
-                        chat.folder_id
-                            .as_deref()
-                            .filter(|fid| folder_ids.contains(*fid))
-                            .is_none_or(|fid| !state.folded_folders.contains(fid))
-                    })
-                    .map(|chat| chat.id.clone()),
-            );
+    let mut ids: Vec<String> = if state.chats_folded {
+        Vec::new()
+    } else {
+        parts.chats.iter().map(|chat| chat.id.clone()).collect()
+    };
+    if !state.projects_folded {
+        for group in &parts.projects {
+            let GroupKey::Project(id) = &group.key;
+            if !state.folded.contains(id) {
+                let folder_ids: HashSet<&str> = id
+                    .as_deref()
+                    .and_then(|pid| session.projects.find(pid))
+                    .map(|p| p.folders.iter().map(|f| f.id.as_str()).collect())
+                    .unwrap_or_default();
+                ids.extend(
+                    group
+                        .chats
+                        .iter()
+                        .filter(|chat| {
+                            chat.folder_id
+                                .as_deref()
+                                .filter(|fid| folder_ids.contains(*fid))
+                                .is_none_or(|fid| !state.folded_folders.contains(fid))
+                        })
+                        .map(|chat| chat.id.clone()),
+                );
+            }
         }
     }
     ids
@@ -571,87 +652,91 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
     };
     let projects_only = state.picking == Some(Pick::Projects);
     if !parts.chats.is_empty() && !projects_only {
-        body.push(heading("Chats", t).with_key("chats-heading"));
-        body.extend(parts.chats.iter().map(|chat| row_of(chat)));
+        body.push(chats_heading(state.chats_folded, t));
+        if !state.chats_folded {
+            body.extend(parts.chats.iter().map(|chat| row_of(chat)));
+        }
     }
     if !parts.projects.is_empty() {
-        body.push(heading("Projects", t).with_key("projects-heading"));
-        for (group_ix, group) in parts.projects.iter().enumerate() {
-            let GroupKey::Project(id) = &group.key;
-            let folded = state.folded.contains(id);
-            let on = id
-                .as_deref()
-                .and_then(|id| picked(state, Pick::Projects, id));
-            let group_status = if folded {
-                RowStatus::highest(group.chats.iter().map(|chat| {
-                    let count = pending.get(&chat.id).copied().unwrap_or(0);
-                    RowStatus::of(chat, count, open == Some(chat.id.as_str()))
-                }))
-            } else {
-                RowStatus::Idle
-            };
-            body.push(project_heading(
-                id.clone(),
-                &group.name,
-                folded,
-                group_status,
-                on,
-                group_ix > 0,
-                t,
-            ));
-            if !folded && !projects_only {
-                let folders = id
+        body.push(projects_heading(state.projects_folded, t));
+        if !state.projects_folded {
+            for (group_ix, group) in parts.projects.iter().enumerate() {
+                let GroupKey::Project(id) = &group.key;
+                let folded = state.folded.contains(id);
+                let on = id
                     .as_deref()
-                    .and_then(|pid| session.projects.find(pid))
-                    .map(|p| p.folders.as_slice())
-                    .unwrap_or_default();
-                let folder_ids: HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
-                if let Some(pid) = id {
-                    for folder in folders {
-                        let f_folded = state.folded_folders.contains(&folder.id);
-                        let f_chats: Vec<&Chat> = group
-                            .chats
-                            .iter()
-                            .copied()
-                            .filter(|c| c.folder_id.as_deref() == Some(folder.id.as_str()))
-                            .collect();
-                        let f_status = if f_folded {
-                            RowStatus::highest(f_chats.iter().map(|chat| {
-                                let count = pending.get(&chat.id).copied().unwrap_or(0);
-                                RowStatus::of(chat, count, open == Some(chat.id.as_str()))
-                            }))
-                        } else {
-                            RowStatus::Idle
-                        };
-                        body.push(folder_heading(
-                            pid.clone(),
-                            &folder.id,
-                            &folder.name,
-                            f_folded,
-                            f_status,
-                            t,
-                        ));
-                        if !f_folded {
-                            body.extend(f_chats.into_iter().map(|chat| {
-                                col()
-                                    .with_key(format!("folder-chat:{}", chat.id))
-                                    .pad_left(12.0)
-                                    .with_child(row_of(chat))
-                            }));
+                    .and_then(|id| picked(state, Pick::Projects, id));
+                let group_status = if folded {
+                    RowStatus::highest(group.chats.iter().map(|chat| {
+                        let count = pending.get(&chat.id).copied().unwrap_or(0);
+                        RowStatus::of(chat, count, open == Some(chat.id.as_str()))
+                    }))
+                } else {
+                    RowStatus::Idle
+                };
+                body.push(project_heading(
+                    id.clone(),
+                    &group.name,
+                    folded,
+                    group_status,
+                    on,
+                    group_ix > 0,
+                    t,
+                ));
+                if !folded && !projects_only {
+                    let folders = id
+                        .as_deref()
+                        .and_then(|pid| session.projects.find(pid))
+                        .map(|p| p.folders.as_slice())
+                        .unwrap_or_default();
+                    let folder_ids: HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+                    if let Some(pid) = id {
+                        for folder in folders {
+                            let f_folded = state.folded_folders.contains(&folder.id);
+                            let f_chats: Vec<&Chat> = group
+                                .chats
+                                .iter()
+                                .copied()
+                                .filter(|c| c.folder_id.as_deref() == Some(folder.id.as_str()))
+                                .collect();
+                            let f_status = if f_folded {
+                                RowStatus::highest(f_chats.iter().map(|chat| {
+                                    let count = pending.get(&chat.id).copied().unwrap_or(0);
+                                    RowStatus::of(chat, count, open == Some(chat.id.as_str()))
+                                }))
+                            } else {
+                                RowStatus::Idle
+                            };
+                            body.push(folder_heading(
+                                pid.clone(),
+                                &folder.id,
+                                &folder.name,
+                                f_folded,
+                                f_status,
+                                t,
+                            ));
+                            if !f_folded {
+                                body.extend(f_chats.into_iter().map(|chat| {
+                                    col()
+                                        .with_key(format!("folder-chat:{}", chat.id))
+                                        .pad_left(12.0)
+                                        .with_child(row_of(chat))
+                                }));
+                            }
                         }
                     }
+                    body.extend(
+                        group
+                            .chats
+                            .iter()
+                            .filter(|chat| {
+                                chat.folder_id
+                                    .as_deref()
+                                    .is_none_or(|fid| !folder_ids.contains(fid))
+                            })
+                            .map(|chat| row_of(chat)),
+                    );
                 }
-                body.extend(
-                    group
-                        .chats
-                        .iter()
-                        .filter(|chat| {
-                            chat.folder_id
-                                .as_deref()
-                                .is_none_or(|fid| !folder_ids.contains(fid))
-                        })
-                        .map(|chat| row_of(chat)),
-                );
             }
         }
     }
@@ -774,7 +859,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .with_child(
             scroll().with_child(
                 col()
-                    .pad_h(8.0)
+                    .pad_h(4.0)
                     .pad_bottom(8.0)
                     .gap(2.0)
                     .prop("animate_rows", true)

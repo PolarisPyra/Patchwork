@@ -55,6 +55,8 @@ pub struct Sidebar {
     sort_undo: HashMap<String, SortUndo>,
     /// The chat row under the pointer, which trades its time for its archive button.
     hovered_row: Option<String>,
+    /// Whether the task tree shows only chats that need attention.
+    attention_only: bool,
     /// The task a dragged task would land before.
     task_drop_before: Option<String>,
     /// The task tree's one Tab stop.
@@ -74,6 +76,7 @@ impl fmt::Debug for Sidebar {
             .field("archived_collapsed", &self.archived_collapsed)
             .field("picking", &self.picking)
             .field("hovered_row", &self.hovered_row)
+            .field("attention_only", &self.attention_only)
             .field("task_drop_before", &self.task_drop_before)
             .finish_non_exhaustive()
     }
@@ -94,6 +97,7 @@ impl Sidebar {
             renaming: None,
             sort_undo: HashMap::new(),
             hovered_row: None,
+            attention_only: false,
             task_drop_before: None,
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
@@ -172,7 +176,11 @@ impl Sidebar {
             return;
         };
         let mut opened = false;
+        if chat.project_id.is_none() && !chat.favorite {
+            opened |= self.collapsed.remove(chats_section::CHATS_SECTION);
+        }
         if let Some(project) = &chat.project_id {
+            opened |= self.collapsed.remove(task_list::PROJECTS_SECTION);
             opened |= self.collapsed.remove(project);
         }
         if let Some(folder) = &chat.folder_id {
@@ -193,6 +201,7 @@ impl Sidebar {
             .iter()
             .any(|p| p.id == id);
         if !listed {
+            self.collapsed.remove(task_list::PROJECTS_SECTION);
             self.collapsed.insert(id.to_owned());
             self.save_collapsed(cx);
         }

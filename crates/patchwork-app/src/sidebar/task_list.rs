@@ -11,24 +11,31 @@ use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use patchwork_ui::chat::chat_drag::ChatDrag;
-use patchwork_ui::icons::{IconName, icon};
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, theme};
 
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
-    RowStatus, TREE_GUTTER, chat_row, plus_button, plain_tree_row, reveal_button, tree_row,
-    working_shimmer,
+    RowStatus, TREE_GUTTER, chat_row, needs_attention, plus_button, plain_tree_row, reveal_button,
+    tree_row, working_shimmer,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::sidebar::{Row, Sidebar};
 
+pub(crate) const PROJECTS_SECTION: &str = "section:projects";
+
 /// The Tasks view: the favorites, the chats, and the projects with their folders and tasks.
 pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl IntoElement {
     let t = *theme(cx);
+    let attention_only = w.attention_only;
     let live: Vec<Arc<Chat>> = AppState::get(cx)
         .chats
         .iter()
-        .filter(|th| th.archived_at.is_none() && th.parent.is_none())
+        .filter(|th| {
+            th.archived_at.is_none()
+                && th.parent.is_none()
+                && (!attention_only || needs_attention(th))
+        })
         .cloned()
         .collect();
     let selected = w.host.open_chat(cx);
@@ -39,6 +46,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .projects
         .iter()
         .filter(|p| p.host() == host.as_deref())
+        .filter(|p| {
+            !attention_only
+                || live
+                    .iter()
+                    .any(|th| th.project_id.as_deref() == Some(p.id.as_str()) && !th.favorite)
+        })
         .cloned()
         .collect();
     let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
@@ -65,10 +78,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .gap(px(1.))
         .size_full()
         .p_2()
+        .pl_1()
         .track_focus(&w.tree_focus)
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.tree_key(e, cx)))
         // The web tree's `overflow-y: scroll` keeps a 10px scrollbar gutter, so rows end clear of it.
-        .pr(px(8. + TREE_GUTTER));
+        .pr(px(patchwork_ui::roomy(4.) + TREE_GUTTER));
 
     if !favorites.is_empty() {
         tree = tree.child(section_label("Favorites", true, None, &t));
@@ -92,44 +106,79 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             favorites.is_empty(),
             &mut rows,
             selected.as_deref(),
+            attention_only,
             cx,
         ));
     }
 
-    let muted = t.text_muted;
     let projects_action = div()
         .flex()
         .items_center()
-        .gap_2p5()
-        .child(
-            patchwork_ui::button("collapse-all")
-                .ghost()
-                .small()
-                .icon(IconName::ArrowsInLineVertical)
-                .accessibility_label("Collapse all")
-                .tooltip("Collapse all")
-                .text_color(muted)
-                .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
-        )
         .child(
             patchwork_ui::button("open-folder")
                 .ghost()
-                .small()
+                .size_6()
+                .p_0()
                 .icon(IconName::FolderPlus)
                 .accessibility_label("Open folder")
                 .tooltip("Open folder")
                 .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
         )
         .into_any_element();
-    tree = tree.child(section_label(
-        "Projects",
-        host.is_some() && favorites.is_empty(),
-        Some(projects_action),
-        &t,
-    ));
-    // The heading's folder button adds a project, so the empty list is only a line.
-    if here.is_empty() {
-        tree = tree.child(empty_row("No projects yet", &t));
+    let projects_open = !w.collapsed.contains(PROJECTS_SECTION);
+    let projects_heading = div()
+        .flex_none()
+        .mr(px(-patchwork_ui::roomy(4.)))
+        .flex()
+        .items_center()
+        .justify_between()
+        .pt(px(if host.is_some() && favorites.is_empty() {
+            4.
+        } else {
+            10.
+        }))
+        .pl_0p5()
+        .pr_2()
+        .text_size(px(patchwork_ui::fs_sm()))
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.text_subtle)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    patchwork_ui::button("toggle-projects-section")
+                        .ghost()
+                        .small()
+                        .icon(if projects_open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        })
+                        .accessibility_label(if projects_open {
+                            "Collapse projects"
+                        } else {
+                            "Expand projects"
+                        })
+                        .aria_expanded(projects_open)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_collapsed(PROJECTS_SECTION, cx);
+                        })),
+                )
+                .child("PROJECTS"),
+        )
+        .child(projects_action);
+    tree = tree.child(projects_heading);
+    if projects_open && here.is_empty() {
+        tree = tree.child(empty_row(
+            if attention_only {
+                "No project tasks need attention"
+            } else {
+                "No projects yet"
+            },
+            &t,
+        ));
     }
 
     let mut tasks_by_project: HashMap<&str, Vec<&Chat>> = HashMap::new();
@@ -148,7 +197,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         }
     }
     let mut projects = div().mx(px(-8.)).flex_none();
-    for (project_ix, p) in here.iter().enumerate() {
+    for (project_ix, p) in here.iter().enumerate().filter(|_| projects_open) {
         let open = !w.collapsed.contains(&p.id);
         let tasks: Vec<&Chat> = tasks_by_project
             .get(p.id.as_str())
@@ -158,6 +207,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let unpinned: Vec<&&Chat> = tasks.iter().filter(|th| !th.pinned).collect();
         let folders: Vec<_> = folders_by_project.get(&p.id).cloned().unwrap_or_default();
         let id = p.id.clone();
+        let caret_id = p.id.clone();
         let target = Row::Project(p.id.clone());
         rows.push(target.clone());
         let picked = w.is_picked(&target);
@@ -267,30 +317,48 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     }),
                 ),
             );
+        let drop_project = p.id.clone();
+        let drop_bg = t.bg_hover;
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
             .when(!is_renaming, |s| s.h(px(patchwork_ui::roomy(24.))))
-            .mb_0()
             .group(group.clone())
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
-            .pl_1p5()
-            .pr_0p5()
+            .pl_2p5()
+            .pr_1()
             .gap_1()
+            .child(
+                patchwork_ui::button(SharedString::from(format!("toggle-project:{caret_id}")))
+                    .ghost()
+                    .small()
+                    .icon(if open {
+                        IconName::CaretDown
+                    } else {
+                        IconName::CaretRight
+                    })
+                    .accessibility_label(if open {
+                        format!("Collapse {}", p.name)
+                    } else {
+                        format!("Expand {}", p.name)
+                    })
+                    .aria_expanded(open)
+                    .tab_stop(false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_collapsed(&caret_id, cx);
+                    })),
+            )
             .child(name)
-            .child(div().flex_none().text_color(t.text_muted).child(icon(
-                if open {
-                    IconName::CaretDown
-                } else {
-                    IconName::CaretRight
-                },
-                12.,
-            )))
             .child(div().flex_1())
             .child(actions)
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if !this.pick_row(&pick, e.modifiers(), cx) {
                     this.toggle_collapsed(&id, cx);
                 }
+            }))
+            .drag_over::<ChatDrag>(move |s, _, _, _| s.bg(drop_bg))
+            .on_drop(cx.listener(move |this, drag: &ChatDrag, _, cx| {
+                this.drop_task_in_project(&drag.chat, &drop_project, cx);
             }));
         let row = w.with_menu(row, target, true, cx);
 
@@ -404,8 +472,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
-                    .pl_2p5()
-                    .pr_0p5()
+                    .pl_3p5()
+                    .pr_1()
                     .child(group_icon(IconName::FolderSimple, &t))
                     .child(name)
                     .child(fold_caret(open, &t))

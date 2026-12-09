@@ -85,6 +85,73 @@ impl Core {
         self.store.reorder_chats(ids, folder_id)
     }
 
+    pub fn move_chat(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        folder_id: Option<&str>,
+        before_id: Option<&str>,
+    ) -> Result<(), Error> {
+        let chat = self.chat(id)?;
+        if chat.parent.is_some() || chat.archived_at.is_some() || chat.pinned || chat.favorite {
+            return Err("this chat cannot be moved from the sidebar".into());
+        }
+        if self.turn_live(id) {
+            return Err("a chat with a running turn cannot be moved".into());
+        }
+        if let Some(project_id) = project_id {
+            self.project_root(project_id)?;
+        }
+        if let Some(folder_id) = folder_id {
+            let folder = self.folder(folder_id)?;
+            if Some(folder.project_id.as_str()) != project_id {
+                return Err("the folder is not in the destination project".into());
+            }
+        }
+        if chat.project_id.as_deref() != project_id && self.has_worktree_record(id) {
+            return Err(
+                "merge or clear this task's worktree before moving it to another project".into(),
+            );
+        }
+        if let Some(before_id) = before_id {
+            let before = self.chat(before_id)?;
+            if before_id == id
+                || before.parent.is_some()
+                || before.archived_at.is_some()
+                || before.pinned
+                || before.favorite
+                || before.project_id.as_deref() != project_id
+                || before.folder_id.as_deref() != folder_id
+            {
+                return Err("the destination chat is not in the target list".into());
+            }
+        }
+        self.store.update_chat(id, |chat| {
+            chat.project_id = project_id.map(str::to_owned);
+            chat.folder_id = folder_id.map(str::to_owned);
+            chat.pinned = false;
+        })?;
+        let mut ids: Vec<String> = self
+            .list_chats()
+            .into_iter()
+            .filter(|chat| {
+                chat.project_id.as_deref() == project_id
+                    && chat.folder_id.as_deref() == folder_id
+                    && chat.archived_at.is_none()
+                    && chat.parent.is_none()
+                    && !chat.pinned
+                    && !chat.favorite
+                    && chat.id != id
+            })
+            .map(|chat| chat.id.clone())
+            .collect();
+        let at = before_id
+            .and_then(|before_id| ids.iter().position(|chat_id| chat_id == before_id))
+            .unwrap_or(ids.len());
+        ids.insert(at, id.to_owned());
+        self.reorder_chats(&ids, folder_id)
+    }
+
     /// The chat that was open when the app last closed, if one was recorded.
     pub fn last_chat_id(&self) -> Option<String> {
         self.store.state(LAST_CHAT_KEY)
