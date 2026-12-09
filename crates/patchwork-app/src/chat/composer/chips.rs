@@ -236,8 +236,12 @@ impl Composer {
                 Pick::Model(agent, model) => {
                     self.draft.agent = Some(agent);
                     self.draft.model = model;
+                    self.draft.effort_picked = false;
                 }
-                Pick::Effort(effort) => self.draft.effort = effort,
+                Pick::Effort(effort) => {
+                    self.draft.effort = effort;
+                    self.draft.effort_picked = true;
+                }
                 Pick::Compact(window) => self.draft.compact = window,
                 Pick::Access(mode) => self.draft.access = mode,
                 Pick::Role(role) => self.draft.role = role,

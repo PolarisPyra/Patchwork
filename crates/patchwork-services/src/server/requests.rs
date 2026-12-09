@@ -338,6 +338,12 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
     let model = new
         .model
         .or_else(|| settings.tokens.default_models.get(&agent).cloned());
+    let effort = new.effort.or_else(|| {
+        settings
+            .tokens
+            .default_effort(agent, model.as_deref())
+            .map(String::from)
+    });
     // Announced as starting a chat elsewhere is, so the window and other clients list it.
     let mut chat = core.chats().create(NewChat {
         id: None,
@@ -345,7 +351,7 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         agent,
         model,
         access_mode,
-        effort: new.effort,
+        effort,
         compact_window: None,
     })?;
     if let Some(fid) = folder_id {

@@ -26,6 +26,8 @@ pub(crate) struct Draft {
     pub(crate) agent: Option<AgentKind>,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
+    #[serde(default)]
+    pub(crate) effort_picked: bool,
     pub(crate) access: AccessMode,
     pub(crate) compact: Option<u64>,
     pub(crate) role: Option<String>,
@@ -261,6 +263,7 @@ impl Composer {
                 agent: None,
                 model: None,
                 effort: None,
+                effort_picked: false,
                 access: AccessMode::FullAccess,
                 compact: None,
                 role: None,
@@ -306,23 +309,34 @@ impl Composer {
 
     pub(super) fn picks(&self, cx: &App) -> Picks {
         let default_agent = AppState::get(cx).settings.default_agent();
-        let (agent, model, effort, access, compact, role) = match self.host.chat(cx) {
-            Some(t) => (
+        let (agent, model, effort, access, compact, role) = if let Some(t) = self.host.chat(cx) {
+            (
                 t.agent,
                 t.model.clone(),
                 t.effort.clone(),
                 t.access_mode,
                 t.compact_window,
                 t.role.clone(),
-            ),
-            None => (
-                self.draft.agent.unwrap_or(default_agent),
+            )
+        } else {
+            let agent = self.draft.agent.unwrap_or(default_agent);
+            let saved = if self.draft.effort_picked {
+                None
+            } else {
+                AppState::get(cx)
+                    .settings
+                    .tokens
+                    .default_effort(agent, self.draft.model.as_deref())
+                    .map(String::from)
+            };
+            (
+                agent,
                 self.draft.model.clone(),
-                self.draft.effort.clone(),
+                saved.or_else(|| self.draft.effort.clone()),
                 self.draft.access,
                 self.draft.compact,
                 self.draft.role.clone(),
-            ),
+            )
         };
         let state = AppState::get(cx);
         let account = match self.host.chat(cx) {
@@ -346,16 +360,22 @@ impl Composer {
     #[must_use]
     pub fn new_chat(&self, project_id: Option<String>, settings: &Settings) -> NewChat {
         let agent = settings.default_agent();
-        let effort = self
-            .draft
-            .effort
-            .clone()
-            .filter(|e| agent.model_efforts(None, self.models_of(agent)).contains(e));
+        let model = settings.tokens.default_models.get(&agent).cloned();
+        let effort = settings
+            .tokens
+            .default_effort(agent, model.as_deref())
+            .map(String::from)
+            .or_else(|| {
+                self.draft
+                    .effort
+                    .clone()
+                    .filter(|e| agent.model_efforts(None, self.models_of(agent)).contains(e))
+            });
         NewChat {
             id: None,
             project_id,
             agent,
-            model: settings.tokens.default_models.get(&agent).cloned(),
+            model,
             access_mode: self.draft.access,
             effort,
             compact_window: self.draft.compact,

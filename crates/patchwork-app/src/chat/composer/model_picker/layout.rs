@@ -9,6 +9,7 @@ use patchwork_ui::Choice;
 use patchwork_ui::icons::IconName;
 use patchwork_domain::provider::AgentKind;
 use patchwork_ui::logos::agent_label;
+use patchwork_client::AppState;
 
 use super::effort_name;
 use super::rows::{ModelRow, picker_agents, provider_of, row_key};
@@ -115,14 +116,46 @@ impl Composer {
         let levels = agent.model_efforts(model, self.models_of(agent));
         let has_effort = !levels.is_empty();
         if has_effort {
-            let efforts = std::iter::once(None)
+            let saved = AppState::get(cx)
+                .settings
+                .tokens
+                .default_effort(agent, model)
+                .map(String::from);
+            let mut efforts: Vec<Choice> = std::iter::once(None)
                 .chain(levels.into_iter().map(Some))
                 .map(|level| {
                     let checked = level.as_deref() == effort;
-                    Choice::new(effort_name(level.as_deref()), pick(Pick::Effort(level)))
-                        .radio(checked)
+                    let row = Choice::new(
+                        effort_name(level.as_deref()),
+                        pick(Pick::Effort(level.clone())),
+                    )
+                    .radio(checked);
+                    if level.is_some() && level == saved {
+                        row.detail("Model default")
+                    } else {
+                        row
+                    }
                 })
                 .collect();
+            if let Some(model) = model {
+                let keep = if effort.is_none() || saved.as_deref() == effort {
+                    saved.is_some().then_some(("Clear model default", None))
+                } else {
+                    Some(("Make model default", effort.map(String::from)))
+                };
+                if let Some((label, level)) = keep {
+                    let composer = cx.entity().downgrade();
+                    let model = model.to_string();
+                    efforts.push(
+                        Choice::new(label, move |_, cx| {
+                            let _ = composer.update(cx, |c, cx| {
+                                c.save_default_effort(agent, &model, level.clone(), cx);
+                            });
+                        })
+                        .separated(),
+                    );
+                }
+            }
             items.push(
                 Choice::submenu("Effort", efforts)
                     .icon(IconName::Gauge)
@@ -157,6 +190,24 @@ impl Composer {
             items.push(star);
         }
         items
+    }
+}
+
+impl Composer {
+    fn save_default_effort(
+        &mut self,
+        agent: AgentKind,
+        model: &str,
+        effort: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let core = std::sync::Arc::clone(AppState::get(cx).core());
+        if let Err(e) = core.update_settings(|s| s.tokens.set_default_effort(agent, model, effort))
+        {
+            AppState::set_error(cx, Some(e.to_string()));
+        }
+        AppState::update(cx, AppState::reload_settings);
+        cx.notify();
     }
 }
 
