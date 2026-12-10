@@ -2,7 +2,7 @@
 //! task's folder or at its project's top level, and one dropped on a folder goes last in it.
 //! Pinned and favorite tasks keep their own places and neither move nor take a drop.
 
-use gpui::Context;
+use gpui::{Context, SharedString, Window};
 use patchwork_domain::chats::Chat;
 use patchwork_client::AppState;
 
@@ -14,7 +14,55 @@ fn movable(c: &Chat) -> bool {
     c.archived_at.is_none() && c.parent.is_none() && !c.pinned && !c.favorite
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectDrag {
+    pub(crate) project: String,
+    pub(crate) name: SharedString,
+}
+
 impl Sidebar {
+    pub(crate) fn hover_project_drop(
+        &mut self,
+        drag: &str,
+        onto: &str,
+        after: Option<bool>,
+        window: &mut Window,
+    ) {
+        let next = after
+            .filter(|_| drag != onto)
+            .map(|after| (onto.to_owned(), after));
+        let here = self.project_drop.as_ref().is_some_and(|(id, _)| id == onto);
+        if next.is_some() && self.project_drop != next {
+            self.project_drop = next;
+            window.refresh();
+        } else if next.is_none() && here {
+            self.project_drop = None;
+            window.refresh();
+        }
+    }
+
+    pub(crate) fn drop_project(
+        &mut self,
+        id: &str,
+        onto: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.refresh();
+        let Some((_, after)) = self.project_drop.take().filter(|(p, _)| p == onto) else {
+            return;
+        };
+        if id == onto {
+            return;
+        }
+        let (id, onto) = (id.to_owned(), onto.to_owned());
+        self.change(
+            "move the project",
+            move |core| core.move_project(&id, &onto, after),
+            cx,
+        );
+    }
+
     /// Whether task `id` may be dropped before `onto`.
     pub(crate) fn can_drop_task(&self, id: &str, onto: &Chat, cx: &gpui::App) -> bool {
         let Some(source) = AppState::get(cx).chats.iter().find(|c| c.id == id) else {

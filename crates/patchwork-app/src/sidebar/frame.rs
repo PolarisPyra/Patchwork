@@ -193,7 +193,7 @@ pub(crate) fn twistie(open: bool) -> impl IntoElement {
 }
 
 /// The icon a project, folder or agent leads its row with.
-pub(crate) fn group_icon(name: IconName, t: &Theme) -> impl IntoElement {
+pub(crate) fn group_icon(name: IconName, lit: bool, t: &Theme) -> impl IntoElement {
     div()
         .w_4()
         .flex_none()
@@ -201,13 +201,13 @@ pub(crate) fn group_icon(name: IconName, t: &Theme) -> impl IntoElement {
         .justify_center()
         .ml(px(3.))
         .mr(px(3.))
-        .text_color(t.text_muted)
+        .text_color(if lit { t.text } else { t.text_muted })
         .child(icon(name, 16.))
 }
 
 /// The caret at the right of a group's row: down while its rows are listed, right while they
 /// are folded away.
-pub(crate) fn fold_caret(open: bool, t: &Theme) -> impl IntoElement {
+pub(crate) fn fold_caret(open: bool, lit: bool, t: &Theme) -> impl IntoElement {
     let glyph = if open {
         IconName::CaretDown
     } else {
@@ -216,5 +216,5 @@ pub(crate) fn fold_caret(open: bool, t: &Theme) -> impl IntoElement {
     div()
         .flex_none()
         .mr(px(1.))
-        .child(icon(glyph, 14.).text_color(t.text_muted))
+        .child(icon(glyph, 14.).text_color(if lit { t.text } else { t.text_muted }))
 }

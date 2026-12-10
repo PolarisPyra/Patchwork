@@ -6,11 +6,13 @@ use gpui::component::Sizable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{ClickEvent, FontWeight, KeyDownEvent, Role, SharedString, div, prelude::*, px};
+use gpui::{
+    ClickEvent, DragMoveEvent, FontWeight, KeyDownEvent, Role, SharedString, div, prelude::*, px,
+};
 use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
-use patchwork_ui::chat::chat_drag::ChatDrag;
+use patchwork_ui::chat::chat_drag::{ChatDrag, ChatGhost};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, theme};
 
@@ -20,6 +22,7 @@ use crate::sidebar::chat_row::{
     reveal_button, tree_row, working_shimmer,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
+use crate::sidebar::reorder::ProjectDrag;
 use crate::sidebar::{Row, Sidebar};
 
 pub(crate) const PROJECTS_SECTION: &str = "section:projects";
@@ -140,11 +143,13 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .flex()
         .items_center()
         .justify_between()
-        .pt(px(if host.is_some() && favorites.is_empty() {
+        .mt(px(if host.is_some() && favorites.is_empty() {
             4.
         } else {
             10.
         }))
+        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
+        .mb_0p5()
         .pl_0p5()
         .pr_2()
         .text_size(px(patchwork_ui::fs_sm()))
@@ -229,6 +234,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let probe = w.cursor_probe(&target);
         let pick = target.clone();
         let group = SharedString::from(format!("project-row:{}", p.id));
+        let hover_id = format!("project:{}", p.id);
+        let hovered = w.hovered_row.as_deref() == Some(hover_id.as_str());
         let collapsed_status = if open {
             RowStatus::Idle
         } else {
@@ -292,8 +299,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .truncate()
                 .text_size(px(fs_md()))
                 .font_weight(FontWeight::BOLD)
-                .text_color(if open { t.text } else { t.text_muted })
-                .group_hover(group.clone(), |s| s.text_color(t.text))
+                .text_color(if open || hovered {
+                    t.text
+                } else {
+                    t.text_muted
+                })
                 .child(p.name.clone())
                 .into_any_element(),
         });
@@ -333,6 +343,10 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             );
         let drop_project = p.id.clone();
         let drop_bg = t.bg_hover;
+        let project_drag = ProjectDrag {
+            project: p.id.clone(),
+            name: p.name.clone().into(),
+        };
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
             .when(!is_renaming, |s| s.h(px(patchwork_ui::roomy(TREE_ROW_H))))
             .group(group.clone())
@@ -365,6 +379,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .child(name)
             .child(div().flex_1())
             .child(actions)
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                hover_row(this, *over, &hover_id, cx);
+            }))
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if !this.pick_row(&pick, e.modifiers(), cx) {
                     this.toggle_collapsed(&id, cx);
@@ -373,12 +390,44 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .drag_over::<ChatDrag>(move |s, _, _, _| s.bg(drop_bg))
             .on_drop(cx.listener(move |this, drag: &ChatDrag, _, cx| {
                 this.drop_task_in_project(&drag.chat, &drop_project, cx);
-            }));
+            }))
+            .when(!is_renaming, |row| {
+                row.on_drag(project_drag, |drag, _, _, cx| {
+                    let name = drag.name.clone();
+                    cx.new(|_| ChatGhost(name))
+                })
+            });
         let row = w.with_menu(row, target, true, cx);
 
+        let drop_after = w
+            .project_drop
+            .as_ref()
+            .filter(|(id, _)| cx.has_active_drag() && *id == p.id)
+            .map(|(_, after)| *after);
+        let (hover_onto, drop_onto) = (p.id.clone(), p.id.clone());
         let mut group = div()
             .flex_none()
+            .relative()
             .when(project_ix > 0, gpui::Styled::mt_2)
+            .on_drag_move::<ProjectDrag>(cx.listener(
+                move |this, e: &DragMoveEvent<ProjectDrag>, window, cx| {
+                    let pos = e.event.position;
+                    let after = e.bounds.contains(&pos).then(|| pos.y > e.bounds.center().y);
+                    let drag = e.drag(cx).project.clone();
+                    this.hover_project_drop(&drag, &hover_onto, after, window);
+                },
+            ))
+            .on_drop(cx.listener(move |this, drag: &ProjectDrag, window, cx| {
+                this.drop_project(&drag.project, &drop_onto, window, cx);
+            }))
+            .when_some(drop_after, |group, after| {
+                let mark = div().absolute().left_2().right_2().h_0p5().bg(t.accent);
+                group.child(if after {
+                    mark.bottom(px(-5.))
+                } else {
+                    mark.top(px(if project_ix > 0 { -5. } else { -2. }))
+                })
+            })
             .child(row);
         if open {
             let mut children = div().flex().flex_col().pb(px(1.));
@@ -482,15 +531,17 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let drop_bg = t.bg_hover;
                 let key = SharedString::from(key);
                 let group = SharedString::from(format!("folder-row:{}", f.id));
+                let folder_hover = format!("folder:{}", f.id);
+                let lit = w.hovered_row.as_deref() == Some(folder_hover.as_str());
                 let folder = tree_row(key, row_label, 2, open, picked, &t)
                     .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
                     .pl_3p5()
                     .pr_1()
-                    .child(group_icon(IconName::FolderSimple, &t))
+                    .child(group_icon(IconName::FolderSimple, lit, &t))
                     .child(name)
-                    .child(fold_caret(open, &t))
+                    .child(fold_caret(open, lit, &t))
                     .child(
                         plus_button(
                             &format!("folder-task:{}", f.id),
@@ -505,6 +556,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                             this.new_chat_in(Some(project), Some(folder), cx);
                         })),
                     )
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        hover_row(this, *over, &folder_hover, cx);
+                    }))
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                         if !this.pick_row(&pick, e.modifiers(), cx) {
                             this.toggle_collapsed(&toggle_key, cx);
@@ -554,4 +608,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .child(tree),
         )
         .vertical_scrollbar(&w.tree_scroll)
+}
+
+fn hover_row(w: &mut Sidebar, over: bool, key: &str, cx: &mut Context<Sidebar>) {
+    if over || w.hovered_row.as_deref() == Some(key) {
+        w.hovered_row = over.then(|| key.to_string());
+        cx.notify();
+    }
 }

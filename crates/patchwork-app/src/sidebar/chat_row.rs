@@ -276,7 +276,13 @@ pub(crate) fn chat_row(
         .items_center()
         .text_size(px(fs_sm()))
         .line_height(px(fs_sm()))
-        .text_color(if picked { t.text_muted } else { t.text_subtle })
+        .text_color(if hovered {
+            t.text
+        } else if picked {
+            t.text_muted
+        } else {
+            t.text_subtle
+        })
         .font_features(tabular_figures())
         .flex_none()
         .child(format_relative(at))
@@ -291,7 +297,11 @@ pub(crate) fn chat_row(
         RowStatus::Working => working_shimmer(
             SharedString::from(format!("sidebar-working:{}", th.id)),
             title.clone(),
-            if picked { t.text } else { t.text_muted },
+            if picked || hovered {
+                t.text
+            } else {
+                t.text_muted
+            },
             false,
             &t,
             cx,
@@ -326,8 +336,11 @@ pub(crate) fn chat_row(
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_color(if picked { t.text } else { t.text_muted })
-            .group_hover(group.clone(), |s| s.text_color(t.text))
+            .text_color(if picked || hovered {
+                t.text
+            } else {
+                t.text_muted
+            })
             .child(title.clone())
             .into_any_element(),
     });
@@ -383,26 +396,29 @@ pub(crate) fn chat_row(
                     .bg(t.accent),
             )
         })
-        .on_drop(cx.listener(move |w, drag: &ChatDrag, _, cx| {
+        .on_drop(cx.listener(move |w, drag: &ChatDrag, window, cx| {
+            window.refresh();
             w.drop_task_before(&drag.chat, &drop_onto, cx);
         }))
-        .on_drag_move::<ChatDrag>(cx.listener(move |w, e: &DragMoveEvent<ChatDrag>, _, cx| {
-            let over = e.bounds.contains(&e.event.position);
-            let fits = over
-                && AppState::get(cx)
-                    .chats
-                    .iter()
-                    .find(|c| c.id == line_id)
-                    .is_some_and(|c| w.can_drop_task(&e.drag(cx).chat, c, cx));
-            let here = w.task_drop_before.as_deref() == Some(line_id.as_str());
-            if fits && !here {
-                w.task_drop_before = Some(line_id.clone());
-                cx.notify();
-            } else if !fits && here {
-                w.task_drop_before = None;
-                cx.notify();
-            }
-        }))
+        .on_drag_move::<ChatDrag>(
+            cx.listener(move |w, e: &DragMoveEvent<ChatDrag>, window, cx| {
+                let over = e.bounds.contains(&e.event.position);
+                let fits = over
+                    && AppState::get(cx)
+                        .chats
+                        .iter()
+                        .find(|c| c.id == line_id)
+                        .is_some_and(|c| w.can_drop_task(&e.drag(cx).chat, c, cx));
+                let here = w.task_drop_before.as_deref() == Some(line_id.as_str());
+                if fits && !here {
+                    w.task_drop_before = Some(line_id.clone());
+                    window.refresh();
+                } else if !fits && here {
+                    w.task_drop_before = None;
+                    window.refresh();
+                }
+            }),
+        )
         .children(probe)
         .children(mark)
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
