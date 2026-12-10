@@ -59,6 +59,7 @@ pub struct Sidebar {
     attention_only: bool,
     /// The task a dragged task would land before.
     task_drop_before: Option<String>,
+    project_drop: Option<(String, bool)>,
     /// The task tree's one Tab stop.
     tree_focus: FocusHandle,
     tree_scroll: ScrollHandle,
@@ -99,6 +100,7 @@ impl Sidebar {
             hovered_row: None,
             attention_only: false,
             task_drop_before: None,
+            project_drop: None,
             tree_focus: cx.focus_handle().tab_stop(true),
             tree_scroll: ScrollHandle::new(),
             keyboard_cursor: false,

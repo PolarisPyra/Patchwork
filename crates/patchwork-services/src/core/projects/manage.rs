@@ -186,6 +186,30 @@ impl Core {
         })?
     }
 
+    pub fn move_project(&self, id: &str, onto: &str, after: bool) -> Result<(), Error> {
+        self.update_settings(|s| {
+            let from = s
+                .projects
+                .iter()
+                .position(|p| p.id == id)
+                .ok_or_else(|| format!("unknown project {id}"))?;
+            if !s.projects.iter().any(|p| p.id == onto) {
+                return Err(Error::from(format!("unknown project {onto}")));
+            }
+            if id == onto {
+                return Ok(());
+            }
+            let project = s.projects.remove(from);
+            let to = s
+                .projects
+                .iter()
+                .position(|p| p.id == onto)
+                .map_or(s.projects.len(), |i| if after { i + 1 } else { i });
+            s.projects.insert(to, project);
+            Ok::<_, Error>(())
+        })?
+    }
+
     /// Points a project at another folder, such as after it was moved or renamed. Agents keep
     /// their sessions by folder, so the project's tasks start new ones, sent their transcript.
     ///
