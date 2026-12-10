@@ -8,6 +8,8 @@ mod repo;
 mod hunks;
 mod model;
 
+pub(crate) use repo::diagnostics::CommandLog;
+
 #[doc(inline)]
 pub use conflicts::{conflicts_in, resolve_conflict};
 #[doc(inline)]
@@ -23,7 +25,7 @@ pub use repo::{
     reset_to, revert_commit, revert_file, run_askpass, set_credential_prompter,
     set_relay_endpoint_provider, set_upstream, stage_for_commit, staged_summary, stash,
     stash_apply, stash_drop, sync, truncated, unattended_ssh, undo_commit, unstage_all,
-    unstage_file,
+    unstage_file, warning_message,
 };
 #[doc(inline)]
 pub use hunks::{apply_hunk, staged_hunks};

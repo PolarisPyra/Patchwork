@@ -53,7 +53,8 @@ impl Core {
             return Ok(());
         };
         let new = new.unwrap_or_else(|| {
-            project_id.is_some() && self.store.settings().worktrees.fork_into_new
+            project_id.is_some_and(|id| !self.edits_in_place(id))
+                && self.store.settings().worktrees.fork_into_new
         });
         let own = new
             && !source.parked

@@ -10,7 +10,7 @@ use gpui::component::Colorize as _;
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Div, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
+    Anchor, AnyElement, App, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
     SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
 };
 use patchwork_domain::chats::Chat;
@@ -364,7 +364,6 @@ pub fn section(
     cx: &mut Context<ChangesView>,
 ) -> AnyElement {
     if let Some(e) = &view.log_error {
-        // What failed in words first, git's own reason under it, and a way to try again.
         return div()
             .id("graph-error")
             .role(Role::Alert)
@@ -375,12 +374,7 @@ pub fn section(
             .gap_1()
             .text_size(px(fs_md()))
             .child(div().text_color(t.text).child("Couldn't read the history."))
-            .child(
-                div()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.danger)
-                    .child(e.clone()),
-            )
+            .child(super::git_warning("git-history-error", e.clone(), t))
             .child(
                 patchwork_ui::button("graph-retry")
                     .small()
@@ -654,16 +648,9 @@ pub fn section(
             ),
         );
     }
-    let error: Option<Div> = view.undo_error.clone().map(|e| {
-        div()
-            .px_2()
-            .pb_1()
-            .text_size(px(fs_sm()))
-            .text_color(t.danger)
-            .child(e)
-    });
-    div()
-        .children(error.map(|e| e.id("undo-error").role(Role::Alert)))
-        .child(list)
-        .into_any_element()
+    let error = view
+        .undo_error
+        .clone()
+        .map(|e| super::git_warning("undo-error", e, t));
+    div().children(error).child(list).into_any_element()
 }

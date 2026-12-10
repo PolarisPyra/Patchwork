@@ -4,6 +4,7 @@ mod askpass;
 mod branches;
 mod changes;
 mod commits;
+pub(super) mod diagnostics;
 mod compare;
 mod file_history;
 mod operation;
@@ -46,7 +47,7 @@ pub use remote::{
     git_sync_state, landed, pr_merged, pull_request_checks, pull_request_view, unattended_ssh,
 };
 #[doc(inline)]
-pub use run::{git, git_branch, own_commands};
+pub use run::{git, git_branch, own_commands, warning_message};
 pub(crate) use run::{has_head, is_untracked};
 #[doc(inline)]
 pub use stash::{git_stashes, stash, stash_apply, stash_drop};

@@ -55,6 +55,7 @@ fn channel(id: String) -> Channel {
         "window.log" => ("Window".into(), |l| &mut l.window),
         "imports.log" => ("Imports".into(), |l| &mut l.imports),
         "themes.log" => ("Themes".into(), |l| &mut l.themes),
+        "git.log" => ("Git".into(), |l| &mut l.git),
         _ => {
             let agent = id
                 .strip_prefix("agent-")

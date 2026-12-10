@@ -41,35 +41,44 @@ pub(super) fn run(
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Result<Output, Error> {
-    let mut cmd = crate::core::system::host_command("git");
-    cmd.args(args)
-        .current_dir(root)
-        .env("GIT_LITERAL_PATHSPECS", "1");
-    if let Some(index) = index {
-        cmd.env("GIT_INDEX_FILE", index);
-    }
-    let mut child = crate::core::system::ssh::prepare(cmd)?
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to run git: {e}"))?;
-    // Written while the output is read: git answers a long input as it reads it, and with both
-    // pipes full each side would wait on the other.
-    let out = std::thread::scope(|scope| {
-        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-            scope.spawn(move || {
-                // A git that stopped reading says why in its own error.
-                let _ = stdin.write_all(input);
-            });
+    let trace = crate::git::CommandLog::start(root, args, 1);
+    trace.context(&format!(
+        "index={index:?} stdin_bytes={}",
+        input.map_or(0, <[u8]>::len)
+    ));
+    let result: Result<_, Error> = (|| {
+        let mut cmd = crate::core::system::host_command("git");
+        cmd.args(args)
+            .current_dir(root)
+            .env("GIT_LITERAL_PATHSPECS", "1");
+        if let Some(index) = index {
+            cmd.env("GIT_INDEX_FILE", index);
         }
-        child.wait_with_output()
-    })
-    .map_err(|e| e.to_string())?;
+        let mut child = crate::core::system::ssh::prepare(cmd)?
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to run git: {e}"))?;
+        // Written while the output is read: git answers a long input as it reads it, and with both
+        // pipes full each side would wait on the other.
+        std::thread::scope(|scope| {
+            if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+                scope.spawn(move || {
+                    // A git that stopped reading says why in its own error.
+                    let _ = stdin.write_all(input);
+                });
+            }
+            child.wait_with_output()
+        })
+        .map_err(Error::from)
+    })();
+    trace.finish(&result);
+    let out = result?;
     if out.status.success() {
         Ok(out)
     } else {

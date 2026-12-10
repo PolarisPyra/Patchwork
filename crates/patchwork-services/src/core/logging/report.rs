@@ -232,7 +232,7 @@ fn problems() -> String {
         return String::new();
     };
     let mut lines: Vec<String> = Vec::new();
-    for name in ["main.log", "window.log"] {
+    for name in ["main.log", "window.log", "git.log"] {
         let Ok(text) = std::fs::read_to_string(dir.join(name)) else {
             continue;
         };

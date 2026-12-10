@@ -349,6 +349,13 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             },
         ))
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::OpenGitLog, _, cx| {
+                this.open_panel(crate::dock::DockTab::Output, cx);
+                this.dock
+                    .update(cx, |dock, cx| dock.pick_channel("git.log".into(), cx));
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::DeleteChat, window, cx| {
                 if !this.covered(cx) {
                     this.delete_selected(window, cx);

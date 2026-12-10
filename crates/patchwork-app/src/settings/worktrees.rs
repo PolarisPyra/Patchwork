@@ -68,7 +68,7 @@ pub fn render(
     let on = !worktrees.disabled;
     let use_row = switch_row(
         "worktrees-on",
-        "Give tasks their own worktree",
+        "Allow worktrees in selected projects",
         on,
         |d, on, cx| d.update(|s| s.worktrees.disabled = !on, cx),
         cx,
@@ -113,13 +113,12 @@ fn project_rows(
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
 ) -> Vec<Stateful<Div>> {
-    let worktrees_off = d.settings.worktrees.disabled;
     d.settings
         .projects
         .iter()
         .filter(|p| !patchwork_services::platform::ssh::is_remote(&p.path))
         .map(|p| {
-            let on = !worktrees_off && !d.settings.edit_in_place.contains(&p.id);
+            let on = d.settings.uses_worktree(&p.id);
             let id = p.id.clone();
             token_row(p.name.clone(), t).child(
                 switch(format!("worktrees-project-{}", p.id), p.name.clone(), on, t).on_click(

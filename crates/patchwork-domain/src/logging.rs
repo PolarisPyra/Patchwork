@@ -16,6 +16,7 @@ pub struct LoggingSettings {
     pub imports: LogLevel,
     /// `themes.log`: each theme and background added, written, reset or deleted.
     pub themes: LogLevel,
+    pub git: LogLevel,
     /// `chat-<id>.log`: the events and agent traffic of each chat with a warning or an error.
     pub chats: LogLevel,
     /// A chat's right-click menu has Open logs.
@@ -30,6 +31,7 @@ impl Default for LoggingSettings {
             agents: LogLevel::Info,
             imports: LogLevel::Info,
             themes: LogLevel::Info,
+            git: LogLevel::Info,
             // A chat's log is what gets sent when something goes wrong in it, so it keeps what
             // each tool call and error said.
             chats: LogLevel::Debug,

@@ -72,18 +72,26 @@ fn file_diff(root: &str, rel: &str, turn: Option<(&str, &str)>) -> Result<String
 
 /// Runs `git apply <args>` on `patch` in `top`, the repository's top folder.
 fn apply(top: &str, args: &[&str], patch: &str) -> Result<(), Error> {
-    let mut cmd = crate::platform::host_command("git");
-    cmd.arg("apply").args(args).current_dir(top);
-    let mut child = crate::platform::ssh::prepare(cmd)?
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Git(format!("Failed to run git: {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(patch.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
+    let mut logged_args = vec!["apply"];
+    logged_args.extend_from_slice(args);
+    let trace = crate::git::CommandLog::start(top, &logged_args, 1);
+    trace.context(&format!("stdin_bytes={}", patch.len()));
+    let result: Result<_, Error> = (|| {
+        let mut cmd = crate::platform::host_command("git");
+        cmd.arg("apply").args(args).current_dir(top);
+        let mut child = crate::platform::ssh::prepare(cmd)?
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error::Git(format!("Failed to run git: {e}")))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(patch.as_bytes())?;
+        }
+        child.wait_with_output().map_err(Error::from)
+    })();
+    trace.finish(&result);
+    let out = result?;
     if out.status.success() {
         Ok(())
     } else {

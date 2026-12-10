@@ -139,7 +139,7 @@ impl Core {
     #[must_use]
     pub fn edits_in_place(&self, project_id: &str) -> bool {
         let settings = self.store.settings();
-        settings.worktrees.disabled || settings.edit_in_place.iter().any(|id| id == project_id)
+        !settings.uses_worktree(project_id)
     }
 
     /// Sets whether the project's new tasks edit its own folder rather than a worktree each, as

@@ -12,12 +12,13 @@ use patchwork_ui::theme;
 
 /// The log files Patchwork writes: their title, what each holds, and its field of the settings.
 type LogField = fn(&mut LoggingSettings) -> &mut LogLevel;
-const LOGS: [(&str, LogField); 6] = [
+const LOGS: [(&str, LogField); 7] = [
     ("Main", |l| &mut l.app),
     ("Window", |l| &mut l.window),
     ("Agents", |l| &mut l.agents),
     ("Imports", |l| &mut l.imports),
     ("Themes", |l| &mut l.themes),
+    ("Git", |l| &mut l.git),
     ("Chats", |l| &mut l.chats),
 ];
 

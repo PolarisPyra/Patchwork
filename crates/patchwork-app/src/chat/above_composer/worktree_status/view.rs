@@ -42,7 +42,7 @@ pub fn worktree_strip(
     if strip.state.is_none()
         && let Some(failed) = &strip.failed
     {
-        return (Some(no_worktree(failed)), None);
+        return (None, Some(no_worktree(failed, t)));
     }
     let Some(state) = strip.state.clone() else {
         return (None, None);
@@ -54,15 +54,12 @@ pub fn worktree_strip(
     let idle = strip.busy.is_none() && !working && queued.is_none();
     let can_queue = strip.busy.is_none() && queued.is_none();
     let (open, conflicted, retry) = (strip.open, strip.conflicted, strip.retry.is_some());
-    let message = strip
-        .error
+    let message = off_branch
         .clone()
-        .map(|e| (e, true))
-        .or_else(|| {
-            off_branch.clone().filter(|_| idle).map(|on| {
-                let branch = &state.worktree.branch;
-                (format!("On {on} instead of {branch}"), true)
-            })
+        .filter(|_| idle)
+        .map(|on| {
+            let branch = &state.worktree.branch;
+            (format!("On {on} instead of {branch}"), true)
         })
         .or_else(|| strip.note.clone().map(|n| (n, false)))
         .or_else(|| {
@@ -78,6 +75,7 @@ pub fn worktree_strip(
         && strip.busy.is_none()
         && queued.is_none()
         && message.is_none()
+        && strip.error.is_none()
         && !conflicted
     {
         return (None, None);
@@ -351,6 +349,21 @@ pub fn worktree_strip(
                     .children(actions),
             )
     });
+    let panel = match strip.error.clone() {
+        Some(error) => Some(
+            div()
+                .id("worktree-notice")
+                .min_w_0()
+                .mb_1p5()
+                .child(crate::source_control::git_warning(
+                    "worktree-error",
+                    error,
+                    t,
+                ))
+                .children(panel),
+        ),
+        None => panel,
+    };
     (Some(status), panel)
 }
 

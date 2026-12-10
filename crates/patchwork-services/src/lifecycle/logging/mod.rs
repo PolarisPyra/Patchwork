@@ -32,7 +32,7 @@ pub use chat_log::{CHAT_LOG, ChatLog, log_part};
 pub use patchwork_domain::logging::{LOG_LEVELS, LogLevel, LoggingSettings};
 #[doc(inline)]
 pub use debug_log::{
-    AGENT_LOG, Data, DebugLog, IMPORT_LOG, Source, THEME_LOG, WINDOW_LOG, follow, start,
+    AGENT_LOG, Data, DebugLog, GIT_LOG, IMPORT_LOG, Source, THEME_LOG, WINDOW_LOG, follow, start,
 };
 use debug_log::{LaunchLog, Record, may_report_error};
 #[doc(inline)]
