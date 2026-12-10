@@ -65,18 +65,19 @@ keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
 mimalloc = { version = "0.1", default-features = false }
+mio = { version = "1", default-features = false }
 miniz_oxide = { version = "0.8", default-features = false }
 minisign-verify = { version = "0.3", default-features = false }
+nix = { version = "0.31", default-features = false }
 # The Secret Service client GPUI builds on Linux, at the same release so it is built once.
 oo7 = { version = "0.6", default-features = false }
 notify = { version = "8", default-features = false }
-# One wait for a socket and a wake from another thread, at the release GPUI's executor builds.
-polling = { version = "3", default-features = false }
 portable-pty = { version = "0.9", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 qrcodegen = { version = "1.8", default-features = false }
 regex = { version = "1", default-features = false }
 resvg = { version = "0.46", default-features = false }
+region = { version = "3", default-features = false }
 rusqlite = { version = "0.41", default-features = false }
 rust-embed = { version = "8", default-features = false }
 serde = { version = "1.0", default-features = false }
@@ -94,7 +95,7 @@ ureq = { version = "3", default-features = false }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
-windows-sys = { version = "0.60", default-features = false }
+win32job = { version = "2", default-features = false }
 winreg = { version = "0.56", default-features = false }
 zbus = { version = "5", default-features = false }
 zeroize = { version = "1", default-features = false }
@@ -129,6 +130,7 @@ missing_debug_implementations = "warn"
 redundant_imports = "warn"
 redundant_lifetimes = "warn"
 trivial_numeric_casts = "warn"
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "warn"
 unused_lifetimes = "warn"
 

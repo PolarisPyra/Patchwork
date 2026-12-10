@@ -29,19 +29,16 @@ pub fn spawn(cmd: Command, stdin: Stdio) -> io::Result<(Child, Range)> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_SUSPENDED: u32 = 0x0000_0004;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+        cmd.creation_flags(CREATE_NO_WINDOW)
     };
     let child = cmd.spawn()?;
     #[cfg(windows)]
     let job = {
-        // It starts suspended, so nothing it starts is outside the job.
         let job = windows::Job::new();
         if let Some(job) = &job {
             job.assign(&child);
         }
-        windows::resume(child.id());
         job.map(std::sync::Arc::new)
     };
     #[cfg(windows)]
@@ -113,127 +110,59 @@ impl Range {
 /// Whether any process is left in the process group `pid` leads.
 #[cfg(unix)]
 fn group_alive(pid: u32) -> bool {
-    // SAFETY: kill(2) with signal 0 only checks that the group exists.
-    unsafe { libc::kill(-(pid as libc::pid_t), 0) == 0 }
+    i32::try_from(pid)
+        .is_ok_and(|pid| nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None).is_ok())
 }
 
 #[cfg(windows)]
 pub mod windows {
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
+    use std::sync::Mutex;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-    };
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
-    };
+    use win32job::ExtendedLimitInfo;
+
+    use crate::platform::Locked;
 
     /// A job object that ends what is in it when Patchwork closes it or exits.
     #[derive(Debug)]
-    pub struct Job(HANDLE);
-
-    // SAFETY: a job handle may be used and closed from any thread.
-    unsafe impl Send for Job {}
-    // SAFETY: the job only passes its handle to kernel calls, which may run on it from several
-    // threads at once.
-    unsafe impl Sync for Job {}
+    pub struct Job(Mutex<Option<win32job::Job>>);
 
     impl Job {
         #[must_use]
         pub fn new() -> Option<Job> {
-            // SAFETY: plain Win32 calls on a handle this owns; the limits struct is zeroed
-            // before its one flag is set.
-            unsafe {
-                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if handle.is_null() {
-                    return None;
-                }
-                let job = Job(handle);
-                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                SetInformationJobObject(
-                    job.0,
-                    JobObjectExtendedLimitInformation,
-                    (&raw const limits).cast(),
-                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                Some(job)
-            }
+            let mut limits = ExtendedLimitInfo::new();
+            limits.limit_kill_on_job_close();
+            let job = win32job::Job::create_with_limit_info(&limits).ok()?;
+            Some(Job(Mutex::new(Some(job))))
         }
 
         pub fn assign(&self, child: &Child) {
-            // SAFETY: both handles are open for the call.
-            unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) };
+            if let Some(job) = self.0.locked().as_ref() {
+                let _ = job.assign_process(child.as_raw_handle() as isize);
+            }
         }
 
         /// Puts this process in the job, so everything it starts after is in the job too, and
         /// ends with it once the job's last handle, this process's own, closes.
         #[must_use]
         pub fn assign_self(&self) -> bool {
-            // SAFETY: the job handle is open, and the current process's pseudo handle is always
-            // valid.
-            unsafe { AssignProcessToJobObject(self.0, GetCurrentProcess()) != 0 }
+            self.0
+                .locked()
+                .as_ref()
+                .is_some_and(|job| job.assign_current_process().is_ok())
         }
 
         pub fn terminate(&self) {
-            // SAFETY: the handle is open.
-            unsafe { TerminateJobObject(self.0, 1) };
+            drop(self.0.locked().take());
         }
 
         pub fn active(&self) -> bool {
-            // SAFETY: the handle is open and the struct is the size the class asks for.
-            unsafe {
-                let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
-                QueryInformationJobObject(
-                    self.0,
-                    JobObjectBasicAccountingInformation,
-                    (&raw mut info).cast(),
-                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
-                    std::ptr::null_mut(),
-                ) != 0
-                    && info.ActiveProcesses > 0
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            // SAFETY: the handle is open and closed only here.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    /// Resumes the threads of the process `pid`, which was started suspended.
-    pub fn resume(pid: u32) {
-        // SAFETY: the snapshot and each thread handle are closed after use, and the entry's
-        // size is set before the first read.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            if snapshot.is_null() || snapshot as isize == -1 {
-                return;
-            }
-            let mut entry: THREADENTRY32 = std::mem::zeroed();
-            entry.dwSize = size_of::<THREADENTRY32>() as u32;
-            let mut more = Thread32First(snapshot, &raw mut entry) != 0;
-            while more {
-                if entry.th32OwnerProcessID == pid {
-                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                    if !thread.is_null() {
-                        ResumeThread(thread);
-                        CloseHandle(thread);
-                    }
-                }
-                more = Thread32Next(snapshot, &raw mut entry) != 0;
-            }
-            CloseHandle(snapshot);
+            self.0
+                .locked()
+                .as_ref()
+                .and_then(|job| job.query_basic_and_io_accounting_info().ok())
+                .is_some_and(|info| info.active_processes > 0)
         }
     }
 }

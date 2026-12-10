@@ -292,46 +292,48 @@ pub fn command_scope(cmd: Command) -> (Command, Option<String>) {
     in_scope(cmd, "command", "3s")
 }
 
-fn in_scope(mut cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<String>) {
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::needless_pass_by_value,
+        reason = "elsewhere `cmd` itself is returned"
+    )
+)]
+fn in_scope(cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<String>) {
+    #[cfg(target_os = "linux")]
+    let cmd = raise_oom_score(&cmd);
     let Some(run) = systemd_run() else {
-        raise_oom_score(&mut cmd);
         return (cmd, None);
     };
     let unit = format!("patchwork-{kind}-{}.scope", uuid::Uuid::new_v4().simple());
     let mut scoped = scope_command(run, Some(&unit), stop_after);
     scoped.arg(cmd.get_program()).args(cmd.get_args());
-    for (key, value) in cmd.get_envs() {
+    carry_setup(&cmd, &mut scoped);
+    (scoped, Some(unit))
+}
+
+fn carry_setup(from: &Command, to: &mut Command) {
+    for (key, value) in from.get_envs() {
         match value {
-            Some(value) => scoped.env(key, value),
-            None => scoped.env_remove(key),
+            Some(value) => to.env(key, value),
+            None => to.env_remove(key),
         };
     }
-    if let Some(dir) = cmd.get_current_dir() {
-        scoped.current_dir(dir);
+    if let Some(dir) = from.get_current_dir() {
+        to.current_dir(dir);
     }
-    raise_oom_score(&mut scoped);
-    (scoped, Some(unit))
 }
 
 /// Makes the kernel kill agents before the app or the desktop when memory runs out.
 /// Everything the agent starts inherits the score.
-fn raise_oom_score(cmd: &mut Command) {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: the hook runs between fork and exec, and only calls open, write and
-        // close, which are async-signal-safe and allocate nothing.
-        unsafe {
-            cmd.pre_exec(|| {
-                let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY);
-                if fd >= 0 {
-                    libc::write(fd, b"800".as_ptr().cast(), 3);
-                    libc::close(fd);
-                }
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = cmd;
+#[cfg(target_os = "linux")]
+fn raise_oom_score(cmd: &Command) -> Command {
+    let mut raised = Command::new("/bin/sh");
+    raised
+        .arg("-c")
+        .arg("{ echo 800 >/proc/self/oom_score_adj; } 2>/dev/null; exec \"$0\" \"$@\"")
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    carry_setup(cmd, &mut raised);
+    raised
 }

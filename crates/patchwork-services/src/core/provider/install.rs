@@ -167,24 +167,15 @@ fn add_to_user_path(folder: &Path) -> Result<(), Error> {
 /// does, so Explorer passes the new PATH to the terminals it starts.
 #[cfg(windows)]
 fn announce_environment() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
-    };
-    let area: Vec<u16> = "Environment".encode_utf16().chain([0]).collect();
-    let mut reply = 0;
-    // SAFETY: `area` is a NUL-terminated UTF-16 string that outlives the call, which only reads
-    // it, and `reply` is a valid place for the one value it writes.
-    unsafe {
-        SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            0,
-            area.as_ptr() as isize,
-            SMTO_ABORTIFHUNG,
-            5000,
-            &raw mut reply,
-        );
-    }
+    const SCRIPT: &str = "$name = 'PATCHWORK_ENVIRONMENT_CHANGED'; \
+        [Environment]::SetEnvironmentVariable($name, '1', 'User'); \
+        [Environment]::SetEnvironmentVariable($name, $null, 'User')";
+    let _ = crate::platform::host_command("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// How `kind` is installed on this system, and where its CLI is once it is.

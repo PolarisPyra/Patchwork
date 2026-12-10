@@ -109,8 +109,10 @@ pub fn signal(process: &Process, signal: i32) -> bool {
     if read_one(process.pid).is_none_or(|now| now.started != process.started) {
         return false;
     }
-    // SAFETY: kill only sends a signal, to a single pid checked above.
-    unsafe { libc::kill(process.pid, signal) == 0 }
+    let Ok(signal) = nix::sys::signal::Signal::try_from(signal) else {
+        return false;
+    };
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(process.pid), signal).is_ok()
 }
 
 #[cfg(target_os = "linux")]
@@ -194,9 +196,13 @@ fn read_all() -> Option<Vec<Process>> {
 /// as group leaders, so this also reaches their own subprocesses.
 #[cfg(unix)]
 pub fn signal_process_group(pid: u32, signal: i32) {
-    // SAFETY: kill(2) has no memory-safety preconditions; a group that already
-    // exited just yields an ignored error.
-    unsafe { libc::kill(-(pid as libc::pid_t), signal) };
+    let (Ok(pid), Ok(signal)) = (
+        i32::try_from(pid),
+        nix::sys::signal::Signal::try_from(signal),
+    ) else {
+        return;
+    };
+    let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), signal);
 }
 
 /// Ends the process and the processes it started, as `taskkill /T` finds them.

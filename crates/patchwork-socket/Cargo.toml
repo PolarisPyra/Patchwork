@@ -11,9 +11,9 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-# One wait for both the socket and a wake from another thread: epoll, kqueue or IOCP underneath.
 log = { workspace = true, default-features = true }
-polling = { workspace = true, default-features = true }
+# One wait for both the socket and a wake from another thread: epoll, kqueue or IOCP underneath.
+mio = { workspace = true, features = ["net", "os-poll"] }
 tungstenite = { workspace = true }
 [lints]
 workspace = true
