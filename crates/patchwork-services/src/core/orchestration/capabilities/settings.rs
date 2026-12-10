@@ -59,6 +59,7 @@ const LOCKED: &[(&str, &str)] = &[
 /// The settings that widen what Patchwork or its agents may do, which the person is asked about
 /// in every access mode.
 const WIDENING: &[&str] = &[
+    "allowConcurrentAgents",
     "gateway.access",
     "systemPrompts",
     "unlimitedSteps",
