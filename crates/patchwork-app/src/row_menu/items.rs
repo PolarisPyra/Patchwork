@@ -218,11 +218,7 @@ impl Workspace {
         let archiving = chats.len() == targets.len();
         let item = |label: &str, icon, act| Item::new(label.to_string(), icon, act);
         let mut open = Vec::new();
-        let project = self.tabs_project(cx);
-        if archiving
-            && (2..=4).contains(&chats.len())
-            && chats.iter().all(|c| c.project_id == project)
-        {
+        if archiving && (2..=4).contains(&chats.len()) {
             open.push(item(
                 "Open side by side",
                 IconName::SquareSplitHorizontal,
@@ -263,9 +259,9 @@ impl Workspace {
     }
 
     /// A tab strip's menu: split the pane, show it alone, close it.
-    fn pane_items(&self, pane: PaneId, cx: &gpui::App) -> Vec<Item> {
+    fn pane_items(&self, pane: PaneId, _cx: &gpui::App) -> Vec<Item> {
         let item = Item::new;
-        let layout = self.layouts.get(&self.tabs_project(cx));
+        let layout = self.layouts.get(&None);
         let several = layout.is_some_and(|l| l.panes.len() > 1);
         let maximized = layout.is_some_and(|l| l.maximized.is_some());
         // The keys act on the focused pane, so only its menu shows them.
@@ -364,12 +360,35 @@ impl Workspace {
         let tasks = self
             .untabbed_tasks(project, cx)
             .into_iter()
+            .chain(
+                AppState::get(cx)
+                    .chats
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .filter(|c| {
+                        c.archived_at.is_none()
+                            && c.parent.is_none()
+                            && c.project_id.as_deref() != project
+                            && !self.has_tab(&c.id)
+                    }),
+            )
             .map(|c| {
                 let title = patchwork_ui::text::display_title(&c.title);
-                let label: SharedString = if title.trim().is_empty() {
-                    "New chat".into()
+                let title = if title.trim().is_empty() {
+                    "New chat".to_owned()
                 } else {
-                    title.into()
+                    title
+                };
+                let project = c.project_id.as_ref().and_then(|id| {
+                    AppState::get(cx)
+                        .settings
+                        .projects
+                        .iter()
+                        .find(|p| p.id == *id)
+                });
+                let label: SharedString = match project {
+                    Some(p) => format!("{}: {title}", p.name).into(),
+                    None => title.into(),
                 };
                 Item::new(label, IconName::ChatCircle, Act::OpenTab(c.id.clone()))
             })
