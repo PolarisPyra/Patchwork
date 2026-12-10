@@ -12,6 +12,7 @@ use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::popover::Popover;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{Anchor, AnyElement, Role, SharedString, div, prelude::*, px};
+use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
@@ -109,7 +110,7 @@ impl Composer {
         }
         let key = steps_key(&steps);
         let over = !live || steps.iter().all(|s| s.status == StepStatus::Done);
-        if !over {
+        if !over || AppState::get(cx).settings.keep_tasks_open {
             self.plan.folded = None;
             return steps;
         }
@@ -143,7 +144,8 @@ impl Composer {
             self.plan.open = false;
             return None;
         }
-        let open = self.plan.open;
+        let pinned = AppState::get(cx).settings.keep_tasks_open;
+        let open = self.plan.open || pinned;
         let done = done_count(&steps);
         let label = format!("Tasks {done} of {} done", steps.len());
         let button = patchwork_ui::button("plan-steps")
@@ -172,6 +174,7 @@ impl Composer {
                 .anchor(Anchor::BottomRight)
                 .offset(px(GAP))
                 .open(open)
+                .overlay_closable(!pinned)
                 .on_open_change(move |&open, _, cx| {
                     _ = composer.update(cx, |c, cx| {
                         c.plan.open = open;

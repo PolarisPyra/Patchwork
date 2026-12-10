@@ -34,7 +34,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 7] = [
+const FLAGS: [Flag; 8] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -46,6 +46,12 @@ const FLAGS: [Flag; 7] = [
         "Show thoughts",
         |s| s.show_thoughts,
         |s, on| s.show_thoughts = on,
+    ),
+    (
+        "keep-tasks-open",
+        "Keep tasks open",
+        |s| s.keep_tasks_open,
+        |s, on| s.keep_tasks_open = on,
     ),
     (
         "confirm-answers",

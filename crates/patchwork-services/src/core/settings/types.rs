@@ -128,6 +128,7 @@ pub struct Settings {
     pub steer_while_working: bool,
     /// Agents' thoughts show open in the transcript instead of waiting for a click.
     pub show_thoughts: bool,
+    pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
     pub granular_chats: bool,
     /// Agents are not given Patchwork's tools to start, message and wait on other chats.
@@ -210,6 +211,7 @@ impl Default for Settings {
             confirm_answers: false,
             steer_while_working: false,
             show_thoughts: false,
+            keep_tasks_open: false,
             granular_chats: false,
             chat_tools_off: false,
             allow_concurrent_agents: false,
