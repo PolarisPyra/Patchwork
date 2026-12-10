@@ -48,6 +48,9 @@ pub struct Workspace {
     pub devices_view: Option<Entity<crate::machines::DevicesView>>,
     /// Where git's state arrives from the project watcher's chat.
     pub(crate) project_events: mpsc::UnboundedSender<ProjectChanged>,
+    /// Where changes to files outside the project arrive from their watcher.
+    pub(crate) outside_events: mpsc::UnboundedSender<Vec<String>>,
+    pub(crate) outside_watch: crate::screens::outside::OutsideWatch,
     /// The file panel right of the chat.
     pub canvas: Option<Entity<Canvas>>,
     /// gpui-kit's dock area the chat is drawn in, with the details beside it and the dock under it.
@@ -96,6 +99,7 @@ impl Workspace {
             let _ = weak.update(cx, |w, cx| w.on_prompt_key(&ev.keystroke, window, cx));
         });
         let project_events = Self::listen_for_project_changes(cx);
+        let outside_events = Self::listen_for_outside_changes(cx);
         let entity = cx.entity();
         let sidebar = Self::new_sidebar(window, cx);
         let home_focus = cx.focus_handle();
@@ -152,6 +156,8 @@ impl Workspace {
             changes_view,
             devices_view: None,
             project_events,
+            outside_events,
+            outside_watch: crate::screens::outside::OutsideWatch::default(),
             canvas: None,
             chat_dock,
             dock,
@@ -210,6 +216,23 @@ impl Workspace {
             while let Some(changed) = received.next().await {
                 let applied = this.update(cx, |this, cx| this.on_project_changed(changed, cx));
                 if applied.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        sender
+    }
+
+    /// Starts what applies changes to files outside the project, and returns where to send them.
+    fn listen_for_outside_changes(cx: &mut Context<Self>) -> mpsc::UnboundedSender<Vec<String>> {
+        let (sender, mut received) = mpsc::unbounded::<Vec<String>>();
+        cx.spawn(async move |this, cx| {
+            while let Some(paths) = received.next().await {
+                if this
+                    .update(cx, |this, cx| this.on_outside_changed(&paths, cx))
+                    .is_err()
+                {
                     break;
                 }
             }

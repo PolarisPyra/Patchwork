@@ -159,7 +159,13 @@ impl Canvas {
         } else {
             change.map_or(0, |c| (c.additions + c.deletions) as usize)
         };
-        let tabs = tab_list(self.path.is_some(), self.preview(), plan, diff_count);
+        let tabs = tab_list(
+            self.path.is_some(),
+            self.outside(),
+            self.preview(),
+            plan,
+            diff_count,
+        );
         let (fg, selected) = (t.text, t.bg_selected_muted);
         // Pills, not the kit's segmented tabs: those fix their highlight's corners and draw over
         // any style given them. A light track holds a pill per tab; the shown one is darker and
@@ -234,7 +240,7 @@ impl Canvas {
             .border_b_1()
             .border_color(t.border)
             .child(bar)
-            .when(active == CanvasTab::Code, |d| {
+            .when(active == CanvasTab::Code && !self.outside(), |d| {
                 let on = self.blame_on;
                 d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
                     .child(
@@ -261,27 +267,31 @@ impl Canvas {
 }
 
 /// The canvas's tabs in order, each with its label and the count its badge shows: only Plan with
-/// no file, Plan and the preview for a file the canvas previews, else Plan, Code, Diff and History.
+/// no file, only Code or the preview for a file outside the project, Plan and the preview for a
+/// file the canvas previews, else Plan, Code, Diff and History.
 fn tab_list(
     has_file: bool,
+    outside: bool,
     preview: Option<CanvasTab>,
     plan: usize,
     diff: usize,
 ) -> Vec<(CanvasTab, &'static str, usize)> {
+    let preview_tab = |preview: CanvasTab| {
+        (
+            preview,
+            match preview {
+                CanvasTab::Image => "Image",
+                CanvasTab::Pdf => "PDF",
+                _ => "Video",
+            },
+            0,
+        )
+    };
     match (has_file, preview) {
         (false, _) => vec![(CanvasTab::Plan, "Plan", plan)],
-        (true, Some(preview)) => vec![
-            (CanvasTab::Plan, "Plan", plan),
-            (
-                preview,
-                match preview {
-                    CanvasTab::Image => "Image",
-                    CanvasTab::Pdf => "PDF",
-                    _ => "Video",
-                },
-                0,
-            ),
-        ],
+        (true, Some(preview)) if outside => vec![preview_tab(preview)],
+        (true, None) if outside => vec![(CanvasTab::Code, "Code", 0)],
+        (true, Some(preview)) => vec![(CanvasTab::Plan, "Plan", plan), preview_tab(preview)],
         (true, None) => vec![
             (CanvasTab::Plan, "Plan", plan),
             (CanvasTab::Code, "Code", 0),
