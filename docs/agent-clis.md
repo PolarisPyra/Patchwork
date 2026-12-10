@@ -23,6 +23,13 @@ Antigravity's `hooks.json` keys each hook by a name (`patchwork-pretooluse-0`, â
 holds `{matcher, hooks}` groups, and non-tool events list their commands directly. It refuses a
 file in Claude Code's shape.
 
+## Concurrent agents
+
+Settings > General > Agents includes **Allow concurrent agents in the same folder**. It is off by
+default. Turning it on lets agents write in the same folder at the same time, bypassing Patchwork's
+write-conflict guard. Each agent's access mode and permission rules still apply. Agents cannot
+enable this setting through Patchwork's settings tool.
+
 ## The shell each agent runs
 
 Each CLI picks the shell its commands run in, so the shell chosen in Settings is not always the

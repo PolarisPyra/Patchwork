@@ -132,6 +132,7 @@ pub struct Settings {
     pub granular_chats: bool,
     /// Agents are not given Patchwork's tools to start, message and wait on other chats.
     pub chat_tools_off: bool,
+    pub allow_concurrent_agents: bool,
     /// Phones and other computers on the network may connect to the server inside the app. Off,
     /// it listens on this computer alone. Read when the app starts, so a change waits for a restart.
     pub devices_on_network: bool,
@@ -211,6 +212,7 @@ impl Default for Settings {
             show_thoughts: false,
             granular_chats: false,
             chat_tools_off: false,
+            allow_concurrent_agents: false,
             devices_on_network: false,
             unlimited_steps: true,
             turn_token_limit: 0,

@@ -45,6 +45,9 @@ impl Runner {
         root: &Path,
         target: &Target,
     ) -> Result<(), (String, String, String)> {
+        if core.store.settings().allow_concurrent_agents {
+            return Ok(());
+        }
         let claims = claims(target, root);
         if claims.is_empty() {
             return Ok(());
