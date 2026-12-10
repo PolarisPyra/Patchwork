@@ -23,6 +23,7 @@ use crate::sidebar::{Row, Sidebar};
 
 /// The scrollbar's gutter at the tree's right edge, which its thumb sits in.
 pub(crate) const TREE_GUTTER: f32 = 10.;
+pub(crate) const TREE_ROW_H: f32 = 28.;
 
 /// The line from a project's or folder's chevron down through its rows, shown while the tree is
 /// hovered.
@@ -77,8 +78,8 @@ pub(crate) fn plain_tree_row(
         .aria_selected(picked)
         .relative()
         .mx_2()
-        .mb_0()
-        .h(px(patchwork_ui::roomy(24.)))
+        .mb_0p5()
+        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
         .flex_none()
         .flex()
         .items_center()
@@ -355,13 +356,13 @@ pub(crate) fn chat_row(
         .aria_level(depth + 1)
         .aria_selected(picked)
         .aria_label(label)
-        .h(px(patchwork_ui::roomy(24.)))
+        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
         .flex_none()
         .flex()
         .items_center()
         .gap_1p5()
         .mx_2()
-        .mb_0()
+        .mb_0p5()
         .pl(px(pl))
         .pr_1p5()
         .rounded(px(radius_sm()))

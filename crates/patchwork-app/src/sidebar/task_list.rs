@@ -16,8 +16,8 @@ use patchwork_ui::{fs_md, theme};
 
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
-    RowStatus, TREE_GUTTER, chat_row, needs_attention, plus_button, plain_tree_row, reveal_button,
-    tree_row, working_shimmer,
+    RowStatus, TREE_GUTTER, TREE_ROW_H, chat_row, needs_attention, plus_button, plain_tree_row,
+    reveal_button, tree_row, working_shimmer,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::sidebar::{Row, Sidebar};
@@ -122,11 +122,19 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .icon(IconName::FolderPlus)
                 .accessibility_label("Open folder")
                 .tooltip("Open folder")
-                .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_folder(cx);
+                })),
         )
         .into_any_element();
     let projects_open = !w.collapsed.contains(PROJECTS_SECTION);
     let projects_heading = div()
+        .id("projects-section-heading")
+        .role(Role::TreeItem)
+        .aria_level(1)
+        .aria_label("Projects")
+        .aria_expanded(projects_open)
         .flex_none()
         .mr(px(-patchwork_ui::roomy(4.)))
         .flex()
@@ -142,6 +150,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .text_size(px(patchwork_ui::fs_sm()))
         .font_weight(FontWeight::BOLD)
         .text_color(t.text_subtle)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(t.text))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_collapsed(PROJECTS_SECTION, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -163,6 +176,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                         })
                         .aria_expanded(projects_open)
                         .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             this.toggle_collapsed(PROJECTS_SECTION, cx);
                         })),
                 )
@@ -320,7 +334,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let drop_project = p.id.clone();
         let drop_bg = t.bg_hover;
         let row = plain_tree_row(key, row_label, 1, open, picked, &t)
-            .when(!is_renaming, |s| s.h(px(patchwork_ui::roomy(24.))))
+            .when(!is_renaming, |s| s.h(px(patchwork_ui::roomy(TREE_ROW_H))))
             .group(group.clone())
             .when(cursor, |s| s.bg(t.tree_hover))
             .children(probe)
