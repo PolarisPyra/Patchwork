@@ -294,12 +294,22 @@ impl Settings {
     pub fn set_edit_in_place(&mut self, project_id: &str, in_place: bool) {
         if !in_place && self.worktrees.disabled {
             self.worktrees.disabled = false;
-            self.edit_in_place = self.projects.iter().map(|p| p.id.clone()).collect();
+            self.worktrees.projects.clear();
         }
+        self.worktrees.projects.retain(|id| id != project_id);
         self.edit_in_place.retain(|id| id != project_id);
         if in_place {
             self.edit_in_place.push(project_id.to_owned());
+        } else {
+            self.worktrees.projects.push(project_id.to_owned());
         }
+    }
+
+    #[must_use]
+    pub fn uses_worktree(&self, project_id: &str) -> bool {
+        !self.worktrees.disabled
+            && self.worktrees.projects.iter().any(|id| id == project_id)
+            && !self.edit_in_place.iter().any(|id| id == project_id)
     }
 
     /// Connects or disconnects `kind` as the user chose, so it is not connected again on its own.
@@ -377,16 +387,28 @@ impl CheckSettings {
 
 /// Task worktrees: whether a fork shares its source task's worktree, and what cleaning one up
 /// keeps.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorktreeSettings {
     /// Whether tasks edit their project's own folder rather than getting a worktree each, in
     /// every project.
     pub disabled: bool,
+    pub projects: Vec<String>,
     /// Whether a fork gets a worktree of its own, rather than working in its source task's.
     pub fork_into_new: bool,
     /// Whether deleting a task removes its worktree, and what keeps one from being cleaned up.
     pub cleanup: WorktreeCleanup,
+}
+
+impl Default for WorktreeSettings {
+    fn default() -> Self {
+        Self {
+            disabled: true,
+            projects: Vec::new(),
+            fork_into_new: false,
+            cleanup: WorktreeCleanup::default(),
+        }
+    }
 }
 
 /// What happens to task worktrees as they are cleaned up.

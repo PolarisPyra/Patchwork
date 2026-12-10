@@ -29,6 +29,8 @@ pub static IMPORT_LOG: DebugLog = DebugLog::new("imports.log");
 /// added, written by a chat, reset or deleted, and each file that cannot be read or written.
 pub static THEME_LOG: DebugLog = DebugLog::new("themes.log");
 
+pub static GIT_LOG: DebugLog = DebugLog::new("git.log");
+
 /// How much `main.log` records. The desktop shell's logger checks it for every message, since
 /// the logger sets the `log` crate's own maximum when it starts.
 static APP_LEVEL: AtomicU8 = AtomicU8::new(LogLevel::Info as u8);
@@ -257,12 +259,13 @@ pub(super) trait LaunchLog {
 
 /// Every log but `main.log`, which the desktop shell writes, with its level in `levels`. A new
 /// log is a row here, its field in `LoggingSettings`, and its row in Settings → General → Logs.
-fn launch_logs(levels: &LoggingSettings) -> [(&'static dyn LaunchLog, LogLevel); 5] {
+fn launch_logs(levels: &LoggingSettings) -> [(&'static dyn LaunchLog, LogLevel); 6] {
     [
         (&AGENT_LOG, levels.agents),
         (&WINDOW_LOG, levels.window),
         (&IMPORT_LOG, levels.imports),
         (&THEME_LOG, levels.themes),
+        (&GIT_LOG, levels.git),
         (&CHAT_LOG, levels.chats),
     ]
 }

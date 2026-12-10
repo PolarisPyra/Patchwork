@@ -75,8 +75,8 @@ impl Workspace {
                         Act::WorktreeTask,
                     ),
                 ];
-                if !remote && !state.settings.worktrees.disabled {
-                    let in_place = state.settings.edit_in_place.iter().any(|p| p == id);
+                if !remote {
+                    let in_place = !state.settings.uses_worktree(id);
                     tasks.push(if in_place {
                         item(
                             "Give tasks their own worktree",

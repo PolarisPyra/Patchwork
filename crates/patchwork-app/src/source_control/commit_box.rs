@@ -5,7 +5,7 @@ use gpui::component::Disableable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::Textarea;
 use patchwork_ui::icons::Spinner;
-use gpui::{ClickEvent, Div, Role, SharedString, Stateful, WeakEntity, div, prelude::*, px};
+use gpui::{ClickEvent, Div, Role, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, RepoAction};
 
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -204,7 +204,9 @@ impl ChangesView {
                         }),
                 )
             })
-            .when_some(self.error.clone(), |d, e| d.child(alert(e, fs_sm(), t)))
+            .when_some(self.error.clone(), |d, e| {
+                d.child(super::git_warning("git-error", e, t))
+            })
     }
 
     /// The branch's open pull request: its checks, its comments, and sending them to the agent.
@@ -312,19 +314,10 @@ impl ChangesView {
                         )
                     }),
             )
-            .when_some(self.pr_error.clone(), |d, e| d.child(alert(e, fs_sm(), t)))
+            .when_some(self.pr_error.clone(), |d, e| {
+                d.child(super::git_warning("git-pr-error", e, t))
+            })
     }
-}
-
-/// An error under what failed.
-fn alert(text: String, size: f32, t: &Theme) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(format!("alert:{text}")))
-        .role(Role::Alert)
-        .px_0p5()
-        .text_size(px(size))
-        .text_color(t.danger)
-        .child(text)
 }
 
 /// The Commit button menu's rows: the actions `menu` offers, then the commit variants and undo.

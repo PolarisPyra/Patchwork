@@ -12,6 +12,9 @@ mod ref_pickers;
 mod panes;
 mod header_menu;
 mod host;
+mod warning;
+
+pub(crate) use warning::git_warning;
 
 pub use git_status::ChangesView;
 pub use host::{SourceControlEvent, SourceControlHost};

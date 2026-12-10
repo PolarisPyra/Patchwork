@@ -29,24 +29,29 @@ pub(crate) fn git_output(root: &str, args: &[&str]) -> std::io::Result<Output> {
     let what = format!("git {}", subcommand(args).unwrap_or_default());
     let mut attempt = 1;
     loop {
-        let mut cmd = crate::platform::host_command("git");
-        cmd.args(args)
-            .current_dir(root)
-            // Reads such as `git status` would otherwise rewrite the index, which the project
-            // watcher would report as a change.
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            // A file named like a pattern, such as `a[1].txt` or `*.rs`, names only itself.
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            // There is no terminal to type a password in, so a push fails instead of waiting.
-            .env("GIT_TERMINAL_PROMPT", "0")
-            // Git's messages in English, which the checks of its errors read, such as "not a git
-            // repository"; file names keep the user's own character set.
-            .env_remove("LC_ALL")
-            .env("LC_MESSAGES", "C");
-        // One the user started asks in the app for what it needs to sign in.
-        super::askpass::offer(&mut cmd, root);
-        let cmd = crate::platform::ssh::prepare(cmd).map_err(std::io::Error::other)?;
-        let out = output_within(cmd, limit(args), &what)?;
+        let trace = super::diagnostics::CommandLog::start(root, args, attempt);
+        let result = (|| {
+            let mut cmd = crate::platform::host_command("git");
+            cmd.args(args)
+                .current_dir(root)
+                // Reads such as `git status` would otherwise rewrite the index, which the project
+                // watcher would report as a change.
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                // A file named like a pattern, such as `a[1].txt` or `*.rs`, names only itself.
+                .env("GIT_LITERAL_PATHSPECS", "1")
+                // There is no terminal to type a password in, so a push fails instead of waiting.
+                .env("GIT_TERMINAL_PROMPT", "0")
+                // Git's messages in English, which the checks of its errors read, such as "not a git
+                // repository"; file names keep the user's own character set.
+                .env_remove("LC_ALL")
+                .env("LC_MESSAGES", "C");
+            // One the user started asks in the app for what it needs to sign in.
+            super::askpass::offer(&mut cmd, root);
+            let cmd = crate::platform::ssh::prepare(cmd).map_err(std::io::Error::other)?;
+            output_within(cmd, limit(args), &what)
+        })();
+        trace.finish(&result);
+        let out = result?;
         let locked = String::from_utf8_lossy(&out.stderr).contains(".lock': File exists");
         if out.status.success() || !locked || attempt == LOCK_ATTEMPTS {
             return Ok(out);
@@ -120,7 +125,7 @@ impl Drop for Running {
 }
 
 /// The git command in `args`, past the options before it, such as `-c name=value`.
-fn subcommand<'a>(args: &[&'a str]) -> Option<&'a str> {
+pub(super) fn subcommand<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match *arg {
@@ -247,7 +252,8 @@ const PLAIN: &[(&[&str], &str)] = &[
     ),
     (
         &["would be overwritten by"],
-        "Your uncommitted changes would be overwritten. Commit, stash or discard them first.",
+        "Git would overwrite uncommitted or untracked files. Commit or stash them, including \
+         untracked files, then retry.",
     ),
     (
         &["not fully merged"],
@@ -260,6 +266,34 @@ const PLAIN: &[(&[&str], &str)] = &[
     (&["already exists"], "That name is already taken."),
     (&["No local changes to save"], "There is nothing to stash."),
 ];
+
+const MAX_WARNING_CHARS: usize = 220;
+
+#[must_use]
+pub fn warning_message(said: &str) -> String {
+    if let Some((_, message)) = PLAIN
+        .iter()
+        .find(|(marks, _)| marks.iter().any(|mark| said.contains(mark)))
+    {
+        return (*message).to_owned();
+    }
+    if said.starts_with("Merging would conflict") || said.starts_with("Updating would conflict") {
+        return "The branches conflict. Ask the task to resolve the conflicts, then retry.".into();
+    }
+    if said.starts_with("git ") || said.starts_with("Failed to run git:") {
+        return "Git couldn't complete this action. Open Git log for details.".into();
+    }
+    let first = said
+        .lines()
+        .next()
+        .unwrap_or("Git couldn't complete this action.");
+    let mut chars = first.chars();
+    let mut message: String = chars.by_ref().take(MAX_WARNING_CHARS).collect();
+    if chars.next().is_some() || said.lines().nth(1).is_some() {
+        message.push_str("...");
+    }
+    message
+}
 
 /// A failed git command's error in plain words when it is one the user can act on, with what git
 /// said kept as its detail. Any other error comes back as it is.

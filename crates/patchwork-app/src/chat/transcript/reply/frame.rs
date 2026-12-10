@@ -111,8 +111,11 @@ pub(super) fn foot(
         };
         // In a worktree, a second button forks the other way than the setting.
         let other_fork = w.chat_folder().map(|_| {
-            let new =
-                chat.project_id.is_none() || !AppState::get(cx).settings.worktrees.fork_into_new;
+            let settings = &AppState::get(cx).settings;
+            let new = chat
+                .project_id
+                .as_deref()
+                .is_none_or(|id| !settings.uses_worktree(id) || !settings.worktrees.fork_into_new);
             let label = if new {
                 "Fork into a new worktree"
             } else {

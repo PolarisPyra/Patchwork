@@ -1,8 +1,7 @@
-use patchwork_ui::text_tooltip;
 use gpui::component::Sizable as _;
 use gpui::component::tag::Tag;
 
-use gpui::{Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::merge_queue::MergeStage;
 use patchwork_client::local::core::worktree::WorktreeState;
 
@@ -93,15 +92,12 @@ pub(super) fn status_tag(text: SharedString, failed: bool) -> Tag {
 }
 
 /// The status of a task that was to get a worktree and edits the project's own folder instead.
-pub(super) fn no_worktree(error: &str) -> Stateful<gpui::Div> {
-    let text: SharedString = format!("No worktree, so this task edits the project: {error}").into();
-    div()
-        .id("worktree")
-        .role(Role::Alert)
-        .aria_label(text.clone())
-        .flex()
-        .min_w_0()
-        .items_center()
-        .tooltip(text_tooltip(text.clone()))
-        .child(status_tag(text, true))
+pub(super) fn no_worktree(error: &str, t: &patchwork_ui::Theme) -> Stateful<gpui::Div> {
+    crate::source_control::git_warning(
+        "worktree-failed",
+        format!(
+            "This task edits the project folder because its worktree could not be created.\n{error}"
+        ),
+        t,
+    )
 }

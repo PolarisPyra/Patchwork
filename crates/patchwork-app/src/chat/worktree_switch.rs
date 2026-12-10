@@ -50,8 +50,7 @@ impl Workspace {
         let Ok(project) = self.pick_project(cx).map(|p| p.id.clone()) else {
             return;
         };
-        let in_place = !AppState::get(cx).settings.worktrees.disabled
-            && !AppState::get(cx).settings.edit_in_place.contains(&project);
+        let in_place = AppState::get(cx).settings.uses_worktree(&project);
         AppState::update(cx, |state| {
             state
                 .settings
@@ -124,13 +123,7 @@ impl Workspace {
 /// when the project can't have worktrees.
 pub fn worktree_pick_chip(w: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Button {
     let picked = w.pick_project(cx);
-    let on = picked.is_ok_and(|project| {
-        !AppState::get(cx).settings.worktrees.disabled
-            && !AppState::get(cx)
-                .settings
-                .edit_in_place
-                .contains(&project.id)
-    });
+    let on = picked.is_ok_and(|project| AppState::get(cx).settings.uses_worktree(&project.id));
     let (label, glyph) = if on {
         ("Worktree", IconName::Folders)
     } else {
