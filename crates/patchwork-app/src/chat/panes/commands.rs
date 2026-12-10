@@ -94,7 +94,7 @@ impl Workspace {
             .first()
             .map(|c| c.id.clone());
         let new = self.next_pane();
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         let Some((axis, before)) = zone.split() else {
             return;
         };
@@ -247,8 +247,7 @@ impl Workspace {
             let focused = layout.focused == id;
             layout.remove(id);
             if focused {
-                let project = self.tabs_project(cx);
-                self.show_focused_pane(project.as_deref(), cx);
+                self.show_focused_pane(cx);
             }
             cx.notify();
             return;

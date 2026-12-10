@@ -1,36 +1,58 @@
-//! Layouts kept across launches: each project's splits, their shares, each pane's tabs, and
-//! which pane had the focus.
-
 use crate::window::Workspace;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 use super::tree::Split;
 use super::{Axis, Layout, Node, Pane, PaneId};
 
 /// Where the layouts are kept in the app state.
-const LAYOUTS_KEY: &str = "chat_pane_layouts";
+const LAYOUTS_KEY: &str = "workspace_pane_layouts";
+const LEGACY_KEY: &str = "chat_pane_layouts";
 
 impl Workspace {
     /// Reads the layouts kept at the last launch, before any chat opens.
     pub(crate) fn restore_layouts(&mut self) {
         self.restore_named_layouts();
-        let Some(saved) = self.core.state(LAYOUTS_KEY) else {
+        let current = self.core.state(LAYOUTS_KEY);
+        let Some(saved) = current.clone().or_else(|| self.core.state(LEGACY_KEY)) else {
             return;
         };
         let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&saved) else {
             log::warn!("could not read the kept pane layouts");
             return;
         };
-        for entry in &entries {
-            let project = entry["project"].as_str().map(str::to_owned);
-            if let Some(layout) = layout_from(entry) {
+        let active = self.core.settings().window.active_project_id;
+        let mut layouts: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| {
+                let layout = layout_from(entry)?;
                 let mut ids = Vec::new();
                 layout.root.pane_ids(&mut ids);
                 self.pane_seq = ids.into_iter().fold(self.pane_seq, PaneId::max);
-                self.layouts.insert(project, layout);
+                Some((entry["project"].as_str().map(str::to_owned), layout))
+            })
+            .collect();
+        if layouts.is_empty() {
+            return;
+        }
+        let first = layouts.iter().position(|(p, _)| *p == active).unwrap_or(0);
+        let (_, mut layout) = layouts.remove(first);
+        let mut seen: HashSet<String> = layout
+            .panes
+            .iter()
+            .flat_map(|p| p.tabs.iter().cloned())
+            .collect();
+        let tabs = layouts
+            .into_iter()
+            .flat_map(|(_, l)| l.panes)
+            .flat_map(|p| p.tabs);
+        for tab in tabs {
+            if seen.insert(tab.clone()) {
+                layout.focused_pane().tabs.push(tab);
             }
         }
-        self.saved_layouts = saved;
+        self.layouts.insert(None, layout);
+        self.saved_layouts = current.unwrap_or_default();
     }
 
     /// Keeps the layouts when they changed since they were last kept, unless a line between
@@ -51,6 +73,7 @@ impl Workspace {
         }
         if let Err(e) = self.core.set_state(LAYOUTS_KEY, &saved) {
             log::warn!(error:% = e; "could not keep the pane layouts: {{error}}");
+            return;
         }
         self.saved_layouts = saved;
     }

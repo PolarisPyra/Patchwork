@@ -41,16 +41,10 @@ impl Zone {
 }
 
 impl Workspace {
-    /// Whether chat `id` can go to a pane of its own beside the focused one: it is of the
-    /// project whose panes show, and the focused pane has another tab to keep.
-    pub(crate) fn can_split(&self, id: &str, cx: &gpui::App) -> bool {
-        let project = self.project_of(id, cx);
-        if self.tabs_project(cx) != project {
-            return false;
-        }
+    pub(crate) fn can_split(&self, id: &str, _cx: &gpui::App) -> bool {
         // Another tab stays in the focused pane, so neither pane is left empty.
         self.layouts
-            .get(&project)
+            .get(&None)
             .and_then(|l| l.pane(l.focused))
             .is_some_and(|p| p.tabs.iter().any(|t| t != id))
     }
@@ -70,14 +64,8 @@ impl Workspace {
         zone: Zone,
         cx: &mut Context<Self>,
     ) {
-        let project = self.project_of(id, cx);
-        // A task of another project, dragged from the sidebar, opens among its own panes.
-        if self.tabs_project(cx) != project {
-            self.open_chat(id, cx);
-            return;
-        }
         let new_pane = self.next_pane();
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         let Some(target_tabs) = layout.pane(target).map(|p| p.tabs.len()) else {
             return;
         };
@@ -87,9 +75,8 @@ impl Workspace {
             return;
         }
         // The open chat stays drawn in its pane, unless it is the one that moves.
-        let open_here = self.chat.as_ref().is_some_and(|c| c.project_id == project);
-        let kept = if open_here { self.take_open(cx) } else { None };
-        let layout = self.layout_mut(project.as_deref());
+        let kept = self.take_open(cx);
+        let layout = self.layout_mut();
         layout.focused_pane().view = kept;
         // Out of its pane, with its transcript.
         let mut moving = None;
@@ -151,14 +138,13 @@ impl Workspace {
         if id == onto {
             return;
         }
-        let project = self.project_of(onto, cx);
-        let Some(pane) = self.layout_mut(project.as_deref()).pane_of(onto) else {
+        let Some(pane) = self.layout_mut().pane_of(onto) else {
             return;
         };
-        if self.layout_mut(project.as_deref()).pane_of(id) != Some(pane) {
+        if self.layout_mut().pane_of(id) != Some(pane) {
             self.dock_tab(id, pane, Zone::Middle, cx);
         }
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         let Some(tabs) = layout.pane_mut(pane).map(|p| &mut p.tabs) else {
             return;
         };
@@ -204,8 +190,7 @@ impl Workspace {
     /// Shows chat `id`'s tab in its pane: the open chat for the focused pane, else what the pane
     /// draws.
     pub(crate) fn show_tab(&mut self, id: &str, cx: &mut Context<Self>) {
-        let project = self.project_of(id, cx);
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         let Some(pane) = layout.pane_of(id) else {
             return;
         };

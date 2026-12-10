@@ -290,8 +290,8 @@ fn subagent_row(
         // Opens the subagent's own thread, as its card in the chat does.
         .when_some(tool.child_chat_id.clone(), |d, child| {
             d.role(Role::Button)
-                .aria_label(format!("Open {title}"))
-                .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&child, cx)))
+                .aria_label(format!("Open {title} in a new tab"))
+                .on_click(cx.listener(move |w, _, _, cx| w.open_in_new_tab(&child, cx)))
         })
         .child(
             div()

@@ -1,13 +1,3 @@
-//! Chat tabs: several chats of one project kept open over the transcript, to switch between
-//! without the task list.
-//!
-//! Each pane of a project keeps its own tabs, and the strips show the open chat's project's. The
-//! open chat always has a tab, in the focused pane. Opening or starting a chat shows it in the tab
-//! that was open, as a browser does, and "Open in new tab" in a chat's menu, or a strip's add
-//! button, gives a chat a tab of its own beside the open one. A tab dragged out of its strip goes
-//! to another pane, or splits one (see `panes/`). Each tab keeps one size, open or not, busy or
-//! not.
-
 use crate::window::Workspace;
 use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
@@ -63,9 +53,14 @@ impl Workspace {
         let Some(open) = self.chat.as_ref() else {
             return;
         };
-        let (id, project) = (open.id.clone(), open.project_id.clone());
+        let new = new
+            || open.parent.is_some()
+            || replace
+                .and_then(|id| self.core.chat_as_held(id))
+                .is_some_and(|(previous, _)| previous.project_id != open.project_id);
+        let id = open.id.clone();
         let replace = replace.map(str::to_owned);
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         if let Some(pane) = layout.pane_of(&id).and_then(|p| layout.pane_mut(p)) {
             pane.shown = Some(id);
             return;
@@ -131,16 +126,14 @@ impl Workspace {
         if focused && (open || empty) {
             match next.filter(|_| !empty) {
                 Some(next) => self.open_chat(&next, cx),
-                None => self.show_focused_pane(key.as_deref(), cx),
+                None => self.show_focused_pane(cx),
             }
         }
         cx.notify();
     }
 
-    /// Shows the chat of the focused pane of `project`'s layout, as it was left, or no chat when
-    /// it has none.
-    pub(crate) fn show_focused_pane(&mut self, project: Option<&str>, cx: &mut Context<Self>) {
-        let pane = self.layout_mut(project).focused_pane();
+    pub(crate) fn show_focused_pane(&mut self, cx: &mut Context<Self>) {
+        let pane = self.layout_mut().focused_pane();
         let (shown, slot) = (pane.shown.clone(), pane.view.take());
         match shown {
             Some(shown) => {
@@ -211,12 +204,16 @@ pub fn tab_strip(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<AnyElement> {
-    let project = w.tabs_project(cx);
-    let layout = w.layouts.get(&project)?;
+    let layout = w.layouts.get(&None)?;
     let (focused, alone) = (layout.focused == pane, layout.panes.len() == 1);
     let corner = layout.maximized.unwrap_or_else(|| layout.root.top_right()) == pane;
     let ids = &layout.pane(pane)?.tabs;
     let chats = Arc::clone(&AppState::get(cx).chats);
+    let project = layout
+        .pane(pane)
+        .and_then(|p| p.shown.as_ref())
+        .and_then(|id| chats.iter().find(|c| c.id == *id))
+        .map_or_else(|| w.tabs_project(cx), |c| c.project_id.clone());
     let tabs: Vec<&Chat> = w.tab_chats(ids, &chats).collect();
     if alone && w.chat.is_none() && tabs.is_empty() {
         return None;

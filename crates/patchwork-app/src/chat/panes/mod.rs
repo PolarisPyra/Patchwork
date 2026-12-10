@@ -1,10 +1,5 @@
 //! Panes: the chat area cut into side-by-side and stacked panes, each with tabs of its own.
 //!
-//! Each project keeps its own layout. One pane of it has the focus and shows the open chat with
-//! its composer; every other pane shows its chat's transcript, kept live as replies arrive. A
-//! click in a pane gives it the focus. A tab dragged to a pane's edge splits the pane, and one
-//! dragged onto a pane's middle or its tabs moves there.
-//!
 //! `tree.rs` is the layout's shape, `docking.rs` what a dragged tab does, `commands.rs` what the
 //! pane keys do, `draw.rs` the panes drawn, `presets.rs` the ready-made layouts, `named.rs` those
 //! the user named, and `saved.rs` the layouts kept across launches.
@@ -47,7 +42,6 @@ pub struct Pane {
     pub view: Option<PaneChat>,
 }
 
-/// A project's panes and how they are laid out.
 pub struct Layout {
     pub root: Node,
     pub panes: Vec<Pane>,
@@ -143,40 +137,23 @@ impl PaneChat {
 }
 
 impl Workspace {
-    /// The layout of `project`'s panes, made with one empty pane the first time.
-    pub(crate) fn layout_mut(&mut self, project: Option<&str>) -> &mut Layout {
-        let key = project.map(str::to_owned);
-        if !self.layouts.contains_key(&key) {
+    pub(crate) fn layout_mut(&mut self) -> &mut Layout {
+        if !self.layouts.contains_key(&None) {
             let id = self.next_pane();
-            return self.layouts.entry(key).or_insert_with(|| Layout::new(id));
+            return self.layouts.entry(None).or_insert_with(|| Layout::new(id));
         }
         let id = self.pane_seq + 1;
-        self.layouts.entry(key).or_insert_with(|| Layout::new(id))
+        self.layouts.entry(None).or_insert_with(|| Layout::new(id))
     }
 
-    /// The layout whose panes show: that of the open chat's project, or of the project picked
-    /// for a new task.
-    pub(crate) fn shown_layout(&mut self, cx: &gpui::App) -> &mut Layout {
-        let project = self.tabs_project(cx);
-        self.layout_mut(project.as_deref())
+    pub(crate) fn shown_layout(&mut self, _cx: &gpui::App) -> &mut Layout {
+        self.layout_mut()
     }
 
     /// A pane number not used before.
     pub(crate) fn next_pane(&mut self) -> PaneId {
         self.pane_seq += 1;
         self.pane_seq
-    }
-
-    /// The project of chat `id`, or `None` when it has none or is not in the list.
-    pub(crate) fn project_of(&self, id: &str, cx: &gpui::App) -> Option<String> {
-        if let Some(chat) = self.chat.as_ref().filter(|c| c.id == id) {
-            return chat.project_id.clone();
-        }
-        AppState::get(cx)
-            .chats
-            .iter()
-            .find(|c| c.id == id)
-            .and_then(|c| c.project_id.clone())
     }
 
     /// Whether chat `id` has a tab in any pane.
@@ -213,20 +190,14 @@ impl Workspace {
         self.swap_view(&mut slot);
     }
 
-    /// Before chat `id` shows: when another pane of its project has its tab, that pane takes the
-    /// focus, and the pane leaving it keeps the open chat to draw. Returns the state the pane kept
-    /// for the chat, for [`Self::restore_view`].
     pub(crate) fn enter_pane_of(&mut self, id: &str, cx: &mut App) -> Option<PaneChat> {
-        let project = self.project_of(id, cx);
-        let pane = self.layout_mut(project.as_deref()).pane_of(id)?;
-        let focused = self.layout_mut(project.as_deref()).focused;
+        let pane = self.layout_mut().pane_of(id)?;
+        let focused = self.layout_mut().focused;
         if pane == focused {
             return None;
         }
-        // The open chat stays drawn in its pane only when that pane is in the same layout.
-        let open_here = self.chat.as_ref().is_some_and(|c| c.project_id == project);
-        let kept = if open_here { self.take_open(cx) } else { None };
-        let layout = self.layout_mut(project.as_deref());
+        let kept = self.take_open(cx);
+        let layout = self.layout_mut();
         layout.focused_pane().view = kept;
         layout.focused = pane;
         layout.pane_mut(pane).and_then(|p| p.view.take())
@@ -238,10 +209,19 @@ impl Workspace {
         if layout.focused == id {
             return;
         }
-        let Some(shown) = layout.pane(id).and_then(|p| p.shown.clone()) else {
+        let Some(pane) = layout.pane(id) else {
             return;
         };
-        self.open_chat(&shown, cx);
+        if let Some(shown) = pane.shown.clone() {
+            self.open_chat(&shown, cx);
+        } else {
+            let kept = self.take_open(cx);
+            let layout = self.layout_mut();
+            layout.focused_pane().view = kept;
+            layout.focused = id;
+            self.close_chat(cx);
+            cx.notify();
+        }
     }
 
     /// Reads each pane's chat out of focus from the store again, as the open chat is on a reload.

@@ -119,13 +119,11 @@ impl Workspace {
             .collect();
         let mut fresh = Vec::new();
         let mut order = Vec::new();
-        self.layout_mut(project.as_deref())
-            .root
-            .pane_ids(&mut order);
+        self.layout_mut().root.pane_ids(&mut order);
         for _ in order.len()..count {
             fresh.push(self.next_pane());
         }
-        let layout = self.layout_mut(project.as_deref());
+        let layout = self.layout_mut();
         // Panes past the count fold into the last one kept.
         let mut kept: Vec<PaneId> = order.iter().copied().take(count).collect();
         if let Some(&last) = kept.last() {

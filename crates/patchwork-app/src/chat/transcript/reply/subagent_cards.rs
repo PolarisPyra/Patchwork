@@ -204,7 +204,8 @@ fn card(
                         .hover(hover)
                         .active(hover),
                 )
-                .accessibility_label(format!("Open {title}"))
+                .accessibility_label(format!("Open {title} in a new tab"))
+                .tooltip("Open in new tab")
                 .w_full()
                 .min_w_0()
                 .h_auto()
@@ -218,7 +219,7 @@ fn card(
                             .text_color(t.text_subtle),
                     ),
                 )
-                .on_click(cx.listener(move |w, _, _, cx| w.open_chat(&child, cx)))
+                .on_click(cx.listener(move |w, _, _, cx| w.open_in_new_tab(&child, cx)))
                 .into_any_element()
         }
         None => body(div())
