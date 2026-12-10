@@ -191,7 +191,7 @@ fn probe(shell: &str, flags: &[&str]) -> Option<Vec<(String, String)>> {
     let script = format!(
         "printf '%s' {marker}; command env -0 2>/dev/null || command env; printf '%s' {marker}"
     );
-    let mut cmd = crate::platform::host_command(shell);
+    let mut cmd = probe_command(shell);
     // From the home folder, as a terminal opens, so tools that read the folder they start in,
     // such as mise and direnv, don't set up the one Patchwork happened to start in.
     if let Some(home) = crate::platform::files::paths::home_dir() {
@@ -203,16 +203,6 @@ fn probe(shell: &str, flags: &[&str]) -> Option<Vec<(String, String)>> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // A session of its own, away from the terminal Patchwork may have been started from: an
-    // interactive shell in a background group that touches it is stopped until the time runs out.
-    #[cfg(unix)]
-    // SAFETY: setsid is async-signal-safe and touches no memory of this process.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        })
-    };
     let mut child = cmd.spawn().ok()?;
     let mut pipe = child.stdout.take()?;
     let out = Arc::new(Mutex::new(Vec::new()));
@@ -264,10 +254,12 @@ fn probe(shell: &str, flags: &[&str]) -> Option<Vec<(String, String)>> {
         }
         None => {
             #[cfg(unix)]
-            // SAFETY: kill only sends a signal; the group is the one this child leads.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL)
-            };
+            if let Ok(pid) = i32::try_from(child.id()) {
+                let _ = nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
             let _ = child.kill();
             let _ = child.wait();
             log::warn!(
@@ -279,6 +271,30 @@ fn probe(shell: &str, flags: &[&str]) -> Option<Vec<(String, String)>> {
     }
     let out = std::mem::take(&mut *out.locked());
     parse(&String::from_utf8_lossy(&out), &marker)
+}
+
+/// Runs `shell` in a session of its own, away from the terminal Patchwork may have been started
+/// from: an interactive shell in a background group that touches it is stopped until the time
+/// runs out. Without `setsid`, it gets a process group of its own.
+#[cfg(unix)]
+fn probe_command(shell: &str) -> std::process::Command {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let setsid =
+        crate::platform::processes::programs::find_in("setsid", crate::platform::path_var(), &cwd);
+    if let Some(setsid) = setsid {
+        let mut cmd = crate::platform::host_command(setsid);
+        cmd.arg(shell);
+        cmd
+    } else {
+        let mut cmd = crate::platform::host_command(shell);
+        cmd.process_group(0);
+        cmd
+    }
+}
+
+#[cfg(not(unix))]
+fn probe_command(shell: &str) -> std::process::Command {
+    crate::platform::host_command(shell)
 }
 
 /// The variables printed between the two markers, as `env -0` or `env` prints them.

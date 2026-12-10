@@ -13,6 +13,10 @@ use crate::storage::persist::{keep_cache, keep_pairing, keep_prefs};
 
 /// Called by Java's `Loom.nativeStart` each time an activity starts.
 #[cfg(target_os = "android")]
+#[expect(
+    unsafe_code,
+    reason = "Java finds this entry point by its unmangled JNI name"
+)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_patchwork_ade_android_Loom_nativeStart(
     mut env: loom_android::jni::JNIEnv<'_>,

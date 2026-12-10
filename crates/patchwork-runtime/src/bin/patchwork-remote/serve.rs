@@ -10,6 +10,8 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
+use nix::sys::signal::Signal;
 use patchwork_runtime::platform::ssh::{EXEC_ARG, Kind, RUN_ARG, Spec};
 
 /// Runs the command a staged spec describes, named after [`EXEC_ARG`], and returns its exit
@@ -171,10 +173,7 @@ fn run(mut cmd: Command) -> i32 {
         Err(_) => 1,
     };
     // What the command started and left running goes with it, as a local turn's scope ends.
-    // SAFETY: killpg only sends a signal to the process group the command was started in.
-    unsafe {
-        libc::killpg(group, libc::SIGTERM);
-    };
+    signal_group(group, Signal::SIGTERM);
     code
 }
 
@@ -226,15 +225,15 @@ fn run(_cmd: Command) -> i32 {
 /// command or the connection drops.
 #[cfg(unix)]
 fn watch_output() {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
+    let stdout = std::io::stdout();
+    let gone = PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL;
     loop {
-        let mut fd = libc::pollfd {
-            fd: 1,
-            events: 0,
-            revents: 0,
-        };
-        // SAFETY: `fd` is one valid pollfd, and the count given is 1.
-        let ready = unsafe { libc::poll(&raw mut fd, 1, 1000) };
-        if ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+        let mut fds = [PollFd::new(stdout.as_fd(), PollFlags::empty())];
+        let ready = poll(&mut fds, PollTimeout::from(1000_u16));
+        let [fd] = fds;
+        if ready.is_ok_and(|n| n > 0) && fd.revents().is_some_and(|r| r.intersects(gone)) {
             return;
         }
     }
@@ -244,31 +243,24 @@ fn watch_output() {
 /// refuses even an empty write, so the helper tries one each second.
 #[cfg(windows)]
 fn watch_output() {
-    use windows_sys::Win32::Foundation::{
-        ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, GetLastError,
+    use std::os::windows::io::AsHandle;
+    const ERROR_BROKEN_PIPE: i32 = 109;
+    const ERROR_NO_DATA: i32 = 232;
+    const ERROR_PIPE_NOT_CONNECTED: i32 = 233;
+    let Ok(out) = std::io::stdout().as_handle().try_clone_to_owned() else {
+        loop {
+            std::thread::park();
+        }
     };
-    use windows_sys::Win32::Storage::FileSystem::WriteFile;
-    use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
+    let mut out = std::fs::File::from(out);
     loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        let mut written = 0;
-        // SAFETY: the standard output handle stays open while the helper runs, and an empty
-        // write reads nothing from the buffer.
-        let gone = unsafe {
-            let out = GetStdHandle(STD_OUTPUT_HANDLE);
-            WriteFile(
-                out,
-                [0u8].as_ptr(),
-                0,
-                &raw mut written,
-                std::ptr::null_mut(),
-            ) == 0
-                && matches!(
-                    GetLastError(),
-                    ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED
-                )
-        };
-        if gone {
+        if let Err(e) = out.write(&[])
+            && matches!(
+                e.raw_os_error(),
+                Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED)
+            )
+        {
             return;
         }
     }
@@ -277,15 +269,14 @@ fn watch_output() {
 /// Ends the process group `group`: asks first, then forces what is still there.
 #[cfg(unix)]
 fn stop(group: i32) {
-    // SAFETY: killpg only sends a signal to the process group the command was started in.
-    unsafe {
-        libc::killpg(group, libc::SIGTERM);
-    };
+    signal_group(group, Signal::SIGTERM);
     std::thread::sleep(std::time::Duration::from_secs(3));
-    // SAFETY: as above.
-    unsafe {
-        libc::killpg(group, libc::SIGKILL);
-    }
+    signal_group(group, Signal::SIGKILL);
+}
+
+#[cfg(unix)]
+fn signal_group(group: i32, signal: Signal) {
+    let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), signal);
 }
 
 /// Unpacks the files on stdin into the helper's mirror folder, and returns the exit code: 0 when

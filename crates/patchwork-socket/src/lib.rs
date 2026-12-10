@@ -10,17 +10,21 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use polling::{Event, Events, Poller};
+use mio::{Events, Interest, Poll, Token};
 use tungstenite::{Message, WebSocket};
 
 /// The key the socket's readiness comes back under.
-const SOCKET: usize = 1;
+const SOCKET: Token = Token(1);
+/// The key a [`Waker`]'s wake comes back under.
+const WAKE: Token = Token(2);
 
 /// Sleeps a socket's thread until the socket has something to read or a [`Waker`] wakes it.
 pub struct Waiter {
-    poller: Arc<Poller>,
-    /// The socket's stream again, which the poller watches and whose blocking mode is the
-    /// socket's own.
+    poll: Poll,
+    waker: Arc<mio::Waker>,
+    /// The socket's stream again, which the poll watches.
+    watched: mio::net::TcpStream,
+    /// The socket's stream once more, whose blocking mode is the socket's own.
     stream: TcpStream,
     events: Events,
 }
@@ -33,12 +37,12 @@ impl std::fmt::Debug for Waiter {
 
 /// Wakes the thread asleep in [`Waiter::wait`], from any other thread.
 #[derive(Debug, Clone)]
-pub struct Waker(Arc<Poller>);
+pub struct Waker(Arc<mio::Waker>);
 
 impl Waker {
     /// Wakes the socket's thread, now or as soon as it next waits.
     pub fn wake(&self) {
-        if let Err(error) = self.0.notify() {
+        if let Err(error) = self.0.wake() {
             log::warn!("could not wake a socket's thread: {error}");
         }
     }
@@ -52,20 +56,24 @@ impl Waiter {
     /// Returns why the system gave no poller, or would not watch the stream.
     pub fn new(stream: &TcpStream) -> io::Result<Self> {
         let stream = stream.try_clone()?;
-        let poller = Arc::new(Poller::new()?);
-        // SAFETY: the waiter owns `stream` and takes it out of the poller before dropping it.
-        unsafe { poller.add(&stream, Event::none(SOCKET))? };
+        let mut watched = mio::net::TcpStream::from_std(stream.try_clone()?);
+        let poll = Poll::new()?;
+        poll.registry()
+            .register(&mut watched, SOCKET, Interest::READABLE)?;
+        let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE)?);
         Ok(Self {
-            poller,
+            poll,
+            waker,
+            watched,
             stream,
-            events: Events::new(),
+            events: Events::with_capacity(8),
         })
     }
 
     /// What wakes this waiter from other threads.
     #[must_use]
     pub fn waker(&self) -> Waker {
-        Waker(Arc::clone(&self.poller))
+        Waker(Arc::clone(&self.waker))
     }
 
     /// Sleeps until the socket has something to read, a [`Waker`] wakes it, or `timeout`
@@ -75,10 +83,12 @@ impl Waiter {
     ///
     /// Returns why the system could not wait.
     pub fn wait(&mut self, timeout: Option<Duration>) -> io::Result<bool> {
-        self.poller.modify(&self.stream, Event::readable(SOCKET))?;
+        self.poll
+            .registry()
+            .reregister(&mut self.watched, SOCKET, Interest::READABLE)?;
         self.events.clear();
-        match self.poller.wait(&mut self.events, timeout) {
-            Ok(_) => Ok(self.events.iter().any(|event| event.key == SOCKET)),
+        match self.poll.poll(&mut self.events, timeout) {
+            Ok(()) => Ok(self.events.iter().any(|event| event.token() == SOCKET)),
             Err(error) if error.kind() == ErrorKind::Interrupted => Ok(false),
             Err(error) => Err(error),
         }
@@ -119,7 +129,7 @@ impl Waiter {
 
 impl Drop for Waiter {
     fn drop(&mut self) {
-        if let Err(error) = self.poller.delete(&self.stream) {
+        if let Err(error) = self.poll.registry().deregister(&mut self.watched) {
             log::debug!("could not stop watching a socket: {error}");
         }
     }

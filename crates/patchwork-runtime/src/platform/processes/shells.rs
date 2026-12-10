@@ -48,33 +48,9 @@ pub fn available_shells() -> Vec<String> {
 /// The login shell in the passwd database for the current user. Windows has none.
 #[cfg(unix)]
 pub fn login_shell() -> Option<String> {
-    // Room for the passwd entry's strings, which are a few hundred bytes in practice. A longer
-    // entry makes `getpwuid_r` fail with `ERANGE`, and no shell is found.
-    let mut buf = vec![libc::c_char::default(); 4096];
-    // SAFETY: passwd is plain C data, so the all-zero bit pattern is a valid value; getpwuid_r
-    // overwrites it before it is read.
-    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut found = std::ptr::null_mut();
-    // SAFETY: entry, buf, and found are valid for the lengths passed, and getpwuid_r writes only
-    // within them.
-    let rc = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            &raw mut entry,
-            buf.as_mut_ptr(),
-            buf.len(),
-            &raw mut found,
-        )
-    };
-    if rc != 0 || found.is_null() {
-        return None;
-    }
-    // SAFETY: the rc and null checks passed, so pw_shell points at a NUL-terminated string inside
-    // buf, which is still alive here.
-    let shell = unsafe { std::ffi::CStr::from_ptr(entry.pw_shell) };
-    shell
+    let user = nix::unistd::User::from_uid(nix::unistd::getuid()).ok()??;
+    user.shell
         .to_str()
-        .ok()
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }

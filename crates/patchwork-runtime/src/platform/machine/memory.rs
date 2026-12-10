@@ -13,20 +13,11 @@
 pub fn deny_dumps() -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: `limit` is a valid, aligned `rlimit` struct written by `getrlimit`.
-        if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        limit.rlim_cur = 0;
-        // SAFETY: `limit` is a valid `rlimit` struct read by `setrlimit`.
-        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const limit) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        use nix::sys::resource::{Resource, getrlimit, setrlimit};
+        let (_, max) = getrlimit(Resource::RLIMIT_CORE)?;
+        setrlimit(Resource::RLIMIT_CORE, 0, max).map_err(std::io::Error::from)
     }
+    #[cfg(not(unix))]
     Ok(())
 }
 
@@ -43,21 +34,9 @@ pub fn deny_dumps() -> std::io::Result<()> {
 pub fn small_pages() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: `PR_SET_THP_DISABLE` takes numbers, the unused ones zero, and reads no memory
-        // of ours.
-        let set = unsafe {
-            libc::prctl(
-                libc::PR_SET_THP_DISABLE,
-                libc::c_ulong::from(1_u8),
-                libc::c_ulong::from(0_u8),
-                libc::c_ulong::from(0_u8),
-                libc::c_ulong::from(0_u8),
-            )
-        };
-        if set != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        nix::sys::prctl::set_thp_disable(true).map_err(std::io::Error::from)
     }
+    #[cfg(not(target_os = "linux"))]
     Ok(())
 }
 
@@ -73,14 +52,13 @@ pub fn small_pages() -> std::io::Result<()> {
 pub fn pin<T>(value: &T) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        let start = std::ptr::from_ref(value).cast::<libc::c_void>();
-        // SAFETY: the range is `value`, which is borrowed and so mapped, and `mlock` neither
-        // reads nor writes it.
-        if unsafe { libc::mlock(start, size_of::<T>()) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        region::lock(std::ptr::from_ref(value), size_of::<T>())
+            .map(std::mem::forget)
+            .map_err(std::io::Error::other)
     }
     #[cfg(not(unix))]
-    let _ = value;
-    Ok(())
+    {
+        let _ = value;
+        Ok(())
+    }
 }
