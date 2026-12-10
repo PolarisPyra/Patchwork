@@ -1,6 +1,6 @@
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
-use gpui::{AnyElement, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::theme;
 use patchwork_ui::chat::chat_drag::ChatDrag;
@@ -30,9 +30,17 @@ pub(crate) fn chats_section(
         .icon(IconName::Plus)
         .tooltip("New chat")
         .accessibility_label("New chat")
-        .on_click(cx.listener(|this, _, _, cx| this.new_chat_in(None, None, cx)))
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.new_chat_in(None, None, cx);
+        }))
         .into_any_element();
     let heading = div()
+        .id("chats-section-heading")
+        .role(Role::TreeItem)
+        .aria_level(1)
+        .aria_label("Unassigned chats")
+        .aria_expanded(open)
         .flex_none()
         .mr(px(-patchwork_ui::roomy(4.)))
         .flex()
@@ -44,6 +52,11 @@ pub(crate) fn chats_section(
         .text_size(px(patchwork_ui::fs_sm()))
         .font_weight(FontWeight::BOLD)
         .text_color(t.text_subtle)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(t.text))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_collapsed(CHATS_SECTION, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -65,6 +78,7 @@ pub(crate) fn chats_section(
                         })
                         .aria_expanded(open)
                         .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
                             this.toggle_collapsed(CHATS_SECTION, cx);
                         })),
                 )
@@ -77,7 +91,7 @@ pub(crate) fn chats_section(
             this.drop_task_in_unassigned(&drag.chat, cx);
         }));
     let mut out = vec![heading.into_any_element()];
-    if chats.is_empty() {
+    if open && chats.is_empty() {
         out.push(
             empty_row(
                 if attention_only {
