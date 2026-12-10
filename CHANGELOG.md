@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.44] - 2026-12-10
+
+## What's Changed
+* fix(git): default tasks to project folders and explain merge failures by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/601
+* feat(chat): open subagents in tabs and split chats across projects by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/603
+* fix(sidebar): restore row spacing and clickable category headers by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/602
+* feat(agents): allow concurrent agents in the same folder by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/604
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.43...26.12.44
+
 ## [26.12.43] - 2026-12-09
 
 ## What's Changed
