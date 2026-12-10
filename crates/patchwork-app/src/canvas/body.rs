@@ -6,7 +6,9 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use gpui::component::empty::{
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle,
+};
 use patchwork_ui::icons::Spinner;
 use std::path::PathBuf;
 use gpui::{
@@ -190,23 +192,42 @@ impl Canvas {
             Some(Err(e)) => centered(div())
                 .id("canvas-error")
                 .role(Role::Alert)
-                .flex_col()
-                .gap_3()
-                .max_w(px(420.))
-                .text_center()
-                .text_color(t.text)
-                .child(if active == CanvasTab::Code {
-                    "This file can't be displayed. It may have been deleted or is binary."
-                } else {
-                    "The diff for this file couldn't be loaded."
-                })
-                .child(div().text_color(t.text_muted).child(e.clone()))
                 .child(
-                    patchwork_ui::button("canvas-retry")
-                        .label("Retry")
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(|this, _, _, cx| this.load_now(cx))),
+                    Empty::new()
+                        .header(
+                            EmptyHeader::new()
+                                .media(
+                                    EmptyMedia::new()
+                                        .text_color(t.text_subtle)
+                                        .child(icon(IconName::Warning, 24.)),
+                                )
+                                .title(
+                                    EmptyTitle::new()
+                                        .text_size(px(fs_md()))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t.text)
+                                        .child(if active == CanvasTab::Code {
+                                            "Can't display this file"
+                                        } else {
+                                            "Can't load the diff"
+                                        }),
+                                )
+                                .description(
+                                    EmptyDescription::new()
+                                        .text_size(px(fs_sm()))
+                                        .text_color(t.text_muted)
+                                        .child(e.clone()),
+                                ),
+                        )
+                        .content(
+                            EmptyContent::new().child(
+                                patchwork_ui::button("canvas-retry")
+                                    .label("Retry")
+                                    .small()
+                                    .outline()
+                                    .on_click(cx.listener(|this, _, _, cx| this.load_now(cx))),
+                            ),
+                        ),
                 )
                 .into_any_element(),
             Some(Ok(text)) if active == CanvasTab::Code => {

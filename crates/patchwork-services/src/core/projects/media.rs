@@ -102,6 +102,13 @@ fn media_of(root: &Path, base: &Path, rel: &str) -> FileMedia {
         .components()
         .all(|c| matches!(c, Component::Normal(_)));
     let in_git = rel_path.components().any(|c| c.as_os_str() == ".git");
+    if rel_path.is_absolute() && !in_git {
+        return match std::fs::metadata(rel_path) {
+            Ok(meta) if meta.is_file() => media(meta.len(), preview_kind(rel, meta.len())),
+            Ok(_) => media(0, PreviewKind::Other),
+            Err(_) => media(0, preview_kind(rel, 0)),
+        };
+    }
     if !plain || in_git {
         return media(0, PreviewKind::Other);
     }

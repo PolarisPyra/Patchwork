@@ -10,7 +10,7 @@ use crate::core::projects::Project;
 use crate::core::system::{new_id, ssh};
 
 /// Largest file `read_file` returns.
-const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_READ_BYTES: u64 = 30 * 1024 * 1024;
 
 pub(crate) fn make_project(path: &str) -> Result<Project, Error> {
     if let Some(at) = ssh::split(path) {
@@ -116,16 +116,21 @@ pub fn missing_files(root: &str, rels: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The text of the project file `rel`.
+/// The text of the project file `rel`, or of any file on this machine named by its full path,
+/// such as one an agent wrote outside a local project.
 ///
 /// # Errors
 ///
 /// Returns an error when the path is outside the project, is not a file, cannot be read, is larger
-/// than 2 MB, or is binary.
+/// than 30 MB, or is binary.
 pub fn read_file(root: &str, rel: &str) -> Result<String, Error> {
-    let bytes = read_bytes(root, rel, MAX_READ_BYTES)?;
+    let bytes = if ssh::split(root).is_none() && Path::new(rel).is_absolute() {
+        read_local(Path::new(rel), MAX_READ_BYTES)?
+    } else {
+        read_bytes(root, rel, MAX_READ_BYTES)?
+    };
     if bytes.len() as u64 > MAX_READ_BYTES {
-        return Err("File is larger than 2 MB".into());
+        return Err("File is larger than 30 MB".into());
     }
     if bytes.contains(&0) {
         return Err("Binary file".into());
@@ -143,12 +148,15 @@ pub(crate) fn read_bytes(root: &str, rel: &str, limit: u64) -> Result<Vec<u8>, E
     if let Some(at) = ssh::split(root) {
         return ssh::fs::read_inside(at.host, at.path, rel, limit);
     }
-    let path = resolve_inside(root, rel)?;
+    read_local(&resolve_inside(root, rel)?, limit)
+}
+
+fn read_local(path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
     if !path.is_file() {
-        return Err(format!("{rel} is not a file").into());
+        return Err(format!("{} is not a file", path.display()).into());
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)
+    std::fs::File::open(path)
         .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|e| e.to_string())?;
     Ok(bytes)

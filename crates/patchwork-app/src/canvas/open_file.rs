@@ -385,9 +385,19 @@ impl Canvas {
     pub(super) fn active_tab(&self) -> CanvasTab {
         match (self.path.is_some(), self.preview()) {
             (false, _) => CanvasTab::Plan,
-            (true, Some(preview)) if self.tab != CanvasTab::Plan => preview,
+            (true, Some(preview)) if self.tab != CanvasTab::Plan || self.outside() => preview,
+            (true, None) if self.outside() => CanvasTab::Code,
             _ => self.tab,
         }
+    }
+
+    /// The file is named by a full path outside the folder the canvas reads, so git has no diff,
+    /// history or blame of it.
+    pub(crate) fn outside(&self) -> bool {
+        self.path.as_deref().is_some_and(|path| {
+            let path = std::path::Path::new(path);
+            path.is_absolute() && !path.starts_with(&self.root)
+        })
     }
 
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {

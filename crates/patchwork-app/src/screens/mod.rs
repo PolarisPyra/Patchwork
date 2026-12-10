@@ -7,6 +7,7 @@ mod chat;
 mod granular;
 mod onboarding;
 mod orchestrator;
+pub(crate) mod outside;
 mod projects;
 pub(crate) mod search;
 mod sidebar;

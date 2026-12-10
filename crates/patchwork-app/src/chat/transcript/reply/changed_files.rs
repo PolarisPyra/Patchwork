@@ -30,6 +30,7 @@ const BYTE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 impl Workspace {
     /// Loads the files of every reply in the open chat whose state is missing or out of date.
     pub(crate) fn load_reply_files(&mut self, cx: &mut Context<Self>) {
+        self.watch_outside(cx);
         let folder = self.chat_folder();
         self.load_reply_files_in(folder, cx);
     }

@@ -11,7 +11,7 @@
 
 use crate::core::system::Locked;
 use crate::core::Error;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, Weak};
@@ -73,6 +73,74 @@ pub(crate) fn settled(
         })
         .map_err(|e| e.to_string())?;
     Ok(watcher)
+}
+
+/// Watches files outside any project, each named by its full path, until dropped. Each is
+/// watched through its folder, so a file an editor saves by replacing it is still followed.
+#[derive(Debug)]
+pub struct FilesWatcher {
+    _watcher: RecommendedWatcher,
+}
+
+impl FilesWatcher {
+    /// Starts watching `files`. `on_change` runs on a thread of the watcher's own once each burst
+    /// of changes settles, with the files it changed, named as they were given.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file watcher or its thread cannot be created.
+    pub fn start(
+        files: &[String],
+        on_change: impl Fn(Vec<String>) + Send + 'static,
+    ) -> Result<Self, Error> {
+        let mut named: HashMap<PathBuf, String> = HashMap::new();
+        let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();
+        for file in files {
+            let path = Path::new(file);
+            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+                continue;
+            };
+            named.insert(path.to_path_buf(), file.clone());
+            if let Ok(real) = crate::core::system::files::paths::canonicalize(dir) {
+                named.insert(real.join(name), file.clone());
+            }
+            dirs.insert(dir.to_path_buf());
+        }
+        let (tx, rx) = channel::<Vec<String>>();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
+            let Ok(event) = res else {
+                return;
+            };
+            if matches!(event.kind, EventKind::Access(_)) {
+                return;
+            }
+            let hit: Vec<String> = event
+                .paths
+                .iter()
+                .filter_map(|path| named.get(path).cloned())
+                .collect();
+            if !hit.is_empty() {
+                let _ = tx.send(hit);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        for dir in &dirs {
+            watch_or_warn(&mut watcher, dir, notify::RecursiveMode::NonRecursive);
+        }
+        std::thread::Builder::new()
+            .name("files-watch".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut burst: BTreeSet<String> = first.into_iter().collect();
+                    while let Ok(more) = rx.recv_timeout(BURST) {
+                        burst.extend(more);
+                    }
+                    on_change(burst.into_iter().collect());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { _watcher: watcher })
+    }
 }
 
 /// A project-relative path, with `/` between its parts as git writes them, and when it last
