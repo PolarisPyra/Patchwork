@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.45] - 2026-12-10
+
+## What's Changed
+* feat(sidebar): drag projects to reorder them and light rows on hover by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/606
+* feat(chat): add a setting to keep the task list open by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/607
+* feat(canvas): open and watch files outside the project by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/608
+* refactor: remove all unsafe code by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/605
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.44...26.12.45
+
 ## [26.12.44] - 2026-12-10
 
 ## What's Changed
