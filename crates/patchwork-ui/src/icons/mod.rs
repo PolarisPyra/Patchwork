@@ -13,6 +13,7 @@ mod icon;
 mod spinner;
 
 pub use icon::{Icon, icon, icon_by_name, mono_svg};
+pub use gpui_kit_phosphor::PhosphorIcon;
 pub use spinner::Spinner;
 
 /// gpui-component's buttons take the icon by name: `Button::new(id).icon(IconName::X)`.

@@ -2684,6 +2684,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-kit-phosphor"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "109c4afd513266ba9a6a32cd78949dcce3dfa655922e4b393c479a19b9551206"
+dependencies = [
+ "gpui-kit-assets",
+ "gpui-pre",
+]
+
+[[package]]
 name = "gpui-pre"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5430,6 +5440,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "gpui-kit",
+ "gpui-kit-phosphor",
  "log",
  "miniz_oxide 0.8.9",
  "patchwork-domain",

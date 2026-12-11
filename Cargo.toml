@@ -59,6 +59,7 @@ globset = { version = "0.4", default-features = false }
 # `syntect` turns on the kit's own syntax highlighting: diffs, code blocks and code editors are
 # coloured by its grammars, in its syntax theme.
 gpui = { package = "gpui-kit", version = "0.11", default-features = false, features = ["syntect"] }
+gpui-kit-phosphor = { version = "0.2", default-features = false }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 keyring = { version = "3", default-features = false }

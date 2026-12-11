@@ -16,6 +16,7 @@ patchwork-domain.workspace = true
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 gpui = { workspace = true, default-features = true }
+gpui-kit-phosphor.workspace = true
 log = { workspace = true, default-features = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
 pulldown-cmark.workspace = true

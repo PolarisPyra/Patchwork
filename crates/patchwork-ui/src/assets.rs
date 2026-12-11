@@ -30,7 +30,12 @@
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
+use gpui_kit_phosphor::phosphor_assets;
 use rust_embed::RustEmbed;
+
+phosphor_assets!(PhosphorIcons, {
+    regular: [ArrowsOutLineVertical],
+});
 
 #[derive(RustEmbed)]
 #[folder = "../../assets"]
@@ -57,6 +62,9 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let path = path.split_once('?').map_or(path, |(path, _)| path);
+        if path.starts_with("phosphor/") {
+            return PhosphorIcons.load(path);
+        }
         if path.starts_with("icons/") {
             // gpui-component's own icons, such as the spinner's, where Patchwork has none.
             return Ok(crate::icons::load_icon_svg(path)
