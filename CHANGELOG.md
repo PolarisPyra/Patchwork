@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.46] - 2026-12-11
+
+## What's Changed
+* feat(sidebar): add a collapse-all button to the projects header by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/609
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.45...26.12.46
+
 ## [26.12.45] - 2026-12-10
 
 ## What's Changed
