@@ -128,6 +128,7 @@ pub struct Settings {
     pub steer_while_working: bool,
     /// Agents' thoughts show open in the transcript instead of waiting for a click.
     pub show_thoughts: bool,
+    pub voice: VoiceSettings,
     pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
     pub granular_chats: bool,
@@ -211,6 +212,7 @@ impl Default for Settings {
             confirm_answers: false,
             steer_while_working: false,
             show_thoughts: false,
+            voice: VoiceSettings::default(),
             keep_tasks_open: false,
             granular_chats: false,
             chat_tools_off: false,
@@ -588,4 +590,51 @@ impl TokenSettings {
             _ => return None,
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    pub reply: ReplyVoice,
+    pub speed: u16,
+    pub volume: u16,
+    pub pause_ms: u16,
+    pub noise_suppression: bool,
+    pub hands_free: bool,
+    pub read_typed_replies: bool,
+    pub microphone: Option<String>,
+    pub speakers: Option<String>,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            reply: ReplyVoice::default(),
+            speed: 100,
+            volume: 100,
+            pause_ms: 650,
+            noise_suppression: true,
+            hands_free: true,
+            read_typed_replies: false,
+            microphone: None,
+            speakers: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReplyVoice {
+    #[default]
+    Bella,
+    Michael,
+    Blend,
+    Nicole,
+    Sarah,
+    Sky,
+    Adam,
+    Emma,
+    Isabella,
+    George,
+    Lewis,
 }

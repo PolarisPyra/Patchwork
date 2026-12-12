@@ -173,6 +173,20 @@ impl Workspace {
                     })
             });
         }
+        if error.starts_with("Voice mode:") {
+            let workspace = cx.entity().downgrade();
+            note = note.action(move |_, _, _| {
+                let workspace = workspace.clone();
+                patchwork_ui::action_button("voice-settings")
+                    .label("Voice settings")
+                    .ghost()
+                    .on_click(move |_, window, cx| {
+                        let _ = workspace.update(cx, |w, cx| {
+                            w.open_settings(Some("voice"), window, cx);
+                        });
+                    })
+            });
+        }
         window.push_notification(note, cx);
     }
 

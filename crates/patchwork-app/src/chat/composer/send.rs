@@ -54,6 +54,16 @@ impl Composer {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
+        self.send_with_voice(text, queue, working, window, cx);
+    }
+
+    pub(super) fn dispatch(
+        &mut self,
+        text: String,
+        queue: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let picks = self.picks(cx);
         let new = NewChat {
             id: None,
@@ -66,7 +76,7 @@ impl Composer {
         };
         let mut attachments = std::mem::take(&mut self.attachments);
         attachments.extend(self.chat_context(&text, cx));
-        host.send(
+        self.host.send(
             Outgoing {
                 text,
                 attachments,

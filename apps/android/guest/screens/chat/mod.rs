@@ -13,6 +13,7 @@ mod messages;
 mod models;
 mod projects;
 mod rail;
+mod talk;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -49,6 +50,8 @@ const SPEECH_TIMEOUT: i32 = 6;
 const NO_RECOGNIZER: i32 = -1;
 /// The person refused the microphone.
 const REFUSED: i32 = -2;
+const LANGUAGE_MISSING: i32 = 12;
+const LANGUAGE_UNAVAILABLE: i32 = 13;
 /// The height of the strip at the top of a sheet that holds its handle.
 const HANDLE_ROOM: f32 = 24.0;
 /// The width of a sheet's handle.
@@ -122,6 +125,7 @@ pub(crate) struct State {
     pub(crate) older: usize,
     /// The draft as it was when dictation began.
     pub(crate) voice_base: Option<String>,
+    pub(crate) talk: Option<talk::Talk>,
     /// Whether the composer's field has the keyboard.
     pub(crate) focused: bool,
     ticking: bool,
@@ -167,8 +171,10 @@ enum Arrival {
     Words(String),
     /// A picked file; `None` when the phone could not read it whole.
     File(String, Option<Vec<u8>>),
-    /// Something to say at the bottom of the screen.
-    Notice(&'static str),
+    /// Listening ended without words, with something to say at the bottom of the screen.
+    Ended(Option<&'static str>),
+    /// The phone finished reading a reply aloud; false when it had no voice to read it.
+    Spoken(bool),
 }
 
 /// What the microphone and the file picker reported, waiting for the chat to take it.
@@ -233,8 +239,11 @@ fn joined(base: &str, words: &str) -> String {
 fn voice_notice(code: i32) -> Option<&'static str> {
     match code {
         NO_MATCH | SPEECH_TIMEOUT => None,
-        NO_RECOGNIZER => Some("Voice typing isn't available on this phone"),
-        REFUSED => Some("Allow the microphone to type by voice"),
+        NO_RECOGNIZER => Some("Voice isn't available on this phone"),
+        REFUSED => Some("Allow the microphone to use voice"),
+        LANGUAGE_MISSING | LANGUAGE_UNAVAILABLE => {
+            Some("Download offline speech for your language in your phone's settings")
+        }
         _ => Some("Couldn't hear that. Try again."),
     }
 }
@@ -259,10 +268,9 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
         Speech::Error(code) => {
             device.listening = false;
             device.hearing = None;
-            if let Some(notice) = voice_notice(code) {
-                device.arrived.push(Arrival::Notice(notice));
-            }
+            device.arrived.push(Arrival::Ended(voice_notice(code)));
         }
+        Speech::Spoken(voiced) => device.arrived.push(Arrival::Spoken(voiced)),
         Speech::Level(_) => {}
     });
 }
@@ -308,9 +316,16 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                     .unwrap_or_else(|| state.draft.clone());
                 state.draft = joined(&base, &words);
                 state.seq += 1;
+                talk::heard(shell, cx);
             }
             Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
-            Arrival::Notice(notice) => shell.toast(notice, None, cx),
+            Arrival::Ended(notice) => {
+                talk::stopped(&mut shell.screens.chat);
+                if let Some(notice) = notice {
+                    shell.toast(notice, None, cx);
+                }
+            }
+            Arrival::Spoken(voiced) => talk::spoken(shell, voiced, cx),
         }
     }
     if !listening {
@@ -328,8 +343,12 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     let state = &mut shell.screens.chat;
     if state.chat != open {
         let keep = state.chat.is_none();
+        if !keep {
+            talk::end(state, cx);
+        }
         state.follow(open, keep);
     }
+    talk::follow_reply(shell, cx);
     tick(shell, cx);
 }
 
@@ -718,6 +737,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         state.sheet = None;
         state.closing = false;
     } else {
+        talk::end(state, cx);
         state.follow(open, false);
     }
     tick(shell, cx);

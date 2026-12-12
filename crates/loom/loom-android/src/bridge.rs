@@ -335,6 +335,7 @@ mod android {
             #[expect(clippy::cast_possible_truncation, reason = "a small whole number")]
             3 => Speech::Error(value as i32),
             4 => Speech::Level(value),
+            5 => Speech::Spoken(value > 0.0),
             _ => return,
         };
         post(HostEvent::Speech(speech));

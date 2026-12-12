@@ -34,7 +34,19 @@ use gpui_kit_phosphor::phosphor_assets;
 use rust_embed::RustEmbed;
 
 phosphor_assets!(PhosphorIcons, {
-    regular: [ArrowsOutLineVertical],
+    regular: [
+        ArrowsOutLineVertical,
+        Waveform,
+        PhoneDisconnect,
+        SpeakerHigh,
+        SpeakerSlash,
+        Microphone,
+        Play,
+        Stop,
+        PencilSimple,
+        DownloadSimple,
+    ],
+    fill: [Microphone],
 });
 
 #[derive(RustEmbed)]

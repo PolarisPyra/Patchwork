@@ -98,6 +98,8 @@ pub enum Speech {
     /// The session ended without a phrase, with Android's error code. -1 means the phone has no
     /// recognizer, and -2 that the microphone permission was refused.
     Error(i32),
+    /// The phone finished reading words aloud; false when it has no offline voice to read them.
+    Spoken(bool),
 }
 
 static INBOX: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());

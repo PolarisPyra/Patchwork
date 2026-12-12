@@ -174,6 +174,14 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
+                if this.composer_shown() {
+                    this.composer
+                        .update(cx, |c, cx| c.toggle_voice(None, window, cx));
+                }
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::CloseChatTab, _, cx| {
                 if let Some(id) = this.chat.as_ref().map(|c| c.id.clone()) {
                     this.close_tab(&id, cx);

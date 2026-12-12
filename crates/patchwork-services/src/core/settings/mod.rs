@@ -13,7 +13,7 @@ pub use crate::core::notifications::NotificationSettings;
 #[doc(inline)]
 pub use types::{
     AgentVar, CheckSettings, CursorStyle, DetectLocale, Integrations, LoggingSettings, LogLevel,
-    LOG_LEVELS, ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme,
-    TokenSettings, UpdateSettings, VisionModel, KeepWorktrees, WorktreeCleanup, WorktreeSettings,
-    WindowState,
+    LOG_LEVELS, ReplyVoice, ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme,
+    TokenSettings, UpdateSettings, VisionModel, VoiceSettings, KeepWorktrees, WorktreeCleanup,
+    WorktreeSettings, WindowState,
 };

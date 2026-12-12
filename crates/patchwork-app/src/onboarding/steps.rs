@@ -24,7 +24,7 @@ pub(super) struct Step {
     pub(super) subtitle: &'static str,
 }
 
-pub(super) const STEPS: [Step; 4] = [
+pub(super) const STEPS: [Step; 5] = [
     Step {
         label: "Agent",
         title: "Connect your coding agents",
@@ -41,6 +41,11 @@ pub(super) const STEPS: [Step; 4] = [
         subtitle: "Choose where Patchwork should work. You can add and manage projects later.",
     },
     Step {
+        label: "Voice",
+        title: "Download voice packs",
+        subtitle: "Talk with your agents and hear their replies. Recognition and voices run on this computer after a one-time download.",
+    },
+    Step {
         label: "Ready",
         title: "You're all set",
         subtitle: "Check your choices, then start your first task.",
@@ -50,6 +55,8 @@ pub(super) const STEPS: [Step; 4] = [
 pub(super) const IMPORTS_STEP: usize = 1;
 
 pub(super) const PROJECTS_STEP: usize = 2;
+
+pub(super) const VOICE_STEP: usize = 3;
 
 pub(super) const LAST_STEP: usize = STEPS.len() - 1;
 
@@ -136,6 +143,12 @@ pub struct Onboarding {
     /// none.
     pub(super) runs_on: Vec<FocusHandle>,
     pub(super) scroll: ScrollHandle,
+    pub(super) voice_task: Option<gpui::Task<()>>,
+    pub(super) voice_status: String,
+    pub(super) voice_error: Option<String>,
+    pub(super) voice_run: super::voice_step::VoiceRun,
+    pub(super) voice_level: f32,
+    pub(super) voice_heard: Option<String>,
     /// Changes and Enter in the project name field.
     _name_typed: Subscription,
 }
@@ -186,6 +199,12 @@ impl Onboarding {
             hosts: None,
             runs_on: vec![cx.focus_handle(), cx.focus_handle()],
             scroll: ScrollHandle::new(),
+            voice_task: None,
+            voice_status: String::new(),
+            voice_error: None,
+            voice_run: super::voice_step::VoiceRun::Download,
+            voice_level: 0.,
+            voice_heard: None,
             _name_typed: name_typed,
         };
         this.check(cx);
@@ -222,6 +241,7 @@ impl Onboarding {
         !self.saving
             && (self.step != 0 || self.agents.as_ref().is_some_and(|a| !a.is_empty()))
             && (self.step != IMPORTS_STEP || !self.scanning())
+            && (self.step != VOICE_STEP || !self.downloading_voice())
     }
 
     pub(super) fn go_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

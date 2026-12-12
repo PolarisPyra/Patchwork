@@ -13,14 +13,15 @@ use patchwork_client::{Session};
 use patchwork_ui::{fs_lg, theme};
 use crate::shared::{TOUCH};
 use super::chips::{with_chips};
-use super::{commands, mention};
+use super::{commands, mention, talk};
 use crate::shell::{Shell};
 use crate::ui::{Ui as _, col, color, input, row, spacer};
 
 use attach::{files};
 use dock::{frame_head};
-use buttons::{send_button, add_button, effort_chip, model_chip};
+use buttons::{send_button, add_button, effort_chip, model_chip, voice_button};
 pub(super) use attach::attach;
+pub(super) use send::send;
 pub(super) use buttons::agent_mark;
 
 /// What the field shows while it is empty.
@@ -87,7 +88,10 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("caret_color", color(t.accent))
         .with_key("draft")
         .prop("multiline", true)
-        .prop("placeholder", PLACEHOLDER)
+        .prop(
+            "placeholder",
+            talk::placeholder(state).unwrap_or(PLACEHOLDER),
+        )
         .prop("placeholder_color", color(t.text_subtle))
         .size(fs_lg())
         .prop("line_height", LINE)
@@ -149,9 +153,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if !pill && let Some(chip) = effort_chip(cx) {
         controls = controls.with_child(chip);
     }
-    controls = controls
-        .with_child(spacer().with_key("controls-spacer"))
-        .with_child(send_button(state, goal, cx));
+    controls = controls.with_child(spacer().with_key("controls-spacer"));
+    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
+        controls = controls.with_child(voice_button(state, cx));
+    }
+    controls = controls.with_child(send_button(state, goal, cx));
     if pill {
         controls = controls
             .absolute()

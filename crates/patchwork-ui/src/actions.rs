@@ -12,6 +12,7 @@ actions!(
         TogglePalette,
         NewChat,
         FindInChat,
+        ToggleVoice,
         CloseChatTab,
         OpenSettings,
         ShowOrchestrator,

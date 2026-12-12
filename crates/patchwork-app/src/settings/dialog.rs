@@ -65,8 +65,10 @@ pub enum SettingsEvent {
 pub struct SettingsDialog {
     pub core: Arc<Core>,
     pub settings: Settings,
+    pub(super) voice: super::voice::Library,
     /// The page showing, by id.
     pub(super) section: &'static str,
+    pub(super) icon_motion: Option<(&'static str, std::time::Instant)>,
     /// The pages shown before, for the mouse's back and forward buttons.
     pub(super) history: super::history::History,
     /// How far each place was scrolled when it was left, by [`SettingsDialog::place`], so going
@@ -146,8 +148,10 @@ impl SettingsDialog {
         }
         let mut dialog = Self {
             settings: core.settings(),
+            voice: super::voice::Library::new(),
             core,
             section: page,
+            icon_motion: None,
             history: super::history::History::default(),
             scrolls: HashMap::new(),
             focus,
@@ -332,6 +336,9 @@ impl SettingsDialog {
 
     /// Shows the page `id` at its top, leaving the history as it is.
     fn show_section(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id != self.section {
+            self.icon_motion = Some((id, std::time::Instant::now()));
+        }
         self.section = id;
         self.selects.get_mut().clear();
         // A theme written since the last look shows up.

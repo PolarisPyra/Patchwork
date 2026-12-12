@@ -11,8 +11,8 @@ use gpui::component::stepper::{Stepper, StepperItem};
 use gpui::{AnyElement, FontWeight, Role, Window, div, img, prelude::*, px, relative};
 
 use super::{
-    IMPORTS_STEP, LAST_STEP, Onboarding, OnboardingEvent, PROJECTS_STEP, STEPS, agent_step,
-    imports_step, projects_step, ready_step,
+    IMPORTS_STEP, LAST_STEP, Onboarding, OnboardingEvent, PROJECTS_STEP, STEPS, VOICE_STEP,
+    agent_step, imports_step, projects_step, ready_step, voice_step,
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_lg, fs_xl, fs_xxl, radius_lg, theme};
@@ -65,6 +65,7 @@ impl Render for Onboarding {
             0 => agent_step::agent_step(self, &t, cx),
             IMPORTS_STEP => imports_step::imports_step(self, &t, cx),
             PROJECTS_STEP => projects_step::projects_step(self, &t, cx),
+            VOICE_STEP => voice_step::voice_step(self, &t, cx),
             _ => ready_step::ready_step(self, &t, cx),
         };
 
@@ -227,21 +228,24 @@ impl Render for Onboarding {
                             })
                             // Moves on without importing, also while the scans still run, or
                             // without adding a project.
-                            .when(step == IMPORTS_STEP || step == PROJECTS_STEP, |row| {
-                                let skip = large(
-                                    patchwork_ui::action_button("setup-skip-step")
-                                        .disabled(self.saving)
-                                        .accessibility_label("Skip"),
-                                )
-                                .child("Skip");
-                                row.child(if self.saving {
-                                    skip
-                                } else {
-                                    skip.on_click(cx.listener(move |this, _, window, cx| {
-                                        this.go_to(step + 1, window, cx);
-                                    }))
-                                })
-                            })
+                            .when(
+                                step == IMPORTS_STEP || step == PROJECTS_STEP || step == VOICE_STEP,
+                                |row| {
+                                    let skip = large(
+                                        patchwork_ui::action_button("setup-skip-step")
+                                            .disabled(self.saving)
+                                            .accessibility_label("Skip"),
+                                    )
+                                    .child("Skip");
+                                    row.child(if self.saving {
+                                        skip
+                                    } else {
+                                        skip.on_click(cx.listener(move |this, _, window, cx| {
+                                            this.go_to(step + 1, window, cx);
+                                        }))
+                                    })
+                                },
+                            )
                             .child({
                                 let go = large(
                                     patchwork_ui::action_button("setup-continue")

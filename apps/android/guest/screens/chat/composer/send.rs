@@ -6,7 +6,7 @@ use crate::ui::Cx;
 
 /// Sends the draft and the files that can be sent, queued when a turn runs, and shows the
 /// newest message. Files that can't be sent stay behind, so their rows say why.
-pub(super) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
+pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     let state = &shell.screens.chat;
     let text = state.draft.trim().to_string();
     let context = mention::chat_context(&state.draft, &state.picked_chats, cx);

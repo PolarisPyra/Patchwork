@@ -6,8 +6,8 @@ How to build Patchwork from source, run it in development, and run the checks be
 
 - Rust: `rust-toolchain.toml` pins the version CI uses, and rustup installs it on the first
   `cargo` command
-- On Linux, the libraries GPUI links against: D-Bus, fontconfig, FreeType, Wayland, xcb, and
-  xkbcommon (on Debian and Ubuntu, `libdbus-1-dev libfontconfig-dev libfreetype-dev
+- On Linux, the desktop app needs ALSA, D-Bus, fontconfig, FreeType, Wayland, xcb, and
+  xkbcommon (on Debian and Ubuntu, `libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev
   libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`)
 
 ## Run the app in development
@@ -100,3 +100,25 @@ The Android step finds the NDK at `$ANDROID_NDK_HOME`, or the newest under `$AND
 See [Architecture](architecture.md) for a where-to-find table, the crate layers and the data
 model, and
 [Agent CLIs](agent-clis.md) for how Patchwork talks to each agent.
+
+## Offline voice
+
+The Voice step in setup downloads the voice packs: Kokoro voices and English
+speech recognition. If you skipped it, press the voice button in the composer and
+choose Download, or use Download voice packs under Models in Settings > Voice. Patchwork checks the SHA-256 digest before extracting either
+model, and both run offline afterward.
+
+Preview a voice in Settings > Voice, or read the last reply with the speaker
+button in the composer. Enable Read replies to typed messages aloud for automatic
+playback in the active chat with a local voice. Typing again stops playback.
+Neither action needs microphone access. For voice chat, use the waveform button
+or Ctrl+Shift+Space (Cmd+Shift+Space on macOS) with any agent: speech becomes the
+message, and the reply is read aloud. Esc or the same shortcut ends it. Test
+microphone in Settings > Voice, or in the setup step, shows the input level and
+the words it heard. The microphone pauses during replies. Skip ends playback and
+listening resumes when the agent finishes.
+
+On Android, the microphone button in the composer starts the same voice chat. It
+uses the phone's on-device speech recognizer and an offline text-to-speech voice
+for the phone's language, so nothing is downloaded. If either is missing, the app
+says what to add in the phone's settings.

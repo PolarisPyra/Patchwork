@@ -129,6 +129,8 @@ impl ComposerMotion {
 
 /// The box a message is written in, with the agent, model and options it sends with.
 pub struct Composer {
+    pub(super) voice: Option<super::voice::Session>,
+    pub(super) voice_offer: Option<super::voice::engine::Job>,
     /// The editor's events, held for as long as the composer lives.
     _subscriptions: Vec<Subscription>,
     pub(super) host: Rc<dyn ChatHost>,
@@ -283,6 +285,8 @@ impl Composer {
             motion: ComposerMotion::default(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
+            voice: None,
+            voice_offer: None,
         }
     }
 
