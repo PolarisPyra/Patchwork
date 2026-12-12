@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.47] - 2026-12-12
+
+## What's Changed
+* feat(voice): add offline voice mode on desktop and Android by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/610
+* chore(deps): ignore the remaining zip advisories in the sherpa-onnx build by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/611
+* fix(windows): link the static CRT so sherpa-onnx links on Windows by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/612
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.46...26.12.47
+
 ## [26.12.46] - 2026-12-11
 
 ## What's Changed
