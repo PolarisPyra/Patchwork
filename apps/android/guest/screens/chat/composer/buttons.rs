@@ -4,7 +4,7 @@ use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::{Haptic, agent_kind, haptic, model_name};
 use patchwork_domain::provider::{Logo};
-use crate::screens::chat::{State, effort, gate, models, running};
+use crate::screens::chat::{State, effort, gate, models, running, talk};
 use crate::ui::{Ui as _, color, icon, row, text};
 
 use super::send::{send};
@@ -47,6 +47,29 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
         disc.bg(t.bg_selected_muted)
             .label("Send message, unavailable until you type or attach something")
             .with_child(icon("arrow-up", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
+    }
+}
+
+pub(super) fn voice_button(state: &State, cx: &App) -> Element {
+    let t = theme(cx);
+    let disc = row()
+        .with_key("voice")
+        .w(DISC)
+        .h(DISC)
+        .justify("center")
+        .radius(DISC / 2.0);
+    if state.talk.is_some() {
+        disc.bg(t.text)
+            .press(t.text_muted)
+            .label("End voice mode")
+            .with_child(icon("microphone", QUIET_GLYPH, t.bg_editor).with_key("voice-on"))
+            .tap(talk::toggle)
+    } else {
+        disc.bg(t.bg_selected_muted)
+            .press(t.bg_hover)
+            .label("Voice mode")
+            .with_child(icon("microphone", QUIET_GLYPH, t.text).with_key("voice-off"))
+            .tap(talk::toggle)
     }
 }
 

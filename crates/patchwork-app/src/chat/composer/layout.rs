@@ -458,6 +458,14 @@ impl Composer {
         } else {
             None
         };
+        let voice = match self.voice.as_ref().filter(|_| empty) {
+            Some(v) => Some(v.bubble(&t, cx)),
+            None => self
+                .voice_offer
+                .as_ref()
+                .filter(|_| empty)
+                .map(|_| self.offer_bubble(&t, cx)),
+        };
         let card = div()
             .relative()
             .flex()
@@ -482,6 +490,7 @@ impl Composer {
                     .child(
                         div()
                             .id("composer-editor")
+                            .when(voice.is_some(), |editor| editor.opacity(0.))
                             .w_full()
                             .min_w_0()
                             .min_h_11()
@@ -507,7 +516,8 @@ impl Composer {
                             })
                             .child(self.editor.clone()),
                     )
-                    .vertical_scrollbar(&editor_scroll),
+                    .vertical_scrollbar(&editor_scroll)
+                    .children(voice),
             )
             .child(footer);
         let frame = div()
@@ -525,6 +535,10 @@ impl Composer {
                 let keys = &e.keystroke;
                 let m = &keys.modifiers;
                 if keys.key == "escape" {
+                    if this.voice.take().is_some() | this.voice_offer.take().is_some() {
+                        cx.notify();
+                        return cx.stop_propagation();
+                    }
                     if this.sigil_escape(window, cx) {
                         return cx.stop_propagation();
                     }

@@ -410,6 +410,15 @@ pub(super) const COMMANDS: &[Command] = &[
         FindInChat
     ),
     cmd!(
+        "chat.voice",
+        "Chat",
+        "Voice mode",
+        Some("Start or end voice mode in the composer"),
+        Some("mod+shift+space"),
+        false,
+        ToggleVoice
+    ),
+    cmd!(
         "chat.closeTab",
         "Chat",
         "Close tab",

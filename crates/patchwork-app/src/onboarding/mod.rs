@@ -10,8 +10,10 @@ mod projects_step;
 mod ready_step;
 mod rows;
 mod steps;
+mod voice_step;
 
 use steps::{
-    AGENT_KINDS, IMPORTS_STEP, ImportProgress, ImportResult, LAST_STEP, PROJECTS_STEP, Probe, STEPS,
+    AGENT_KINDS, IMPORTS_STEP, ImportProgress, ImportResult, LAST_STEP, PROJECTS_STEP, Probe,
+    STEPS, VOICE_STEP,
 };
 pub use steps::{Onboarding, OnboardingEvent};

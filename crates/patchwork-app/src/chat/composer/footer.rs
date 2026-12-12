@@ -300,6 +300,22 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|v| !v.installing() || self.editor.read(cx).content.is_empty())
+            || self.voice_offer.is_some()
+            || (s.empty
+                && self.editor.read(cx).content.is_empty()
+                && !s.answering
+                && !s.busy
+                && !s.goal_open
+                && !s.folder_missing
+                && self.host.picks_project(cx)
+                && !self.host.has_queued(cx))
+        {
+            return Some(self.voice_button(t, cx));
+        }
         let shown = s.answering || !(s.working && s.empty);
         if shown && !self.motion.was_send_shown {
             self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);

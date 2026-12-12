@@ -48,6 +48,7 @@ anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
 base64 = { version = "0.22", default-features = false }
+bzip2 = "0.6"
 chacha20poly1305 = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false }
 dirs = { version = "6", default-features = false }
@@ -72,6 +73,7 @@ minisign-verify = { version = "0.3", default-features = false }
 nix = { version = "0.31", default-features = false }
 # The Secret Service client GPUI builds on Linux, at the same release so it is built once.
 oo7 = { version = "0.6", default-features = false }
+nnnoiseless = { version = "0.5.2", default-features = false }
 notify = { version = "8", default-features = false }
 portable-pty = { version = "0.9", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -79,12 +81,16 @@ qrcodegen = { version = "1.8", default-features = false }
 regex = { version = "1", default-features = false }
 resvg = { version = "0.46", default-features = false }
 region = { version = "3", default-features = false }
+rodio = { version = "0.22", default-features = false }
 rusqlite = { version = "0.41", default-features = false }
 rust-embed = { version = "8", default-features = false }
 serde = { version = "1.0", default-features = false }
 serde_json = { version = "1.0", default-features = false }
 sha2 = { version = "0.10", default-features = false }
+sherpa-onnx = "1.13.8"
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
 thiserror = { version = "2", default-features = false }
 toml = { version = "1.1", default-features = false }
 trash = { version = "5.4", default-features = false }

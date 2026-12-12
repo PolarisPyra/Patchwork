@@ -6,6 +6,8 @@ no-default-features = false
 version = 2
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono is used directly and transitively by gpui-pre" },
+  { id = "RUSTSEC-2026-0367", reason = "zip is a build dependency of sherpa-onnx-sys, which pins it to 2.x and extracts only its own prebuilt library archive" },
+  { id = "RUSTSEC-2026-0368", reason = "zip is a build dependency of sherpa-onnx-sys, which pins it to 2.x and extracts only its own prebuilt library archive" },
 ]
 
 [licenses]
@@ -26,6 +28,9 @@ allow = [
   "0BSD",
   "Unlicense",
   "BSL-1.0",
+]
+exceptions = [
+  { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys" },
 ]
 
 [bans]

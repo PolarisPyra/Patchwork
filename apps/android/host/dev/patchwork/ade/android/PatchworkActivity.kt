@@ -20,6 +20,9 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -39,6 +42,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.regex.Pattern
 import org.json.JSONException
 import org.json.JSONObject
@@ -46,7 +50,7 @@ import org.json.JSONObject
 /**
  * The app's activity. The Rust guest builds the screen out of Android views through Loom; this
  * holds them, passes back presses and the app's comings and goings to it, and runs what only Kotlin
- * can: haptics, links, the clipboard, speech recognition, the file picker, the camera permission
+ * can: haptics, links, the clipboard, speech recognition, reading aloud, the file picker, the camera permission
  * and installing an update of the app.
  */
 class PatchworkActivity : Activity() {
@@ -97,6 +101,8 @@ class PatchworkActivity : Activity() {
             "speech_start" -> speechStart()
             "speech_stop" -> speechStop()
             "speech_cancel" -> speechCancel()
+            "speak" -> speak(arg)
+            "speak_stop" -> speakStop()
             "pick_files" -> pickFiles()
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
@@ -379,6 +385,11 @@ class PatchworkActivity : Activity() {
     // Speech and files.
 
     private var recognizer: SpeechRecognizer? = null
+    private var voice: TextToSpeech? = null
+    private var voiceReady = false
+    private var waitingWords: String? = null
+    private var lastPiece: String? = null
+    private var said = 0
     /** Whether to listen once the person allows the microphone. */
     private var listenWhenAllowed = false
 
@@ -606,13 +617,21 @@ class PatchworkActivity : Activity() {
     }
 
     private fun listen() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        val onDevice =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(this)) {
             speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
             return
         }
         var current = recognizer
         if (current == null) {
-            current = SpeechRecognizer.createSpeechRecognizer(this)
+            current =
+                if (onDevice) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                }
             recognizer = current
             current.setRecognitionListener(Listener())
         }
@@ -622,7 +641,117 @@ class PatchworkActivity : Activity() {
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
         )
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         current.startListening(intent)
+    }
+
+    fun speak(words: String?) {
+        runOnUiThread {
+            val text = words ?: ""
+            val engine = voice
+            if (engine == null) {
+                waitingWords = text
+                voice = TextToSpeech(this) { status -> runOnUiThread { voiceStarted(status) } }
+            } else if (!voiceReady) {
+                waitingWords = text
+            } else {
+                say(engine, text)
+            }
+        }
+    }
+
+    fun speakStop() {
+        runOnUiThread {
+            waitingWords = null
+            lastPiece = null
+            voice?.stop()
+        }
+    }
+
+    private fun voiceStarted(status: Int) {
+        val engine = voice ?: return
+        if (status != TextToSpeech.SUCCESS || !pickLocalVoice(engine)) {
+            engine.shutdown()
+            voice = null
+            voiceReady = false
+            if (waitingWords != null) {
+                waitingWords = null
+                speech(SPEECH_SPOKEN, null, 0f)
+            }
+            return
+        }
+        voiceReady = true
+        engine.setOnUtteranceProgressListener(Reader())
+        val waiting = waitingWords
+        waitingWords = null
+        if (waiting != null) {
+            say(engine, waiting)
+        }
+    }
+
+    private fun pickLocalVoice(engine: TextToSpeech): Boolean {
+        val here = Locale.getDefault()
+        val best =
+            (engine.voices ?: emptySet())
+                .filter {
+                    !it.isNetworkConnectionRequired &&
+                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
+                        it.locale.language == here.language
+                }
+                .sortedWith(
+                    compareByDescending<Voice> { it.locale.country == here.country }
+                        .thenByDescending { it.quality }
+                )
+                .firstOrNull() ?: return false
+        engine.voice = best
+        return true
+    }
+
+    private fun say(engine: TextToSpeech, text: String) {
+        val pieces = pieces(text.trim(), TextToSpeech.getMaxSpeechInputLength())
+        if (pieces.isEmpty()) {
+            speech(SPEECH_SPOKEN, null, 1f)
+            return
+        }
+        said += 1
+        val last = "words-$said-${pieces.lastIndex}"
+        lastPiece = last
+        pieces.forEachIndexed { index, piece ->
+            val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            engine.speak(piece, mode, null, "words-$said-$index")
+        }
+    }
+
+    private inner class Reader : UtteranceProgressListener() {
+        override fun onStart(id: String?) {}
+
+        override fun onDone(id: String?) {
+            runOnUiThread {
+                if (id != null && id == lastPiece) {
+                    lastPiece = null
+                    speech(SPEECH_SPOKEN, null, 1f)
+                }
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(id: String?) {
+            failed(id)
+        }
+
+        override fun onError(id: String?, code: Int) {
+            failed(id)
+        }
+
+        private fun failed(id: String?) {
+            runOnUiThread {
+                val last = lastPiece ?: return@runOnUiThread
+                if (id != null && last.substringBeforeLast('-') == id.substringBeforeLast('-')) {
+                    lastPiece = null
+                    speech(SPEECH_SPOKEN, null, 0f)
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -634,6 +763,9 @@ class PatchworkActivity : Activity() {
             it.destroy()
             recognizer = null
         }
+        voice?.shutdown()
+        voice = null
+        voiceReady = false
         super.onDestroy()
     }
 
@@ -684,6 +816,7 @@ class PatchworkActivity : Activity() {
         private const val SPEECH_FINAL = 2
         private const val SPEECH_ERROR = 3
         private const val SPEECH_LEVEL = 4
+        private const val SPEECH_SPOKEN = 5
         /** The error sent when the phone has no speech recognizer. */
         private const val NO_RECOGNIZER = -1
         /** The error sent when the person refuses the microphone. */
@@ -775,13 +908,31 @@ class PatchworkActivity : Activity() {
             }
         }
 
+        private fun pieces(text: String, most: Int): List<String> {
+            val out = ArrayList<String>()
+            var rest = text
+            while (rest.isNotEmpty()) {
+                if (rest.length <= most) {
+                    out.add(rest)
+                    break
+                }
+                var cut = rest.lastIndexOf(' ', most)
+                if (cut <= 0) {
+                    cut = most
+                }
+                out.add(rest.substring(0, cut))
+                rest = rest.substring(cut).trim()
+            }
+            return out
+        }
+
         /** The first of the phrases in `results`, or "". */
         private fun best(results: Bundle?): String {
             val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             return if (heard == null || heard.isEmpty()) "" else heard[0]
         }
 
-        /** Speech recognition moved on: 0 ready, 1 partial words, 2 the final phrase, 3 an error, 4 a level. */
+        /** Speech moved on: 0 ready, 1 partial words, 2 the final phrase, 3 an error, 4 a level, 5 read aloud. */
         @JvmStatic external fun nativeSpeech(kind: Int, text: String?, value: Float)
 
         /** A picked file, its bytes null when it could not be read whole. */

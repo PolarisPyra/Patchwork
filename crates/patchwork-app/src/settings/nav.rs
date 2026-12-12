@@ -7,19 +7,27 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, Entity, Focusable, Role, SharedString, Window, div, prelude::*, px};
 use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui::component::sidebar::{SidebarGroup, SidebarItem as _, SidebarMenu, SidebarMenuItem};
+use gpui::component::sidebar::{SidebarGroup, SidebarItem};
+use gpui::component::{ActiveTheme as _, Collapsible, StyledExt as _, h_flex, v_flex};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_xs, radius, theme};
 use gpui::component::Selectable as _;
 use patchwork_ui::icons::icon;
 use super::controls::{center_when_drawn, empty, seek};
 use super::dialog::SettingsDialog;
-use super::pages::{PAGES, Page};
+use super::pages::{Glyph, PAGES, Page};
 use super::shortcuts;
+use super::nav_motion;
+use gpui::component::Icon;
+use gpui::{ElementId, Hsla};
+use std::time::{Duration, Instant};
+
+const MOTION: Duration = Duration::from_millis(900);
 
 /// The most results the search lists: enough to hold every page of a common word, few enough to
 /// read at a glance.
 const MAX_HITS: usize = 12;
+const NAV_ICON: f32 = 20.;
 
 /// One search result: a page, or a setting on it, or a shortcut command.
 #[derive(Clone, Copy)]
@@ -260,7 +268,14 @@ impl SettingsDialog {
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .child(div().text_color(subtle).child(icon(hit.page.icon, 15.)))
+                        .child(
+                            div().text_color(subtle).child(match hit.page.icon {
+                                Glyph::Pool(name) => icon(name, 15.).into_any_element(),
+                                Glyph::Phosphor(glyph) => gpui::component::Icon::from(glyph)
+                                    .size(px(15.))
+                                    .into_any_element(),
+                            }),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -313,7 +328,14 @@ impl SettingsDialog {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .children(page_groups(self.section, t, &open, window, cx))
+                .children(page_groups(
+                    self.section,
+                    self.icon_motion,
+                    t,
+                    &open,
+                    window,
+                    cx,
+                ))
                 .into_any_element(),
         ]
     }
@@ -324,32 +346,132 @@ type Open = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 
 fn page_groups(
     section: &str,
+    motion: Option<(&'static str, Instant)>,
     t: &Theme,
     open: &Open,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let muted = t.text_muted;
+    let moving = motion.and_then(|(id, start)| {
+        let p = start.elapsed().as_secs_f32() / MOTION.as_secs_f32();
+        (p < 1.).then_some((id, p))
+    });
+    if moving.is_some() {
+        window.request_animation_frame();
+    }
     PAGES
         .chunk_by(|a, b| a.group == b.group)
         .enumerate()
         .map(|(at, pages)| {
-            let items = pages.iter().map(|page| {
-                let id = page.id;
-                let on = id == section;
-                let open = Rc::clone(open);
-                SidebarMenuItem::new(page.label)
-                    .cursor_pointer()
-                    .icon(if on { page.icon_on } else { page.icon })
-                    .active(on)
-                    .when(!on, |item| item.text_color(muted))
-                    .on_click(move |_, window, cx| open(id, window, cx))
-            });
             let group = pages.first().map_or("", |page| page.group);
             SidebarGroup::new(group)
-                .child(SidebarMenu::new().gap_0p5().children(items))
+                .child(NavMenu {
+                    pages,
+                    section: section.to_owned().into(),
+                    moving,
+                    muted: t.text_muted,
+                    open: Rc::clone(open),
+                    collapsed: false,
+                })
                 .render(SharedString::from(format!("pages-{at}")), window, cx)
                 .into_any_element()
         })
         .collect()
+}
+
+#[derive(Clone)]
+struct NavMenu {
+    pages: &'static [Page],
+    section: SharedString,
+    moving: Option<(&'static str, f32)>,
+    muted: Hsla,
+    open: Open,
+    collapsed: bool,
+}
+
+impl Collapsible for NavMenu {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self
+    }
+}
+
+impl SidebarItem for NavMenu {
+    fn render(self, id: impl Into<ElementId>, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = id.into();
+        let theme = cx.theme();
+        let (radius, hover, hover_text, active, active_text) = (
+            theme.radius,
+            theme.sidebar_accent.opacity(0.8),
+            theme.sidebar_accent_foreground,
+            theme.tokens.sidebar_accent,
+            theme.sidebar_accent_foreground,
+        );
+        v_flex()
+            .gap_0p5()
+            .children(self.pages.iter().enumerate().map(|(ix, page)| {
+                let page_id = page.id;
+                let on = self.section == page_id;
+                let open = Rc::clone(&self.open);
+                let p = self
+                    .moving
+                    .and_then(|(moved, p)| (moved == page_id).then_some(p));
+                div()
+                    .id(SharedString::from(format!("{id}-{ix}")))
+                    .w_full()
+                    .child(
+                        h_flex()
+                            .id("item")
+                            .role(Role::TreeItem)
+                            .aria_label(page.label)
+                            .aria_selected(on)
+                            .size_full()
+                            .overflow_x_hidden()
+                            .flex_shrink_0()
+                            .h_9()
+                            .px_2()
+                            .gap_x_2()
+                            .rounded(radius)
+                            .text_sm()
+                            .cursor_pointer()
+                            .when(!on, |row| {
+                                row.text_color(self.muted)
+                                    .hover(|row| row.bg(hover).text_color(hover_text))
+                            })
+                            .when(on, |row| {
+                                row.font_medium().bg(active).text_color(active_text)
+                            })
+                            .child(nav_icon(page, p))
+                            .child(h_flex().flex_1().overflow_x_hidden().child(page.label))
+                            .on_click(move |_, window, cx| open(page_id, window, cx)),
+                    )
+            }))
+    }
+}
+
+fn nav_icon(page: &Page, p: Option<f32>) -> AnyElement {
+    let parts = p
+        .map(|p| nav_motion::parts(page.id, p, NAV_ICON))
+        .unwrap_or_default();
+    if parts.is_empty() {
+        return Icon::from(page.icon).size(px(NAV_ICON)).into_any_element();
+    }
+    div()
+        .relative()
+        .flex_shrink_0()
+        .size(px(NAV_ICON))
+        .children(parts.into_iter().map(|(path, moved)| {
+            Icon::empty()
+                .path(path)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(NAV_ICON))
+                .transform(moved)
+        }))
+        .into_any_element()
 }
