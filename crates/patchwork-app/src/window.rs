@@ -103,7 +103,7 @@ impl Workspace {
         let project_events = Self::listen_for_project_changes(cx);
         let outside_events = Self::listen_for_outside_changes(cx);
         let entity = cx.entity();
-        let sidebar = Self::new_sidebar(window, cx);
+        let sidebar = Self::new_sidebar(&composer, window, cx);
         let home_focus = cx.focus_handle();
         let chat_view = cx.new(|cx| ChatView::new(&entity, home_focus.clone(), cx));
         let backdrop_region = cx.new(|cx| {
@@ -181,6 +181,7 @@ impl Workspace {
             fork_lineage: patchwork_services::core::chats::ForkLineage::default(),
         };
         this.restore_layouts();
+        this.restore_chat_drafts();
         let last = this
             .core
             .last_chat_id()

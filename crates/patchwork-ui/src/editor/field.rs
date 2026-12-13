@@ -539,6 +539,21 @@ pub struct EditorDraft {
 
 impl EditorDraft {
     #[must_use]
+    pub fn from_text(content: String) -> Self {
+        let len = content.len();
+        Self {
+            content,
+            selected: len..len,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.content.is_empty()
     }

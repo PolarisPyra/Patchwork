@@ -322,10 +322,16 @@ pub(crate) fn chat_row(
         .host
         .worktree_mark(&th.id, cx)
         .and_then(|mark| worktree_mark(mark, &t));
+    let has_draft = w.host.has_draft(&th.id, cx);
     let app_mark = chat_app_mark(AppState::get(cx).chat_apps.get(&th.id), &t, cx);
     let label = match &worktree {
         Some((_, says)) => format!("{title}, {}", says.to_lowercase()),
         None => title.clone(),
+    };
+    let label = if has_draft {
+        format!("{label}, draft")
+    } else {
+        label
     };
     let label: SharedString = match status {
         RowStatus::Waiting => format!("{label}, waiting for input").into(),
@@ -396,6 +402,15 @@ pub(crate) fn chat_row(
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
         .children(app_mark)
         .child(name)
+        .when(has_draft && !show_actions, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .text_size(px(patchwork_ui::fs_xs()))
+                    .text_color(t.accent_text)
+                    .child("Draft"),
+            )
+        })
         .child(
             div()
                 .relative()
