@@ -12,6 +12,8 @@ actions!(
         TogglePalette,
         NewChat,
         FindInChat,
+        PreviousTurn,
+        NextTurn,
         ToggleVoice,
         CloseChatTab,
         OpenSettings,

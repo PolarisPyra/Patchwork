@@ -410,6 +410,24 @@ pub(super) const COMMANDS: &[Command] = &[
         FindInChat
     ),
     cmd!(
+        "chat.previousTurn",
+        "Chat",
+        "Previous message",
+        Some("Scroll the chat to your previous message"),
+        Some("alt+shift+up"),
+        false,
+        PreviousTurn
+    ),
+    cmd!(
+        "chat.nextTurn",
+        "Chat",
+        "Next message",
+        Some("Scroll the chat to your next message"),
+        Some("alt+shift+down"),
+        false,
+        NextTurn
+    ),
+    cmd!(
         "chat.voice",
         "Chat",
         "Voice mode",
