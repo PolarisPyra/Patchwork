@@ -30,6 +30,7 @@ actions!(
         ToggleOutput,
         ToggleFocusMode,
         OpenGitLog,
+        SwitchBranch,
         DeleteChat,
         GoBack,
         GoForward,

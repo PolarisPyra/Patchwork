@@ -118,6 +118,15 @@ pub(super) const COMMANDS: &[Command] = &[
         ShowChanges
     ),
     cmd!(
+        "git.switchBranch",
+        "Sidebar",
+        "Switch Git branch",
+        Some("Search and switch Git branches in the current project"),
+        Some("mod+shift+b"),
+        false,
+        SwitchBranch
+    ),
+    cmd!(
         "sidebar.showArchived",
         "Sidebar",
         "Show archived",
