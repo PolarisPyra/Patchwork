@@ -373,10 +373,13 @@ fn page_groups(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
-    let moving = motion.and_then(|(id, start)| {
-        let p = start.elapsed().as_secs_f32() / MOTION.as_secs_f32();
-        (p < 1.).then_some((id, p))
-    });
+    let moving = (!cx.reduce_motion())
+        .then_some(motion)
+        .flatten()
+        .and_then(|(id, start)| {
+            let p = start.elapsed().as_secs_f32() / MOTION.as_secs_f32();
+            (p < 1.).then_some((id, p))
+        });
     if moving.is_some() {
         window.request_animation_frame();
     }
