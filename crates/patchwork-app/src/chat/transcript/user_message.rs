@@ -73,6 +73,8 @@ fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &The
     };
     div()
         .id(SharedString::from(id))
+        .cursor_pointer()
+        .on_click(patchwork_ui::chat::preview_image(a))
         .child(
             image
                 .rounded(px(radius()))
