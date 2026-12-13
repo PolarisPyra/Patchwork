@@ -17,7 +17,7 @@ pub(super) enum Runs {
 }
 
 /// `SLASH_COMMANDS`: the commands Patchwork offers for every agent.
-pub(super) const SLASH_COMMANDS: [(&str, &str, Runs); 5] = [
+pub(super) const SLASH_COMMANDS: [(&str, &str, Runs); 7] = [
     (
         "/model",
         "Switch the response model for this chat",
@@ -28,6 +28,8 @@ pub(super) const SLASH_COMMANDS: [(&str, &str, Runs); 5] = [
         "Keep working until a condition is met",
         Runs::Agent,
     ),
+    ("/access", "Choose permissions for this chat", Runs::Pick),
+    ("/role", "Choose a custom agent role", Runs::Pick),
     ("/new", "Start a fresh chat in this project", Runs::Send),
     (
         "/clear",
@@ -183,7 +185,12 @@ pub(super) fn commands(agent: AgentKind, provider: &[ProviderSlashCommand]) -> V
 pub(super) fn scored(items: Vec<Item>, query: &str) -> Vec<Item> {
     let mut scored: Vec<(u8, Item)> = items
         .into_iter()
-        .filter_map(|item| Some((command_score(&item.name.to_lowercase(), query)?, item)))
+        .filter_map(|item| {
+            let score = command_score(&item.name.to_lowercase(), query).or_else(|| {
+                (query.len() >= 3 && item.description.to_lowercase().contains(query)).then_some(8)
+            })?;
+            Some((score, item))
+        })
         .collect();
     scored.sort_by_key(|(score, _)| *score);
     scored.into_iter().map(|(_, item)| item).collect()
