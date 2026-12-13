@@ -12,7 +12,7 @@ use gpui::{
 use gpui::component::menu::ContextMenuExt as _;
 use patchwork_ui::editor::{Paste, TextArea};
 use gpui::component::scroll::ScrollableElement as _;
-use patchwork_ui::{fs_lg, fs_xs, theme};
+use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
@@ -311,7 +311,9 @@ impl Composer {
                 .filter(|_| empty)
                 .map(|_| self.offer_bubble(&t, cx)),
         };
-        let line = (fs_lg() * 1.45).round();
+        let card_radius = radius_xl();
+        let draft_size = fs_lg();
+        let line = line_height(draft_size);
         let available = (f32::from(window.viewport_size().height) * 0.45).max(line * 2.);
         let height = if self.expanded {
             available
@@ -323,7 +325,7 @@ impl Composer {
             .flex()
             .flex_col()
             .cursor_text()
-            .rounded(px(patchwork_ui::radius_lg()))
+            .rounded(px(card_radius))
             .border_1()
             .border_color(if focused {
                 t.border_strong
@@ -351,7 +353,7 @@ impl Composer {
                             .px_3()
                             .pt_2p5()
                             .pb_0p5()
-                            .text_size(px(fs_lg()))
+                            .text_size(px(draft_size))
                             .line_height(px(line))
                             // The field is only as tall as its text; a right-click on the box around it
                             // opens the field's Edit menu too.
@@ -376,7 +378,7 @@ impl Composer {
             .relative()
             .flex()
             .flex_col()
-            .rounded(px(patchwork_ui::radius_lg()))
+            .rounded(px(card_radius + 4.))
             .bg(t.bg_editor.opacity(0.82))
             .px_1()
             .pb_1()
@@ -472,7 +474,7 @@ impl Composer {
                 .flex()
                 .min_w_0()
                 .text_size(px(fs_xs()))
-                .line_height(px(16.))
+                .line_height(px(line_height(fs_xs())))
                 .child(usage)
         });
         div()

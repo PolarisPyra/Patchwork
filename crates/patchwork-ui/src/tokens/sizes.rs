@@ -55,12 +55,19 @@ pub fn radius_lg() -> f32 {
     radius() * RADIUS_LG / RADIUS
 }
 
+#[must_use]
+pub fn radius_xl() -> f32 {
+    (radius() * RADIUS_XL / RADIUS).min(MAX_SURFACE_RADIUS)
+}
+
 /// The font families the app comes with, and its sizes, from `theme.css`'s `:root`.
 pub const FONT_UI: &str = ".SystemUIFont";
 pub const FONT_MONO: &str = "JetBrains Mono";
 pub(crate) const RADIUS_SM: f32 = 4.;
 pub(crate) const RADIUS: f32 = 6.;
 pub(crate) const RADIUS_LG: f32 = 10.;
+pub(crate) const RADIUS_XL: f32 = 16.;
+pub(crate) const MAX_SURFACE_RADIUS: f32 = 24.;
 /// The roundest a color scheme may make a button's corners.
 pub(crate) const MAX_RADIUS: f32 = 16.;
 pub const TOOLBAR_H: f32 = 40.;
@@ -107,6 +114,11 @@ pub fn fs_xl() -> f32 {
 #[must_use]
 pub fn fs_xxl() -> f32 {
     fs(28.)
+}
+
+#[must_use]
+pub fn line_height(size: f32) -> f32 {
+    (size * 1.45).round()
 }
 
 /// Digits of equal width (OpenType `tnum`), as gpui-kit's time field uses.
