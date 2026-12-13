@@ -7,6 +7,7 @@ use gpui::base::text::{
     CodeBlock, InlineElement, InlineRenderContext, Link, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin, SelectionFormat, TextView, TextViewStyle, markdown_ast,
 };
+use gpui::component::{Sizable as _, button::ButtonVariants as _};
 use gpui::component::clipboard::Clipboard;
 use gpui::{
     AnyElement, App, ElementId, Global, HighlightStyle, Hsla, Image, ImageFormat, MouseButton,
@@ -24,8 +25,9 @@ use crate::text::selection::{Owner, claim};
 ///
 /// The text's state is kept under its key, which find in chat searches and marks. Text takes the
 /// size and colour of what it is in.
-#[derive(Debug, IntoElement)]
+#[derive(IntoElement)]
 pub struct Markdown {
+    reply: Option<CodeReply>,
     source: SharedString,
     key: SharedString,
     chips: bool,
@@ -37,6 +39,7 @@ pub struct Markdown {
 #[must_use]
 pub fn markdown(source: impl Into<SharedString>, key: impl Into<SharedString>) -> Markdown {
     Markdown {
+        reply: None,
         source: source.into(),
         key: key.into(),
         chips: false,
@@ -70,6 +73,27 @@ pub fn markdown_part(
     }
 }
 
+type CodeReply = Arc<dyn Fn(&str, Option<&str>, &mut Window, &mut App) + Send + Sync>;
+
+impl std::fmt::Debug for Markdown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Markdown")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Markdown {
+    #[must_use]
+    pub fn on_code_reply(
+        mut self,
+        reply: impl Fn(&str, Option<&str>, &mut Window, &mut App) + Send + Sync + 'static,
+    ) -> Self {
+        self.reply = Some(Arc::new(reply));
+        self
+    }
+}
+
 impl Styled for Markdown {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -98,7 +122,9 @@ impl RenderOnce for Markdown {
                     // A copy takes the text as it reads, without the Markdown it is written in.
                     .selection_format(SelectionFormat::Plain)
                     .style(style)
-                    .code_block_actions(code_actions)
+                    .code_block_actions(move |block, _, cx| {
+                        code_actions(block, self.reply.as_ref(), cx)
+                    })
                     .on_link_click(|url, _, window, cx| open_link(url, window, cx))
                     .link(|link, _| kept_link(link))
                     .markdown_extensions(extensions),
@@ -144,7 +170,7 @@ fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
 }
 
 /// What a code block's corner shows: its language and a copy button.
-fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> gpui::Div {
+fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> gpui::Div {
     let t = theme(cx);
     let code = block.code();
     div()
@@ -154,6 +180,19 @@ fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> gpui::Div {
         .text_size(px(fs_xs()))
         .text_color(t.text_subtle)
         .child(code_label(block.lang().as_deref()))
+        .when_some(reply, |row, handler| {
+            let handler = Arc::clone(handler);
+            let source = code.clone();
+            let lang = block.lang();
+            row.child(
+                crate::buttons::button(ElementId::from(("reply-code", hash_of(&code))))
+                    .icon(crate::icons::IconName::Quotes)
+                    .ghost()
+                    .xsmall()
+                    .tooltip("Add to reply")
+                    .on_click(move |_, window, cx| handler(&source, lang.as_deref(), window, cx)),
+            )
+        })
         .child(
             Clipboard::new(ElementId::from(("copy-code", hash_of(&code))))
                 .value(code)

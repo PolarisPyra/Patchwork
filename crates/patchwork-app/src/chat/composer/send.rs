@@ -145,6 +145,41 @@ impl Composer {
         cx.notify();
     }
 
+    pub fn add_code(
+        &mut self,
+        code: &str,
+        lang: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ticks = code
+            .lines()
+            .map(|line| line.trim_start().bytes().take_while(|&b| b == b'`').count())
+            .max()
+            .unwrap_or_default();
+        let fence = "`".repeat(3.max(ticks + 1));
+        let lang = lang
+            .filter(|v| !v.contains(['`', '\r', '\n']))
+            .unwrap_or_default();
+        let code = code.strip_suffix('\n').unwrap_or(code);
+        let block = format!("{fence}{lang}\n{code}\n{fence}");
+        let content = self.editor.read(cx).content.clone();
+        let (range, gap) = if content.trim().is_empty() {
+            (0..content.len(), "")
+        } else if content.ends_with("\n\n") {
+            (content.len()..content.len(), "")
+        } else if content.ends_with('\n') {
+            (content.len()..content.len(), "\n")
+        } else {
+            (content.len()..content.len(), "\n\n")
+        };
+        let insert = format!("{gap}{block}\n\n");
+        self.editor
+            .update(cx, |e, cx| e.replace(range, &insert, window, cx));
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     /// Puts a restored message back to edit or send again, ahead of anything written since.
     pub fn fill(
         &mut self,
