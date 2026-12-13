@@ -4,6 +4,15 @@
 //! The canvas reads the open chat and the project's changes through [`CanvasHost`], and asks
 //! the window to close it, reread Git or send a review with [`CanvasEvent`].
 
+use gpui::component::diff::DiffMode;
+
+pub(crate) const LAYOUT_KEY: &str = "canvas.diff.layout";
+
+#[derive(Default)]
+pub(crate) struct Layout(pub DiffMode);
+
+impl gpui::Global for Layout {}
+
 mod body;
 mod conflicts;
 mod diff;

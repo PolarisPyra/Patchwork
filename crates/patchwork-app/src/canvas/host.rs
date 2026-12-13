@@ -22,6 +22,7 @@ pub trait CanvasHost {
 pub enum CanvasEvent {
     /// The user closed the canvas.
     Close,
+    LayoutChanged,
     /// An action on the file changed what Git holds, so Source Control reads it again.
     GitChanged,
     /// The user sent their review notes for the project.
