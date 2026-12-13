@@ -9,7 +9,9 @@ use patchwork_client::local::core::costs::{CostFilter, CostRange, Tally};
 use super::chart::chart;
 use super::hero::hero;
 use super::lines::lines;
-use super::rows::{Cell, chat_row, dollars, grouped, kinds, pick_row, provider_row, sources, strip};
+use super::rows::{
+    Cell, chat_row, dollars, grouped, measured, kinds, pick_row, provider_row, sources, strip,
+};
 use super::report::CostMetric;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{empty, list_box, section_heading, segmented};
@@ -137,14 +139,17 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .border_1()
         .border_color(t.border)
         .child(hero(&report, by_cost, &t))
-        .child(chart(&report, d.costs.bar, by_cost, &t, cx));
+        .when(
+            !by_cost || range.unpriced == 0 || range.unpriced < range.tokens(),
+            |view| view.child(chart(&report, d.costs.bar, by_cost, &t, cx)),
+        );
     // A period's figure in the metric picked, with the other one under it.
     let cell = |label: &'static str, tally: &Tally| {
         let tokens = format!("{} tokens", format_tokens(tally.tokens()));
         let (value, detail) = if by_cost {
-            (dollars(tally.cost()), tokens)
+            (measured(tally, true), tokens)
         } else {
-            (tokens, dollars(tally.cost()))
+            (tokens, measured(tally, true))
         };
         Cell {
             label,
@@ -152,7 +157,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             detail,
         }
     };
-    let per_reply = if by_cost {
+    let per_reply = if by_cost && range.unpriced == 0 {
         format!(
             "{} per reply",
             dollars(range.cost() / range.replies.max(1) as f64)
@@ -172,7 +177,11 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             cell("All time", &report.all),
             Cell {
                 label: "Saved by cache",
-                value: dollars(range.cache_saved),
+                value: if range.unpriced_read > 0 {
+                    "Incomplete".into()
+                } else {
+                    dollars(range.cache_saved)
+                },
                 detail: format!("{:.0}% of input cached", range.cache_share() * 100.),
             },
             Cell {
@@ -245,6 +254,15 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         // Costs and token counts line up in columns and change with the range picked.
         .font_features(tabular_figures())
         .child(header)
+        .when(range.unpriced > 0, |d| {
+            let missing = grouped(range.unpriced);
+            let message = if range.unpriced == range.tokens() {
+                format!("No price is available for any of the {missing} tokens in this range.")
+            } else {
+                format!("{missing} tokens have no price. Charts exclude their cost. A plus sign marks partial estimates.")
+            };
+            d.child(div().text_color(t.text_muted).text_size(px(fs_sm())).child(message))
+        })
         .child(overview)
         .child(summary)
         .children(lines(&report, by_cost, &t))

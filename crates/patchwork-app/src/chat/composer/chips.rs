@@ -60,6 +60,7 @@ impl Composer {
                 let agents = offered(picks.agent, cx);
                 self.reload_bare_models(&picker_agents(&agents, picks.agent), cx);
             }
+            Menu::Attach => self.load_prompts(cx),
             Menu::Agent => self.load_roles(cx),
             _ => {}
         }

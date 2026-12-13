@@ -11,6 +11,7 @@
 //! The skills folder: listing, mentioning, and mirroring skills into each agent, and watching for changes.
 
 use crate::core::Error;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
@@ -109,6 +110,8 @@ pub struct Skill {
     pub enabled: bool,
     /// The folder it was found in.
     pub source: Source,
+    #[serde(skip)]
+    pub conflicts: Vec<(Source, String)>,
     /// Its folder as found there, which may be a link: the name a CLI knows it by.
     #[serde(skip)]
     entry: PathBuf,
@@ -165,6 +168,7 @@ fn list_in(dir: &Path, source: Source) -> Vec<Skill> {
                 path,
                 enabled: true,
                 source,
+                conflicts: Vec::new(),
                 entry: entry.path(),
             })
         })
@@ -177,6 +181,20 @@ fn list_in(dir: &Path, source: Source) -> Vec<Skill> {
 /// skill or named the same as one already found.
 fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
     let mut skills = list_in(dir, Source::Patchwork);
+    let mut paths = HashSet::new();
+    let mut names = HashMap::<String, usize>::new();
+    for index in 0..skills.len() {
+        let skill = &skills[index];
+        if paths.insert(skill.path.clone()) {
+            let first = *names.entry(skill.name.clone()).or_insert(index);
+            if first != index {
+                let (before, after) = skills.split_at_mut(index);
+                let (a, b) = (&mut before[first], &mut after[0]);
+                a.conflicts.push((b.source, b.path.clone()));
+                b.conflicts.push((a.source, a.path.clone()));
+            }
+        }
+    }
     let Some(home) = home else {
         return skills;
     };
@@ -185,10 +203,13 @@ fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
             continue;
         };
         for skill in list_in(&home.join(folder), source) {
-            if !skills
-                .iter()
-                .any(|s| s.name == skill.name || s.path == skill.path)
-            {
+            if !paths.insert(skill.path.clone()) {
+                continue;
+            }
+            if let Some(&first) = names.get(&skill.name) {
+                skills[first].conflicts.push((source, skill.path));
+            } else {
+                names.insert(skill.name.clone(), skills.len());
                 skills.push(skill);
             }
         }

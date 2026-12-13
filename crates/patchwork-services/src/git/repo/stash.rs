@@ -91,6 +91,22 @@ pub fn stash_apply(root: &str, index: usize, drop: bool) -> Result<(), Error> {
 /// # Errors
 ///
 /// Returns an error when `git stash drop` fails, as for an entry that is gone.
+pub fn snapshot(root: &str, name: &str) -> Result<String, Error> {
+    let oid = git(root, &["stash", "create"]).map_err(explained)?;
+    let hash = oid.trim();
+    if hash.is_empty() {
+        return Err(Error::Git("No tracked changes to snapshot".into()));
+    }
+    let trimmed = name.trim();
+    let label = if trimmed.is_empty() {
+        "snapshot".to_string()
+    } else {
+        format!("snapshot: {trimmed}")
+    };
+    git(root, &["stash", "store", "-m", &label, hash]).map_err(explained)?;
+    Ok(label)
+}
+
 pub fn stash_drop(root: &str, index: usize) -> Result<(), Error> {
     git(root, &["stash", "drop", &format!("stash@{{{index}}}")])
         .map(|_| ())

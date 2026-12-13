@@ -485,6 +485,11 @@ object Loom {
                 n.dirtyLayout = true
                 return
             }
+            "shrink" -> {
+                lp.shrink = num(value, 0f)
+                n.dirtyLayout = true
+                return
+            }
             "align_self" -> {
                 lp.alignSelf = alignment(value, Flex.UNSET)
                 n.dirtyLayout = true

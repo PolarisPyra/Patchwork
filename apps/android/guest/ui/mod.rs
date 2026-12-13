@@ -428,6 +428,11 @@ pub(crate) trait Ui: Sized {
         self.prop("grow", share)
     }
 
+    #[must_use]
+    fn shrink(self, share: f32) -> Self {
+        self.prop("shrink", share)
+    }
+
     /// Makes the box `dp` wide.
     #[must_use]
     fn w(self, dp: f32) -> Self {

@@ -1,8 +1,5 @@
 //! The rows of the sidebar's tree: a chat's row and its indent guides.
 
-use std::time::Duration;
-
-use gpui::component::shimmer::ShimmerText;
 use patchwork_ui::text_tooltip;
 use gpui::{
     AnyElement, ClickEvent, DragMoveEvent, Div, FontWeight, Role, SharedString, Stateful, div,
@@ -150,7 +147,9 @@ pub(crate) fn waits_for_approval(th: &Chat) -> bool {
 }
 
 pub(crate) fn needs_attention(th: &Chat) -> bool {
-    waits_for_approval(th) || th.standing() == Standing::Failed || th.unread
+    th.unread
+        || waits_for_approval(th)
+        || matches!(th.standing(), Standing::Waiting | Standing::Failed)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,26 +197,12 @@ impl RowStatus {
     }
 }
 
-pub(crate) fn working_shimmer(
-    id: SharedString,
-    title: String,
-    base_color: gpui::Hsla,
-    bold: bool,
-    t: &Theme,
-    cx: &gpui::App,
-) -> ShimmerText {
-    let color = if cx.reduce_motion() {
-        t.accent_text
-    } else {
-        base_color
-    };
-    ShimmerText::new(title)
-        .id(id)
-        .duration(Duration::from_millis(2500))
+pub(crate) fn working_title(title: String, t: &Theme) -> Div {
+    div()
         .min_w_0()
         .truncate()
-        .text_color(color)
-        .when(bold, |s| s.font_weight(FontWeight::BOLD))
+        .text_color(t.accent_text)
+        .child(title)
 }
 
 /// A chat or task with its time, or what it is waiting on, and its agent's mark.
@@ -294,20 +279,7 @@ pub(crate) fn chat_row(
         title: title.clone().into(),
     });
     let name = renaming.unwrap_or_else(|| match status {
-        RowStatus::Working => working_shimmer(
-            SharedString::from(format!("sidebar-working:{}", th.id)),
-            title.clone(),
-            if picked || hovered {
-                t.text
-            } else {
-                t.text_muted
-            },
-            false,
-            &t,
-            cx,
-        )
-        .flex_1()
-        .into_any_element(),
+        RowStatus::Working => working_title(title.clone(), &t).flex_1().into_any_element(),
         RowStatus::Waiting => div()
             .flex_1()
             .min_w_0()
@@ -356,7 +328,7 @@ pub(crate) fn chat_row(
         None => title.clone(),
     };
     let label: SharedString = match status {
-        RowStatus::Waiting => format!("{label}, waiting for approval").into(),
+        RowStatus::Waiting => format!("{label}, waiting for input").into(),
         RowStatus::Working => format!("{label}, working").into(),
         RowStatus::Failed => format!("{label}, failed").into(),
         RowStatus::Unread => format!("{label}, unread").into(),

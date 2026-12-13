@@ -4,7 +4,7 @@
 
 use gpui::{AnyElement, div, prelude::*, px};
 use patchwork_ui::switch;
-use patchwork_client::local::core::notifications::{ChatAppsWhen, Kind, Notices};
+use patchwork_client::local::core::notifications::{ChatAppsWhen, DesktopPreview, Kind, Notices};
 
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, segmented, token_row};
@@ -57,6 +57,19 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .py_2()
         .child(column("Desktop"))
         .child(column("Chat apps"));
+    let preview = token_row("Desktop previews", &t).child(segmented(
+        "notify-preview",
+        "Desktop previews",
+        n.desktop_preview,
+        &[
+            (DesktopPreview::Event, "Event only"),
+            (DesktopPreview::Title, "Chat title"),
+            (DesktopPreview::Full, "Full preview"),
+        ],
+        &t,
+        |d, value, cx| d.update(|s| s.notifications.desktop_preview = value, cx),
+        cx,
+    ));
     let rows = EVENTS.iter().map(|&(kind, title)| {
         let desktop = n.desktop.allows(kind);
         let chat_apps = n.chat_apps.allows(kind);
@@ -95,7 +108,10 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             ))
             .into_any_element()
     });
-    let events = Section::new("Events").child(header).children(rows);
+    let events = Section::new("Events")
+        .child(header)
+        .children(rows)
+        .child(preview);
 
     let cli_updates = token_row("Update available", &t).child(
         switch(

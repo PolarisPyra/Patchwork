@@ -108,6 +108,34 @@ impl Workspace {
             SourceControlEvent::ClearChangeFocus => {
                 GitModel::update(cx, |git, _| git.change_focus = None);
             }
+            SourceControlEvent::AttachFile(path) => {
+                let path = path.clone();
+                self.composer
+                    .update(cx, |c, cx| c.attach_paths(&[path], cx));
+            }
+            SourceControlEvent::AddDiffToDraft { path, side } => {
+                let Some(root) = GitModel::read(cx).git_root.clone() else {
+                    return;
+                };
+                let path = path.clone();
+                let side = *side;
+                let task = cx.background_spawn(async move {
+                    patchwork_client::local::core::source_control::git_file_diff(&root, &path, side)
+                        .map(|diff| (path, diff))
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok((path, diff)) = task.await
+                        && !diff.trim().is_empty()
+                    {
+                        let snippet = format!("```diff\n# {path}\n{diff}\n```");
+                        let _ = this.update(cx, |w, cx| {
+                            w.composer
+                                .update(cx, |c, cx| c.put_back(&snippet, Vec::new(), cx));
+                        });
+                    }
+                })
+                .detach();
+            }
         }
     }
 }

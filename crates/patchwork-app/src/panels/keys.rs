@@ -173,6 +173,16 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 }
             }),
         )
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::PreviousTurn, window, cx| {
+                this.step_turn(false, window, cx);
+            },
+        ))
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NextTurn, window, cx| {
+                this.step_turn(true, window, cx);
+            }),
+        )
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
                 if this.composer_shown() {
@@ -291,6 +301,26 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::SwapPaneDown, _, cx| {
                 this.swap_pane_toward(Dir::Down, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::WidenPane, _, cx| {
+                this.resize_pane(Dir::Right, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NarrowPane, _, cx| {
+                this.resize_pane(Dir::Left, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::HeightenPane, _, cx| {
+                this.resize_pane(Dir::Down, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShortenPane, _, cx| {
+                this.resize_pane(Dir::Up, cx);
             }),
         )
         .on_action(

@@ -58,6 +58,19 @@ pub(super) fn amount(value: f64, by_cost: bool) -> String {
     }
 }
 
+pub(super) fn measured(tally: &Tally, by_cost: bool) -> String {
+    if !by_cost {
+        return format_tokens(tally.tokens());
+    }
+    if tally.unpriced == 0 {
+        dollars(tally.cost())
+    } else if tally.unpriced == tally.tokens() {
+        "No price".to_owned()
+    } else {
+        format!("{}+", dollars(tally.cost()))
+    }
+}
+
 /// One cell of a strip: a name, a figure, and a smaller second figure.
 pub(super) struct Cell {
     pub(super) label: &'static str,
@@ -144,11 +157,7 @@ fn share(tally: &Tally, whole: &Tally) -> f64 {
 
 /// A name, its tokens, and its cost or "No price" when none of it has one.
 fn line(name: String, tally: &Tally, t: &Theme) -> Div {
-    let cost = if tally.unpriced < tally.tokens() {
-        dollars(tally.cost())
-    } else {
-        "No price".into()
-    };
+    let cost = measured(tally, true);
     div()
         .flex()
         .items_center()
@@ -164,7 +173,7 @@ fn line(name: String, tally: &Tally, t: &Theme) -> Div {
         .child(
             div()
                 .flex_none()
-                .w_20()
+                .min_w_20()
                 .text_right()
                 .font_weight(FontWeight::MEDIUM)
                 .when(tally.unpriced >= tally.tokens(), |d| {
@@ -176,11 +185,7 @@ fn line(name: String, tally: &Tally, t: &Theme) -> Div {
 
 /// What a screen reader reads for a row.
 fn spoken(name: &str, tally: &Tally) -> SharedString {
-    let cost = if tally.unpriced < tally.tokens() {
-        dollars(tally.cost())
-    } else {
-        "No price".into()
-    };
+    let cost = measured(tally, true);
     format!(
         "{name}: {cost}, {} tokens, {} replies",
         format_tokens(tally.tokens()),
@@ -227,6 +232,13 @@ pub(super) fn series(agent: AgentKind, t: &Theme) -> Hsla {
 /// `$0.12/reply · 45.2k tokens/reply`.
 fn per_reply(tally: &Tally) -> String {
     let n = tally.replies.max(1);
+    if tally.unpriced > 0 {
+        return format!(
+            "{} unpriced tokens · {} tokens/reply",
+            grouped(tally.unpriced),
+            format_tokens(tally.tokens() / n)
+        );
+    }
     format!(
         "{}/reply · {} tokens/reply",
         dollars(tally.cost() / n as f64),
@@ -348,9 +360,9 @@ pub(super) fn provider_row(
     let name = agent_label(p.agent).to_string();
     let periods = format!(
         "Today {} · This month {} · All time {}",
-        dollars(p.today.cost()),
-        dollars(p.month.cost()),
-        dollars(p.all.cost())
+        measured(&p.today, true),
+        measured(&p.month, true),
+        measured(&p.all, true)
     );
     let each = per_reply(&p.in_range);
     let label = format!("{}. {each}. {periods}", spoken(&name, &p.in_range));
@@ -386,7 +398,8 @@ pub(super) fn provider_row(
 /// The range's cost split between the agents' own replies and their subagents and background
 /// tasks.
 pub(super) fn sources(all: &Tally, t: &Theme) -> AnyElement {
-    let part = |tokens: u64, cost: f64| Tally {
+    let part = |tokens: u64, cost: f64, unpriced: u64| Tally {
+        unpriced,
         input: tokens,
         input_cost: cost,
         replies: all.replies,
@@ -395,8 +408,13 @@ pub(super) fn sources(all: &Tally, t: &Theme) -> AnyElement {
     let main = part(
         all.tokens().saturating_sub(all.subagent_tokens),
         (all.cost() - all.subagent_cost).max(0.),
+        all.unpriced.saturating_sub(all.unpriced_subagent),
     );
-    let sub = part(all.subagent_tokens, all.subagent_cost);
+    let sub = part(
+        all.subagent_tokens,
+        all.subagent_cost,
+        all.unpriced_subagent,
+    );
     list_box(
         vec![
             row(0, "Main agents".into(), &main, all, t),
@@ -412,8 +430,9 @@ pub(super) fn sources(all: &Tally, t: &Theme) -> AnyElement {
 
 /// The four kinds of token, each with its count and cost.
 pub(super) fn kinds(all: &Tally, t: &Theme) -> AnyElement {
-    let kind = |ix: usize, name: &str, tokens: u64, cost: f64| {
+    let kind = |ix: usize, name: &str, tokens: u64, cost: f64, unpriced: u64| {
         let tally = Tally {
+            unpriced,
             input: tokens,
             input_cost: cost,
             replies: all.replies,
@@ -423,10 +442,28 @@ pub(super) fn kinds(all: &Tally, t: &Theme) -> AnyElement {
     };
     list_box(
         vec![
-            kind(0, "Input", all.input, all.input_cost),
-            kind(1, "Cache reads", all.cache_read, all.cache_read_cost),
-            kind(2, "Cache writes", all.cache_write, all.cache_write_cost),
-            kind(3, "Output", all.output, all.output_cost),
+            kind(0, "Input", all.input, all.input_cost, all.unpriced_input),
+            kind(
+                1,
+                "Cache reads",
+                all.cache_read,
+                all.cache_read_cost,
+                all.unpriced_read,
+            ),
+            kind(
+                2,
+                "Cache writes",
+                all.cache_write,
+                all.cache_write_cost,
+                all.unpriced_write,
+            ),
+            kind(
+                3,
+                "Output",
+                all.output,
+                all.output_cost,
+                all.unpriced_output,
+            ),
         ],
         t,
     )
@@ -457,7 +494,15 @@ pub(super) fn chat_row(
     let subagents = (chat.tally.subagent_tokens > 0).then(|| {
         format!(
             "Subagents {} · {} tokens",
-            dollars(chat.tally.subagent_cost),
+            measured(
+                &Tally {
+                    input: chat.tally.subagent_tokens,
+                    input_cost: chat.tally.subagent_cost,
+                    unpriced: chat.tally.unpriced_subagent,
+                    ..Tally::default()
+                },
+                true
+            ),
             format_tokens(chat.tally.subagent_tokens)
         )
     });

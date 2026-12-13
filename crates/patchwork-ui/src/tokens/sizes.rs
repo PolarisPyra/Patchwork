@@ -61,7 +61,7 @@ pub fn radius_xl() -> f32 {
 }
 
 /// The font families the app comes with, and its sizes, from `theme.css`'s `:root`.
-pub const FONT_UI: &str = "Inter";
+pub const FONT_UI: &str = ".SystemUIFont";
 pub const FONT_MONO: &str = "JetBrains Mono";
 pub(crate) const RADIUS_SM: f32 = 4.;
 pub(crate) const RADIUS: f32 = 6.;

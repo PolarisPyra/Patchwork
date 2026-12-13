@@ -15,7 +15,7 @@ use crate::shared::{TOUCH};
 use super::chips::{with_chips};
 use super::{commands, mention, talk};
 use crate::shell::{Shell};
-use crate::ui::{Ui as _, col, color, input, row, spacer};
+use crate::ui::{Ui as _, col, color, input, row};
 
 use attach::{files};
 use dock::{frame_head};
@@ -25,7 +25,7 @@ pub(super) use send::send;
 pub(super) use buttons::agent_mark;
 
 /// What the field shows while it is empty.
-const PLACEHOLDER: &str = "Ask anything";
+const PLACEHOLDER: &str = "What are we working on?";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
@@ -63,7 +63,7 @@ const SMALL: f32 = TOUCH;
 const PLAN_MOST: f32 = 240.0;
 
 /// The composer: the mention and command offers and the dock over one rounded box holding the
-/// files picked, the field and its buttons. While a goal runs, the box's border moves.
+/// files picked, the field and its buttons.
 ///
 /// An idle, empty composer is one pill with the field between the add and send buttons; once it
 /// is focused or holds something, the draft takes its own line above a row of buttons. The field
@@ -90,7 +90,15 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("multiline", true)
         .prop(
             "placeholder",
-            talk::placeholder(state).unwrap_or(PLACEHOLDER),
+            talk::placeholder(state).unwrap_or_else(|| {
+                if super::running(cx) {
+                    "Queue the next message…"
+                } else if !state.files.is_empty() {
+                    "What should I do with these files?"
+                } else {
+                    PLACEHOLDER
+                }
+            }),
         )
         .prop("placeholder_color", color(t.text_subtle))
         .size(fs_lg())
@@ -118,7 +126,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .collect();
     let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
-        let beside = SIDE + DISC * 2.0 + TEXT_GAP;
+        let beside = SIDE + DISC * 2.0 + 6.0 + TEXT_GAP;
         let above = ((ROW - LINE) / 2.0).max(0.0);
         field
             .min_h(ROW)
@@ -140,24 +148,32 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .as_deref()
         .and_then(|id| session.chats.find(id))
         .is_some_and(|chat| chat.goal_running);
+    let mut left = row()
+        .with_key("controls-left")
+        .align("center")
+        .gap(6.0)
+        .shrink(1.0)
+        .with_child(add_button(cx));
+    if !pill && let Some(chip) = model_chip(cx) {
+        left = left.with_child(chip);
+    }
+    if !pill && let Some(chip) = effort_chip(cx) {
+        left = left.with_child(chip);
+    }
+    let mut right = row().with_key("controls-right").align("center").gap(6.0);
+    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
+        right = right.with_child(voice_button(state, cx));
+    }
+    right = right.with_child(send_button(state, goal, cx));
     let mut controls = row()
         .with_key("controls")
         .min_h(ROW)
         .align("center")
+        .justify("between")
         .pad_h(SIDE)
-        .gap(8.0)
-        .with_child(add_button(cx));
-    if !pill && let Some(chip) = model_chip(cx) {
-        controls = controls.with_child(chip);
-    }
-    if !pill && let Some(chip) = effort_chip(cx) {
-        controls = controls.with_child(chip);
-    }
-    controls = controls.with_child(spacer().with_key("controls-spacer"));
-    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
-        controls = controls.with_child(voice_button(state, cx));
-    }
-    controls = controls.with_child(send_button(state, goal, cx));
+        .gap(6.0)
+        .with_child(left)
+        .with_child(right);
     if pill {
         controls = controls
             .absolute()
@@ -169,7 +185,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let mut card = col()
         .with_key("box")
         .prop("morph", pill)
-        .prop("goal_border", goal)
         .bg(t.bg_tint())
         .border(
             1.0,

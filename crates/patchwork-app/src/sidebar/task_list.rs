@@ -19,7 +19,7 @@ use patchwork_ui::{fs_md, theme};
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
     RowStatus, TREE_GUTTER, TREE_ROW_H, chat_row, needs_attention, plus_button, plain_tree_row,
-    reveal_button, tree_row, working_shimmer,
+    reveal_button, tree_row, working_title,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::sidebar::reorder::ProjectDrag;
@@ -44,32 +44,35 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     let selected = w.host.open_chat(cx);
     // The list shows only what is on the machine picked in the toolbar.
     let host = w.host.machine(cx);
-    let here: Vec<Project> = AppState::get(cx)
+    let mut here: Vec<Project> = AppState::get(cx)
         .settings
         .projects
         .iter()
         .filter(|p| p.host() == host.as_deref())
-        .filter(|p| {
-            !attention_only
-                || live
-                    .iter()
-                    .any(|th| th.project_id.as_deref() == Some(p.id.as_str()) && !th.favorite)
-        })
         .cloned()
         .collect();
     let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
-    // A chat outside any project runs on this computer.
-    let on_machine = |th: &Chat| match &th.project_id {
-        Some(id) => here_ids.contains(id.as_str()),
-        None => host.is_none(),
-    };
-    // The rows in the order they are drawn, for Shift+click to pick a run of them.
     let mut rows: Vec<Row> = Vec::new();
     let favorites: Vec<&Chat> = live
         .iter()
         .map(Arc::as_ref)
-        .filter(|th| th.favorite && on_machine(th))
+        .filter(|th| {
+            th.favorite
+                && th
+                    .project_id
+                    .as_deref()
+                    .map_or(host.is_none(), |id| here_ids.contains(id))
+        })
         .collect();
+    if attention_only {
+        let active: HashSet<&str> = live
+            .iter()
+            .filter(|th| !th.favorite)
+            .filter_map(|th| th.project_id.as_deref())
+            .collect();
+        here.retain(|p| active.contains(p.id.as_str()));
+    }
+    let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
 
     let mut tree = div()
         .id("tasks")
@@ -262,7 +265,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             )
         };
         let row_label = match collapsed_status {
-            RowStatus::Waiting => format!("{}, a task needs approval", p.name),
+            RowStatus::Waiting => format!("{}, a task needs input", p.name),
             RowStatus::Working => format!("{}, working", p.name),
             RowStatus::Failed => format!("{}, a task failed", p.name),
             RowStatus::Unread => format!("{}, unread tasks", p.name),
@@ -271,17 +274,11 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let renaming = w.rename_field(&target, cx);
         let is_renaming = renaming.is_some();
         let name = renaming.unwrap_or_else(|| match collapsed_status {
-            RowStatus::Working => working_shimmer(
-                SharedString::from(format!("sidebar-project-working:{}", p.id)),
-                p.name.clone(),
-                t.text_muted,
-                true,
-                &t,
-                cx,
-            )
-            .flex_shrink_1()
-            .text_size(px(fs_md()))
-            .into_any_element(),
+            RowStatus::Working => working_title(p.name.clone(), &t)
+                .font_weight(FontWeight::BOLD)
+                .flex_shrink_1()
+                .text_size(px(fs_md()))
+                .into_any_element(),
             RowStatus::Waiting => div()
                 .flex_shrink_1()
                 .min_w_0()
@@ -477,7 +474,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     )
                 };
                 let row_label = match collapsed_status {
-                    RowStatus::Waiting => format!("{}, a task needs approval", f.name),
+                    RowStatus::Waiting => format!("{}, a task needs input", f.name),
                     RowStatus::Working => format!("{}, working", f.name),
                     RowStatus::Failed => format!("{}, a task failed", f.name),
                     RowStatus::Unread => format!("{}, unread tasks", f.name),
@@ -486,19 +483,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let name = w
                     .rename_field(&target, cx)
                     .unwrap_or_else(|| match collapsed_status {
-                        RowStatus::Working => working_shimmer(
-                            SharedString::from(format!("sidebar-folder-working:{}", f.id)),
-                            f.name.clone(),
-                            t.text_muted,
-                            false,
-                            &t,
-                            cx,
-                        )
-                        .flex_1()
-                        .relative()
-                        .top(px(1.))
-                        .text_size(px(fs_md()))
-                        .into_any_element(),
+                        RowStatus::Working => working_title(f.name.clone(), &t)
+                            .flex_1()
+                            .relative()
+                            .top(px(1.))
+                            .text_size(px(fs_md()))
+                            .into_any_element(),
                         RowStatus::Waiting => div()
                             .flex_1()
                             .min_w_0()

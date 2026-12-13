@@ -3,23 +3,28 @@
 
 use gpui::component::chart::AreaChart;
 use gpui::{AnyElement, Role, SharedString, div, linear_color_stop, linear_gradient, prelude::*, px};
-use patchwork_client::local::core::costs::CostReport;
+use patchwork_client::local::core::costs::{CostReport, Tally};
 use patchwork_ui::logos::agent_label;
 use std::rc::Rc;
 
 use super::chart::{legend, period, scale_top};
-use super::rows::{amount, series, value};
+use super::rows::{amount, measured, series, value};
 use patchwork_ui::{Theme, fs_sm};
 
 /// The chart's height, with its period labels.
 const PLOT: f32 = 144.;
 
 /// One period: its label, and each provider's value in it in the order the series are drawn.
-type Period = (SharedString, Rc<[f64]>);
+type Period = (SharedString, Rc<[Tally]>);
 
 pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<AnyElement> {
     let n = report.buckets.len();
-    if report.providers.len() < 2 || n < 2 {
+    if report.providers.len() < 2
+        || n < 2
+        || (by_cost
+            && report.in_range.unpriced > 0
+            && report.in_range.unpriced == report.in_range.tokens())
+    {
         return None;
     }
     // The first provider is drawn last, on top.
@@ -34,7 +39,8 @@ pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<Any
                     b.by_agent
                         .iter()
                         .find(|(agent, _)| *agent == p.agent)
-                        .map_or(0., |(_, tally)| value(tally, by_cost))
+                        .map(|(_, tally)| *tally)
+                        .unwrap_or_default()
                 })
                 .collect();
             (SharedString::from(period(report, b)), values)
@@ -42,7 +48,7 @@ pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<Any
         .collect();
     let top = scale_top(
         data.iter()
-            .flat_map(|(_, v)| v.iter().copied())
+            .flat_map(|(_, v)| v.iter().map(|tally| value(tally, by_cost)))
             .fold(0., f64::max),
     );
     let mut chart = AreaChart::new(data)
@@ -58,7 +64,7 @@ pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<Any
     for (i, p) in drawn.iter().enumerate() {
         let color = series(p.agent, t);
         chart = chart
-            .y(move |(_, v): &Period| v[i])
+            .y(move |(_, v): &Period| value(&v[i], by_cost))
             .stroke(color)
             .fill(linear_gradient(
                 180.,
@@ -67,7 +73,12 @@ pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<Any
             ))
             .name(agent_label(p.agent));
     }
-    let chart = chart.tooltip_value(move |_, _, v| amount(v, by_cost).into());
+    let chart = chart.tooltip_value(move |(_, tallies), i, v| {
+        tallies
+            .get(i)
+            .map_or_else(|| amount(v, by_cost), |tally| measured(tally, by_cost))
+            .into()
+    });
     let spoken: Vec<String> = report
         .providers
         .iter()
@@ -75,7 +86,7 @@ pub(super) fn lines(report: &CostReport, by_cost: bool, t: &Theme) -> Option<Any
             format!(
                 "{} {}",
                 agent_label(p.agent),
-                amount(value(&p.in_range, by_cost), by_cost)
+                measured(&p.in_range, by_cost)
             )
         })
         .collect();
