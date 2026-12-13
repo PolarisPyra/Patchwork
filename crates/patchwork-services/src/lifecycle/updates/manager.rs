@@ -12,7 +12,7 @@ use super::status::{ReleaseNotes, UpdateState, UpdateStatus};
 use crate::lifecycle::restart::{self, RestartResult};
 
 const FIRST_CHECK: Duration = Duration::from_secs(30);
-const TICK: Duration = Duration::from_secs(60);
+const TICK: Duration = Duration::from_secs(30);
 
 type Listener = Box<dyn Fn() + Send + Sync>;
 
@@ -37,6 +37,8 @@ struct Inner {
     last_check: Option<Instant>,
     /// The notes of the newer release the last check found.
     notes: Option<ReleaseNotes>,
+    /// The latest release's tag as the last probe read it.
+    probed: Option<String>,
 }
 
 /// Where updating stands, and what to tell when it changes.
@@ -119,6 +121,18 @@ impl Updates {
         resumes_at_launch: bool,
     ) -> RestartResult {
         restart::evaluate(self.is_ready(), running_turns, force, resumes_at_launch)
+    }
+
+    /// Whether the latest release's tag moved since the last probe, which means one was just
+    /// published.
+    fn published(&self) -> bool {
+        let Some(tag) = release::latest_tag() else {
+            return false;
+        };
+        let mut inner = self.lock();
+        let moved = inner.probed.as_ref().is_some_and(|probed| *probed != tag);
+        inner.probed = Some(tag);
+        moved
     }
 
     fn due(&self, every: Duration) -> bool {
@@ -268,7 +282,7 @@ impl Updates {
                 loop {
                     let minutes = check_every_minutes();
                     let every = Duration::from_secs(u64::from(minutes.clamp(10, 60)) * 60);
-                    if updates.due(every) {
+                    if updates.published() || updates.due(every) {
                         updates.check(false);
                     }
                     std::thread::sleep(TICK);

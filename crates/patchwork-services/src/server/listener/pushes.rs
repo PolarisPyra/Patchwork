@@ -61,7 +61,7 @@ impl Sent {
                     .retain(|_, message| message.chat_id != gone.id);
                 shared.broadcast(push, None);
             }
-            Push::MessageAppended(_) => shared.broadcast(push, None),
+            Push::MessageAppended(_) | Push::UpdateChanged(_) => shared.broadcast(push, None),
         }
     }
 }

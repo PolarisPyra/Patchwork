@@ -358,6 +358,11 @@ impl Server {
         !self.shared.sockets.locked().is_empty()
     }
 
+    /// Sends `push` to every open socket now.
+    pub fn broadcast(&self, push: &Push) {
+        self.shared.broadcast(push, None);
+    }
+
     /// Enqueues a chat change to be pushed to open sockets.
     pub fn touch(&self, touched: Touched) {
         self.shared.touch(touched);

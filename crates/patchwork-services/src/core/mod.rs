@@ -292,8 +292,12 @@ impl Core {
             ask(ToWindow::Command(WindowCommand::AskCredentials(request)));
         }));
         let redraw = Arc::clone(&self.sink);
+        let pusher = Arc::downgrade(self);
         self.updates.set_listener(Box::new(move || {
             redraw(ToWindow::Command(WindowCommand::RedrawUpdate));
+            if let Some(core) = pusher.upgrade() {
+                core.push_update();
+            }
         }));
     }
 

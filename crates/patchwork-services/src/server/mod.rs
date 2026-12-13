@@ -195,6 +195,15 @@ fn observe(core: &Core) {
 }
 
 impl Core {
+    /// Tells the open sockets where updating stands, so a paired device hears of a release at
+    /// once.
+    pub(crate) fn push_update(&self) {
+        if SERVER.listener.has_sockets() {
+            let update = requests::desktop_update(self.update_status());
+            SERVER.listener.broadcast(&Push::UpdateChanged(update));
+        }
+    }
+
     /// Starts the server, when this is the Patchwork that owns the data folder: a second one
     /// beside it would answer for chats the first one runs. Listens on this computer only, or on
     /// the network when Settings → Devices allows it.

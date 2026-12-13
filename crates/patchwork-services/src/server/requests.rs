@@ -335,7 +335,7 @@ fn answer<M: Method>(
 }
 
 /// Where updating stands, as a paired device reads it.
-fn desktop_update(status: UpdateStatus) -> DesktopUpdate {
+pub(super) fn desktop_update(status: UpdateStatus) -> DesktopUpdate {
     let state = match status.state {
         UpdateState::Idle => DesktopUpdateState::Idle,
         UpdateState::Checking => DesktopUpdateState::Checking,
