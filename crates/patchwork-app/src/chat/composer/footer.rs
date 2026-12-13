@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use patchwork_client::AppState;
 use patchwork_ui::logos::agent_logo;
+use patchwork_ui::chat::sigils::{Sigils, SigilKind};
 use gpui::base::Popup;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, Role, Stateful, Window, div, ease_out_quint,
@@ -24,7 +25,6 @@ use super::menus::Menu;
 /// The send and stop discs, as the web's `size-7`.
 const DISC: f32 = 28.;
 const CONTROL_ENTER: Duration = Duration::from_millis(160);
-const SEND_PULSE: Duration = Duration::from_millis(180);
 
 /// What the footer shows, read from the window before any of its buttons is built.
 #[expect(
@@ -64,6 +64,9 @@ impl Composer {
         let picks = &s.picks;
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
+            let sigils = cx.try_global::<Sigils>().cloned().unwrap_or_default();
+            let mention = sigils.of(SigilKind::Files);
+            let command = sigils.of(SigilKind::Commands);
             let plus = patchwork_ui::button("attach")
                 .custom(
                     ButtonCustomVariant::new(cx)
@@ -72,7 +75,9 @@ impl Composer {
                         .active(hover),
                 )
                 .accessibility_label("Add context")
-                .tooltip("Add context")
+                .tooltip(format!(
+                    "Add context ({mention} for mentions, {command} for actions)"
+                ))
                 .size_6()
                 .px_0()
                 .flex_none()
@@ -211,6 +216,23 @@ impl Composer {
                     |el, d| el.opacity(d).top(px(4. * (1. - d))),
                 )
         });
+        let (label, glyph) = if self.expanded {
+            ("Collapse composer", IconName::ArrowsInSimple)
+        } else {
+            ("Expand composer", IconName::ArrowsOutSimple)
+        };
+        let expand = patchwork_ui::button("composer-expand")
+            .accessibility_label(label)
+            .tooltip(format!("{label} (Ctrl+Shift+Enter)"))
+            .size_6()
+            .p_0()
+            .text_color(t.text_muted)
+            .child(icon(glyph, fs_md()))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.expanded = !this.expanded;
+                this.focus(window, cx);
+                cx.notify();
+            }));
         let send = self.send_controls(s, t, window, cx);
         div()
             .id("composer-controls")
@@ -241,6 +263,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_0p5()
+                    .child(expand)
                     .children(tasks)
                     .child(context)
                     .child(access)
@@ -354,17 +377,6 @@ impl Composer {
             .items_center()
             .justify_center()
             .child(icon(IconName::ArrowUp, 16.));
-        let glyph_el = if self.motion.send_seq > 0 {
-            glyph_el
-                .with_animation(
-                    ("composer-send-pulse", self.motion.send_seq),
-                    Animation::new(SEND_PULSE).with_easing(ease_out_quint()),
-                    |el, d| el.top(px(-(d * std::f32::consts::PI).sin() * 4.)),
-                )
-                .into_any_element()
-        } else {
-            glyph_el.into_any_element()
-        };
         let glyph_el = div()
             .relative()
             .flex()
