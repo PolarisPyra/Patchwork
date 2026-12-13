@@ -192,6 +192,7 @@ impl Composer {
         let editor = cx.new(|cx| {
             let mut area = TextArea::new(PLACEHOLDER, "Message", cx);
             area.chips = true;
+            area.markdown = true;
             area
         });
         let subscriptions = vec![
