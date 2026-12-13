@@ -113,7 +113,8 @@ pub(crate) fn open_handoff(
     let view = cx.new(|cx| HandoffEditor::new(&brief, project_id, workspace, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         dialog
-            .title("Prepare task handoff")
+            .close_button(false)
+            .title(patchwork_ui::dialog_title("Prepare task handoff"))
             .w(px(640.))
             .child(view.clone())
     });

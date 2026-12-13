@@ -16,7 +16,6 @@ pub(crate) mod workflows;
 
 use std::sync::Arc;
 
-use gpui::component::WindowExt as _;
 use gpui::{App, Entity, StyleRefinement, Window, deferred, div, prelude::*};
 use crate::dialogs::add_project::AddProject;
 use crate::dialogs::attention_inbox::AttentionInboxDialog;
@@ -152,7 +151,7 @@ impl crate::window::Workspace {
             },
         );
         self.dialogs_mut(cx, |d| d.interrupted = true);
-        window.push_notification(notice, cx);
+        patchwork_ui::push_toast(notice, window, cx);
     }
 
     /// Takes down the notice asking to resume interrupted replies. Returns whether it showed.
@@ -160,7 +159,7 @@ impl crate::window::Workspace {
         if !self.dialogs.read(cx).interrupted {
             return false;
         }
-        window.remove_notification::<interrupted::InterruptedNotice>(cx);
+        patchwork_ui::remove_toast::<interrupted::InterruptedNotice>(window, cx);
         true
     }
 

@@ -291,6 +291,7 @@ fn subagent_row(
         .when_some(tool.child_chat_id.clone(), |d, child| {
             let keyboard_child = child.clone();
             d.role(Role::Button)
+                .cursor_pointer()
                 .aria_label(format!(
                     "Open {title} in a new tab. {}",
                     status_label(tool.status)

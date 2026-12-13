@@ -26,6 +26,7 @@ fn stepper(this: &Onboarding, cx: &mut Context<Onboarding>) -> impl IntoElement 
         StepperItem::new()
             .when(i < this.step, |item| item.icon(IconName::CheckBold))
             .disabled(!step_pickable(i, reached))
+            .when(step_pickable(i, reached), gpui::Styled::cursor_pointer)
             .child(step.label)
     });
     let view = cx.entity().downgrade();

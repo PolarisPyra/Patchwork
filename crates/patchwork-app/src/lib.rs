@@ -220,6 +220,7 @@ pub fn run() -> i32 {
             }
             // gpui-kit's components and their theme, which `theme::apply` fills in.
             gpui::init(cx);
+            patchwork_ui::init_toasts(cx);
             prewarm_fonts(cx);
             cx.background_spawn(async { patchwork_ui::text::highlight::warm() })
                 .detach();

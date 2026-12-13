@@ -360,6 +360,7 @@ fn default_agent(
                 gpui::InteractiveElement::track_focus,
             )
             .when(checked, |d| d.tab_index(0))
+            .cursor_pointer()
             .flex_1()
             .min_w(px(150.))
             .flex()

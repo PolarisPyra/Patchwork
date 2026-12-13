@@ -86,11 +86,12 @@ impl CredentialDialog {
                     .is_some_and(|a| a.request.kind == CredentialKind::Confirm);
                 let closed = this.clone();
                 dialog
-                    .title(if confirm {
+                    .close_button(false)
+                    .title(patchwork_ui::dialog_title(if confirm {
                         "Trust this host?"
                     } else {
                         "Sign in"
-                    })
+                    }))
                     .w(px(WIDTH))
                     .child(this.clone())
                     // Escape, the close button and a press outside decline.

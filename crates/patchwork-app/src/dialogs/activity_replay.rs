@@ -293,7 +293,10 @@ pub(crate) fn open_activity_replay(
         };
 
         dialog
-            .title(format!("Activity timeline: {title}"))
+            .close_button(false)
+            .title(patchwork_ui::dialog_title(format!(
+                "Activity timeline: {title}"
+            )))
             .w(px(620.))
             .child(body)
             .footer(

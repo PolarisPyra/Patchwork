@@ -1,7 +1,7 @@
 //! The Vault pane's rows under the password fields: what protects the vault, when it locks,
 //! its recovery key, the saved secrets, and what the chat apps had Patchwork do.
 
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use gpui::component::Disableable as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::Sizable as _;

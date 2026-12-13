@@ -8,7 +8,7 @@ use std::rc::Rc;
 use patchwork_ui::switch;
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::tag::Tag;
 use gpui::component::Disableable as _;

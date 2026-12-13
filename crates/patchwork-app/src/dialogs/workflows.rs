@@ -212,7 +212,8 @@ pub(crate) fn open_workflows(
     let view = cx.new(|cx| WorkflowPicker::new(workspace, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         dialog
-            .title("Workflow templates")
+            .close_button(false)
+            .title(patchwork_ui::dialog_title("Workflow templates"))
             .w(px(640.))
             .child(view.clone())
     });

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::clipboard::Clipboard;
 use gpui::component::list::ListItem;
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::tree::{TreeItem, TreeState, tree};
@@ -15,7 +14,9 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use crate::icons::{IconName, icon};
-use crate::{Theme, button, font_mono, fs_sm, fs_xs, radius, radius_sm, tabular_figures, theme};
+use crate::{
+    Clipboard, Theme, button, font_mono, fs_sm, fs_xs, radius, radius_sm, tabular_figures, theme,
+};
 
 /// The height of one row.
 const ROW_H: Pixels = px(26.);
@@ -577,6 +578,7 @@ impl Render for TreeView {
                     )
                 });
             ListItem::new(ix)
+                .cursor_pointer()
                 .h(ROW_H)
                 .px_1p5()
                 .rounded(px(radius_sm()))

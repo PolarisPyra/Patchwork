@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::component::WindowExt as _;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::dialog::{DialogFooter, DialogHeader, DialogTitle};
+use gpui::component::dialog::DialogFooter;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::{
     App, Entity, FontWeight, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -155,7 +155,6 @@ impl Render for PromptStudioView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(DialogHeader::new().child(DialogTitle::new().child("Prompt templates")))
             .child(list)
             .when(!self.fields.is_empty(), |col| col.child(inputs))
             .child(
@@ -207,6 +206,10 @@ pub(crate) fn open_prompt_studio(
 ) {
     let view = cx.new(|cx| PromptStudioView::new(workspace, project_name, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(px(DIALOG_W)).child(view.clone())
+        dialog
+            .close_button(false)
+            .title(patchwork_ui::dialog_title("Prompt templates"))
+            .w(px(DIALOG_W))
+            .child(view.clone())
     });
 }

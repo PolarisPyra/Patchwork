@@ -6,10 +6,9 @@ use patchwork_ui::logos::agent_label;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::component::notification::Notification;
-use gpui::component::WindowExt as _;
-use gpui::{App, PromptLevel, Window, prelude::*, px};
-use patchwork_ui::fs_md;
+use gpui::component::Sizable as _;
+use gpui::{App, PromptLevel, Window, prelude::*};
+use patchwork_ui::{Toast, push_toast, remove_toast};
 use patchwork_services::core::Core;
 use patchwork_services::core::updates::{RELEASES_URL, RestartResult, UpdateState};
 use patchwork_services::lifecycle::restart::restart_path;
@@ -136,31 +135,22 @@ impl Workspace {
         }
         self.shown_update.clone_from(&notice);
         let Some(notice) = notice else {
-            window.remove_notification::<UpdateToast>(cx);
+            remove_toast::<UpdateToast>(window, cx);
             return;
         };
         let workspace = cx.entity().downgrade();
         let acting = workspace.clone();
         let closed = notice.clone();
         let ready = notice.ready;
-        let note = Notification::new()
+        let toast = Toast::new(notice.title())
             .id::<UpdateToast>()
             .icon(IconName::ArrowCircleUp)
-            .message(notice.title())
             .autohide(false)
-            // gpui-kit pins the icon 18px down, the middle of a toast with its small button. The
-            // larger Restart adds 8px, so the toast's padding gives them back to keep the icon on
-            // the line of the words.
-            .py_2p5()
             .action(move |_, _, _| {
                 let acting = acting.clone();
-                // gpui-kit makes a notification's action small; this one is the point of the
-                // notice, so it is drawn larger, over the kit's sizing.
                 patchwork_ui::button("update-action")
                     .primary()
-                    .h_8()
-                    .px_4()
-                    .text_size(px(fs_md()))
+                    .small()
                     .label(UpdateNotice::action(ready))
                     .on_click(move |_, window, cx| {
                         if ready {
@@ -173,7 +163,6 @@ impl Workspace {
                         }
                     })
             })
-            // A newer notice may have replaced this one; closing the old one keeps it.
             .on_close(move |_, cx| {
                 let _ = workspace.update(cx, |this, _| {
                     if this.shown_update.as_ref() != Some(&closed) {
@@ -185,7 +174,7 @@ impl Workspace {
                     this.update_dismissed = Some(closed.version.clone());
                 });
             });
-        window.push_notification(note, cx);
+        push_toast(toast, window, cx);
     }
 }
 

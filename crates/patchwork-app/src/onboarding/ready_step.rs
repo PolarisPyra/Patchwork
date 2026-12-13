@@ -93,6 +93,7 @@ fn runs_on(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> impl I
             .checked(checked)
             .tab_stop(checked)
             .when_some(this.runs_on.get(i), Radio::track_focus)
+            .cursor_pointer()
             .flex()
             .w_full()
             .items_center()

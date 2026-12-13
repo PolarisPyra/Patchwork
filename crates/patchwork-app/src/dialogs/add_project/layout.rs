@@ -53,6 +53,7 @@ impl Render for AddProject {
         // across it.
         let row = |id: SharedString| {
             ListItem::new(id)
+                .cursor_pointer()
                 .flex_none()
                 .h_9()
                 .w_full()

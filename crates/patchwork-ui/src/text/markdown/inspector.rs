@@ -7,9 +7,8 @@ use gpui::component::{
     Sizable as _, WindowExt as _,
     button::ButtonVariants as _,
     input::{Editor, EditorState},
-    notification::Notification,
 };
-use crate::{button, icons::IconName};
+use crate::{Toast, button, icons::IconName, push_toast};
 
 pub(super) fn expand(code: SharedString, language: SharedString, id: usize) -> impl IntoElement {
     button(ElementId::from(("expand-code", id)))
@@ -41,10 +40,12 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
         let source = code.clone();
         let lang = language.clone();
         dialog
+            .close_button(false)
             .w(size.width * 0.9)
             .margin_top(size.height * 0.08)
             .title(
                 div()
+                    .w_full()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -83,6 +84,15 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
                             .small()
                             .label("Save as…")
                             .on_click(move |_, window, cx| save(source.clone(), &lang, window, cx)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        button("close-code-inspector")
+                            .ghost()
+                            .small()
+                            .icon(IconName::X)
+                            .accessibility_label("Close")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
             .child(
@@ -109,7 +119,7 @@ fn save(code: SharedString, language: &str, window: &mut Window, cx: &mut App) {
         _ => "txt",
     };
     let Ok(dir) = std::env::current_dir() else {
-        window.push_notification(Notification::error("Couldn't open the working folder"), cx);
+        push_toast(Toast::error("Couldn't open the working folder"), window, cx);
         return;
     };
     let picked = cx.prompt_for_new_path(&dir, Some(&format!("snippet.{extension}")));
@@ -128,10 +138,11 @@ fn save(code: SharedString, language: &str, window: &mut Window, cx: &mut App) {
         };
         if let Some(error) = error {
             let _ = handle.update(cx, |_, window, cx| {
-                window.push_notification(
-                    Notification::error(format!(
+                push_toast(
+                    Toast::error(format!(
                         "Couldn't save code. Choose a new filename. {error}"
                     )),
+                    window,
                     cx,
                 );
             });

@@ -230,7 +230,8 @@ impl GranularDialog {
         let card = dialog.clone();
         window.open_dialog(cx, move |d, _, cx| {
             let closed = card.clone();
-            d.title(card.read(cx).title.clone())
+            d.close_button(false)
+                .title(patchwork_ui::dialog_title(card.read(cx).title.clone()))
                 .w(px(640.))
                 .child(card.clone())
                 // Escape, the close button and a press outside close it unsaved.
