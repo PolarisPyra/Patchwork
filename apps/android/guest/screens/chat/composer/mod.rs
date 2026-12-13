@@ -172,7 +172,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .with_key("controls")
         .min_h(ROW)
         .align("center")
-        .justify("between")
+        .justify("space-between")
         .pad_h(SIDE)
         .gap(6.0)
         .with_child(left)
