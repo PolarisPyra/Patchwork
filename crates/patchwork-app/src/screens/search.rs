@@ -56,6 +56,20 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             Action::RunChecks(reply.id.clone()),
         ));
     }
+    if let Some(chat) = chat {
+        items.push(item(
+            "Actions",
+            "Copy chat as Markdown".into(),
+            None,
+            Action::CopyChatMarkdown(chat.id.clone()),
+        ));
+        items.push(item(
+            "Actions",
+            "Export chat as Markdown…".into(),
+            None,
+            Action::ExportChatMarkdown(chat.id.clone()),
+        ));
+    }
     if let Some(chat) = chat.filter(|t| t.parent.is_none()) {
         items.push(item(
             "Actions",

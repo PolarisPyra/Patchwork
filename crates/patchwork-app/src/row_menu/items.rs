@@ -177,6 +177,7 @@ impl Workspace {
             more.push(item("Granular settings…", IconName::Gauge, Act::Granular));
         }
         more.extend(self.chat_app_items(id, cx));
+        more.push(item("Copy as Markdown", IconName::Copy, Act::CopyMarkdown));
         more.push(item("Export to…", IconName::Export, Act::Export));
         if state.settings.logging.chat_menu {
             more.push(item("Open logs", IconName::FileText, Act::OpenLogs));
@@ -601,6 +602,7 @@ impl Workspace {
                 let scope = GranularScope::Project(id.clone());
                 return self.open_granular_dialog(scope, None, window, cx);
             }
+            (Target::Chat(id), Act::CopyMarkdown) => return self.copy_chat_markdown(id, cx),
             (Target::Chat(id), Act::Export) => return self.export_chat(id, cx),
             (Target::Chat(_), Act::StopOn(platform, chat)) => {
                 let (platform, chat) = (*platform, chat.clone());

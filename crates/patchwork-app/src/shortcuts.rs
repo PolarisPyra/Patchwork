@@ -150,6 +150,8 @@ impl Workspace {
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),
+            Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
             Some(Action::OpenFolder) => self.open_folder(window, cx),
