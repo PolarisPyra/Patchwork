@@ -160,11 +160,16 @@ pub fn fill(
             (None, Some(detail)) => {
                 let (label, detail) = (item.label.clone(), detail.clone());
                 PopupMenuItem::element(move |_, cx| {
-                    h_flex().gap_2().child(label.clone()).child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(detail.clone()),
-                    )
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .gap_2()
+                        .child(label.clone())
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(detail.clone()),
+                        )
                 })
             }
             (None, None) => PopupMenuItem::new(item.label.clone()),
@@ -188,7 +193,10 @@ pub fn shape(items: &[Choice]) -> String {
         .iter()
         .map(|item| match &item.submenu {
             Some(sub) => format!("{}[{}]", item.label, shape(sub)),
-            None => item.label.to_string(),
+            None => match &item.detail {
+                Some(detail) => format!("{}[{detail}]", item.label),
+                None => item.label.to_string(),
+            },
         })
         .collect::<Vec<_>>()
         .join("|")
