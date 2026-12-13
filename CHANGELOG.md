@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.49] - 2026-12-13
+
+## What's Changed
+* fix(android): align composer controls with space-between by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/698
+* feat(android): show clickable sent image thumbnails and previews by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/699
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.48...26.12.49
+
 ## [26.12.48] - 2026-12-13
 
 ## What's Changed
