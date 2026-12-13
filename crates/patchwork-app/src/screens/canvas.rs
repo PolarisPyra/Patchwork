@@ -160,6 +160,16 @@ impl Workspace {
             CanvasEvent::Close => self.close_canvas(cx),
             CanvasEvent::GitChanged => self.load_git(cx),
             CanvasEvent::Review { project, text } => self.send_review(project, text.clone(), cx),
+            CanvasEvent::AttachFile(path) => {
+                let path = path.clone();
+                self.composer
+                    .update(cx, |c, cx| c.attach_paths(&[path], cx));
+            }
+            CanvasEvent::AddSnippet(snippet) => {
+                let snippet = snippet.clone();
+                self.composer
+                    .update(cx, |c, cx| c.put_back(&snippet, Vec::new(), cx));
+            }
         }
     }
 
