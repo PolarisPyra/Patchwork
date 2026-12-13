@@ -34,6 +34,7 @@ uuid = { workspace = true, default-features = true, features = ["v4"] }
 dirs.workspace = true
 url = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
+toml_edit = { workspace = true, default-features = true }
 portable-pty = { workspace = true, default-features = true }
 rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
 zeroize = { workspace = true, default-features = true }
