@@ -9,7 +9,11 @@ use patchwork_client::local::core::scheduled::{RunOutcome, Schedule, Run, Task, 
 use patchwork_services::platform::now_ms;
 use patchwork_domain::chats::AccessMode;
 
-use crate::settings::SettingsDialog;
+use crate::settings::{SettingsDialog, SettingsEvent};
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::Sizable as _;
+use patchwork_client::AppState;
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_xs, Theme};
 
 pub(super) const DAYS: [Weekday; 7] = [
@@ -72,6 +76,7 @@ pub struct ScheduledState {
     pub(super) asked: bool,
     /// The list is being read again, so Refresh shows it is busy.
     pub(super) refreshing: bool,
+    pub(super) history: Option<String>,
     /// The task being edited, or a new one with an empty id.
     pub(super) editing: Option<Task>,
     pub(super) error: Option<String>,
@@ -116,40 +121,97 @@ pub(super) fn when_label(at: Option<i64>) -> String {
     format!("{day} {}", at.format("%H:%M"))
 }
 
-fn outcome(run: &Run, t: &Theme) -> (&'static str, gpui::Hsla) {
+fn outcome(run: &Run) -> &'static str {
     match run.outcome {
-        RunOutcome::Started => ("Ran", t.accent),
-        RunOutcome::Failed => ("Failed", t.danger),
-        RunOutcome::Skipped => ("Skipped", t.text_subtle),
+        RunOutcome::Started => "Started",
+        RunOutcome::Failed => "Failed",
+        RunOutcome::Skipped => "Skipped",
     }
 }
 
-/// A task's newest runs as dots, oldest to newest, then the newest one spelled out (`RunHistory`).
-pub(super) fn run_history(task: &Task, t: &Theme) -> AnyElement {
-    let runs = &task.recent_runs;
-    let Some(newest) = runs.first() else {
+pub(super) fn history_rows(task: &Task, t: &Theme, cx: &mut Context<SettingsDialog>) -> Div {
+    let chats = &AppState::get(cx).chats;
+    let rows = task.recent_runs.iter().enumerate().map(|(index, run)| {
+        let time = Local.timestamp_millis_opt(run.at).single().map_or_else(
+            || "Unknown time".to_owned(),
+            |at| at.format("%Y-%m-%d %H:%M:%S %:z").to_string(),
+        );
+        let chat = run.chat_id.as_ref().map(|id| {
+            if !chats.iter().any(|chat| chat.id == *id) {
+                return div()
+                    .text_color(t.text_muted)
+                    .child("Chat unavailable")
+                    .into_any_element();
+            }
+            let id = id.clone();
+            patchwork_ui::button(SharedString::from(format!(
+                "sched-open-{}-{index}",
+                task.id
+            )))
+            .ghost()
+            .small()
+            .accessibility_label(format!("Open {} run at {time}", task.name))
+            .child("Open chat")
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::OpenChat(id.clone()))))
+            .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(outcome(run))
+                    .child(div().text_color(t.text_muted).child(time))
+                    .children(chat),
+            )
+            .children(
+                run.detail
+                    .as_ref()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| div().text_color(t.text_muted).child(text.clone())),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .text_size(px(patchwork_ui::fs_sm()))
+        .children(rows)
+}
+
+pub(super) fn run_history(task: &Task, open: bool, cx: &mut Context<SettingsDialog>) -> AnyElement {
+    let Some(latest) = task.recent_runs.first() else {
         return div().child("Has not run yet").into_any_element();
     };
-    div()
-        .id(SharedString::from(format!("sched-runs-{}", task.id)))
-        .flex()
-        .min_w_0()
-        .items_center()
-        .gap_1p5()
-        .child(
-            div().flex().flex_none().items_center().gap_0p5().children(
-                runs.iter()
-                    .rev()
-                    .map(|r| div().size(px(6.)).rounded_full().bg(outcome(r, t).1)),
-            ),
-        )
-        .child(div().truncate().child(format!(
-            "{} {} · {} recent {}",
-            outcome(newest, t).0,
-            when_label(Some(newest.at)),
-            runs.len(),
-            if runs.len() == 1 { "run" } else { "runs" }
-        )))
+    let id = task.id.clone();
+    let label = format!(
+        "{} {} · History ({})",
+        outcome(latest),
+        when_label(Some(latest.at)),
+        task.recent_runs.len()
+    );
+    patchwork_ui::button(SharedString::from(format!("sched-runs-{id}")))
+        .ghost()
+        .small()
+        .icon(if open {
+            IconName::CaretDown
+        } else {
+            IconName::CaretRight
+        })
+        .accessibility_label(format!("{} run history. {label}", task.name))
+        .aria_expanded(open)
+        .child(label)
+        .on_click(cx.listener(move |d, _, _, cx| {
+            d.scheduled.history = (!open).then(|| id.clone());
+            cx.notify();
+        }))
         .into_any_element()
 }
 

@@ -133,7 +133,11 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .gap_y_0p5()
                         .text_size(px(fs_xs()))
                         .text_color(t.text_subtle)
-                        .child(run_history(task, &t))
+                        .child(run_history(
+                            task,
+                            d.scheduled.history.as_ref() == Some(&task.id),
+                            cx,
+                        ))
                         .when(enabled && task.trigger.is_schedule(), |row| {
                             row.child(
                                 div()
@@ -226,7 +230,16 @@ pub fn render(
     let cards: Vec<_> = tasks
         .iter()
         .flatten()
-        .map(|task| task_card(task, d, cx))
+        .map(|task| {
+            let open = d.scheduled.history.as_ref() == Some(&task.id);
+            gpui::component::collapsible::Collapsible::new()
+                .open(open)
+                .child(task_card(task, d, cx))
+                .when(open, |section| {
+                    section.content(super::tasks::history_rows(task, &t, cx))
+                })
+                .into_any_element()
+        })
         .collect();
     let none = tasks.as_ref().is_some_and(std::vec::Vec::is_empty) && d.scheduled.editing.is_none();
     let form = editor(d, window, cx);
