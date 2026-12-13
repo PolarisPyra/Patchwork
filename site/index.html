@@ -6,10 +6,10 @@
     <title>Patchwork | Desktop App for Claude Code, Codex and Other Coding Agents</title>
     <meta
       name="description"
-      content="Patchwork is a free, open-source desktop app for Claude Code, Codex, Antigravity and OpenCode, with API support, all in one window. No account, no telemetry. macOS, Windows and Linux."
+      content="Patchwork is a free, open-source desktop app for Claude Code, Codex, Antigravity and OpenCode, with API support, all in one window. No Patchwork account required. macOS, Windows and Linux."
     />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
-    <meta name="theme-color" content="#101113" />
+    <meta name="robots" content="index, follow, max-image-preview:none" />
+    <meta name="theme-color" content="#080808" />
     <link rel="canonical" href="https://patchworkeditor.com/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Patchwork" />
@@ -20,18 +20,12 @@
       content="Run Claude Code, Codex, Antigravity and OpenCode, with API support, in one free desktop app."
     />
     <meta property="og:url" content="https://patchworkeditor.com/" />
-    <meta property="og:image" content="https://patchworkeditor.com/img/og.png?v=3" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Patchwork, a desktop app for coding agents" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Patchwork: your coding agents in one window" />
     <meta
       name="twitter:description"
       content="Claude Code, Codex, Antigravity and OpenCode, with API support, in one free desktop app."
     />
-    <meta name="twitter:image" content="https://patchworkeditor.com/img/og.png?v=3" />
-    <meta name="twitter:image:alt" content="Patchwork, a desktop app for coding agents" />
     <!-- Search engines read this data block; it never runs, so the CSP's script-src does not apply.
          Keep the FAQ and HowTo entries in step with the visible FAQ and setup steps. -->
     <script type="application/ld+json">
@@ -50,8 +44,6 @@
             "downloadUrl": "https://github.com/PolarisPyra/Patchwork/releases/latest",
             "license": "https://opensource.org/licenses/MIT",
             "isAccessibleForFree": true,
-            "image": "https://patchworkeditor.com/img/og.png?v=3",
-            "screenshot": "https://patchworkeditor.com/img/shot-hero.webp",
             "codeRepository": "https://github.com/PolarisPyra/Patchwork",
             "featureList": [
               "Claude Code, Codex, Antigravity and OpenCode in one window",
@@ -65,7 +57,7 @@
               "Scheduled tasks, skills, MCP servers and hooks",
               "Usage view for subscription limits",
               "Android app to follow chats and answer approvals from your phone",
-              "No account, no proxy, no telemetry"
+              "Direct provider connections without a Patchwork account"
             ],
             "offers": {
               "@type": "Offer",
@@ -79,7 +71,6 @@
             "@id": "https://patchworkeditor.com/#organization",
             "name": "Patchwork",
             "url": "https://patchworkeditor.com/",
-            "logo": "https://patchworkeditor.com/apple-touch-icon.png",
             "sameAs": ["https://github.com/PolarisPyra/Patchwork", "https://discord.gg/RExrNRYg5"]
           },
           {
@@ -118,7 +109,7 @@
               {
                 "@type": "Question",
                 "name": "Do I need an account?",
-                "acceptedAnswer": { "@type": "Answer", "text": "No. There is no Patchwork account, no proxy and no telemetry. Requests go straight from your computer to your provider." }
+                "acceptedAnswer": { "@type": "Answer", "text": "No. You can use your existing provider login or API key without creating a Patchwork account." }
               },
               {
                 "@type": "Question",
@@ -150,32 +141,25 @@
         ]
       }
     </script>
-    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <!-- Browsers may keep these two for 4 hours (Cloudflare's browser cache), so bump ?v= whenever
          either changes, or a visitor gets the new page with the old styles. -->
-    <link rel="stylesheet" href="styles.css?v=18" />
-    <script src="site.js?v=9"></script>
+    <link rel="preload" href="fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css?v=39" />
+    <script src="site.js?v=15"></script>
+    <script defer src="particles.js?v=10"></script>
   </head>
-  <body>
+  <body id="top">
     <a class="skip" href="#main">Skip to content</a>
 
-
     <header class="nav">
-      <div class="wrap nav-inner">
-        <a class="brand" href="/" aria-label="Patchwork, home">
-          <img class="brand-mark" src="favicon.svg" alt="" width="24" height="24" />
-          <span>Patchwork</span>
-        </a>
+      <div class="nav-inner">
+        <a class="brand" href="#top" aria-label="Patchwork, back to top">Patchwork</a>
         <nav class="nav-links" id="nav-links" aria-label="Main">
-          <a href="https://discord.gg/RExrNRYg5">Discord</a>
-          <a href="#setup">Setup</a>
           <a href="#features">Features</a>
-          <a href="#phone">Phone</a>
-          <a href="#agents">Agents</a>
+          <a href="#phone">Android</a>
           <a href="#compare">Compare</a>
           <a href="#faq">FAQ</a>
+          <a href="https://github.com/PolarisPyra/Patchwork">GitHub</a>
           <a href="#download">Download</a>
         </nav>
         <button
@@ -186,12 +170,8 @@
           aria-label="Open menu"
           data-nav-toggle
         >
-          <svg class="i i-menu" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16" />
-          </svg>
-          <svg class="i i-close" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <span class="menu-open">Menu</span>
+          <span class="menu-close">Close</span>
         </button>
       </div>
     </header>
@@ -200,649 +180,194 @@
       <main id="main">
         <!-- Hero -->
         <section class="hero">
+          <canvas class="particle-cube" aria-hidden="true"></canvas>
           <div class="wrap wrap-wide">
-            <div class="hero-copy reveal">
-              <h1>
-                Your coding agents in one window
-              </h1>
-              <p class="lede">
-                A free desktop app for Claude Code, Codex, Antigravity and OpenCode, with API
-                support. Give an agent a task, review what it changed, and check on it from your phone.
-              </p>
-              <div class="hero-actions">
-                <a
-                    class="btn btn-primary"
-                    href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
-                    data-download="linux"
-                    data-download-label
-                    >Download for Linux</a
-                  >
-              </div>
-              <ul class="trust" aria-label="At a glance">
-                <li>Free and MIT licensed</li>
-                <li>No account</li>
-                <li>No telemetry</li>
-                <li>Linux, Windows, macOS and Android</li>
-              </ul>
-            </div>
-
-            <figure class="shot shot-hero">
-              <div class="window">
-                <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                <img
-                  src="img/shot-hero.webp?v=3"
-                  width="1600"
-                  height="932"
-                  alt="Patchwork with a finished task in the storefront project: projects and tasks in the sidebar, the agent's explanation of the SAVE10 promo code it added, the code, and the file it changed"
-                />
-              </div>
-            </figure>
-          </div>
-        </section>
-
-        <!-- Orchestrator -->
-        <section class="section" id="orchestrator">
-          <div class="wrap wrap-wide">
-            <div class="split" data-carousel>
-              <div class="split-copy reveal">
-                <span class="tag" aria-hidden="true">Orchestrator</span>
-                <h2>Start every task from one page</h2>
-                <ul class="tabs" aria-label="The Orchestrator page">
-                  <li>
-                    <button class="tab is-active" type="button" data-tab aria-current="true">
-                      <b>Requests</b>
-                      <span>Write what you want done and it starts a task in the project you pick.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Cards</b>
-                      <span>Each request becomes a card with its task, whether it is still working and the last line its agent wrote.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Themes</b>
-                      <span>The page has its own animated backgrounds. This one is Night Reef.</span>
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <figure class="shot" role="group" aria-roledescription="carousel" aria-label="The Orchestrator page">
-                <div class="window">
-                  <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <div class="slides">
-                    <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Requests, 1 of 3">
-                      <video
-                        width="1280"
-                        height="768"
-                        poster="img/orch-send.webp?v=3"
-                        preload="none"
-                        muted
-                        loop
-                        playsinline
-                        aria-label="A request typed into the box on the Orchestrator page under the night sky. Once sent, a card for it appears below and its task shows in the sidebar, working"
-                      >
-                        <source src="img/orch-send.webm?v=3" type="video/webm" />
-                      </video>
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Cards, 2 of 3">
-                      <img
-                        src="img/shot-orchestrator.webp?v=3"
-                        width="1255"
-                        height="753"
-                        loading="lazy"
-                        alt="The Orchestrator page with a request card under the request box: the task it started is still working, and the card names the task and the project it went to"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Themes, 3 of 3">
-                      <video
-                        width="1280"
-                        height="768"
-                        poster="img/theme-orch-reef.webp?v=3"
-                        preload="none"
-                        muted
-                        loop
-                        playsinline
-                        aria-label="The Orchestrator page in the Night Reef theme: a turtle, fish and a jellyfish drawn in text characters drift behind the request card and the request box"
-                      >
-                        <source src="img/theme-orch-reef.webm?v=3" type="video/webm" />
-                      </video>
-                    </div>
-                  </div>
+            <div class="hero-copy">
+              <h1>Patchwork.<br /><span><em>Agents</em> in concert.</span></h1>
+              <div class="intro">
+                <p class="lede">Run coding agents side by side, approve commands and review their changes in one free, open-source desktop app.</p>
+                <div class="hero-actions">
+                  <a
+                      class="btn btn-primary"
+                      href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
+                      data-download="linux"
+                      data-download-label
+                      >Download for Linux</a>
+                  <a class="btn btn-secondary" href="#download">All downloads</a>
                 </div>
-                <div class="pills">
-                  <div class="pill-dots" aria-hidden="true">
-                    <button class="pill is-active" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                  </div>
-                  <button class="pill-toggle" type="button" data-carousel-toggle aria-label="Pause the slides">
-                    <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
-                    <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-                  </button>
-                </div>
-              </figure>
-            </div>
-          </div>
-        </section>
-
-        <!-- Gateways: the chat apps in crates/core/src/gateway/platform.rs, with the logos the app
-             shows for them from the root assets/. -->
-        <section class="section" id="gateways">
-          <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy reveal">
-              <span class="tag" aria-hidden="true">Gateways</span>
-              <h2>Reach your agents from any chat app</h2>
-              <p>
-                Pair Telegram, Discord, Slack or another chat app in Settings, then message Patchwork from your
-                phone. Each conversation is a chat on your computer: send a task, allow or deny what the agent
-                asks, and get its reply when it finishes.
-              </p>
-            </div>
-            <div class="gateways-wrap reveal">
-              <ul class="gateways" aria-label="Chat apps">
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" viewBox="0 0 256 256"><defs><linearGradient id="SVG6DaOZcwt" x1="50%" x2="50%" y1="0%" y2="100%"><stop offset="0%" stop-color="#2aabee"/><stop offset="100%" stop-color="#229ed9"/></linearGradient></defs><path fill="url(#SVG6DaOZcwt)" d="M128 0C94.06 0 61.48 13.494 37.5 37.49A128.04 128.04 0 0 0 0 128c0 33.934 13.5 66.514 37.5 90.51C61.48 242.506 94.06 256 128 256s66.52-13.494 90.5-37.49c24-23.996 37.5-56.576 37.5-90.51s-13.5-66.514-37.5-90.51C194.52 13.494 161.94 0 128 0"/><path fill="#fff" d="M57.94 126.648q55.98-24.384 74.64-32.152c35.56-14.786 42.94-17.354 47.76-17.441c1.06-.017 3.42.245 4.96 1.49c1.28 1.05 1.64 2.47 1.82 3.467c.16.996.38 3.266.2 5.038c-1.92 20.24-10.26 69.356-14.5 92.026c-1.78 9.592-5.32 12.808-8.74 13.122c-7.44.684-13.08-4.912-20.28-9.63c-11.26-7.386-17.62-11.982-28.56-19.188c-12.64-8.328-4.44-12.906 2.76-20.386c1.88-1.958 34.64-31.748 35.26-34.45c.08-.338.16-1.598-.6-2.262c-.74-.666-1.84-.438-2.64-.258c-1.14.256-19.12 12.152-54 35.686c-5.1 3.508-9.72 5.218-13.88 5.128c-4.56-.098-13.36-2.584-19.9-4.708c-8-2.606-14.38-3.984-13.82-8.41c.28-2.304 3.46-4.662 9.52-7.072"/></svg>
-                <span>Telegram</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" viewBox="0 0 256 199"><path fill="#5865f2" d="M216.856 16.597A208.5 208.5 0 0 0 164.042 0c-2.275 4.113-4.933 9.645-6.766 14.046q-29.538-4.442-58.533 0c-1.832-4.4-4.55-9.933-6.846-14.046a207.8 207.8 0 0 0-52.855 16.638C5.618 67.147-3.443 116.4 1.087 164.956c22.169 16.555 43.653 26.612 64.775 33.193A161 161 0 0 0 79.735 175.3a136.4 136.4 0 0 1-21.846-10.632a109 109 0 0 0 5.356-4.237c42.122 19.702 87.89 19.702 129.51 0a132 132 0 0 0 5.355 4.237a136 136 0 0 1-21.886 10.653c4.006 8.02 8.638 15.67 13.873 22.848c21.142-6.58 42.646-16.637 64.815-33.213c5.316-56.288-9.08-105.09-38.056-148.36M85.474 135.095c-12.645 0-23.015-11.805-23.015-26.18s10.149-26.2 23.015-26.2s23.236 11.804 23.015 26.2c.02 14.375-10.148 26.18-23.015 26.18m85.051 0c-12.645 0-23.014-11.805-23.014-26.18s10.148-26.2 23.014-26.2c12.867 0 23.236 11.804 23.015 26.2c0 14.375-10.148 26.18-23.015 26.18"/></svg>
-                <span>Discord</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" viewBox="0 0 256 256"><path fill="#e01e5a" d="M53.841 161.32c0 14.832-11.987 26.82-26.819 26.82S.203 176.152.203 161.32c0-14.831 11.987-26.818 26.82-26.818H53.84zm13.41 0c0-14.831 11.987-26.818 26.819-26.818s26.819 11.987 26.819 26.819v67.047c0 14.832-11.987 26.82-26.82 26.82c-14.83 0-26.818-11.988-26.818-26.82z"/><path fill="#36c5f0" d="M94.07 53.638c-14.832 0-26.82-11.987-26.82-26.819S79.239 0 94.07 0s26.819 11.987 26.819 26.819v26.82zm0 13.613c14.832 0 26.819 11.987 26.819 26.819s-11.987 26.819-26.82 26.819H26.82C11.987 120.889 0 108.902 0 94.069c0-14.83 11.987-26.818 26.819-26.818z"/><path fill="#2eb67d" d="M201.55 94.07c0-14.832 11.987-26.82 26.818-26.82s26.82 11.988 26.82 26.82s-11.988 26.819-26.82 26.819H201.55zm-13.41 0c0 14.832-11.988 26.819-26.82 26.819c-14.831 0-26.818-11.987-26.818-26.82V26.82C134.502 11.987 146.489 0 161.32 0s26.819 11.987 26.819 26.819z"/><path fill="#ecb22e" d="M161.32 201.55c14.832 0 26.82 11.987 26.82 26.818s-11.988 26.82-26.82 26.82c-14.831 0-26.818-11.988-26.818-26.82V201.55zm0-13.41c-14.831 0-26.818-11.988-26.818-26.82c0-14.831 11.987-26.818 26.819-26.818h67.25c14.832 0 26.82 11.987 26.82 26.819s-11.988 26.819-26.82 26.819z"/></svg>
-                <span>Slack</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" fill="#3B45FD" viewBox="0 0 24 24"><path d="M12 0q-.934 0-1.83.139l.17 1.111a11 11 0 0 1 3.32 0l.172-1.111A12 12 0 0 0 12 0M9.152.34A12 12 0 0 0 5.77 1.742l.584.961a10.8 10.8 0 0 1 3.066-1.27zm5.696 0-.268 1.094a10.8 10.8 0 0 1 3.066 1.27l.584-.962A12 12 0 0 0 14.848.34M12 2.25a9.75 9.75 0 0 0-8.539 14.459c.074.134.1.292.064.441l-1.013 4.338 4.338-1.013a.62.62 0 0 1 .441.064A9.7 9.7 0 0 0 12 21.75c5.385 0 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25m-7.092.068a12 12 0 0 0-2.59 2.59l.909.664a11 11 0 0 1 2.345-2.345zm14.184 0-.664.909a11 11 0 0 1 2.345 2.345l.909-.664a12 12 0 0 0-2.59-2.59M1.742 5.77A12 12 0 0 0 .34 9.152l1.094.268a10.8 10.8 0 0 1 1.269-3.066zm20.516 0-.961.584a10.8 10.8 0 0 1 1.27 3.066l1.093-.268a12 12 0 0 0-1.402-3.383M.138 10.168A12 12 0 0 0 0 12q0 .934.139 1.83l1.111-.17A11 11 0 0 1 1.125 12q0-.848.125-1.66zm23.723.002-1.111.17q.125.812.125 1.66c0 .848-.042 1.12-.125 1.66l1.111.172a12.1 12.1 0 0 0 0-3.662M1.434 14.58l-1.094.268a12 12 0 0 0 .96 2.591l-.265 1.14 1.096.255.36-1.539-.188-.365a10.8 10.8 0 0 1-.87-2.35m21.133 0a10.8 10.8 0 0 1-1.27 3.067l.962.584a12 12 0 0 0 1.402-3.383zm-1.793 3.848a11 11 0 0 1-2.345 2.345l.664.909a12 12 0 0 0 2.59-2.59zm-19.959 1.1L.357 21.48a1.8 1.8 0 0 0 2.162 2.161l1.954-.455-.256-1.095-1.953.455a.675.675 0 0 1-.81-.81l.454-1.954zm16.832 1.769a10.8 10.8 0 0 1-3.066 1.27l.268 1.093a12 12 0 0 0 3.382-1.402zm-10.94.213-1.54.36.256 1.095 1.139-.266c.814.415 1.683.74 2.591.961l.268-1.094a10.8 10.8 0 0 1-2.35-.869zm3.634 1.24-.172 1.111a12.1 12.1 0 0 0 3.662 0l-.17-1.111q-.812.125-1.66.125a11 11 0 0 1-1.66-.125"/></svg>
-                <span>Signal</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><path d="M.632.55v22.9H2.28V24H0V0h2.28v.55zm7.043 7.26v1.157h.033c.309-.443.683-.784 1.117-1.024.433-.245.936-.365 1.5-.365.54 0 1.033.107 1.481.314.448.208.785.582 1.02 1.108.254-.374.6-.706 1.034-.992.434-.287.95-.43 1.546-.43.453 0 .872.056 1.26.167.388.11.716.286.993.53.276.245.489.559.646.951.152.392.23.863.23 1.417v5.728h-2.349V11.52c0-.286-.01-.559-.032-.812a1.755 1.755 0 0 0-.18-.66 1.106 1.106 0 0 0-.438-.448c-.194-.11-.457-.166-.785-.166-.332 0-.6.064-.803.189a1.38 1.38 0 0 0-.48.499 1.946 1.946 0 0 0-.231.696 5.56 5.56 0 0 0-.06.785v4.768h-2.35v-4.8c0-.254-.004-.503-.018-.752a2.074 2.074 0 0 0-.143-.688 1.052 1.052 0 0 0-.415-.503c-.194-.125-.476-.19-.854-.19-.111 0-.259.024-.439.074-.18.051-.36.143-.53.282-.171.138-.319.337-.439.595-.12.259-.18.6-.18 1.02v4.966H5.46V7.81zm15.693 15.64V.55H21.72V0H24v24h-2.28v-.55z"/></svg>
-                <span>Matrix</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" viewBox="0 0 256 256"><path fill="#0058cc" d="M6.791 86.965C25.235 32.482 76.783-1.432 131.421.046L113.91 20.74C81.496 26.6 53.507 48.735 42.507 81.23c-16.366 48.347 11.066 101.317 61.272 118.315c50.207 16.994 104.174-8.421 120.54-56.766c10.965-32.387 2.27-66.847-19.756-91.18l-1.346-27.169c44.154 32.048 64.406 90.205 45.991 144.6c-22.662 66.941-95.298 102.837-162.24 80.176c-66.94-22.662-102.837-95.299-80.177-162.24m158.394-75.041a2.96 2.96 0 0 1 2.137-.098a2.97 2.97 0 0 1 1.614 1.334l.072.116l.064.134c.168.321.311.69.378 1.141c.132.89.192 2.985.216 5.13l.005.585c.006.683.009 1.36.01 1.994v.532c-.002 1.735-.017 3.035-.017 3.035l.503 18.933l.744 21.855l.927 37.98v.083l.001.045v.121c-.007 2.17-.452 18.049-11.717 29.085c-12.112 11.866-26.99 10.78-36.67 7.504c-9.68-3.278-22.158-11.453-24.572-28.237c-2.052-14.266 5.533-26.257 7.854-29.533l.155-.217c.316-.438.5-.668.5-.668l23.808-29.606l13.868-16.91l11.9-14.734s1.75-2.345 3.551-4.653l.36-.46a111 111 0 0 1 1.718-2.141l.305-.366c.444-.527.82-.952 1.085-1.208c.308-.3.625-.494.935-.645l.227-.116Z"/></svg>
-                <span>Mattermost</span>
-              </li>
-              <li>
-                <svg class="gateway-logo" aria-hidden="true" fill="#1EBAFC" viewBox="0 0 24 24"><path d="M21.395 15.035a40 40 0 0 0-.803-2.264l-1.079-2.695c.001-.032.014-.562.014-.836C19.526 4.632 17.351 0 12 0S4.474 4.632 4.474 9.241c0 .274.013.804.014.836l-1.08 2.695a39 39 0 0 0-.802 2.264c-1.021 3.283-.69 4.643-.438 4.673.54.065 2.103-2.472 2.103-2.472 0 1.469.756 3.387 2.394 4.771-.612.188-1.363.479-1.845.835-.434.32-.379.646-.301.778.343.578 5.883.369 7.482.189 1.6.18 7.14.389 7.483-.189.078-.132.132-.458-.301-.778-.483-.356-1.233-.646-1.846-.836 1.637-1.384 2.393-3.302 2.393-4.771 0 0 1.563 2.537 2.103 2.472.251-.03.581-1.39-.438-4.673"/></svg>
-                <span>QQ</span>
-              </li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        <!-- Phone: the Android app (apps/android) in front of the desktop window running
-             the same chat. The phone is drawn in HTML from the app's chat screen, with made-up data. -->
-        <section class="section phone-section" id="phone">
-          <div class="wrap wrap-wide split">
-            <div class="split-copy reveal">
-              <span class="tag" aria-hidden="true">Android app</span>
-              <h2>Check on your agents from your phone</h2>
-              <p>
-                The Android app connects to Patchwork on your computer over your own network. Leave a
-                task running and follow it from another room.
-              </p>
-              <ul class="phone-facts">
-                <li>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><path d="M14 14h2v2M20 14v6h-6v-2M17 17h0" /></svg>
-                  <span><b>Pair with a QR code.</b> Settings → Devices on your computer shows it.</span>
-                </li>
-                <li>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 011.5 1.5v8.5A1.5 1.5 0 0119 17H10l-4.5 3.5V17H5a1.5 1.5 0 01-1.5-1.5V7A1.5 1.5 0 015 5.5z" /></svg>
-                  <span><b>Every chat, as it runs.</b> Read the replies and tool calls, send a message or start a new chat.</span>
-                </li>
-                <li>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                  <span><b>Answer approvals.</b> Allow or deny a command without going back to your desk.</span>
-                </li>
-                <li>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 4v16" /><path d="M14 7h-8M14 12h-8M14 17h-8" /></svg>
-                  <span><b>Find your place.</b> Swipe in the turn rail to move through a long chat.</span>
-                </li>
-              </ul>
-              <a
-                class="btn btn-secondary"
-                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
-                data-download="android"
-                >Download the APK</a
-              >
-              <p class="phone-meta">Android 11 or later · arm64 and x86_64</p>
-            </div>
-            <div
-              class="phone-stage reveal"
-              role="img"
-              aria-label="The Android app showing the chat Add SAVE10 promo code to cart from the storefront project: the request, the tools the agent ran and its answer, with the message box below. Behind it, the same chat in Patchwork on the desktop"
-            >
-              <div class="window" aria-hidden="true">
-                <div class="window-bar"><i></i><i></i><i></i></div>
-                <img src="img/shot-tasks.webp?v=3" width="1200" height="720" loading="lazy" alt="" />
-              </div>
-              <div class="phone">
-                <img
-                  src="img/shot-phone.webp?v=3"
-                  width="624"
-                  height="1387"
-                  loading="lazy"
-                  alt=""
-                />
               </div>
             </div>
           </div>
         </section>
 
-        <!-- Setup -->
-        <section class="section" id="setup">
-          <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy reveal">
-              <h2>Set up in about a minute</h2>
-              <ol class="steps" aria-label="Setup steps">
-                <li>
-                  <span class="step-dot" aria-hidden="true">1</span>
-                  <span><b>Agents.</b> Patchwork finds the CLIs you're signed in to.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">2</span>
-                  <span><b>Imports.</b> Bring your old conversations along.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">3</span>
-                  <span><b>Projects.</b> Point it at your code.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">4</span>
-                  <span><b>Ready.</b> Start your first task.</span>
-                </li>
-              </ol>
-            </div>
-            <figure class="shot">
-              <div class="window">
-                <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                <img
-                  src="img/shot-setup.webp?v=3"
-                  width="1600"
-                  height="932"
-                  loading="lazy"
-                  alt="The first setup step, Connect your coding agents, listing Claude Code, Codex, Antigravity CLI and OpenCode CLI as ready, with Claude Code picked as the default agent"
-                />
-              </div>
-            </figure>
-          </div>
-        </section>
-
-        <!-- Features -->
         <section class="section" id="features">
-          <div class="wrap wrap-wide">
-            <div class="split" data-carousel>
-              <div class="split-copy reveal">
-                <span class="tag" aria-hidden="true">Chat</span>
-                <h2>Watch the work and keep what you like</h2>
-                <ul class="tabs" aria-label="Working in a chat">
-                  <li>
-                    <button class="tab is-active" type="button" data-tab aria-current="true">
-                      <b>Tasks</b>
-                      <span>The chat lists each file an agent reads, each edit it makes and each command it runs.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Review</b>
-                      <span>Open the diff, stage the files you want and reject the rest.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Search</b>
-                      <span>Type a word and step through every place it appears.</span>
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <figure class="shot" role="group" aria-roledescription="carousel" aria-label="Working in a chat">
-                <div class="window">
-                  <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <div class="slides">
-                    <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Tasks, 1 of 3">
-                      <img
-                        src="img/shot-tasks.webp?v=3"
-                        width="1200"
-                        height="720"
-                        loading="lazy"
-                        alt="A finished task in the chat: the agent&#x27;s explanation of the SAVE10 promo code it added, the code, the checks it ran and the one file it changed"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Review, 2 of 3">
-                      <img
-                        src="img/shot-review.webp?v=3"
-                        width="1600"
-                        height="932"
-                        loading="lazy"
-                        alt="Source Control on the left, the chat in the middle and the diff of cart.js on the right, with removed lines in red, added lines in green and Reject and Stage file buttons"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Search, 3 of 3">
-                      <img
-                        src="img/shot-search.webp?v=3"
-                        width="1250"
-                        height="750"
-                        loading="lazy"
-                        alt="The search field over a chat with the word total typed in, 15 of 15 matches, and every match in the conversation highlighted"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div class="pills">
-                  <div class="pill-dots" aria-hidden="true">
-                    <button class="pill is-active" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                  </div>
-                  <button class="pill-toggle" type="button" data-carousel-toggle aria-label="Pause the slides">
-                    <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
-                    <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-                  </button>
-                </div>
-              </figure>
-            </div>
-
-            <div class="split split-flip" data-carousel>
-              <div class="split-copy reveal">
-                <span class="tag" aria-hidden="true">Control</span>
-                <h2>Choose the model and how far it can go</h2>
-                <ul class="tabs" aria-label="Models, access and limits">
-                  <li>
-                    <button class="tab is-active" type="button" data-tab aria-current="true">
-                      <b>Models</b>
-                      <span>The model list is in the message box, with a shortcut for each one.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Access</b>
-                      <span>Each task has its own setting, from asking before every command to full access.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Permissions</b>
-                      <span>Each command can be allowed, denied or set to ask first.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>API support</b>
-                      <span>Add DeepSeek, OpenRouter or any OpenAI-compatible endpoint in Settings.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Usage</b>
-                      <span>The sidebar shows your session and weekly limits and when each one resets.</span>
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <figure class="shot" role="group" aria-roledescription="carousel" aria-label="Models, access and limits">
-                <div class="window">
-                  <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <div class="slides">
-                    <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Models, 1 of 5">
-                      <img
-                        src="img/shot-models.webp?v=3"
-                        width="1000"
-                        height="600"
-                        loading="lazy"
-                        alt="The model list open over the message box, showing Default, Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5 and Mythos 5.2 and below them older models, the effort setting and Add to favorites"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Access, 2 of 5">
-                      <img
-                        src="img/shot-access.webp?v=3"
-                        width="1000"
-                        height="600"
-                        loading="lazy"
-                        alt="The access menu open over the message box, with Supervised, Auto-accept edits, Auto and Full access and a line describing each"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Permissions, 3 of 5">
-                      <img
-                        src="img/shot-permissions.webp?v=3"
-                        width="1150"
-                        height="690"
-                        loading="lazy"
-                        alt="Settings on Permissions: a list of commands such as cd, ls and grep, each with Allow, Ask and Deny buttons"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="API support, 4 of 5">
-                      <img
-                        src="img/shot-providers.webp?v=3"
-                        width="1150"
-                        height="690"
-                        loading="lazy"
-                        alt="Settings on Providers: the four agent CLIs marked installed, and a grid of API providers to add, from DeepSeek and OpenAI to OpenRouter and your own server"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Usage, 5 of 5">
-                      <img
-                        src="img/shot-usage.webp?v=3"
-                        width="1091"
-                        height="655"
-                        loading="lazy"
-                        alt="The Usage panel in the sidebar, showing the Claude Code session at 51 percent, its weekly limits and the Codex 30-day limit, with when each resets"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div class="pills">
-                  <div class="pill-dots" aria-hidden="true">
-                    <button class="pill is-active" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                  </div>
-                  <button class="pill-toggle" type="button" data-carousel-toggle aria-label="Pause the slides">
-                    <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
-                    <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-                  </button>
-                </div>
-              </figure>
-            </div>
-
-            <div class="split" data-carousel>
-              <div class="split-copy reveal">
-                <span class="tag" aria-hidden="true">Appearance</span>
-                <h2>Change how it looks</h2>
-                <ul class="tabs" aria-label="Themes in the app">
-                  <li>
-                    <button class="tab is-active" type="button" data-tab aria-current="true">
-                      <b>Chat backgrounds</b>
-                      <span>Chats take animated backgrounds too. This one is Night Sky.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Terminal</b>
-                      <span>Terminal drops green digits behind the answer.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Color schemes</b>
-                      <span>Pick a color scheme and an accent, or describe one and an agent writes it.</span>
-                    </button>
-                  </li>
-                  <li>
-                    <button class="tab" type="button" data-tab>
-                      <b>Backgrounds</b>
-                      <span>The Orchestrator page and chats pick from the same backgrounds, or use your own picture.</span>
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <figure class="shot" role="group" aria-roledescription="carousel" aria-label="Themes in the app">
-                <div class="window">
-                  <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <div class="slides">
-                    <div class="slide is-active" data-slide role="group" aria-roledescription="slide" aria-label="Chat backgrounds, 1 of 4">
-                      <video
-                        width="1280"
-                        height="768"
-                        poster="img/theme-chat-sky.webp?v=3"
-                        preload="none"
-                        muted
-                        loop
-                        playsinline
-                        aria-label="A finished chat in the Night Sky theme, with stars twinkling behind the agent&#x27;s answer and its code"
-                      >
-                        <source src="img/theme-chat-sky.webm?v=3" type="video/webm" />
-                      </video>
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Terminal, 2 of 4">
-                      <video
-                        width="1280"
-                        height="768"
-                        poster="img/theme-chat-terminal.webp?v=3"
-                        preload="none"
-                        muted
-                        loop
-                        playsinline
-                        aria-label="A finished chat in the Terminal theme, with green digits falling behind the agent&#x27;s answer and its code"
-                      >
-                        <source src="img/theme-chat-terminal.webm?v=3" type="video/webm" />
-                      </video>
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Color schemes, 3 of 4">
-                      <img
-                        src="img/shot-appearance.webp?v=3"
-                        width="1150"
-                        height="690"
-                        loading="lazy"
-                        alt="Settings on Appearance with the Night Sky palette picked: nine color schemes, a field that generates a scheme from a description, and a row of accent colors"
-                      />
-                    </div>
-                    <div class="slide" data-slide role="group" aria-roledescription="slide" aria-label="Backgrounds, 4 of 4">
-                      <img
-                        src="img/shot-theme-orchestrator.webp?v=3"
-                        width="1150"
-                        height="690"
-                        loading="lazy"
-                        alt="Settings on Orchestrator theme: fourteen backgrounds, among them Butterfly, Night Sky, Night Reef, Lagoon and Terminal, and a field that generates one from a description"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div class="pills">
-                  <div class="pill-dots" aria-hidden="true">
-                    <button class="pill is-active" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                    <button class="pill" type="button" data-pill tabindex="-1"><i></i></button>
-                  </div>
-                  <button class="pill-toggle" type="button" data-carousel-toggle aria-label="Pause the slides">
-                    <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
-                    <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-                  </button>
-                </div>
-              </figure>
-            </div>
-          </div>
-
           <div class="wrap">
-            <h2 class="more-head reveal">Also in Patchwork</h2>
+            <div class="workflow" id="orchestrator">
+              <h2>Keep <em>every task</em><br />within reach.</h2>
+              <div class="workflow-copy">
+                <article>
+                  <svg class="ph ph-list-checks" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"/></svg>
+                  <h3>Follow parallel tasks</h3>
+                  <p>See the latest reply from each agent. When one needs your input, answer right in the Orchestrator.</p>
+                  <a href="agent-orchestrator/index.html">Explore the Orchestrator</a>
+                </article>
+                <article>
+                  <svg class="ph ph-shield-check" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg>
+                  <h3>Set permissions per task</h3>
+                  <p>Let an agent edit files, but ask before running a command. Change the rules as you go.</p>
+                </article>
+                <article>
+                  <svg class="ph ph-git-diff" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z"/></svg>
+                  <h3>Review changes in context</h3>
+                  <p>Read the commands alongside the conversation. Open the diff, stage what you want and reject the rest.</p>
+                </article>
+              </div>
+            </div>
+            <h2 class="more-head">Make the workspace <em>yours.</em></h2>
             <ul class="cards">
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.5" /></svg>
-                </span>
+              <li class="card">
                 <h3>Goals</h3>
                 <p>Set a goal with <code>/goal</code> and the agent works until it is met.</p>
               </li>
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M5 4.5h9.5a2 2 0 012 2V20H7a2 2 0 01-2-2z" /><path d="M5 18a2 2 0 012-2h9.5" /><path d="M9 8.5h4" /></svg>
-                </span>
+              <li class="card">
                 <h3>Skills</h3>
                 <p>Write a skill once and every agent can use it.</p>
               </li>
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 103-6.2" /><path d="M4 4v4h4" /><path d="M12 8v4l3 2" /></svg>
-                </span>
+              <li class="card">
                 <h3>Imports</h3>
                 <p>Import your chats from Claude Code, Codex, the Gemini CLI or OpenCode.</p>
               </li>
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg>
-                </span>
+              <li class="card">
                 <h3>Scheduled tasks</h3>
                 <p>Start a task on a schedule in any project.</p>
               </li>
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5" /><path d="M6.5 8h11v3a5.5 5.5 0 01-11 0z" /><path d="M12 16.5V21" /></svg>
-                </span>
+              <li class="card">
                 <h3>MCP servers and hooks</h3>
                 <p>Servers add tools and hooks add checks, for every agent.</p>
               </li>
-              <li class="card reveal">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24"><path d="M4 11l8-6.5 8 6.5" /><path d="M6.5 9.5V19h11V9.5" /></svg>
-                </span>
-                <h3>Private</h3>
-                <p>There is no account, no proxy and no telemetry.</p>
+              <li class="card">
+                <h3>Direct connections</h3>
+                <p>Requests go straight from your computer to your provider.</p>
+              </li>
+              <li class="card">
+                <h3>Model choice</h3>
+                <p>Switch models in the composer or connect an OpenAI-compatible API in Settings.</p>
+              </li>
+              <li class="card">
+                <h3>Usage</h3>
+                <p>Check your session and weekly limits and see when they reset.</p>
+              </li>
+              <li class="card">
+                <h3>Appearance</h3>
+                <p>Pick a color scheme or describe one and have an agent create it.</p>
               </li>
             </ul>
           </div>
         </section>
 
-        <!-- Agents -->
-        <section class="section" id="agents">
+        <section class="section" id="agents" aria-label="Supported agents">
           <div class="wrap">
-            <header class="section-head reveal">
-              <h2>Works with the agents you already use</h2>
-              <p>
-                Sign in with each CLI's own login and Patchwork picks it up. No CLI? Add an API key
-                and use the built-in agent.
-              </p>
-            </header>
-
-            <ul class="agents reveal">
+            <h2>Use the agents you already know</h2>
+            <p class="lede">Already signed in through your terminal? Patchwork uses the same login. Just open a project and choose an agent.</p>
+            <ul class="agents">
               <li>
-                <svg class="agent-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"></path>
-                </svg>
-                <a class="agent-name" href="claude-code/">Claude Code</a>
-                <span class="agent-vendor">Anthropic</span>
+                <a class="agent-name" href="claude-code/index.html">Claude Code</a>
               </li>
               <li>
-                <svg class="agent-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path
-                    d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"
-                  />
-                </svg>
-                <a class="agent-name" href="codex/">Codex</a>
-                <span class="agent-vendor">OpenAI</span>
+                <a class="agent-name" href="codex/index.html">Codex</a>
               </li>
               <li>
-                <svg class="agent-logo" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="#3186FF"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-0-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-1-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-2-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-0-_R_0_" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"></stop><stop offset="1" stop-color="#08B962" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-1-_R_0_" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"></stop><stop offset="1" stop-color="#F94543" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-2-_R_0_" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"></stop><stop offset=".46" stop-color="#FABC12" stop-opacity="0"></stop></linearGradient></defs>
-                </svg>
-                <a class="agent-name" href="antigravity/">Antigravity</a>
-                <span class="agent-vendor">Google</span>
+                <a class="agent-name" href="antigravity/index.html">Antigravity</a>
               </li>
               <li>
-                <svg class="agent-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M16 6H8v12h8V6zm4 16H4V2h16v20z" />
-                </svg>
-                <a class="agent-name" href="opencode/">OpenCode</a>
-                <span class="agent-vendor">Open source</span>
+                <a class="agent-name" href="opencode/index.html">OpenCode</a>
               </li>
             </ul>
+          </div>
+        </section>
+
+        <section class="section phone-section" id="phone">
+          <div class="wrap wrap-wide split">
+            <div class="split-copy">
+              <span class="tag" aria-hidden="true">Android app</span>
+              <h2>Continue your work from anywhere</h2>
+              <p>
+                Leave Patchwork running on your computer. If an agent asks to run a command while
+                you’re away from your desk, you can approve or deny it from your phone.
+              </p>
+              <ul class="phone-facts">
+                <li>Open <b>Settings → Devices</b> in Patchwork on your computer. Scan the QR code
+                  with the Android app to connect over your own network.</li>
+                <li>Open a chat to see what the agent has done so far. You can read its replies,
+                  see which tools it used and send a follow-up or start a new chat.</li>
+                <li>In a long chat, swipe between messages to jump back to an earlier question.</li>
+              </ul>
+              <div class="phone-download">
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
+                  data-download="android"
+                  >Download for Android</a
+                >
+                <p class="phone-meta">Android 11 or later · arm64 and x86_64</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="gateways">
+          <div class="wrap wrap-wide split split-flip">
+            <div class="split-copy">
+              <span class="tag" aria-hidden="true">Gateways</span>
+              <h2>Send a task from Slack or Discord</h2>
+              <p>
+                Connect your chat app in Settings. Send a request, approve a command, and get the result in the same conversation.
+              </p>
+            </div>
+            <div class="gateways-wrap">
+              <ul class="gateways" aria-label="Chat apps">
+              <li><span>Telegram</span>
+              </li>
+              <li><span>Discord</span>
+              </li>
+              <li><span>Slack</span>
+              </li>
+              <li><span>Signal</span>
+              </li>
+              <li><span>Matrix</span>
+              </li>
+              <li><span>Mattermost</span>
+              </li>
+              <li><span>QQ</span>
+              </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="setup">
+          <div class="wrap wrap-wide split split-flip">
+            <div class="split-copy">
+              <h2>Import tasks from existing tools</h2>
+              <ol class="steps" aria-label="Setup steps">
+                <li>
+                  <span class="step-dot" aria-hidden="true">1</span>
+                  <span><b>Agents.</b> Patchwork uses your existing CLI logins.</span>
+                </li>
+                <li>
+                  <span class="step-dot" aria-hidden="true">2</span>
+                  <span><b>Imports.</b> Choose the conversations you want to import.</span>
+                </li>
+                <li>
+                  <span class="step-dot" aria-hidden="true">3</span>
+                  <span><b>Projects.</b> Open the folder that holds your code.</span>
+                </li>
+                <li>
+                  <span class="step-dot" aria-hidden="true">4</span>
+                  <span><b>First task.</b> Pick an agent and describe the change.</span>
+                </li>
+              </ol>
+            </div>
           </div>
         </section>
 
@@ -850,10 +375,11 @@
              before a release that touches this section; these products change often. -->
         <section class="section" id="compare">
           <div class="wrap">
-            <header class="section-head reveal">
-              <h2>How Patchwork compares</h2>
+            <header class="section-head">
+              <h2>Compare desktop apps</h2>
+              <p>Last checked in November 2026.</p>
             </header>
-            <div class="compare reveal" role="region" aria-label="Comparison table" tabindex="0">
+            <div class="compare" role="region" aria-label="Comparison table" tabindex="0">
               <table>
                 <thead>
                   <tr>
@@ -861,7 +387,7 @@
                     <th scope="col" class="is-us">Patchwork</th>
                     <th scope="col">Claude desktop app</th>
                     <th scope="col">Codex app</th>
-                    <th scope="col">Cursor</th>
+                    <th scope="col">Grok Build</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -886,7 +412,7 @@
                     <th scope="row">Imports chats from</th>
                     <td>Claude Code, Codex, Gemini CLI, OpenCode</td>
                     <td>Earlier Claude installs</td>
-                    <td>Claude Code, Claude Cowork, Cursor (last 30 days)</td>
+                    <td>Claude Code, Claude Cowork, Grok Build (last 30 days)</td>
                     <td>Not documented</td>
                   </tr>
                   <tr class="group">
@@ -904,7 +430,7 @@
                     <td>None</td>
                     <td>Claude account</td>
                     <td>ChatGPT account</td>
-                    <td>Cursor account</td>
+                    <td>Grok Build account</td>
                   </tr>
                   <tr>
                     <th scope="row">Price</th>
@@ -988,40 +514,40 @@
         <!-- FAQ: keep in step with the FAQPage data in the head. -->
         <section class="section" id="faq">
           <div class="wrap">
-            <header class="section-head reveal">
-              <h2>Questions</h2>
+            <header class="section-head">
+              <h2>Before you download</h2>
             </header>
-            <div class="faq reveal">
+            <div class="faq">
               <details class="faq-item">
-                <summary><h3>Is Patchwork free?</h3></summary>
+                <summary><h3>Is Patchwork free?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Yes. Patchwork is free and open source under the MIT License. You pay only for the agent subscriptions or API usage you already have.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Which coding agents does Patchwork support?</h3></summary>
+                <summary><h3>Which coding agents does Patchwork support?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Claude Code, Codex, Antigravity and OpenCode, through each CLI&#39;s own sign-in. Without a CLI, add an API key for DeepSeek or any OpenAI-compatible endpoint and use the built-in agent.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Do I need an account?</h3></summary>
-                <p>No. There is no Patchwork account, no proxy and no telemetry. Requests go straight from your computer to your provider.</p>
+                <summary><h3>Do I need an account?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>No. You can use your existing provider login or API key without creating a Patchwork account.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Can I control what an agent does without asking?</h3></summary>
+                <summary><h3>Can I control what an agent does without asking?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Yes. Each task runs in one of four modes: supervised, auto-accept edits, auto, or full access. When an agent needs permission, it asks in the chat, and you can set rules for which commands it may run.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Can I bring my old conversations?</h3></summary>
+                <summary><h3>Can I bring my old conversations?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Yes. Patchwork imports past chats from Claude Code, Codex, the Gemini CLI and OpenCode, so you can carry on where you left off.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Which systems does it run on?</h3></summary>
+                <summary><h3>Which systems does it run on?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Linux (x86-64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Is there a phone app?</h3></summary>
+                <summary><h3>Is there a phone app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>Yes, for Android 11 or later. Download the APK, then scan the QR code in Settings → Devices on your computer. On the same network, the app shows your chats as they run, sends messages and answers approvals.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Why does my system warn me the first time I open it?</h3></summary>
+                <summary><h3>Why does my system warn me the first time I open it?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
                 <p>The downloads are not signed with a developer certificate. On Windows, choose More info, then Run anyway. On macOS, drag Patchwork to Applications, Control-click it and choose Open.</p>
               </details>
             </div>
@@ -1031,13 +557,14 @@
         <!-- Download -->
         <section class="section" id="download">
           <div class="wrap">
-            <header class="section-head reveal">
+            <header class="section-head">
+              <canvas class="particle-cube finale" aria-hidden="true"></canvas>
               <h2>Get Patchwork</h2>
               <p>Free and open source, for macOS, Windows and Linux, with an app for Android phones.</p>
             </header>
 
             <div class="downloads">
-              <article class="dl reveal">
+              <article class="dl">
                 <h3>Linux</h3>
                 <p class="dl-file">Patchwork_amd64.AppImage</p>
                 <p class="dl-note">x86-64. Make it executable, then run it.</p>
@@ -1050,7 +577,7 @@
                 >
               </article>
 
-              <article class="dl reveal">
+              <article class="dl">
                 <h3>Windows</h3>
                 <p class="dl-file">Patchwork_x64.exe</p>
                 <p class="dl-note">x64. Nothing to install: run it from wherever you keep it.</p>
@@ -1062,7 +589,7 @@
                 >
               </article>
 
-              <article class="dl reveal">
+              <article class="dl">
                 <h3>macOS</h3>
                 <p class="dl-file">Patchwork_aarch64.dmg</p>
                 <p class="dl-note">Apple silicon. Open it and drag Patchwork to Applications.</p>
@@ -1074,7 +601,7 @@
                 >
               </article>
 
-              <article class="dl reveal">
+              <article class="dl">
                 <h3>Android</h3>
                 <p class="dl-file">Patchwork_android.apk</p>
                 <p class="dl-note">Android 11 or later. Pairs with Patchwork on your computer.</p>
@@ -1091,16 +618,12 @@
       </main>
 
       <footer class="footer">
-        <div class="wrap footer-inner">
-          <div class="footer-brand">
-            <img class="brand-mark" src="favicon.svg" alt="" width="20" height="20" />
-            <span>Patchwork</span>
-          </div>
+        <div class="footer-inner">
           <nav class="footer-links" aria-label="Pages">
-            <a href="claude-code/">Claude Code<sup>™</sup></a>
-            <a href="codex/">Codex<sup>™</sup></a>
-            <a href="antigravity/">Antigravity<sup>™</sup></a>
-            <a href="opencode/">OpenCode<sup>™</sup></a>
+            <a href="claude-code/index.html">Claude Code<sup>™</sup></a>
+            <a href="codex/index.html">Codex<sup>™</sup></a>
+            <a href="antigravity/index.html">Antigravity<sup>™</sup></a>
+            <a href="opencode/index.html">OpenCode<sup>™</sup></a>
           </nav>
           <p class="footer-line">
             © <span data-year>2026</span> Patchwork · MIT License ·
