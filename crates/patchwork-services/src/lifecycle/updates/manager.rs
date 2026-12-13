@@ -12,7 +12,7 @@ use super::status::{ReleaseNotes, UpdateState, UpdateStatus};
 use crate::lifecycle::restart::{self, RestartResult};
 
 const FIRST_CHECK: Duration = Duration::from_secs(30);
-const TICK: Duration = Duration::from_secs(30);
+const TICK: Duration = Duration::from_secs(60);
 
 type Listener = Box<dyn Fn() + Send + Sync>;
 

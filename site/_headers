@@ -4,5 +4,8 @@
   X-Frame-Options: DENY
   Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'
 
+/latest.txt
+  Cache-Control: no-cache
+
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
