@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::component::Sizable as _;
+use gpui::component::{Sizable as _, WindowExt as _};
 use gpui::component::attachment::{
     Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
@@ -47,8 +47,11 @@ pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -
     } else {
         AttachmentMedia::new().child(icon(name, 13.).text_color(muted))
     };
-    Chip::new()
-        .id(ElementId::Name(id.into()))
+    let mut chip = Chip::new();
+    if a.kind == AttachmentKind::Image || drawable(&a.path) {
+        chip = chip.on_click(preview_image(a));
+    }
+    chip.id(ElementId::Name(id.into()))
         .small()
         .tooltip(a.path.clone())
         .media(media)
@@ -57,4 +60,26 @@ pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -
                 .title(AttachmentTitle::new(a.name.clone()))
                 .description(AttachmentDescription::new(name.kebab_name().to_uppercase())),
         )
+}
+
+pub fn preview_image(
+    a: &Attachment,
+) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + use<> {
+    let path = PathBuf::from(&a.path);
+    let title = a.name.clone();
+    move |_, window, cx| {
+        cx.stop_propagation();
+        let path = path.clone();
+        let title = title.clone();
+        window.open_dialog(cx, move |dialog, window, _| {
+            let viewport = window.viewport_size();
+            dialog.title(title.clone()).w(viewport.width * 0.8).child(
+                img(path.clone())
+                    .w_full()
+                    .h(viewport.height * 0.65)
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(|| gpui::div().child("Image unavailable").into_any_element()),
+            )
+        });
+    }
 }
