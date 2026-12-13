@@ -104,7 +104,22 @@ pub fn render(
         .filter(|c| filter.is_none_or(|f| c.uses.iter().any(|u| u.client == f)))
         .map(|c| (c, matches(c)))
         .filter(|(c, m)| {
-            query.is_empty() || c.name.to_lowercase().contains(&query) || !m.is_empty()
+            query.is_empty()
+                || !m.is_empty()
+                || [c.name.as_str(), c.target.as_str(), c.status]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&query))
+                || c.uses.iter().any(|u| {
+                    [
+                        u.client.label(),
+                        u.file.as_str(),
+                        u.status,
+                        u.scope.as_deref().unwrap_or_default(),
+                        u.error.as_deref().unwrap_or_default(),
+                    ]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&query))
+                })
         })
         .collect();
 

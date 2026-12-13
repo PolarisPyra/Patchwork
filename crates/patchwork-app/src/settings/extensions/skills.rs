@@ -2,22 +2,24 @@
 //! skills in it, kept up to date as it changes.
 
 use std::sync::Arc;
-use patchwork_ui::switch;
+use patchwork_ui::{Choice, fill_menu, switch};
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::button::ButtonVariants as _;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{AnyElement, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*};
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::extensions::skills::{self, Skill};
+use patchwork_client::local::core::extensions::skills::{self, Skill, Source};
 
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, letter_badge, token_row};
+use crate::settings::controls::{Section, token_row};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::theme;
 
 use patchwork_ui::icons::icon;
 
-use patchwork_ui::chat::{sigils::SigilKind, sigils::default_sigil};
+use patchwork_ui::chat::sigils::SigilKind;
 use crate::settings::extensions::{empty, example, filter_select};
 
 /// How a skills folder is laid out: one folder per skill, named like the skill, with its SKILL.md
@@ -115,12 +117,12 @@ impl SettingsDialog {
     }
 
     fn toggle_skill(&mut self, name: String, on: bool, cx: &mut Context<Self>) {
-        if let Some(skill) = self
+        for skill in self
             .extensions
             .skills
             .iter_mut()
             .flatten()
-            .find(|s| s.name == name)
+            .filter(|s| s.name == name)
         {
             skill.enabled = on;
         }
@@ -136,6 +138,56 @@ impl SettingsDialog {
     }
 }
 
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Patchwork => "Patchwork",
+        Source::Claude => "Claude",
+        Source::Agents => "Shared (.agents)",
+        Source::Codex => "Codex",
+    }
+}
+
+fn definitions(skill: &Skill, cx: &Context<SettingsDialog>) -> AnyElement {
+    let source = source_name(skill.source);
+    let label = if skill.conflicts.is_empty() {
+        source.to_owned()
+    } else {
+        format!("{source} · Name conflict")
+    };
+    let edit = |source: Source, path: String| {
+        let this = cx.entity().downgrade();
+        let detail = path.clone();
+        Choice::new(
+            format!("Open {} definition", source_name(source)),
+            move |_, cx| {
+                let _ = this.update(cx, |d, cx| d.edit_file(&path, cx));
+            },
+        )
+        .detail(detail)
+    };
+    let mut items = vec![edit(skill.source, skill.path.clone())];
+    items.extend(
+        skill
+            .conflicts
+            .iter()
+            .map(|(source, path)| edit(*source, path.clone())),
+    );
+    patchwork_ui::button(SharedString::from(format!("skill-source-{}", skill.path)))
+        .ghost()
+        .accessibility_label(format!("{} definitions, {label}", skill.name))
+        .tooltip(
+            skill
+                .description
+                .clone()
+                .unwrap_or_else(|| skill.path.clone()),
+        )
+        .child(label)
+        .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, window, cx| {
+            fill_menu(menu, &items, window, cx)
+        })
+        .into_any_element()
+}
+
 pub fn render(
     d: &mut SettingsDialog,
     window: &mut Window,
@@ -149,6 +201,7 @@ pub fn render(
     let dir = skills::dir(&d.settings);
     let custom_dir = d.settings.skills_dir.is_some();
     let filter = d.extensions.skill_filter;
+    let sigil = d.sigils(cx).of(SigilKind::Skills);
     let typed = d.extensions.skill_query.clone();
     let query = typed.trim().to_lowercase();
     let on = all.iter().filter(|s| s.enabled).count();
@@ -157,9 +210,19 @@ pub fn render(
         .filter(|s| {
             filter.is_none_or(|f| s.enabled == f)
                 && (query.is_empty()
-                    || format!("{} {}", s.name, s.description.as_deref().unwrap_or(""))
-                        .to_lowercase()
-                        .contains(&query))
+                    || [
+                        s.name.as_str(),
+                        s.description.as_deref().unwrap_or_default(),
+                        source_name(s.source),
+                        &s.path,
+                    ]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&query))
+                    || s.conflicts.iter().any(|(source, path)| {
+                        "name conflict".contains(&query)
+                            || path.to_lowercase().contains(&query)
+                            || source_name(*source).to_lowercase().contains(&query)
+                    }))
         })
         .collect();
 
@@ -206,8 +269,8 @@ pub fn render(
     let rows: Vec<AnyElement> = shown
         .iter()
         .map(|skill| {
-            let (path, name, enabled) = (skill.path.clone(), skill.name.clone(), skill.enabled);
-            let label = format!("{}{}", default_sigil(SigilKind::Skills), skill.name);
+            let (name, enabled) = (skill.name.clone(), skill.enabled);
+            let label = format!("{sigil}{}", skill.name);
             div()
                 .flex()
                 .min_w_0()
@@ -216,24 +279,15 @@ pub fn render(
                 .px_4()
                 .py_2p5()
                 .when(!enabled, |row| row.opacity(0.55))
-                .child(letter_badge(&skill.name, 24., &t))
                 .child(
                     div().min_w_0().flex_1().child(
                         div()
                             .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .child(label.clone()),
                     ),
                 )
-                .child(
-                    patchwork_ui::action_button(SharedString::from(format!(
-                        "skill-edit-{}",
-                        skill.path
-                    )))
-                    .accessibility_label(format!("Edit {}", skill.name))
-                    .child("Edit")
-                    .on_click(cx.listener(move |d, _, _, cx| d.edit_file(&path, cx))),
-                )
+                .child(definitions(skill, cx))
                 .child(
                     switch(
                         SharedString::from(format!("skill-on-{}", skill.path)),

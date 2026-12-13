@@ -50,11 +50,24 @@ pub(super) fn reply_step(
             div()
                 .when(part.start == 0, gpui::Styled::pt_0p5)
                 .when(part.end >= text.len(), gpui::Styled::pb_2)
-                .child(markdown_part(
-                    text.get(part.clone()).unwrap_or_default(),
-                    key,
-                    part.start > 0,
-                ))
+                .child({
+                    let body = markdown_part(
+                        text.get(part.clone()).unwrap_or_default(),
+                        key,
+                        part.start > 0,
+                    );
+                    if w.composer_shown() {
+                        let composer = w.composer.downgrade();
+                        body.on_code_reply(move |code, lang, window, cx| {
+                            if let Some(target) = composer.upgrade() {
+                                target
+                                    .update(cx, |draft, cx| draft.add_code(code, lang, window, cx));
+                            }
+                        })
+                    } else {
+                        body
+                    }
+                })
         }
         Step::Plan(text) => div().pb_2().child(proposed_plan::proposed_plan(
             w,
@@ -100,6 +113,8 @@ fn work_strip(
 ) -> Div {
     let key = work_group_key(m, entries);
     let open = w.transcript.open_work.contains(&key);
+    let compact = AppState::get(cx).settings.compact_tools;
+    let active = entries.iter().any(entry_active);
     let toggle = {
         let key = key.clone();
         cx.listener(move |w, _: &gpui::ClickEvent, _, cx| {
@@ -110,15 +125,46 @@ fn work_strip(
             cx.notify();
         })
     };
+    let tools = entries
+        .iter()
+        .filter(|e| matches!(e, Entry::Tool(_)))
+        .count();
+    if compact && !open && !active {
+        let summary = work_heading(tools, entries.len());
+        let last_label = entries.last().map(entry_label);
+        return div()
+            .when(part.start == 0, gpui::Styled::pt_0p5)
+            .when(part.end >= entries.len(), gpui::Styled::pb_1)
+            .child(
+                div()
+                    .id(SharedString::from(format!("{key}-compact")))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .text_size(px(fs_xs()))
+                    .text_color(t.text_subtle)
+                    .hover(|s| s.text_color(t.text_muted))
+                    .on_click(toggle)
+                    .child(icon(IconName::CaretRight, 12.))
+                    .child(div().flex_none().child(summary))
+                    .children(last_label.map(|label| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(font_mono())
+                            .text_color(t.text_muted)
+                            .child(format!("· {label}"))
+                    })),
+            );
+    }
     let (head_click, strip_click) = if open {
         (Some(toggle), None)
     } else {
         (None, Some(toggle))
     };
-    let tools = entries
-        .iter()
-        .filter(|e| matches!(e, Entry::Tool(_)))
-        .count();
     let heading = (part.start == 0).then(|| {
         div()
             .id(SharedString::from(format!("{key}-heading")))

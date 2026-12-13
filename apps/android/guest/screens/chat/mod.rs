@@ -15,7 +15,7 @@ mod projects;
 mod rail;
 mod talk;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, Global, Subscription};
@@ -89,6 +89,13 @@ pub(crate) enum Sheet {
     },
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct SavedDraft {
+    pub(crate) draft: String,
+    pub(crate) files: Vec<Picked>,
+    pub(crate) picked_chats: Vec<(String, String)>,
+}
+
 /// What the screen keeps between frames.
 #[derive(Debug, Default)]
 #[expect(
@@ -107,6 +114,7 @@ pub(crate) struct State {
     pub(crate) next_file: u64,
     /// The chats mentioned with their sigil, by name and id.
     pub(crate) picked_chats: Vec<(String, String)>,
+    pub(crate) drafts: HashMap<Option<String>, SavedDraft>,
     /// The tool runs and outputs opened, by key.
     pub(crate) open: BTreeSet<String>,
     pub(crate) working_open: bool,
@@ -132,10 +140,8 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Forgets what was open for the last chat and follows `chat`, keeping the draft when
-    /// `keep_draft`.
     fn follow(&mut self, chat: Option<String>, keep_draft: bool) {
-        self.chat = chat;
+        let previous = std::mem::replace(&mut self.chat, chat);
         self.open.clear();
         self.working_open = false;
         self.plan_open = false;
@@ -146,10 +152,28 @@ impl State {
         self.from = None;
         self.older = 0;
         self.scroll_end += 1;
-        if !keep_draft {
-            self.draft.clear();
-            self.files.clear();
-            self.picked_chats.clear();
+        if !keep_draft && previous != self.chat {
+            if self.draft.is_empty() && self.files.is_empty() && self.picked_chats.is_empty() {
+                self.drafts.remove(&previous);
+            } else {
+                self.drafts.insert(
+                    previous,
+                    SavedDraft {
+                        draft: std::mem::take(&mut self.draft),
+                        files: std::mem::take(&mut self.files),
+                        picked_chats: std::mem::take(&mut self.picked_chats),
+                    },
+                );
+            }
+            if let Some(saved) = self.drafts.remove(&self.chat) {
+                self.draft = saved.draft;
+                self.files = saved.files;
+                self.picked_chats = saved.picked_chats;
+            } else {
+                self.draft.clear();
+                self.files.clear();
+                self.picked_chats.clear();
+            }
             self.voice_base = None;
             self.seq += 1;
         }

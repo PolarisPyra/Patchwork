@@ -59,6 +59,35 @@ pub(super) fn provider_of(item: &ModelOption) -> Option<String> {
 }
 
 impl Composer {
+    pub(super) fn recent_models(&self, agents: &[AgentKind], cx: &gpui::App) -> Vec<ModelRow> {
+        if agents.len() < 2 {
+            return Vec::new();
+        }
+        let mut usage = std::collections::HashMap::new();
+        for chat in patchwork_client::AppState::get(cx).chats.iter() {
+            if chat.archived_at.is_some() || !agents.contains(&chat.agent) {
+                continue;
+            }
+            if let Some(message) = chat.messages.last() {
+                let last = usage
+                    .entry((chat.agent, chat.model.as_deref()))
+                    .or_insert(0);
+                *last = (*last).max(message.created_at);
+            }
+        }
+        let mut recent: Vec<_> = agents
+            .iter()
+            .flat_map(|&kind| self.rows_of(kind))
+            .filter(|row| !self.favorites.contains(&row.key) && !row.item.is_legacy)
+            .filter_map(|row| {
+                let last = *usage.get(&(row.kind, row.item.id.as_deref()))?;
+                Some((last, row))
+            })
+            .collect();
+        recent.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
+        recent.into_iter().take(5).map(|(_, row)| row).collect()
+    }
+
     /// `kind`'s models, its CLI default first and its legacy models last.
     pub(super) fn rows_of(&self, kind: AgentKind) -> Vec<ModelRow> {
         let mut rows: Vec<ModelRow> = self
@@ -85,8 +114,7 @@ impl Composer {
             .collect()
     }
 
-    /// Stars the model with `key`, or unstars it, and saves the list off the UI thread.
-    pub(super) fn toggle_favorite(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_favorite(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(i) = self.favorites.iter().position(|f| f == key) {
             self.favorites.remove(i);
         } else {
@@ -96,6 +124,32 @@ impl Composer {
         let favorites = self.favorites.clone();
         cx.background_spawn(async move { save_favorites(&core, &favorites) })
             .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn model_catalog(
+        &self,
+        cx: &gpui::App,
+    ) -> (Vec<ModelRow>, Vec<String>, AgentKind, Option<String>) {
+        let picks = self.picks(cx);
+        let agents = picker_agents(
+            &crate::chat::composer::draft::offered(picks.agent, cx),
+            picks.agent,
+        );
+        let rows = agents
+            .into_iter()
+            .flat_map(|kind| self.rows_of(kind))
+            .collect();
+        (rows, self.favorites.clone(), picks.agent, picks.model)
+    }
+
+    pub(crate) fn select_model(
+        &mut self,
+        kind: AgentKind,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit(crate::chat::composer::menus::Pick::Model(kind, model), cx);
         cx.notify();
     }
 }

@@ -10,7 +10,7 @@ use gpui::{
     Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, Window, div, prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md};
+use patchwork_ui::{Theme, fs_md, radius_lg};
 use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::{Choice, fill_menu, menu_shape};
@@ -60,6 +60,7 @@ impl Composer {
                 let agents = offered(picks.agent, cx);
                 self.reload_bare_models(&picker_agents(&agents, picks.agent), cx);
             }
+            Menu::Attach => self.load_prompts(cx),
             Menu::Agent => self.load_roles(cx),
             _ => {}
         }
@@ -402,7 +403,7 @@ pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &
         .min_w_0()
         .pl_2p5()
         .pr_2()
-        .rounded(px(10.))
+        .rounded(px(radius_lg()))
         .text_color(t.text)
         .child(
             row.size_full()

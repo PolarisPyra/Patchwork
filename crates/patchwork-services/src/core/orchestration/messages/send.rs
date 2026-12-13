@@ -301,6 +301,13 @@ impl Core {
         queue: bool,
         from: Option<(Platform, &str)>,
     ) -> Result<Message, Error> {
+        let _span = tracing::debug_span!(
+            "core.send_message",
+            chat_id = %chat_id,
+            queue,
+            attachments = attachments.len(),
+        )
+        .entered();
         self.back_before_sending(&chat_id);
         let msg = self.deliver(
             &chat_id,
