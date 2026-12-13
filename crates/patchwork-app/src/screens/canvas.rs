@@ -158,6 +158,20 @@ impl Workspace {
     fn on_canvas(&mut self, _: gpui::Entity<Canvas>, event: &CanvasEvent, cx: &mut Context<Self>) {
         match event {
             CanvasEvent::Close => self.close_canvas(cx),
+            CanvasEvent::LayoutChanged => {
+                let mode = cx.default_global::<crate::canvas::Layout>().0;
+                let value = if mode == gpui::component::diff::DiffMode::Split {
+                    "split"
+                } else {
+                    "unified"
+                };
+                if let Err(error) = self.core.set_state(crate::canvas::LAYOUT_KEY, value) {
+                    patchwork_client::AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't save diff layout. {error}")),
+                    );
+                }
+            }
             CanvasEvent::GitChanged => self.load_git(cx),
             CanvasEvent::Review { project, text } => self.send_review(project, text.clone(), cx),
         }
