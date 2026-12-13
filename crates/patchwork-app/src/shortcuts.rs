@@ -61,6 +61,84 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn open_attention_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialogs.read(cx).attention_inbox.is_some() {
+            window.close_dialog(cx);
+            self.dialogs_mut(cx, |d| d.attention_inbox = None);
+            cx.notify();
+            return;
+        }
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let inbox =
+            cx.new(|cx| crate::dialogs::attention_inbox::AttentionInboxDialog::new(window, cx));
+        let inbox_refresh = inbox.clone();
+        cx.subscribe_in(
+            &inbox,
+            window,
+            move |this,
+                  _,
+                  event: &crate::dialogs::attention_inbox::AttentionInboxEvent,
+                  window,
+                  cx| {
+                match event {
+                    crate::dialogs::attention_inbox::AttentionInboxEvent::OpenChat(id) => {
+                        let id = id.clone();
+                        window.close_dialog(cx);
+                        this.dialogs_mut(cx, |d| d.attention_inbox = None);
+                        this.reveal_chat(&id, cx);
+                        cx.notify();
+                    }
+                    crate::dialogs::attention_inbox::AttentionInboxEvent::RespondApproval {
+                        chat_id,
+                        approval_id,
+                        allow,
+                    } => {
+                        if let Err(e) = this.core.chats().answer(
+                            chat_id,
+                            approval_id,
+                            *allow,
+                            std::collections::HashMap::new(),
+                            None,
+                        ) {
+                            log::warn!(error:% = e; "could not answer the approval: {{error}}");
+                        }
+                        this.reload(cx);
+                        inbox_refresh.update(
+                            cx,
+                            crate::dialogs::attention_inbox::AttentionInboxDialog::refresh,
+                        );
+                    }
+                }
+            },
+        )
+        .detach();
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * 0.12;
+        let body = inbox.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let closed = workspace.clone();
+            dialog
+                .w(px(crate::dialogs::attention_inbox::WIDTH))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        this.dialogs_mut(cx, |d| d.attention_inbox = None);
+                        cx.notify();
+                    });
+                })
+        });
+        window.focus(&inbox.focus_handle(cx), cx);
+        self.dialogs_mut(cx, |d| d.attention_inbox = Some(inbox));
+        cx.notify();
+    }
+
     pub fn open_model_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.composer_shown() {
             return;
@@ -245,6 +323,7 @@ impl Workspace {
                 crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
             }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::AttentionInbox) => self.open_attention_inbox(window, cx),
             Some(Action::SwitchModel) => self.open_model_switcher(window, cx),
             Some(Action::ToggleCompactTools) => self.toggle_compact_tools(cx),
             Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),

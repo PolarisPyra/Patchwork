@@ -31,6 +31,7 @@ pub enum Action {
     ExportChatMarkdown(String),
     CopyChatMarkdown(String),
     ToggleTheme,
+    AttentionInbox,
     SwitchModel,
     OpenSettings,
     PromptHistory,
