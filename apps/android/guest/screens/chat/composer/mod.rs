@@ -15,7 +15,7 @@ use crate::shared::{TOUCH};
 use super::chips::{with_chips};
 use super::{commands, mention, talk};
 use crate::shell::{Shell};
-use crate::ui::{Ui as _, col, color, input, row, spacer};
+use crate::ui::{Ui as _, col, color, input, row};
 
 use attach::{files};
 use dock::{frame_head};
@@ -118,7 +118,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .collect();
     let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
-        let beside = SIDE + DISC * 2.0 + TEXT_GAP;
+        let beside = SIDE + DISC * 2.0 + 6.0 + TEXT_GAP;
         let above = ((ROW - LINE) / 2.0).max(0.0);
         field
             .min_h(ROW)
@@ -140,24 +140,32 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .as_deref()
         .and_then(|id| session.chats.find(id))
         .is_some_and(|chat| chat.goal_running);
+    let mut left = row()
+        .with_key("controls-left")
+        .align("center")
+        .gap(6.0)
+        .shrink(1.0)
+        .with_child(add_button(cx));
+    if !pill && let Some(chip) = model_chip(cx) {
+        left = left.with_child(chip);
+    }
+    if !pill && let Some(chip) = effort_chip(cx) {
+        left = left.with_child(chip);
+    }
+    let mut right = row().with_key("controls-right").align("center").gap(6.0);
+    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
+        right = right.with_child(voice_button(state, cx));
+    }
+    right = right.with_child(send_button(state, goal, cx));
     let mut controls = row()
         .with_key("controls")
         .min_h(ROW)
         .align("center")
+        .justify("between")
         .pad_h(SIDE)
-        .gap(8.0)
-        .with_child(add_button(cx));
-    if !pill && let Some(chip) = model_chip(cx) {
-        controls = controls.with_child(chip);
-    }
-    if !pill && let Some(chip) = effort_chip(cx) {
-        controls = controls.with_child(chip);
-    }
-    controls = controls.with_child(spacer().with_key("controls-spacer"));
-    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
-        controls = controls.with_child(voice_button(state, cx));
-    }
-    controls = controls.with_child(send_button(state, goal, cx));
+        .gap(6.0)
+        .with_child(left)
+        .with_child(right);
     if pill {
         controls = controls
             .absolute()
