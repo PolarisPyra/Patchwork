@@ -111,16 +111,17 @@ impl Composer {
             .or_else(|| chat.and_then(patchwork_client::local::core::chats::Chat::context_window));
         let limit = if effective > 0 { Some(effective) } else { full };
         // How full the context is against where it compacts, as the footer's ring.
-        let context = limit.map(|limit| {
-            let tokens = chat
-                .and_then(patchwork_client::local::core::chats::Chat::current_context)
-                .unwrap_or(0);
+        let context = limit.filter(|&n| n > 0).and_then(|limit| {
+            let tokens = chat?.current_context()?;
+            let used = tokens as f32 / limit as f32;
             let detail = format!(
-                "Context: {} of {} tokens before it compacts",
+                "{} of {} tokens used ({:.0}%). {} remaining before compaction",
                 format_tokens(tokens),
                 format_tokens(limit),
+                used * 100.,
+                format_tokens(limit.saturating_sub(tokens)),
             );
-            (tokens as f32 / limit as f32, tokens, detail)
+            Some((used.clamp(0., 1.), tokens, detail))
         });
         let busy = chat.is_some_and(patchwork_client::local::core::chats::Chat::is_busy);
         if working != self.was_working {

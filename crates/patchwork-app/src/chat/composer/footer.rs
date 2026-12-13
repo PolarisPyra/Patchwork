@@ -291,17 +291,19 @@ impl Composer {
                 t,
                 cx,
             )
+            .tooltip(detail.clone())
             .h(px(DISC))
             .px_2()
             .text_color(t.text_muted),
             None => chip(
                 "compact",
-                format!("Compact at: {compact}"),
+                format!("Context usage unavailable. Compact at {compact}"),
                 icon(IconName::ArrowsInSimple, 14.).into_any_element(),
                 compact.clone(),
                 t,
                 cx,
-            ),
+            )
+            .tooltip(format!("Context usage unavailable. Compact at {compact}")),
         };
         self.chip_with_menu(
             Menu::Compact,
