@@ -90,7 +90,7 @@ pub fn models() -> Vec<ClaudeModel> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    entries
+    let mut catalogs: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
             let text = std::fs::read_to_string(entry.path()).ok()?;
@@ -101,11 +101,46 @@ pub fn models() -> Vec<ClaudeModel> {
                 .get("fetchedAt")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
-            Some(((terminal, fetched), catalog))
+            let models = parse_models(&catalog);
+            (!models.is_empty()).then_some(((terminal, fetched), models))
         })
-        .max_by_key(|(rank, _)| *rank)
-        .map(|(_, catalog)| parse_models(&catalog))
-        .unwrap_or_default()
+        .collect();
+    catalogs.sort_by_key(|(rank, _)| *rank);
+    let Some(((terminal, _), mut models)) = catalogs.pop() else {
+        return Vec::new();
+    };
+    for model in &mut models {
+        if model.name == model.id
+            && model.context_window.is_none()
+            && let Some(details) = catalogs
+                .iter()
+                .rev()
+                .filter(|((cc, _), _)| *cc == terminal)
+                .flat_map(|(_, rows)| rows)
+                .find(|row| row.id == model.id && row.context_window.is_some())
+        {
+            model.clone_from(details);
+        }
+    }
+    models
+}
+
+pub fn refresh_catalog() {
+    if let Some(bin) = binary() {
+        let _ = crate::providers::core::probe_at(
+            &bin,
+            &[
+                "-p",
+                "--safe-mode",
+                "--no-session-persistence",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+        );
+    }
 }
 
 /// Parses a cached catalog: `{ "catalog": { "config": { "models": [ … ] } } }`.

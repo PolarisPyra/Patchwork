@@ -223,6 +223,18 @@ impl Composer {
             }),
             // The caret moving changes the word a menu is for.
             cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.observe_global::<patchwork_client::local::ModelRefresh>(|this: &mut Self, cx| {
+                let mut changed = false;
+                for (kind, models) in &cx.global::<patchwork_client::local::ModelRefresh>().0 {
+                    if this.models.get(kind) != Some(models) {
+                        this.models.insert(*kind, models.clone());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    cx.notify();
+                }
+            }),
             cx.observe_global::<AppState>(|this: &mut Self, cx| {
                 let (clis, api_providers) = {
                     let state = AppState::get(cx);
