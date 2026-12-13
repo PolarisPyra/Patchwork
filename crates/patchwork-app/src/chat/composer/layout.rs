@@ -2,14 +2,12 @@
 //! and inside it a lighter card holding the attachments, the draft and the footer.
 
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use patchwork_client::AppState;
 use gpui::{
-    Animation, AnimationExt as _, Bounds, ExternalPaths, Focusable, KeyDownEvent, LineCap,
-    LineJoin, MouseButton, PathBuilder, PathStyle, Pixels, Point, Role, SharedString,
-    StrokeOptions, Window, canvas, div, ease_out_quint, hsla, point, prelude::*, px,
+    Animation, AnimationExt as _, ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role,
+    SharedString, Window, canvas, div, ease_out_quint, prelude::*, px,
 };
 use gpui::component::menu::ContextMenuExt as _;
 use patchwork_ui::editor::{Paste, TextArea};
@@ -30,167 +28,10 @@ use super::workspace_row::WorkspaceState;
 use patchwork_ui::chat::attachment_chip;
 use crate::chat::host::ChatEvent;
 
-/// The height of a line of the draft: the web's 15px at `leading-[1.45]`.
-const LINE: f32 = 22.;
 /// The widest the composer grows, as the web's `max-w-[760px]`.
 pub(crate) const MAX_W: f32 = 760.;
 const CHIP_ENTER: Duration = Duration::from_millis(180);
 const CHIP_RISE: f32 = 6.;
-const COMPOSER_RADIUS: f32 = 16.;
-const GOAL_RADIUS: f32 = COMPOSER_RADIUS - 1.;
-const GOAL_SEGMENTS: usize = 96;
-const GOAL_CURVE_STEPS: usize = 8;
-const GOAL_LAP: f32 = 8.;
-const GOAL_STROKE: f32 = 2.;
-const GOAL_SATURATION: f32 = 0.78;
-const GOAL_LIGHTNESS: f32 = 0.72;
-
-fn goal_edge(bounds: Bounds<Pixels>, distance: f32) -> Point<Pixels> {
-    let x = f32::from(bounds.origin.x) + 1.;
-    let y = f32::from(bounds.origin.y) + 1.;
-    let width = (f32::from(bounds.size.width) - 2.).max(0.);
-    let height = (f32::from(bounds.size.height) - 2.).max(0.);
-    let radius = GOAL_RADIUS.min(width / 2.).min(height / 2.);
-    let horizontal = width - 2. * radius;
-    let vertical = height - 2. * radius;
-    let arc = std::f32::consts::FRAC_PI_2 * radius;
-    let perimeter = 2. * (horizontal + vertical) + 4. * arc;
-    let mut along = distance.rem_euclid(1.) * perimeter;
-    let corner = |cx: f32, cy: f32, angle: f32| {
-        point(px(cx + radius * angle.cos()), px(cy + radius * angle.sin()))
-    };
-    if along < horizontal {
-        return point(px(x + radius + along), px(y));
-    }
-    along -= horizontal;
-    if along < arc && radius > 0. {
-        return corner(
-            x + width - radius,
-            y + radius,
-            -std::f32::consts::FRAC_PI_2 + along / radius,
-        );
-    }
-    along -= arc;
-    if along < vertical {
-        return point(px(x + width), px(y + radius + along));
-    }
-    along -= vertical;
-    if along < arc && radius > 0. {
-        return corner(x + width - radius, y + height - radius, along / radius);
-    }
-    along -= arc;
-    if along < horizontal {
-        return point(px(x + width - radius - along), px(y + height));
-    }
-    along -= horizontal;
-    if along < arc && radius > 0. {
-        return corner(
-            x + radius,
-            y + height - radius,
-            std::f32::consts::FRAC_PI_2 + along / radius,
-        );
-    }
-    along -= arc;
-    if along < vertical {
-        return point(px(x), px(y + height - radius - along));
-    }
-    along -= vertical;
-    if radius > 0. {
-        return corner(
-            x + radius,
-            y + radius,
-            std::f32::consts::PI + along / radius,
-        );
-    }
-    point(px(x), px(y))
-}
-
-fn goal_border() -> impl IntoElement {
-    static START: OnceLock<Instant> = OnceLock::new();
-    let start = *START.get_or_init(Instant::now);
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let phase = if cx.reduce_motion() {
-                0.
-            } else {
-                window.request_animation_frame();
-                (start.elapsed().as_secs_f32() / GOAL_LAP).fract()
-            };
-            let stroke = |width| {
-                PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
-                    line_width: width,
-                    line_cap: LineCap::Round,
-                    line_join: LineJoin::Round,
-                    ..Default::default()
-                }))
-            };
-            let mut glow = stroke(GOAL_STROKE + 4.);
-            glow.move_to(goal_edge(bounds, 0.));
-            for index in 1..GOAL_SEGMENTS * GOAL_CURVE_STEPS {
-                glow.line_to(goal_edge(
-                    bounds,
-                    index as f32 / (GOAL_SEGMENTS * GOAL_CURVE_STEPS) as f32,
-                ));
-            }
-            glow.close();
-            if let Ok(path) = glow.build() {
-                window.paint_path(
-                    path,
-                    hsla(
-                        (-phase).rem_euclid(1.),
-                        GOAL_SATURATION,
-                        GOAL_LIGHTNESS,
-                        0.16,
-                    ),
-                );
-            }
-            let mut base = stroke(GOAL_STROKE);
-            base.move_to(goal_edge(bounds, 0.));
-            for index in 1..GOAL_SEGMENTS * GOAL_CURVE_STEPS {
-                base.line_to(goal_edge(
-                    bounds,
-                    index as f32 / (GOAL_SEGMENTS * GOAL_CURVE_STEPS) as f32,
-                ));
-            }
-            base.close();
-            if let Ok(path) = base.build() {
-                window.paint_path(
-                    path,
-                    hsla((-phase).rem_euclid(1.), GOAL_SATURATION, GOAL_LIGHTNESS, 1.),
-                );
-            }
-            for index in 0..GOAL_SEGMENTS {
-                let from = index as f32 / GOAL_SEGMENTS as f32;
-                let to = (index + 1) as f32 / GOAL_SEGMENTS as f32;
-                let mut path = stroke(GOAL_STROKE);
-                path.move_to(goal_edge(bounds, from));
-                for step in 1..=GOAL_CURVE_STEPS {
-                    let position = from + (to - from) * step as f32 / GOAL_CURVE_STEPS as f32;
-                    path.line_to(goal_edge(bounds, position));
-                }
-                if let Ok(path) = path.build() {
-                    window.paint_path(
-                        path,
-                        hsla(
-                            (from - phase).rem_euclid(1.),
-                            GOAL_SATURATION,
-                            (GOAL_LIGHTNESS
-                                + 0.08 * (std::f32::consts::TAU * (from - phase)).cos())
-                            .min(1.),
-                            1.,
-                        ),
-                    );
-                }
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_composer(window, cx)
@@ -240,6 +81,7 @@ impl Composer {
             .map(|t| t.slash_commands.clone())
             .unwrap_or_default();
         let chat = host.chat(cx);
+        let has_messages = chat.is_some_and(|chat| !chat.messages.is_empty());
         let goal_pending = chat
             .and_then(|chat| chat.goal.as_ref())
             .is_some_and(|goal| goal_runs(goal.status));
@@ -269,16 +111,17 @@ impl Composer {
             .or_else(|| chat.and_then(patchwork_client::local::core::chats::Chat::context_window));
         let limit = if effective > 0 { Some(effective) } else { full };
         // How full the context is against where it compacts, as the footer's ring.
-        let context = limit.map(|limit| {
-            let tokens = chat
-                .and_then(patchwork_client::local::core::chats::Chat::current_context)
-                .unwrap_or(0);
+        let context = limit.filter(|&n| n > 0).and_then(|limit| {
+            let tokens = chat?.current_context()?;
+            let used = tokens as f32 / limit as f32;
             let detail = format!(
-                "Context: {} of {} tokens before it compacts",
+                "{} of {} tokens used ({:.0}%). {} remaining before compaction",
                 format_tokens(tokens),
                 format_tokens(limit),
+                used * 100.,
+                format_tokens(limit.saturating_sub(tokens)),
             );
-            (tokens as f32 / limit as f32, tokens, detail)
+            Some((used.clamp(0., 1.), tokens, detail))
         });
         let busy = chat.is_some_and(patchwork_client::local::core::chats::Chat::is_busy);
         if working != self.was_working {
@@ -333,6 +176,8 @@ impl Composer {
             "Type your answer…"
         } else {
             match (working, queue_next) {
+                (false, _) if !self.attachments.is_empty() => "What should I do with these files?",
+                (false, _) if has_messages => "What should we change next?",
                 (false, _) => PLACEHOLDER,
                 (true, false) => "Steer the reply…",
                 (true, true) => "Queue the next message…",
@@ -466,12 +311,19 @@ impl Composer {
                 .filter(|_| empty)
                 .map(|_| self.offer_bubble(&t, cx)),
         };
+        let line = (fs_lg() * 1.45).round();
+        let available = (f32::from(window.viewport_size().height) * 0.45).max(line * 2.);
+        let height = if self.expanded {
+            available
+        } else {
+            (line * 13.).min(available)
+        };
         let card = div()
             .relative()
             .flex()
             .flex_col()
             .cursor_text()
-            .rounded(px(COMPOSER_RADIUS))
+            .rounded(px(patchwork_ui::radius_lg()))
             .border_1()
             .border_color(if focused {
                 t.border_strong
@@ -479,7 +331,6 @@ impl Composer {
                 t.border_tint()
             })
             .bg(t.bg_tint())
-            .children(goal_pending.then(goal_border))
             .children(sigil_menu)
             .children(attached)
             .child(
@@ -493,15 +344,15 @@ impl Composer {
                             .when(voice.is_some(), |editor| editor.opacity(0.))
                             .w_full()
                             .min_w_0()
-                            .min_h_11()
-                            .max_h(px(280.))
+                            .min_h(px(if self.expanded { height } else { line * 2. }))
+                            .max_h(px(height))
                             .overflow_y_scroll()
                             .track_scroll(&editor_scroll)
                             .px_3()
                             .pt_2p5()
                             .pb_0p5()
                             .text_size(px(fs_lg()))
-                            .line_height(px(LINE))
+                            .line_height(px(line))
                             // The field is only as tall as its text; a right-click on the box around it
                             // opens the field's Edit menu too.
                             .on_mouse_down(MouseButton::Right, {
@@ -525,21 +376,35 @@ impl Composer {
             .relative()
             .flex()
             .flex_col()
-            .rounded(px(20.))
-            .border_1()
-            .border_color(t.text.opacity(0.055))
+            .rounded(px(patchwork_ui::radius_lg()))
             .bg(t.bg_editor.opacity(0.82))
-            .px(px(3.))
-            .pb(px(3.))
+            .px_1()
+            .pb_1()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let keys = &e.keystroke;
                 let m = &keys.modifiers;
+                if keys.key == "enter"
+                    && m.control
+                    && m.shift
+                    && !m.alt
+                    && !m.platform
+                    && this.editor.focus_handle(cx).is_focused(window)
+                {
+                    this.expanded = !this.expanded;
+                    cx.notify();
+                    return cx.stop_propagation();
+                }
                 if keys.key == "escape" {
                     if this.voice.take().is_some() | this.voice_offer.take().is_some() {
                         cx.notify();
                         return cx.stop_propagation();
                     }
                     if this.sigil_escape(window, cx) {
+                        return cx.stop_propagation();
+                    }
+                    if this.expanded && this.editor.focus_handle(cx).is_focused(window) {
+                        this.expanded = false;
+                        cx.notify();
                         return cx.stop_propagation();
                     }
                     // As the web's: Escape in the draft stops a running reply.
@@ -628,7 +493,7 @@ impl Composer {
     }
 }
 
-/// Whether a goal is running, which the moving border and the Stop button show. A paused,
+/// Whether a goal is running, which the Stop button shows. A paused,
 /// stalled or blocked goal keeps only its frozen timer.
 fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
     status == patchwork_client::local::core::chats::GoalStatus::Active

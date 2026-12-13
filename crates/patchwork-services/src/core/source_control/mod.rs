@@ -21,7 +21,8 @@ pub use crate::git::{
     git_branches, git_changes, git_file_diff, git_log, git_stashes, git_sync_state,
     has_conflict_markers, list_files, merge, pull, push, push_tags, rebase, remove_remote,
     rename_branch, reset_to, resolve_conflict, revert_commit, revert_file, run_askpass,
-    set_upstream, stash, stash_apply, stash_drop, sync, undo_commit, unstage_all, unstage_file,
+    set_upstream, snapshot, stash, stash_apply, stash_drop, sync, undo_commit, unstage_all,
+    unstage_file,
 };
 pub(crate) use crate::git::{
     CheckState, answer_askpass, base_ref, branch_summary, check_state, committed_since,

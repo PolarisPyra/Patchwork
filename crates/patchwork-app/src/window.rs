@@ -83,6 +83,8 @@ pub struct Workspace {
     pub(crate) shown_error: Option<String>,
     /// The update the update notification shows, so it is pushed once and taken down after.
     pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
+    pub(crate) fork_lineage_chat: Option<String>,
+    pub(crate) fork_lineage: patchwork_services::core::chats::ForkLineage,
 }
 
 impl Workspace {
@@ -175,6 +177,8 @@ impl Workspace {
             context_menu: None,
             shown_error: None,
             shown_update: None,
+            fork_lineage_chat: None,
+            fork_lineage: patchwork_services::core::chats::ForkLineage::default(),
         };
         this.restore_layouts();
         this.restore_chat_drafts();

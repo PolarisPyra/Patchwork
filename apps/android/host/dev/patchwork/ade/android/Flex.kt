@@ -109,6 +109,7 @@ class Flex(context: Context) : ViewGroup(context) {
     /** How one child sits in its container. Sizes are pixels. */
     class LP : ViewGroup.LayoutParams(WRAP, WRAP) {
         @JvmField var grow = 0f
+        @JvmField var shrink = 0f
         @JvmField var alignSelf = UNSET
         @JvmField var absolute = false
         @JvmField var top = NONE
@@ -191,6 +192,7 @@ class Flex(context: Context) : ViewGroup(context) {
             var used = 0
             var shown = 0
             var weights = 0f
+            var shrinkCount = 0
             for (i in 0 until count) {
                 val child = getChildAt(i)
                 val p = lp(child)
@@ -201,6 +203,10 @@ class Flex(context: Context) : ViewGroup(context) {
                 val mainWant = if (vertical) p.height else p.width
                 if ((p.grow > 0 || mainWant == LP.FILL) && mainBounded) {
                     weights += if (p.grow > 0) p.grow else 1f
+                    continue
+                }
+                if (p.shrink > 0 && mainBounded) {
+                    shrinkCount++
                     continue
                 }
                 val crossWant = if (vertical) p.width else p.height
@@ -228,6 +234,84 @@ class Flex(context: Context) : ViewGroup(context) {
                 }
             }
             used += if (shown > 1) gap * (shown - 1) else 0
+            if (shrinkCount > 0) {
+                val availShrink = Math.max(0, availMain - used)
+                var shrinkUsed = 0
+                var shrinkWeights = 0f
+                for (i in 0 until count) {
+                    val child = getChildAt(i)
+                    val p = lp(child)
+                    val mainWant = if (vertical) p.height else p.width
+                    if (child.visibility == View.GONE ||
+                        p.absolute ||
+                        p.grow > 0 ||
+                        mainWant == LP.FILL ||
+                        p.shrink <= 0f
+                    ) {
+                        continue
+                    }
+                    val crossWant = if (vertical) p.width else p.height
+                    val crossMax = if (vertical) p.maxWidth else p.maxHeight
+                    val mainMax = if (vertical) p.maxHeight else p.maxWidth
+                    val mainSpec = spec(mainWant, availShrink, true, mainMax)
+                    val crossSpec =
+                        if (crossMode == MeasureSpec.EXACTLY && alignOf(p) == STRETCH && crossWant < 0) {
+                            exact(Math.min(availCross, crossMax))
+                        } else {
+                            spec(crossWant, availCross, crossBounded, crossMax)
+                        }
+                    if (vertical) {
+                        measureOne(child, p, crossSpec, mainSpec)
+                        shrinkUsed += child.measuredHeight
+                    } else {
+                        measureOne(child, p, mainSpec, crossSpec)
+                        shrinkUsed += child.measuredWidth
+                    }
+                    shrinkWeights += p.shrink
+                }
+                if (shrinkUsed > availShrink && shrinkWeights > 0f) {
+                    var overflow = shrinkUsed - availShrink
+                    var remWeights = shrinkWeights
+                    shrinkUsed = 0
+                    for (i in 0 until count) {
+                        val child = getChildAt(i)
+                        val p = lp(child)
+                        val mainWant = if (vertical) p.height else p.width
+                        if (child.visibility == View.GONE ||
+                            p.absolute ||
+                            p.grow > 0 ||
+                            mainWant == LP.FILL ||
+                            p.shrink <= 0f
+                        ) {
+                            continue
+                        }
+                        val cur = if (vertical) child.measuredHeight else child.measuredWidth
+                        val minMain = if (vertical) p.minHeight else p.minWidth
+                        val cut = Math.round(overflow * p.shrink / remWeights)
+                        val target = Math.max(minMain, cur - cut)
+                        val actualCut = Math.max(0, cur - target)
+                        overflow = Math.max(0, overflow - actualCut)
+                        remWeights -= p.shrink
+                        if (target != cur) {
+                            val crossWant = if (vertical) p.width else p.height
+                            val crossMax = if (vertical) p.maxWidth else p.maxHeight
+                            val crossSpec =
+                                if (crossMode == MeasureSpec.EXACTLY && alignOf(p) == STRETCH && crossWant < 0) {
+                                    exact(Math.min(availCross, crossMax))
+                                } else {
+                                    spec(crossWant, availCross, crossBounded, crossMax)
+                                }
+                            if (vertical) {
+                                measureOne(child, p, crossSpec, exact(target))
+                            } else {
+                                measureOne(child, p, exact(target), crossSpec)
+                            }
+                        }
+                        shrinkUsed += if (vertical) child.measuredHeight else child.measuredWidth
+                    }
+                }
+                used += shrinkUsed
+            }
             var spare = Math.max(0, availMain - used)
             for (i in 0 until count) {
                 if (weights <= 0f) {
