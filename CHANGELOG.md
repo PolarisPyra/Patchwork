@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.53] - 2026-12-13
+
+## What's Changed
+* fix(updates): poll a release tag file on the website instead of GitHub by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/709
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.52...26.12.53
+
 ## [26.12.52] - 2026-12-13
 
 ## What's Changed
