@@ -26,6 +26,7 @@ pub enum Action {
     ChatBackground(String),
     ToggleTheme,
     OpenSettings,
+    PromptHistory,
     OpenFolder,
     OpenChat(String),
     OpenProject(String),

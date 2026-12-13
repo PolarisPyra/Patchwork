@@ -4,6 +4,7 @@ pub(crate) mod add_project;
 pub(crate) mod credential;
 pub(crate) mod granular;
 pub(crate) mod interrupted;
+pub(crate) mod prompt_history;
 
 use std::sync::Arc;
 

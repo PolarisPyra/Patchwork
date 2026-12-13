@@ -72,6 +72,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     ));
     items.push(item(
         "Actions",
+        "Search prompt history".into(),
+        key_label(&w.core, "chat.promptHistory"),
+        Action::PromptHistory,
+    ));
+    items.push(item(
+        "Actions",
         "Open settings".into(),
         key_label(&w.core, "settings.open"),
         Action::OpenSettings,

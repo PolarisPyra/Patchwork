@@ -12,6 +12,7 @@ actions!(
         TogglePalette,
         NewChat,
         FindInChat,
+        PromptHistory,
         ToggleVoice,
         CloseChatTab,
         OpenSettings,
