@@ -67,6 +67,7 @@ indexmap = "2.14"
 keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
+lru = { version = "0.18", default-features = false }
 mimalloc = { version = "0.1", default-features = false }
 mio = { version = "1", default-features = false }
 miniz_oxide = { version = "0.8", default-features = false }
