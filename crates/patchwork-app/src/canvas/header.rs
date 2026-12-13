@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Selectable as _, Sizable as _};
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 
 use gpui::{FontWeight, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Message;

@@ -11,7 +11,6 @@ use gpui::component::diff::{
     DiffSpanHighlight,
 };
 use gpui::component::input::Textarea;
-use gpui::component::WindowExt as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use std::rc::Rc;
@@ -467,7 +466,7 @@ fn undo_toast(project: String, canvas: WeakEntity<Canvas>, window: &mut Window, 
             let _ = canvas.update(cx, |_, cx| cx.notify());
         },
     );
-    window.push_notification(note, cx);
+    patchwork_ui::push_toast(note, window, cx);
 }
 
 /// The button on a change's first line, with a menu to note, discard, stage or unstage it.

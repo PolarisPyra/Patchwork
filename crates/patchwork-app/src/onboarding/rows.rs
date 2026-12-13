@@ -43,6 +43,7 @@ pub(super) fn choice_row(
         .accessibility_label(SharedString::from(name.to_string()))
         .checked(checked)
         .disabled(!enabled)
+        .when(enabled, gpui::Styled::cursor_pointer)
         // The size of the box: 18px, as the row's tick was.
         .large()
         // The kit leads with the box; the row ends with it.

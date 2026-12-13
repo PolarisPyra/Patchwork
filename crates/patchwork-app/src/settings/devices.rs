@@ -10,7 +10,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::alert::Alert;
 use gpui::component::Sizable as _;
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use gpui::component::skeleton::Skeleton;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

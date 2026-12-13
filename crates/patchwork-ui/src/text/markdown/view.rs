@@ -8,7 +8,7 @@ use gpui::base::text::{
     MarkdownParseContext, MarkdownPlugin, SelectionFormat, TextView, TextViewStyle, markdown_ast,
 };
 use gpui::component::{Sizable as _, button::ButtonVariants as _};
-use gpui::component::clipboard::Clipboard;
+use crate::Clipboard;
 use gpui::{
     AnyElement, App, ElementId, Global, HighlightStyle, Hsla, Image, ImageFormat, MouseButton,
     Role, SharedString, StyleRefinement, Window, div, img, prelude::*, px, relative, rems,

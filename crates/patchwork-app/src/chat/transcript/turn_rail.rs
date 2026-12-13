@@ -493,6 +493,7 @@ pub fn turn_rail(
         .child(
             Slider::new(&slider)
                 .vertical()
+                .cursor_pointer()
                 .accessibility_label(label)
                 .track_focus(&rail.focus)
                 .absolute()

@@ -4,7 +4,7 @@
 
 use patchwork_ui::text_tooltip;
 use gpui::component::accordion::Accordion;
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use gpui::component::description_list::DescriptionList;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
@@ -305,6 +305,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             let is_open = open.contains(&r.version);
             list.item(|item| {
                 item.open(is_open)
+                    .title_style(gpui::StyleRefinement::default().cursor_pointer())
                     .title(
                         div()
                             .flex()

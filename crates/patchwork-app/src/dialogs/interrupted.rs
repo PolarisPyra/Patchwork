@@ -5,9 +5,10 @@
 
 use std::rc::Rc;
 
+use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::notification::Notification;
 use gpui::{App, Window};
+use patchwork_ui::Toast;
 
 /// The id the notice goes by, so the window can take it down and a second one replaces the first.
 #[derive(Debug)]
@@ -19,21 +20,22 @@ pub fn notice(
     waiting: usize,
     resume: impl Fn(&mut Window, &mut App) + 'static,
     closed: impl Fn(&mut Window, &mut App) + 'static,
-) -> Notification {
+) -> Toast {
     let resume = Rc::new(resume);
-    Notification::new()
+    Toast::new(label(waiting))
         .id::<InterruptedNotice>()
-        .message(label(waiting))
-        .action(move |_, _, cx| {
+        .action(move |dismiss, _, _| {
             let resume = Rc::clone(&resume);
-            patchwork_ui::action_button("resume-interrupted")
+            let dismiss = dismiss.clone();
+            patchwork_ui::button("resume-interrupted")
                 .primary()
+                .small()
                 .label("Resume")
                 .accessibility_label("Resume the interrupted replies")
-                .on_click(cx.listener(move |note, _, window, cx| {
+                .on_click(move |_, window, cx| {
                     resume(window, cx);
-                    note.dismiss(window, cx);
-                }))
+                    dismiss.dismiss(window, cx);
+                })
         })
         .on_close(closed)
 }

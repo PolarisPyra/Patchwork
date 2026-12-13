@@ -212,7 +212,8 @@ impl Workspace {
         let (card, closed_by_kit) = (dialog.clone(), Rc::clone(&kit_open));
         window.open_dialog(cx, move |d, _, _| {
             let (card, closed_by_kit) = (card.clone(), Rc::clone(&closed_by_kit));
-            d.title("Add a project")
+            d.close_button(false)
+                .title(patchwork_ui::dialog_title("Add a project"))
                 .w(px(560.))
                 .child(card.clone())
                 .on_close(move |_, _, cx| {

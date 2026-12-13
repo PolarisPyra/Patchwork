@@ -13,11 +13,10 @@ mod keys;
 
 use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::notification::Notification;
-use gpui::component::WindowExt as _;
+use gpui::component::Sizable as _;
 use patchwork_client::AppState;
 use patchwork_ui::text::display_title;
-use patchwork_ui::{STATUSBAR_H, font_ui, fs_md, theme};
+use patchwork_ui::{STATUSBAR_H, Toast, font_ui, fs_md, push_toast, remove_toast, theme};
 
 use crate::nav::Page;
 use crate::window::Workspace;
@@ -146,40 +145,38 @@ impl Workspace {
         }
         self.shown_error.clone_from(&error);
         let Some(error) = error else {
-            window.remove_notification::<ErrorToast>(cx);
+            remove_toast::<ErrorToast>(window, cx);
             return;
         };
         let shown = error.clone();
         let workspace = cx.entity().downgrade();
-        let mut note = Notification::error(error.clone())
+        let mut toast = Toast::error(error.clone())
             .id::<ErrorToast>()
             .autohide(false)
-            // A newer error may have replaced this one; closing the old one keeps it.
             .on_close(move |_, cx| {
                 if AppState::get(cx).error.as_deref() == Some(shown.as_str()) {
                     AppState::set_error(cx, None);
                 }
             });
-        // An agent that would not start is worth a bug report, so its logs are a click away;
-        // they say how long its command was and what Windows answered.
         if error.starts_with("Failed to start agent") {
-            note = note.action(move |_, _, _| {
+            let workspace = workspace.clone();
+            toast = toast.action_below(move |_, _, _| {
                 let workspace = workspace.clone();
-                patchwork_ui::action_button("save-logs")
+                patchwork_ui::button("save-logs")
                     .label("Save logs")
-                    .ghost()
+                    .link()
+                    .xsmall()
                     .on_click(move |_, _, cx| {
                         let _ = workspace.update(cx, Workspace::save_logs);
                     })
             });
-        }
-        if error.starts_with("Voice mode:") {
-            let workspace = cx.entity().downgrade();
-            note = note.action(move |_, _, _| {
+        } else if error.starts_with("Voice mode:") {
+            toast = toast.action_below(move |_, _, _| {
                 let workspace = workspace.clone();
-                patchwork_ui::action_button("voice-settings")
+                patchwork_ui::button("voice-settings")
                     .label("Voice settings")
-                    .ghost()
+                    .link()
+                    .xsmall()
                     .on_click(move |_, window, cx| {
                         let _ = workspace.update(cx, |w, cx| {
                             w.open_settings(Some("voice"), window, cx);
@@ -187,7 +184,7 @@ impl Workspace {
                     })
             });
         }
-        window.push_notification(note, cx);
+        push_toast(toast, window, cx);
     }
 
     /// Asks where to save a zip of the logs, as Settings' Export logs does, and writes it there.

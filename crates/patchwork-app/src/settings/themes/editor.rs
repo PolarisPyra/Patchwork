@@ -330,6 +330,7 @@ pub(super) fn editor(
             div().w_40().child(
                 ColorSelect::new(&controls.picker)
                     .small()
+                    .cursor_pointer()
                     .accessibility_label(format!("{} color", entry.name)),
             ),
         )

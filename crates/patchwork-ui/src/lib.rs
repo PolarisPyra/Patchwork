@@ -31,7 +31,7 @@ use tokens::sizes;
 
 pub use feedback::alert_with_actions;
 pub use assets::{Assets, asset, fonts};
-pub use buttons::{ACTION_MIN_W, action_button, button};
+pub use buttons::{ACTION_MIN_W, Clipboard, action_button, button, dialog_title};
 pub use divider::divider;
 pub use in_scheme::{InSchemeElement, in_scheme};
 pub use menus::{Choice, fill as fill_menu, shape as menu_shape};
@@ -40,7 +40,7 @@ pub use inputs::{select_box, switch};
 pub use rows::loading_row;
 pub use dialogs::prompt_dialog;
 pub use navigation::{activity_button, activity_count};
-pub use toasts::undo_toast;
+pub use toasts::{Toast, ToastDismiss, init_toasts, push_toast, remove_toast, undo_toast};
 pub use popovers::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover, popover_card};
 pub use sheets::{modal_sheet, scrim};
 pub use measured_list::{MeasuredList, RenderRow};

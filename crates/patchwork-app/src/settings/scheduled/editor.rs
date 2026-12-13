@@ -1,7 +1,7 @@
 //! The form for one scheduled task.
 
 use chrono::{Local, NaiveTime, TimeZone as _};
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use patchwork_ui::switch;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;

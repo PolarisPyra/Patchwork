@@ -164,6 +164,7 @@ impl Canvas {
         let tip: SharedString = format!("{} · {}, {date}", range.subject, range.author).into();
         Some(
             cell.role(Role::Button)
+                .cursor_pointer()
                 .aria_label(format!(
                     "Lines {} to {last}: {} by {}, {date}. Show the commit's changes",
                     i + 1,
@@ -291,6 +292,7 @@ impl Canvas {
             let open = revision.clone();
             ListItem::new(SharedString::from(format!("revision-{}", revision.hash)))
                 .role(Role::ListItem)
+                .cursor_pointer()
                 .accessibility_label(format!(
                     "{}, {} by {}, {date}",
                     revision.subject,

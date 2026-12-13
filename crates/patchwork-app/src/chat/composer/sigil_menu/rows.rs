@@ -145,6 +145,7 @@ impl ListDelegate for SigilRows {
         };
         Some(
             ListItem::new(("sigil-item", ix.row))
+                .cursor_pointer()
                 .accessibility_label(aria)
                 .h(px(if files { FILE_ROW_H } else { ROW_H }))
                 .px_2()

@@ -9,7 +9,7 @@ use gpui::component::Icon;
 use gpui::component::alert::Alert;
 use gpui::component::button::Button;
 use gpui::component::collapsible::Collapsible;
-use gpui::component::clipboard::Clipboard;
+use patchwork_ui::Clipboard;
 use gpui::component::shimmer::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};

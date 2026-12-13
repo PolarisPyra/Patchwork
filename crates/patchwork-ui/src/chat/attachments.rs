@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use gpui::component::{Sizable as _, WindowExt as _};
+use gpui::component::{Sizable as _, WindowExt as _, button::ButtonVariants as _};
 use gpui::component::attachment::{
     Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
-use gpui::{ElementId, ObjectFit, SharedString, img, prelude::*};
+use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*};
 use crate::icons::{IconName, icon};
 use crate::Theme;
 use patchwork_domain::chats::{Attachment, AttachmentKind};
@@ -49,7 +49,7 @@ pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -
     };
     let mut chip = Chip::new();
     if a.kind == AttachmentKind::Image || drawable(&a.path) {
-        chip = chip.on_click(preview_image(a));
+        chip = chip.cursor_pointer().on_click(preview_image(a));
     }
     chip.id(ElementId::Name(id.into()))
         .small()
@@ -73,13 +73,33 @@ pub fn preview_image(
         let title = title.clone();
         window.open_dialog(cx, move |dialog, window, _| {
             let viewport = window.viewport_size();
-            dialog.title(title.clone()).w(viewport.width * 0.8).child(
-                img(path.clone())
-                    .w_full()
-                    .h(viewport.height * 0.65)
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(|| gpui::div().child("Image unavailable").into_any_element()),
-            )
+            dialog
+                .close_button(false)
+                .title(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().min_w_0().truncate().child(title.clone()))
+                        .child(
+                            crate::button("close-image-preview")
+                                .ghost()
+                                .small()
+                                .icon(IconName::X)
+                                .accessibility_label("Close")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+                .w(viewport.width * 0.8)
+                .child(
+                    img(path.clone())
+                        .w_full()
+                        .h(viewport.height * 0.65)
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(|| div().child("Image unavailable").into_any_element()),
+                )
         });
     }
 }
