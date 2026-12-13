@@ -187,8 +187,19 @@ impl Core {
         skip: usize,
         limit: usize,
     ) -> Result<Vec<GitCommit>, Error> {
+        self.search_git_log(project_id, chat_id, skip, limit, "")
+    }
+
+    pub fn search_git_log(
+        &self,
+        project_id: &str,
+        chat_id: Option<&str>,
+        skip: usize,
+        limit: usize,
+        query: &str,
+    ) -> Result<Vec<GitCommit>, Error> {
         let root = self.source_root(project_id, chat_id)?;
-        let mut commits = source_control::git_log(&root, skip, limit)?;
+        let mut commits = crate::git::search_log(&root, skip, limit, query)?;
         for commit in &mut commits {
             if let Some(record) = self.commit_record(&commit.hash) {
                 commit.chat_id = Some(record.chat);

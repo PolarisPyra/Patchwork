@@ -156,6 +156,7 @@ impl Workspace {
                 id,
                 shown: tab.clone(),
                 tabs: tab.into_iter().collect(),
+                pinned: std::collections::HashSet::new(),
                 view: None,
             });
             kept.push(id);

@@ -289,8 +289,20 @@ fn subagent_row(
         .track_focus(&focus)
         // Opens the subagent's own thread, as its card in the chat does.
         .when_some(tool.child_chat_id.clone(), |d, child| {
+            let keyboard_child = child.clone();
             d.role(Role::Button)
-                .aria_label(format!("Open {title} in a new tab"))
+                .aria_label(format!(
+                    "Open {title} in a new tab. {}",
+                    status_label(tool.status)
+                ))
+                .on_key_down(cx.listener(move |w, event: &gpui::KeyDownEvent, _, cx| {
+                    if !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        cx.stop_propagation();
+                        w.open_in_new_tab(&keyboard_child, cx);
+                    }
+                }))
                 .on_click(cx.listener(move |w, _, _, cx| w.open_in_new_tab(&child, cx)))
         })
         .child(
@@ -361,6 +373,73 @@ pub fn running_ids(w: &Workspace) -> Vec<String> {
         .collect()
 }
 
+fn review_actions(chat: &Chat, agents: &[&ToolCall], cx: &Context<Workspace>) -> Vec<Choice> {
+    let mut items = Vec::new();
+    let mut threads = Vec::new();
+    for tool in agents {
+        let Some(child) = tool.child_chat_id.clone().filter(|id| id != &chat.id) else {
+            continue;
+        };
+        let parent = chat.id.clone();
+        let this = cx.entity().downgrade();
+        threads.push(Choice::new(title_of(tool), move |_, cx| {
+            let _ = this.update(cx, |w, cx| {
+                if w.chat.as_ref().is_some_and(|current| current.id == parent) {
+                    let layout = w.shown_layout(cx);
+                    layout.maximized = None;
+                    let target = layout.focused;
+                    w.dock_tab(&child, target, crate::chat::panes::Zone::Right, cx);
+                }
+            });
+        }));
+    }
+    if !threads.is_empty() {
+        items
+            .push(Choice::submenu("Open alongside", threads).icon(IconName::SquareSplitHorizontal));
+    }
+    if agents.iter().any(|tool| {
+        !is_active(tool)
+            && tool
+                .output
+                .as_ref()
+                .is_some_and(|text| !text.trim().is_empty())
+    }) {
+        let parent = chat.id.clone();
+        let this = cx.entity().downgrade();
+        items.push(
+            Choice::new("Copy agent reports", move |_, cx| {
+                let _ = this.update(cx, |w, cx| {
+                    let Some(current) = w.chat.as_ref().filter(|current| current.id == parent)
+                    else {
+                        return;
+                    };
+                    let reports = current_turn_tools(current)
+                        .into_iter()
+                        .filter(|tool| tool.subagent.is_some() && !is_active(tool))
+                        .filter_map(|tool| {
+                            let output = tool.output.as_deref()?.trim();
+                            (!output.is_empty()).then(|| {
+                                format!(
+                                    "## {} ({})\n\n{output}",
+                                    title_of(tool),
+                                    status_label(tool.status)
+                                )
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    if !reports.is_empty() {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            reports.join("\n\n"),
+                        ));
+                    }
+                });
+            })
+            .icon(IconName::Copy),
+        );
+    }
+    items
+}
+
 /// The card, while the current turn has subagents and it was not closed since the newest started.
 pub fn lineage_card(
     w: &mut Workspace,
@@ -412,9 +491,18 @@ pub fn lineage_card(
     let items = {
         let this = cx.entity().downgrade();
         let (chat_id, stop) = (chat.id.clone(), this.clone());
-        vec![
+        let mut items = review_actions(chat, &subagents, cx);
+        let stop_chat = chat.id.clone();
+        items.extend([
             Choice::new("Disconnect agent session", move |_, cx| {
-                let _ = stop.update(cx, Workspace::stop);
+                let _ = stop.update(cx, |w, cx| {
+                    if w.chat
+                        .as_ref()
+                        .is_some_and(|current| current.id == stop_chat)
+                    {
+                        w.stop(cx);
+                    }
+                });
             })
             .icon(IconName::Plugs)
             .disabled(!working),
@@ -425,7 +513,8 @@ pub fn lineage_card(
                 });
             })
             .icon(IconName::X),
-        ]
+        ]);
+        items
     };
     let active_rows = (!active.is_empty()).then(|| rows(&active, "Running agents", lineage, cx));
     let previous_open = lineage.previous_open;

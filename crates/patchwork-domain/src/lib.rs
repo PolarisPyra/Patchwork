@@ -7,6 +7,7 @@
 pub mod backgrounds;
 pub mod capability;
 pub mod chats;
+pub mod composer;
 pub mod device;
 pub mod goal;
 pub mod handoff;
@@ -14,7 +15,9 @@ pub mod import;
 pub mod logging;
 pub mod permissions;
 pub mod platform;
+pub mod prompt_templates;
 pub mod provider;
 pub mod secrets;
 pub mod terminal;
 pub mod themes;
+pub mod workflows;

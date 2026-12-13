@@ -79,6 +79,15 @@ SwiftShader's Vulkan crashes the emulator on wgpu's shaders.
 
 ## Checks
 
+While editing a single crate, use `scripts/check.sh --package patchwork-app` or pass the
+name of another workspace package. This runs only `cargo check -p` for that package.
+Run the complete checks before submitting changes.
+
+For dependency reviews, inspect `cargo tree --duplicates` and use `cargo tree -i NAME`
+to find existing consumers. Check the workspace manifest and GPUI Kit for overlapping
+functionality before adding a crate. Declare shared versions in the root manifest and
+enable features in the consuming package. Use `cargo build --timings` to inspect build cost.
+
 ```sh
 scripts/check.sh
 ```

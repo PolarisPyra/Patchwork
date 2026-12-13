@@ -35,6 +35,7 @@ pub struct Pane {
     pub id: PaneId,
     /// Chat ids, in order; a chat has a tab in one pane at most.
     pub tabs: Vec<String>,
+    pub pinned: HashSet<String>,
     /// The chat the pane shows. The focused pane's is the open chat, once there is one.
     pub shown: Option<String>,
     /// The chat and its transcript while the pane is out of focus. The focused pane has none: the
@@ -58,6 +59,7 @@ impl Layout {
             panes: vec![Pane {
                 id,
                 tabs: Vec::new(),
+                pinned: HashSet::new(),
                 shown: None,
                 view: None,
             }],
