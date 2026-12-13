@@ -23,7 +23,7 @@ pub use repo::{
     has_conflict_markers, ignore, landed, list_files, merge, own_commands, pr_merged, pull,
     pull_request_checks, pull_request_view, push, push_tags, rebase, remove_remote, rename_branch,
     reset_to, revert_commit, revert_file, run_askpass, set_credential_prompter,
-    set_relay_endpoint_provider, set_upstream, stage_for_commit, staged_summary, stash,
+    set_relay_endpoint_provider, set_upstream, stage_for_commit, staged_summary, stash, snapshot,
     stash_apply, stash_drop, sync, truncated, unattended_ssh, undo_commit, unstage_all,
     unstage_file, warning_message,
 };
