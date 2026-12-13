@@ -76,7 +76,7 @@ fn mark(standing: Standing) -> AnyElement {
 
 /// How the chats of one request stand together: waiting on the person before anything else.
 fn together(chats: &[Row]) -> Standing {
-    [Standing::Waiting, Standing::Working, Standing::Failed]
+    [Standing::Waiting, Standing::Failed, Standing::Working]
         .into_iter()
         .find(|standing| chats.iter().any(|chat| chat.standing == *standing))
         .unwrap_or(Standing::Done)
