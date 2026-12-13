@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.52] - 2026-12-13
+
+## What's Changed
+* feat(models): refresh agent model lists in the background by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/706
+* fix(ui): right-align menu item details by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/707
+* fix(updates): inline update action, quieter installs, instant update notices by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/708
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.51...26.12.52
+
 ## [26.12.51] - 2026-12-13
 
 ## What's Changed
