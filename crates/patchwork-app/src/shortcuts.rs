@@ -165,6 +165,27 @@ impl Workspace {
                 }
             }
             Some(Action::OpenFolder) => self.open_folder(window, cx),
+            Some(Action::PromptTemplates) => {
+                let project_name = self
+                    .chat
+                    .as_ref()
+                    .and_then(|chat| chat.project_id.as_deref())
+                    .and_then(|id| {
+                        patchwork_client::AppState::get(cx)
+                            .settings
+                            .projects
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
+                crate::dialogs::prompt_studio::open_prompt_studio(
+                    cx.entity().downgrade(),
+                    project_name,
+                    window,
+                    cx,
+                );
+            }
             Some(Action::OpenChat(id)) => self.reveal_chat(&id, cx),
             Some(Action::OpenProject(id)) => self.select_project(&id, cx),
             Some(Action::Command(id)) => {

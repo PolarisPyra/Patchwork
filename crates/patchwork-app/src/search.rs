@@ -28,6 +28,7 @@ pub enum Action {
     OpenSettings,
     Setting(crate::settings::Hit),
     OpenFolder,
+    PromptTemplates,
     OpenChat(String),
     OpenProject(String),
     /// Runs a command that has a key, by its id.
