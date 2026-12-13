@@ -25,7 +25,7 @@ pub(super) use send::send;
 pub(super) use buttons::agent_mark;
 
 /// What the field shows while it is empty.
-const PLACEHOLDER: &str = "Ask anything";
+const PLACEHOLDER: &str = "What are we working on?";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
@@ -63,7 +63,7 @@ const SMALL: f32 = TOUCH;
 const PLAN_MOST: f32 = 240.0;
 
 /// The composer: the mention and command offers and the dock over one rounded box holding the
-/// files picked, the field and its buttons. While a goal runs, the box's border moves.
+/// files picked, the field and its buttons.
 ///
 /// An idle, empty composer is one pill with the field between the add and send buttons; once it
 /// is focused or holds something, the draft takes its own line above a row of buttons. The field
@@ -90,7 +90,15 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("multiline", true)
         .prop(
             "placeholder",
-            talk::placeholder(state).unwrap_or(PLACEHOLDER),
+            talk::placeholder(state).unwrap_or_else(|| {
+                if super::running(cx) {
+                    "Queue the next message…"
+                } else if !state.files.is_empty() {
+                    "What should I do with these files?"
+                } else {
+                    PLACEHOLDER
+                }
+            }),
         )
         .prop("placeholder_color", color(t.text_subtle))
         .size(fs_lg())
@@ -169,7 +177,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let mut card = col()
         .with_key("box")
         .prop("morph", pill)
-        .prop("goal_border", goal)
         .bg(t.bg_tint())
         .border(
             1.0,

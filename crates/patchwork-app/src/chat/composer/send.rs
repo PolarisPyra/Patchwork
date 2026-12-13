@@ -29,7 +29,6 @@ impl Composer {
                     &attachments,
                 );
                 host.answer(answer, cx);
-                self.motion.send_seq = self.motion.send_seq.wrapping_add(1);
                 self.editor.update(cx, |e, cx| e.clear(window, cx));
                 cx.notify();
             }
@@ -87,7 +86,6 @@ impl Composer {
             window,
             cx,
         );
-        self.motion.send_seq = self.motion.send_seq.wrapping_add(1);
         self.editor.update(cx, |e, cx| e.clear(window, cx));
         self.queue_next = None;
         cx.notify();

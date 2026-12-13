@@ -19,7 +19,7 @@ use super::model_notice;
 use super::sigil_menu;
 
 /// What the empty editor says, as the web composer's.
-pub(super) const PLACEHOLDER: &str = "Ask anything, @ to mention, / for actions";
+pub(super) const PLACEHOLDER: &str = "What are we working on?";
 
 /// What a new chat starts with, picked before its first message is sent.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -100,7 +100,6 @@ pub(super) struct ComposerMotion {
     pub(super) attachments_grow: Rc<Cell<HeightEase>>,
     pub(super) attachment_ids: HashMap<String, u64>,
     pub(super) next_attachment_id: u64,
-    pub(super) send_seq: u64,
     pub(super) stop_seq: u64,
     pub(super) was_busy: bool,
     pub(super) send_mode_seq: u64,
@@ -165,6 +164,7 @@ pub struct Composer {
     /// The favourite models, as `agent:model` keys, read once in the background and saved there.
     pub(super) favorites: Vec<String>,
     /// Where Up has stepped to among the messages sent in this chat.
+    pub(super) expanded: bool,
     pub(super) recalled: Option<super::recall::Recall>,
     /// The background tasks chip's state.
     pub(super) tasks: super::background::ChipState,
@@ -278,6 +278,7 @@ impl Composer {
             health: model_notice::ModelHealth::default(),
             queues: false,
             sigil: sigil_menu::SigilMenu::default(),
+            expanded: false,
             recalled: None,
             tasks: super::background::ChipState::default(),
             queue_edit: None,
