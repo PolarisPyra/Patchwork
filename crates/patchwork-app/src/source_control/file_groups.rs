@@ -203,6 +203,8 @@ impl ChangesView {
         let hover = t.bg_hover;
         let path = c.path.clone();
         let open = path.clone();
+        let reviewed = since.is_none() && self.reviewed.contains(&path);
+        let review_root = self.root.clone();
         let view = cx.weak_entity();
         // A staged file goes back to its last commit; a change not staged goes back to what is
         // staged, which it keeps.
@@ -277,6 +279,28 @@ impl ChangesView {
             let rows = row_commands(c.staged, untracked, !full_access);
             let (path, since) = (path.clone(), since.clone());
             move |m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let m = if since.is_none() {
+                    let target = path.clone();
+                    let root = review_root.clone();
+                    let action = if reviewed {
+                        "Mark file unreviewed"
+                    } else {
+                        "Mark file reviewed"
+                    };
+                    m.item(item(&view, action, move |this, _, cx| {
+                        if this.root != root {
+                            return;
+                        }
+                        if reviewed {
+                            this.reviewed.remove(&target);
+                        } else {
+                            this.reviewed.insert(target.clone());
+                        }
+                        cx.notify();
+                    }))
+                } else {
+                    m
+                };
                 rows.iter().fold(m, |m, row| {
                     let Some(command) = *row else {
                         return m.separator();
@@ -332,7 +356,11 @@ impl ChangesView {
             .child(
                 patchwork_ui::button(SharedString::from(format!("open:{side}:{path}")))
                     .ghost()
-                    .accessibility_label(format!("{path} • {label}"))
+                    .accessibility_label(if reviewed {
+                        format!("{path}, {label}, reviewed")
+                    } else {
+                        format!("{path}, {label}")
+                    })
                     .h_auto()
                     .p_0()
                     .flex_1()
@@ -376,6 +404,13 @@ impl ChangesView {
                         let _ = view.update(cx, |_, cx| cx.emit(event));
                     }),
             )
+            .when(reviewed, |row| {
+                row.child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(icon(IconName::Check, fs_sm())),
+                )
+            })
             .children(actions)
             .child(
                 div()
