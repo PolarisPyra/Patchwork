@@ -358,13 +358,26 @@ impl Render for ChangesView {
             .vertical_scrollbar(&self.list)
             .into_any_element();
         let graph_body = div()
+            .flex()
+            .flex_col()
+            .when(has_project, |pane| {
+                pane.child(
+                    div().px_2().py_1().flex_none().child(
+                        gpui::component::input::Input::new(&self.log_search)
+                            .cleanable(true)
+                            .aria_label("Search commit messages or use author:name"),
+                    ),
+                )
+            })
             .relative()
             .flex_1()
             .min_h_0()
             .child(
                 div()
                     .id("graph-scroll")
-                    .size_full()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
                     .pb_1()
                     .map(|d| {
                         if has_project {
