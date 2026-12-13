@@ -9,16 +9,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, Hsla, ObjectFit, Pixels, Role, SharedString, Subscription,
-    WeakEntity, Window, div, hsla, img, point, prelude::*, px, size,
+    Anchor, AnyElement, App, Bounds, Entity, Hsla, ObjectFit, Pixels, Role, SharedString,
+    Subscription, WeakEntity, Window, div, hsla, img, point, prelude::*, px, size,
 };
 use patchwork_client::local::core::orchestration::Target;
-use patchwork_domain::chats::AskKind;
+use patchwork_domain::chats::{AskKind, Standing};
 use patchwork_domain::themes::{Applied, Scene, Scheme, Shown};
 
-use super::requests::Orchestrator;
+use super::requests::{Orchestrator, Outcome};
 use patchwork_ui::backgrounds::{Fallback, butterfly_field, preset_fill, scene_field};
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use patchwork_ui::icons::IconName;
 use patchwork_ui::icons::icon;
@@ -179,7 +180,7 @@ impl Orchestrator {
             Shown::None => div().size_full().bg(t.bg_app).into_any_element(),
             Shown::Butterfly => {
                 let flight = Rc::clone(&self.flight);
-                butterfly_field(box_bounds, still, flight, None).into_any_element()
+                butterfly_field(box_bounds, true, flight, None).into_any_element()
             }
             Shown::Image { path } => {
                 // The picture before this one stays under it until this one is loaded, so
@@ -450,10 +451,43 @@ impl Orchestrator {
         LIGHT.store(!dark, Ordering::Relaxed);
         let state = AppState::get(cx);
         let (chats, projects) = (Arc::clone(&state.chats), state.settings.projects.clone());
-        let cards: Vec<AnyElement> = self
+        let mut requests: Vec<_> = self
             .requests
             .iter()
-            .map(|request| self.card(request, &chats, &projects, cx))
+            .map(|request| {
+                let priority = match &request.outcome {
+                    Outcome::Failed(_) => 1,
+                    Outcome::Routing => 2,
+                    Outcome::Routed(to) => to
+                        .chat_ids
+                        .iter()
+                        .map(|id| {
+                            match chats
+                                .iter()
+                                .find(|chat| chat.id == *id)
+                                .map(|chat| chat.standing())
+                            {
+                                Some(Standing::Waiting) => 0,
+                                Some(Standing::Failed) => 1,
+                                Some(Standing::Working) | None => 2,
+                                Some(Standing::Done) => 3,
+                            }
+                        })
+                        .min()
+                        .unwrap_or(2),
+                };
+                (priority, request)
+            })
+            .collect();
+        requests.sort_by_key(|(priority, _)| *priority);
+        let finished: Vec<_> = requests
+            .iter()
+            .filter(|(priority, _)| *priority == 3)
+            .map(|(_, request)| request.id)
+            .collect();
+        let cards: Vec<AnyElement> = requests
+            .into_iter()
+            .map(|(_, request)| self.card(request, &chats, &projects, cx))
             .collect();
         // The question sits on the line above the chat box.
         let strip = self.question_strip(cx).map(|strip| {
@@ -464,46 +498,130 @@ impl Orchestrator {
                 .pb_2()
                 .child(strip)
         });
-        let requests = div()
-            .id("orchestrator-requests")
-            .role(Role::List)
-            .aria_label("Requests")
-            .w_full()
-            .max_w(px(BOX_W))
-            .py_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(!cards.is_empty(), |list| {
-                list.child(
-                    div().flex().child(
-                        patchwork_ui::button("orchestrator-clear")
-                            .custom(
-                                ButtonCustomVariant::new(cx)
-                                    .foreground(ink(0.6))
-                                    .hover(ink(0.06))
-                                    .active(ink(0.06)),
-                            )
-                            .accessibility_label("Clear all")
-                            .h_auto()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .group("orchestrator-clear")
-                            .child(
-                                div()
-                                    .text_size(px(fs_sm()))
-                                    .group_hover("orchestrator-clear", |s| s.text_color(ink(0.9)))
-                                    .child("Clear all"),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.requests.clear();
-                                cx.notify();
-                            })),
-                    ),
-                )
-            })
-            .children(cards);
+        let sections = self.command_center_sections(&chats, &projects, cx);
+        let review_inbox = self.review_inbox(&chats, &projects, cx);
+        let prefs = self.sections;
+        let page_entity = cx.entity();
+        let sections_toggle = patchwork_ui::button("orchestrator-sections")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(ink(0.6))
+                    .hover(ink(0.06))
+                    .active(ink(0.06)),
+            )
+            .accessibility_label("Configure sections")
+            .h_auto()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .child(div().text_size(px(fs_sm())).child("Sections"))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let p1 = page_entity.clone();
+                let p2 = page_entity.clone();
+                let p3 = page_entity.clone();
+                menu.min_w(px(180.))
+                    .item(
+                        PopupMenuItem::new("Needs attention")
+                            .checked(prefs.attention)
+                            .on_click(move |_, _, cx| {
+                                p1.update(cx, |this, cx| {
+                                    this.toggle_section(|s| s.attention = !s.attention, cx);
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Running")
+                            .checked(prefs.running)
+                            .on_click(move |_, _, cx| {
+                                p2.update(cx, |this, cx| {
+                                    this.toggle_section(|s| s.running = !s.running, cx);
+                                });
+                            }),
+                    )
+                    .item(PopupMenuItem::new("Recent").checked(prefs.recent).on_click(
+                        move |_, _, cx| {
+                            p3.update(cx, |this, cx| {
+                                this.toggle_section(|s| s.recent = !s.recent, cx);
+                            });
+                        },
+                    ))
+            });
+        let has_overview = !sections.is_empty()
+            || review_inbox.is_some()
+            || !cards.is_empty()
+            || !prefs.attention
+            || !prefs.running
+            || !prefs.recent;
+        let requests =
+            div()
+                .id("orchestrator-requests")
+                .role(Role::List)
+                .aria_label("Requests")
+                .w_full()
+                .max_w(px(BOX_W))
+                .py_3()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(has_overview, |list| {
+                    list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().flex().items_center().gap_1().when(
+                                !cards.is_empty(),
+                                |d| {
+                                    d.when(!finished.is_empty(), |row| {
+                                        row.child(
+                                            patchwork_ui::button("orchestrator-clear-completed")
+                                                .ghost()
+                                                .label("Clear completed")
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.requests.retain(|request| {
+                                                        !finished.contains(&request.id)
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        patchwork_ui::button("orchestrator-clear")
+                                            .custom(
+                                                ButtonCustomVariant::new(cx)
+                                                    .foreground(ink(0.6))
+                                                    .hover(ink(0.06))
+                                                    .active(ink(0.06)),
+                                            )
+                                            .accessibility_label(
+                                                "Clear all requests from this view",
+                                            )
+                                            .h_auto()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded_full()
+                                            .group("orchestrator-clear")
+                                            .child(
+                                                div()
+                                                    .text_size(px(fs_sm()))
+                                                    .group_hover("orchestrator-clear", |s| {
+                                                        s.text_color(ink(0.9))
+                                                    })
+                                                    .child("Clear all"),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.requests.clear();
+                                                cx.notify();
+                                            })),
+                                    )
+                                },
+                            ))
+                            .child(sections_toggle),
+                    )
+                })
+                .children(review_inbox)
+                .children(sections)
+                .children(cards);
         div()
             .id("orchestrator")
             .role(Role::Main)

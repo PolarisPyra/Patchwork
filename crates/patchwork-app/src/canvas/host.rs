@@ -1,5 +1,6 @@
 //! What the canvas reads from the window that holds it, and what it asks of it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{App, EventEmitter};
@@ -10,6 +11,8 @@ use crate::canvas::Canvas;
 
 /// What the canvas reads from the window that holds it, as it is when the canvas draws.
 pub trait CanvasHost {
+    fn open_change(&self, root: &str, path: &str, window: &mut gpui::Window, cx: &mut App);
+
     /// The open chat's message `id`, as it is now.
     fn message(&self, id: &str, cx: &App) -> Option<Arc<Message>>;
 
@@ -22,6 +25,7 @@ pub trait CanvasHost {
 pub enum CanvasEvent {
     /// The user closed the canvas.
     Close,
+    LayoutChanged,
     /// An action on the file changed what Git holds, so Source Control reads it again.
     GitChanged,
     /// The user sent their review notes for the project.
@@ -31,6 +35,8 @@ pub enum CanvasEvent {
         /// The notes, as one message.
         text: String,
     },
+    AttachFile(PathBuf),
+    AddSnippet(String),
 }
 
 impl EventEmitter<CanvasEvent> for Canvas {}

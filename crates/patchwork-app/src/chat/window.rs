@@ -12,7 +12,6 @@ use gpui::{App, Context, Entity, FocusHandle};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Chat, Message, Part};
-use patchwork_client::local::core::permissions::PermissionKind;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::local::core::worktree::WorktreeMark;
 
@@ -26,7 +25,6 @@ use crate::chat::above_composer::worktree_status::WorktreeStrip;
 use crate::chat::backdrop::Backgrounds;
 use crate::chat::panes::{Layout, Node, PaneId};
 use crate::chat::top_right::subagent_list::Lineage;
-use crate::chat::transcript::reply::approvals::AllowChoice;
 use crate::chat::transcript::view_state::TranscriptView;
 
 /// What a running reply's head line adds about it until the reply's next output.
@@ -85,8 +83,6 @@ pub struct ChatUi {
     pub new_tab: bool,
     /// The chats carried on in their agent's CLI in a terminal, not yet brought back.
     pub in_cli: HashSet<String>,
-    /// How each kind of request was last allowed, which its Allow button offers first.
-    pub allow_choices: HashMap<PermissionKind, AllowChoice>,
     /// The answers given to the agent's questions so far, the panel's highlighted row, the replies
     /// whose options were answered or put away, and the one whose options show now.
     pub answering: Option<Answering>,
@@ -153,7 +149,6 @@ impl ChatUi {
             left_tab: None,
             new_tab: false,
             in_cli: HashSet::new(),
-            allow_choices: HashMap::new(),
             answering: None,
             choice_form: None,
             dismissed_choices: HashSet::new(),

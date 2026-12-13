@@ -383,8 +383,13 @@ pub fn section(
             )
             .into_any_element();
     }
-    let rows = layout(&view.commits, t);
-    if log_shown(false, view.log_loaded, rows.is_empty()) == LogShown::Loading {
+    let searching = !view.log_search.read(cx).value().trim().is_empty();
+    let rows = if searching {
+        Vec::new()
+    } else {
+        layout(&view.commits, t)
+    };
+    if log_shown(false, view.log_loaded, view.commits.is_empty()) == LogShown::Loading {
         return div()
             .id("graph-loading")
             .role(Role::Status)
@@ -400,7 +405,7 @@ pub fn section(
             .child("Loading history…")
             .into_any_element();
     }
-    if rows.is_empty() {
+    if view.commits.is_empty() {
         return Empty::new()
             .p_4()
             .header(
@@ -409,7 +414,11 @@ pub fn section(
                         .text_size(px(fs_md()))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(t.text_muted)
-                        .child("No commits"),
+                        .child(if searching {
+                            "No matching commits"
+                        } else {
+                            "No commits"
+                        }),
                 ),
             )
             .into_any_element();
@@ -430,8 +439,7 @@ pub fn section(
         .flex()
         .flex_col();
     let weak = cx.entity().downgrade();
-    for row in &rows {
-        let commit = row.commit;
+    for (index, commit) in view.commits.iter().enumerate() {
         let head = commit.refs.iter().find(|r| r.kind == "head");
         // The branch is named once, at its commit; a remote only where it is somewhere else.
         let remotes: Vec<&str> = if head.is_some() {
@@ -577,7 +585,7 @@ pub fn section(
                 .text_color(if head.is_some() {
                     t.accent_text
                 } else {
-                    row.color
+                    rows.get(index).map_or(t.text_muted, |row| row.color)
                 })
                 .child(ref_names.clone())
         });
@@ -594,7 +602,9 @@ pub fn section(
                 .pr_2()
                 .pl_1()
                 .hover(move |s| s.bg(hover))
-                .child(row_graph(row, t.bg_panel))
+                .when_some(rows.get(index), |d, row| {
+                    d.child(row_graph(row, t.bg_panel))
+                })
                 .children(mark)
                 .child(
                     patchwork_ui::button(SharedString::from(format!("subject:{}", commit.hash)))

@@ -1,10 +1,16 @@
 //! The dialogs and menus drawn over the window: what is open, and drawing them.
 
+pub(crate) mod activity_replay;
 pub(crate) mod add_project;
 pub(crate) mod attention_inbox;
 pub(crate) mod credential;
 pub(crate) mod granular;
+pub(crate) mod handoff;
 pub(crate) mod interrupted;
+pub(crate) mod model_switcher;
+pub(crate) mod prompt_history;
+pub(crate) mod prompt_studio;
+pub(crate) mod workflows;
 
 use std::sync::Arc;
 
@@ -15,6 +21,7 @@ use crate::dialogs::attention_inbox::AttentionInboxDialog;
 use crate::background::BackgroundDialog;
 use crate::dialogs::credential::CredentialDialog;
 use crate::dialogs::granular::GranularDialog;
+use crate::dialogs::model_switcher::ModelSwitcherDialog;
 use crate::search::Palette;
 use crate::settings::SettingsDialog;
 
@@ -28,6 +35,7 @@ pub(crate) struct Dialogs {
     /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) attention_inbox: Option<Entity<AttentionInboxDialog>>,
+    pub(crate) model_switcher: Option<Entity<ModelSwitcherDialog>>,
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
     /// A chat's background picker, with whose background it picks.
@@ -47,6 +55,7 @@ impl Dialogs {
         Self {
             palette: None,
             attention_inbox: None,
+            model_switcher: None,
             settings: None,
             add_project: None,
             background: None,
@@ -61,6 +70,7 @@ impl Dialogs {
     pub(crate) fn covered(&self, cx: &App) -> bool {
         self.palette.is_some()
             || self.attention_inbox.is_some()
+            || self.model_switcher.is_some()
             || self.settings.is_some()
             || self.background.is_some()
             || self.granular.is_some()
