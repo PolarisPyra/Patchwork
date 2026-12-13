@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.50] - 2026-12-13
+
+## What's Changed
+* feat(android): add live voice orb overlay and single-line placeholder by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/700
+* feat(desktop): add live voice orb overlay, reply read-aloud, and composer refinements by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/701
+* fix(ui): use pointer cursor on toast close buttons and clickable controls by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/702
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.49...26.12.50
+
 ## [26.12.49] - 2026-12-13
 
 ## What's Changed
