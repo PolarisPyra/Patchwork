@@ -410,6 +410,15 @@ pub(super) const COMMANDS: &[Command] = &[
         FindInChat
     ),
     cmd!(
+        "chat.outline",
+        "Chat",
+        "Conversation outline",
+        Some("Jump to prompts, file changes, and errors in the open chat"),
+        Some("mod+shift+o"),
+        false,
+        ChatOutline
+    ),
+    cmd!(
         "chat.voice",
         "Chat",
         "Voice mode",

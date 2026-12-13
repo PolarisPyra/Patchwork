@@ -174,6 +174,13 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ChatOutline, window, cx| {
+                if !this.covered(cx) || this.dialogs.read(cx).chat_outline.is_some() {
+                    this.toggle_chat_outline(window, cx);
+                }
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
                 if this.composer_shown() {
                     this.composer

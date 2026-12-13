@@ -56,6 +56,14 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             Action::RunChecks(reply.id.clone()),
         ));
     }
+    if chat.is_some() {
+        items.push(item(
+            "Actions",
+            "Conversation outline".into(),
+            key_label(&w.core, "chat.outline"),
+            Action::ChatOutline,
+        ));
+    }
     if let Some(chat) = chat.filter(|t| t.parent.is_none()) {
         items.push(item(
             "Actions",
