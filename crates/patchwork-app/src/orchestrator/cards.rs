@@ -7,6 +7,7 @@ use gpui::component::Sizable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::Spinner;
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, prelude::*, px};
@@ -77,7 +78,7 @@ fn mark(standing: Standing) -> AnyElement {
 
 /// How the chats of one request stand together: waiting on the person before anything else.
 fn together(chats: &[Row]) -> Standing {
-    [Standing::Waiting, Standing::Working, Standing::Failed]
+    [Standing::Waiting, Standing::Failed, Standing::Working]
         .into_iter()
         .find(|standing| chats.iter().any(|chat| chat.standing == *standing))
         .unwrap_or(Standing::Done)
@@ -433,6 +434,116 @@ impl Orchestrator {
                         .child(format!("{heading} ({})", chats.len())),
                 )
                 .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn review_inbox(
+        &self,
+        chats: &[Arc<Chat>],
+        projects: &[Project],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut ready: Vec<(bool, Reverse<u64>, &Chat, usize)> = chats
+            .iter()
+            .filter(|c| c.archived_at.is_none() && c.parent.is_none())
+            .filter(|c| c.standing() == Standing::Done)
+            .filter_map(|c| {
+                let unique_files: HashSet<&str> = c
+                    .messages
+                    .iter()
+                    .flat_map(|m| m.files.iter().map(String::as_str))
+                    .collect();
+                if unique_files.is_empty() {
+                    return None;
+                }
+                let latest_at = c
+                    .messages
+                    .last()
+                    .map_or(c.created_at, |m| m.finished_at.unwrap_or(m.created_at));
+                Some((
+                    !c.unread,
+                    Reverse(latest_at),
+                    c.as_ref(),
+                    unique_files.len(),
+                ))
+            })
+            .collect();
+        if ready.is_empty() {
+            return None;
+        }
+        ready.sort_by_key(|(read, at, _, _)| (*read, *at));
+        let total = ready.len();
+        let cards: Vec<AnyElement> = ready
+            .into_iter()
+            .take(6)
+            .enumerate()
+            .map(|(ix, (_, _, chat, file_count))| {
+                let row = Row::read(chat, projects);
+                let count_text = if file_count == 1 {
+                    "1 file changed".to_string()
+                } else {
+                    format!("{file_count} files changed")
+                };
+                let label = format!("{}, {count_text}. Open to review", row.name);
+                let note = (SharedString::from(count_text), ink(0.6));
+                plate(
+                    patchwork_ui::button(("orchestrator-review", ix))
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .foreground(ink(0.9))
+                                .hover(glass(0.72))
+                                .active(glass(0.72)),
+                        )
+                        .accessibility_label(label),
+                )
+                .h_auto()
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2p5()
+                        .text_size(px(fs_sm()))
+                        .child(mark(Standing::Done))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(line(None, row.name.into(), Some(note)))
+                                .children(latest(row.line, false)),
+                        ),
+                )
+                .on_click(cx.listener({
+                    let id = row.id;
+                    move |this, _: &gpui::ClickEvent, _, cx| this.open(&id, cx)
+                }))
+                .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .id("orchestrator-review-inbox")
+                .role(Role::List)
+                .aria_label("Ready for review")
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pb_2()
+                .child(
+                    div()
+                        .px_1()
+                        .pb_0p5()
+                        .text_size(px(fs_xs()))
+                        .text_color(ink(0.6))
+                        .child(format!("Ready for review ({total})")),
+                )
+                .children(cards)
                 .into_any_element(),
         )
     }

@@ -1,6 +1,7 @@
 //! A server's page: who runs it and from which file, its status, its
 //! environment's names, and its tools, which Patchwork's own copy can leave out of API turns.
 
+use std::fmt::Write as _;
 use gpui::component::button::ButtonVariants as _;
 use patchwork_ui::switch;
 use gpui::component::Sizable as _;
@@ -287,6 +288,43 @@ fn use_row(
     row.into_any_element()
 }
 
+fn sanitize_target(target: &str) -> String {
+    let trimmed = target.trim();
+    if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        && let Some((base, _)) = trimmed.split_once(['?', '#'])
+    {
+        return format!("{base}?[redacted]");
+    }
+    trimmed.to_owned()
+}
+
+fn diagnostics_summary(card: &Card) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "MCP server: {}", card.name);
+    let _ = writeln!(out, "Status: {}", card.status);
+    let _ = writeln!(out, "Target: {}", sanitize_target(&card.target));
+    let _ = writeln!(
+        out,
+        "Tools: {} enabled of {}",
+        card.on_tools().len(),
+        card.tools.len()
+    );
+    if !card.env.is_empty() {
+        let _ = writeln!(out, "Env keys: {}", card.env.join(", "));
+    }
+    for u in &card.uses {
+        let mut line = format!("{} [{}]: {}", u.client.label(), u.status, tildify(&u.file));
+        if let Some(scope) = &u.scope {
+            let _ = write!(line, " ({scope})");
+        }
+        if let Some(error) = &u.error {
+            let _ = write!(line, " - {error}");
+        }
+        let _ = writeln!(out, "Client: {line}");
+    }
+    out
+}
+
 pub fn render(
     d: &mut SettingsDialog,
     card: &Card,
@@ -323,6 +361,7 @@ pub fn render(
             .and_then(|u| u.cli.as_ref().map(|(key, _)| key.clone()))
     };
 
+    let diagnostics = diagnostics_summary(card);
     let header = div()
         .flex()
         .items_center()
@@ -358,6 +397,19 @@ pub fn render(
                         .text_color(t.text_muted)
                         .child(card.target.clone()),
                 ),
+        )
+        .child(
+            patchwork_ui::button("mcp-copy-diagnostics")
+                .ghost()
+                .small()
+                .icon(IconName::Copy)
+                .accessibility_label("Copy server diagnostics")
+                .tooltip("Copy redacted server diagnostics")
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(diagnostics.clone()));
+                    d.mcp.notice = Some("Copied server diagnostics".into());
+                    cx.notify();
+                })),
         )
         .children(enable.map(|key| {
             patchwork_ui::action_button("mcp-enable")

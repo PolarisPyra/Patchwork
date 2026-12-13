@@ -1,5 +1,7 @@
 //! What Source Control reads from the window that holds it, and what it asks of it.
 
+use std::path::PathBuf;
+
 use gpui::{App, EventEmitter};
 use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::orchestration::changes::turn_files::TurnFileState;
@@ -68,6 +70,11 @@ pub enum SourceControlEvent {
     },
     /// Stop narrowing the list to a reply's files.
     ClearChangeFocus,
+    AttachFile(PathBuf),
+    AddDiffToDraft {
+        path: String,
+        side: DiffSide,
+    },
 }
 
 impl EventEmitter<SourceControlEvent> for ChangesView {}

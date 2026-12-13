@@ -177,7 +177,10 @@ impl Canvas {
             body: ScrollHandle::new(),
             code_scroll: UniformListScrollHandle::new(),
             diff_rows: None,
-            diff_state: cx.new(|cx| gpui::component::diff::DiffState::new([], cx)),
+            diff_state: cx.new(|cx| {
+                let mode = cx.default_global::<super::Layout>().0;
+                gpui::component::diff::DiffState::new([], cx).with_mode(mode)
+            }),
             draft: None,
             editing: None,
             note_input,

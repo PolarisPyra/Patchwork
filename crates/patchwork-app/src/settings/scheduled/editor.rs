@@ -1,5 +1,6 @@
 //! The form for one scheduled task.
 
+use chrono::{Local, NaiveTime, TimeZone as _};
 use gpui::component::clipboard::Clipboard;
 use patchwork_ui::switch;
 use gpui::component::button::ButtonVariants as _;
@@ -7,7 +8,7 @@ use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};
 use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
-use patchwork_client::local::core::scheduled::{Schedule, Trigger, Weekday};
+use patchwork_client::local::core::scheduled::{Schedule, Trigger, Weekday, next_run_at};
 
 use crate::settings::controls::{FieldKind, chip, form_footer};
 use crate::settings::SettingsDialog;
@@ -18,6 +19,30 @@ use patchwork_ui::icons::icon;
 use patchwork_ui::font_mono;
 use crate::settings::controls::ACCESS_MODES as MODES;
 use super::tasks::{DAYS, REPEATS, Repeats, STARTS, Starts, labelled, repeats, starts, time_of};
+
+fn interval(text: &str) -> Option<u32> {
+    text.trim().parse().ok().filter(|n| (1..=168).contains(n))
+}
+
+fn preview(schedule: &Schedule, text: &str, enabled: bool) -> Result<String, &'static str> {
+    match schedule {
+        Schedule::Hourly { .. } if interval(text).is_none() => return Err("Enter 1 to 168 hours."),
+        Schedule::Hourly { .. } => {}
+        Schedule::Weekly { days, .. } if days.is_empty() => return Err("Choose at least one day."),
+        _ if NaiveTime::parse_from_str(text.trim(), "%H:%M").is_err() => {
+            return Err("Enter a time in HH:MM format.");
+        }
+        _ => {}
+    }
+    let next = next_run_at(schedule, Local::now())
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .ok_or("No upcoming run for this schedule.")?;
+    let label = if enabled { "Next run" } else { "If enabled" };
+    Ok(format!(
+        "{label} · {}",
+        next.format("%a, %b %-d at %H:%M (UTC%:z)")
+    ))
+}
 
 /// The form for one task (`TaskEditor`).
 pub(super) fn editor(
@@ -190,18 +215,32 @@ pub(super) fn editor(
         cx,
     );
 
-    let when = if let Schedule::Hourly { interval_hours } = draft.schedule {
+    let field = if kind == Repeats::Hourly {
+        "sched-every"
+    } else {
+        "sched-at"
+    };
+    let entered = d
+        .field_text(field, cx)
+        .unwrap_or_else(|| match &draft.schedule {
+            Schedule::Hourly { interval_hours } => interval_hours.to_string(),
+            _ => at.clone(),
+        });
+    let timing = on_schedule.then(|| preview(&draft.schedule, &entered, draft.enabled));
+    let when = if kind == Repeats::Hourly {
         let hours = d.field(
             "sched-every",
             "Hours between runs",
-            &interval_hours.to_string(),
+            &entered,
             "",
             FieldKind {
                 live: true,
                 ..Default::default()
             },
             |d, text, cx| {
-                let hours = text.trim().parse::<u32>().unwrap_or(1).clamp(1, 168);
+                let Some(hours) = interval(&text) else {
+                    return;
+                };
                 d.patch_task(
                     |task| {
                         task.schedule = Schedule::Hourly {
@@ -230,14 +269,13 @@ pub(super) fn editor(
         let time = d.field(
             "sched-at",
             "Time of day",
-            &at,
+            &entered,
             "09:00",
             FieldKind {
                 live: true,
                 ..Default::default()
             },
             |d, text, cx| {
-                // Only a whole `HH:MM` is kept; the field shows the saved time again once left.
                 let Ok(time) = chrono::NaiveTime::parse_from_str(text.trim(), "%H:%M") else {
                     return;
                 };
@@ -358,7 +396,8 @@ pub(super) fn editor(
         .and_then(|id| projects.iter().find(|p| p.id == *id))
         .map(|p| p.path.clone());
 
-    let ready = !draft.name.trim().is_empty() && !draft.prompt.trim().is_empty();
+    let ready =
+        !d.scheduled.saving && !draft.name.trim().is_empty() && !draft.prompt.trim().is_empty();
     let enabled = draft.enabled;
     Some(
         div()
@@ -385,6 +424,18 @@ pub(super) fn editor(
                         .child(when)
                         .children(days),
                 )
+                .children(timing.as_ref().map(|result| {
+                    let (text, color) = match result {
+                        Ok(next) => (next.as_str(), t.text_muted),
+                        Err(error) => (*error, t.danger),
+                    };
+                    div()
+                        .id("schedule-preview")
+                        .role(Role::Status)
+                        .text_size(px(fs_sm()))
+                        .text_color(color)
+                        .child(text.to_owned())
+                }))
             })
             .child(
                 div()
@@ -441,10 +492,12 @@ pub(super) fn editor(
                             .gap_1p5()
                             .child(
                                 patchwork_ui::action_button("sched-cancel")
+                                    .disabled(d.scheduled.saving)
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
                             )
-                            .child(
+                            .child({
+                                let ready = ready && timing.as_ref().is_none_or(Result::is_ok);
                                 patchwork_ui::action_button("sched-save")
                                     .primary()
                                     .disabled(!ready)
@@ -455,8 +508,8 @@ pub(super) fn editor(
                                         } else {
                                             b
                                         }
-                                    }),
-                            ),
+                                    })
+                            }),
                     ),
             ),
     )

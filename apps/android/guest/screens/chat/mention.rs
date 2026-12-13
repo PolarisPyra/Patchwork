@@ -1,12 +1,15 @@
 //! Other chats mentioned in the composer with the chats sigil: the chats offered for the word
 //! being typed, and what a mentioned chat sends along as context.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::fmt::Write as _;
 
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
+use patchwork_domain::composer::{
+    ChatContextHeader, ChatContextMessage, chat_context_filename, format_chat_context,
+};
 use patchwork_ui::chat::sigils::{SigilKind, Sigils, chat_token, referenced_chats};
 use patchwork_ui::text::display_title;
 use patchwork_ui::{fs_md, fs_sm, radius_lg, theme};
@@ -21,8 +24,6 @@ use crate::ui::{Cx, Ui as _, col, row, scroll, text};
 const SHOWN: usize = 30;
 /// How many rows the offer shows before it scrolls.
 const ROWS_IN_VIEW: f32 = 4.5;
-/// The most bytes of a mentioned chat sent along.
-const CONTEXT_LIMIT: usize = 60_000;
 /// The widest a chat's project name runs in the offer, in dp.
 const PROJECT_MAX: f32 = 120.0;
 
@@ -163,81 +164,42 @@ pub(super) fn chat_context(
 
 /// The name of the file chat `chat` is sent along as.
 pub(super) fn context_name(chat: &Chat) -> String {
-    let title = display_title(chat.title.trim()).replace(['/', '\\'], "-");
-    format!(
-        "{} chat.md",
-        if title.is_empty() { "Untitled" } else { &title }
-    )
+    chat_context_filename(&display_title(chat.title.trim()))
 }
 
-/// Chat `chat` as Markdown, its first message and as many of its last as fit.
 fn context(chat: &Chat, project: Option<&str>, messages: Option<&[Message]>) -> String {
     let title = display_title(chat.title.trim());
-    let mut head = format!(
-        "# Context from the chat \"{title}\"\n\nChat id: {}\nAgent: {}\n",
-        chat.id,
-        agent_name(&chat.agent)
-    );
-    if let Some(project) = project {
-        let _ = writeln!(head, "Project: {project}");
-    }
-    let Some(messages) = messages else {
-        head.push_str(
-            "\nIts messages were not loaded yet; read_chat with this chat id reads them.\n",
-        );
-        return head;
-    };
-    let blocks: Vec<String> = messages
-        .iter()
-        .filter_map(|m| {
-            let text: Vec<&str> = m
-                .parts
-                .iter()
-                .filter_map(|p| match p {
-                    Part::Text { text } => Some(text.trim()),
-                    _ => None,
+    let agent_label = agent_name(&chat.agent);
+    let converted: Option<Vec<ChatContextMessage<'_>>> = messages.map(|list| {
+        list.iter()
+            .filter_map(|m| {
+                let text: Vec<&str> = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Text { text } => Some(text.trim()),
+                        _ => None,
+                    })
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if text.is_empty() {
+                    return None;
+                }
+                Some(ChatContextMessage {
+                    from_user: m.role == Role::User,
+                    text: Cow::Owned(text.join("\n\n")),
+                    files: &m.files,
                 })
-                .filter(|t| !t.is_empty())
-                .collect();
-            if text.is_empty() {
-                return None;
-            }
-            let from = if m.role == Role::User {
-                "Person"
-            } else {
-                "Agent"
-            };
-            let mut block = format!("\n## {from}\n\n{}\n", text.join("\n\n"));
-            if !m.files.is_empty() {
-                let _ = writeln!(block, "\nFiles changed: {}", m.files.join(", "));
-            }
-            Some(block)
-        })
-        .collect();
-    let mut budget = CONTEXT_LIMIT.saturating_sub(head.len());
-    let first = blocks.first();
-    if let Some(first) = first {
-        budget = budget.saturating_sub(first.len());
-    }
-    let mut kept: Vec<&str> = Vec::new();
-    let mut skipped = false;
-    for block in blocks.iter().skip(1).rev() {
-        if block.len() > budget {
-            skipped = true;
-            break;
-        }
-        budget -= block.len();
-        kept.push(block);
-    }
-    let mut out = head;
-    if let Some(first) = first {
-        out.push_str(first);
-    }
-    if skipped {
-        out.push_str("\n(Earlier messages left out.)\n");
-    }
-    for block in kept.into_iter().rev() {
-        out.push_str(block);
-    }
-    out
+            })
+            .collect()
+    });
+    format_chat_context(
+        &ChatContextHeader {
+            id: &chat.id,
+            title: &title,
+            agent_label: &agent_label,
+            project,
+        },
+        converted.as_deref(),
+    )
 }

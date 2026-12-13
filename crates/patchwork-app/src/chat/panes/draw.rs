@@ -44,7 +44,7 @@ const PANE_MIN: f32 = 240.;
 
 /// How far an arrow key moves a line between panes, in shares of its split; Shift moves it four
 /// times as far.
-const LINE_STEP: f32 = 0.02;
+pub(super) const LINE_STEP: f32 = 0.02;
 
 /// A line between two parts of a split, being dragged.
 #[derive(Clone)]

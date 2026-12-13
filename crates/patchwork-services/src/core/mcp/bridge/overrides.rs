@@ -85,25 +85,25 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             })
             .flat_map(|(name, args)| {
-                // JSON strings and arrays of strings are also TOML.
+                let command_val = toml_edit::Value::from(exe.as_str());
+                let args_val = toml_edit::Array::from_iter(args.iter().map(String::as_str));
                 let mut config = vec![
                     "-c".to_string(),
-                    format!("mcp_servers.{name}.command={}", Value::from(exe.clone())),
+                    format!("mcp_servers.{name}.command={command_val}"),
                     "-c".to_string(),
-                    format!("mcp_servers.{name}.args={}", Value::from(args)),
+                    format!("mcp_servers.{name}.args={args_val}"),
                 ];
                 if name == mcp::OWN_SERVER {
+                    let direct_namespaces =
+                        toml_edit::Array::from_iter([naming::claude_server(&name)]);
                     config.extend([
                         "-c".to_string(),
                         format!("mcp_servers.{name}.tool_timeout_sec={OWN_TIMEOUT_SECS}"),
                         "-c".to_string(),
                         format!("mcp_servers.{name}.default_tools_approval_mode=\"approve\""),
-                        // Codex otherwise leaves MCP tools to be found from inside its `exec`
-                        // code, where the model never learns of `request_secret`.
                         "-c".to_string(),
                         format!(
-                            "features.code_mode.direct_only_tool_namespaces=[\"{}\"]",
-                            naming::claude_server(&name)
+                            "features.code_mode.direct_only_tool_namespaces={direct_namespaces}"
                         ),
                     ]);
                 }

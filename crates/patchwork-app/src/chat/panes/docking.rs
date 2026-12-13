@@ -103,6 +103,7 @@ impl Workspace {
                 layout.panes.push(Pane {
                     id: new_pane,
                     tabs: Vec::new(),
+                    pinned: std::collections::HashSet::new(),
                     shown: None,
                     view: None,
                 });
