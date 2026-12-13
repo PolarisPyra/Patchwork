@@ -527,3 +527,52 @@ impl TextArea {
             .min(self.content.len())
     }
 }
+
+#[derive(Default)]
+pub struct EditorDraft {
+    content: String,
+    selected: Range<usize>,
+    reversed: bool,
+    history: History,
+    offset: Point<Pixels>,
+}
+
+impl EditorDraft {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+}
+
+impl TextArea {
+    #[must_use]
+    pub fn swap_draft(&mut self, next: EditorDraft, cx: &mut Context<Self>) -> EditorDraft {
+        let mut previous = EditorDraft {
+            content: std::mem::replace(&mut self.content, next.content),
+            selected: std::mem::replace(&mut self.selected, next.selected),
+            reversed: std::mem::replace(&mut self.reversed, next.reversed),
+            history: std::mem::replace(&mut self.history, next.history),
+            offset: self.scroll.offset(),
+        };
+        previous.history.typing_at = None;
+        self.scroll.set_offset(next.offset);
+        self.revealed = (self.cursor(), self.content.len());
+        self.marked = None;
+        self.selecting = false;
+        self.moving = None;
+        self.drop_at = None;
+        self.scrolling = None;
+        self.pointer = None;
+        self.lines.clear();
+        cx.notify();
+        previous
+    }
+}
+
+impl std::fmt::Debug for EditorDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditorDraft")
+            .field("bytes", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}

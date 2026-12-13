@@ -470,3 +470,20 @@ fn load_models(kind: AgentKind, cx: &mut Context<Composer>) {
     })
     .detach();
 }
+
+impl Composer {
+    pub(crate) fn swap_draft(
+        &mut self,
+        draft: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),
+        cx: &mut Context<Self>,
+    ) -> (patchwork_ui::editor::EditorDraft, Vec<Attachment>) {
+        let editor = self
+            .editor
+            .update(cx, |field, cx| field.swap_draft(draft.0, cx));
+        let attachments = std::mem::replace(&mut self.attachments, draft.1);
+        self.recalled = None;
+        self.draft_changed();
+        cx.notify();
+        (editor, attachments)
+    }
+}
