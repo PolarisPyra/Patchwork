@@ -152,6 +152,12 @@ impl Workspace {
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
+            Some(Action::Setting(hit)) => {
+                self.open_settings(None, window, cx);
+                if let Some(dialog) = self.settings_dialog(cx) {
+                    dialog.update(cx, |dialog, cx| dialog.open_destination(hit, window, cx));
+                }
+            }
             Some(Action::OpenFolder) => self.open_folder(window, cx),
             Some(Action::OpenChat(id)) => self.reveal_chat(&id, cx),
             Some(Action::OpenProject(id)) => self.select_project(&id, cx),

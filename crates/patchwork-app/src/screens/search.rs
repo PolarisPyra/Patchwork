@@ -111,6 +111,15 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             Action::OpenProject(p.id.clone()),
         )
     }));
+    items.extend(crate::settings::destinations().map(|hit| {
+        let (name, section) = hit.labels();
+        item(
+            "Settings",
+            name.into(),
+            Some(section.into()),
+            Action::Setting(hit),
+        )
+    }));
     items
 }
 

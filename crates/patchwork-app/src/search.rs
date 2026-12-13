@@ -26,6 +26,7 @@ pub enum Action {
     ChatBackground(String),
     ToggleTheme,
     OpenSettings,
+    Setting(crate::settings::Hit),
     OpenFolder,
     OpenChat(String),
     OpenProject(String),
@@ -41,7 +42,7 @@ pub enum Action {
     RemoveLayout(String),
 }
 
-const SEARCH_PLACEHOLDER: &str = "Search actions, tasks and projects…";
+const SEARCH_PLACEHOLDER: &str = "Search actions, tasks, projects and settings…";
 const NAME_LAYOUT_PLACEHOLDER: &str = "Name this layout…";
 
 /// A row: what it is called, the group it is listed under, a hint at its right, such as its
