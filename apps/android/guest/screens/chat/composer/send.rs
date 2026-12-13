@@ -102,11 +102,7 @@ pub(super) fn pull_queued_to_draft(shell: &mut Shell, id: String, text: &str, cx
     let text = text.trim();
     if !text.is_empty() {
         let state = &mut shell.screens.chat;
-        state.draft = if state.draft.trim().is_empty() {
-            text.to_string()
-        } else {
-            format!("{}\n\n{text}", state.draft.trim_end())
-        };
+        state.draft = patchwork_domain::composer::join_draft_paragraphs(&state.draft, text);
         state.seq += 1;
     }
     shell.refresh();

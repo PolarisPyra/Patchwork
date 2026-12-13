@@ -128,12 +128,9 @@ impl Composer {
 
     /// Puts a message that was not sent back, ahead of anything written since.
     pub fn put_back(&mut self, text: &str, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
-        // The composer lists images with the other attachments, not inline in the text.
-        let mut text = patchwork_ui::chat::image_markdown::without_image_markdown(text);
-        let written = self.editor.read(cx).content.trim().to_string();
-        if !written.is_empty() {
-            text = format!("{text}\n\n{written}");
-        }
+        let restored = patchwork_ui::chat::image_markdown::without_image_markdown(text);
+        let written = self.editor.read(cx).content.clone();
+        let text = patchwork_domain::composer::join_draft_paragraphs(&restored, &written);
         self.editor.update(cx, |e, cx| e.set_text(&text, cx));
         // A file attached again since is kept once.
         self.attachments
