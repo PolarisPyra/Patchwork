@@ -497,6 +497,7 @@ impl Orchestrator {
                 .pb_2()
                 .child(strip)
         });
+        let review_inbox = self.review_inbox(&chats, &projects, cx);
         let requests = div()
             .id("orchestrator-requests")
             .role(Role::List)
@@ -507,6 +508,7 @@ impl Orchestrator {
             .flex()
             .flex_col()
             .gap_1()
+            .children(review_inbox)
             .when(!cards.is_empty(), |list| {
                 list.child(
                     div()
