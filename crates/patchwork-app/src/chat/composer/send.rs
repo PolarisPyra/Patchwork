@@ -1,6 +1,6 @@
 //! Sending the draft, or queueing it, and what fills it: attachments and restored text.
 
-use patchwork_client::AppState;
+use patchwork_client::{AppState, SendIntent};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -49,11 +49,15 @@ impl Composer {
         let queue_next = self
             .queue_next
             .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
-        let queue = working && (alternate != queue_next);
-        if text.is_empty() && self.attachments.is_empty() {
+        let Some(intent) = SendIntent::for_draft(
+            &text,
+            !self.attachments.is_empty(),
+            working,
+            alternate != queue_next,
+        ) else {
             return;
-        }
-        self.send_with_voice(text, queue, working, window, cx);
+        };
+        self.send_with_voice(text, intent == SendIntent::Queue, working, window, cx);
     }
 
     pub(super) fn dispatch(

@@ -1,4 +1,4 @@
-use patchwork_client::{Features, Session};
+use patchwork_client::{Features, SendIntent, Session};
 use crate::shared::{Haptic, haptic};
 use crate::screens::chat::{Picked, commands, gate, mention, running};
 use crate::shell::{Shell};
@@ -11,13 +11,13 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     let text = state.draft.trim().to_string();
     let context = mention::chat_context(&state.draft, &state.picked_chats, cx);
     let ready = state.files.iter().any(|file| file.data.is_ok()) || !context.is_empty();
-    if text.is_empty() && !ready {
+    let Some(intent) = SendIntent::for_draft(&text, ready, running(cx), true) else {
         return;
-    }
+    };
     if !ready && commands::run_command(shell, &text.to_ascii_lowercase(), cx) {
         return;
     }
-    let queuing = running(cx);
+    let queuing = intent == SendIntent::Queue;
     let mut required = Features::CHATS | Features::STREAMING;
     if ready {
         required |= Features::ATTACHMENTS;
