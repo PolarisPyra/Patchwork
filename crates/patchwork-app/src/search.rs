@@ -27,6 +27,7 @@ pub enum Action {
     ActivityReplay,
     Workflows,
     ChatBackground(String),
+    ChatOutline,
     ToggleCompactTools,
     ExportChatMarkdown(String),
     CopyChatMarkdown(String),

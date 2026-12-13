@@ -3,6 +3,7 @@
 pub(crate) mod activity_replay;
 pub(crate) mod add_project;
 pub(crate) mod attention_inbox;
+pub(crate) mod chat_outline;
 pub(crate) mod credential;
 pub(crate) mod granular;
 pub(crate) mod handoff;
@@ -18,6 +19,7 @@ use gpui::component::WindowExt as _;
 use gpui::{App, Entity, StyleRefinement, Window, deferred, div, prelude::*};
 use crate::dialogs::add_project::AddProject;
 use crate::dialogs::attention_inbox::AttentionInboxDialog;
+use crate::dialogs::chat_outline::ChatOutlineDialog;
 use crate::background::BackgroundDialog;
 use crate::dialogs::credential::CredentialDialog;
 use crate::dialogs::granular::GranularDialog;
@@ -35,6 +37,7 @@ pub(crate) struct Dialogs {
     /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) attention_inbox: Option<Entity<AttentionInboxDialog>>,
+    pub(crate) chat_outline: Option<Entity<ChatOutlineDialog>>,
     pub(crate) model_switcher: Option<Entity<ModelSwitcherDialog>>,
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
@@ -55,6 +58,7 @@ impl Dialogs {
         Self {
             palette: None,
             attention_inbox: None,
+            chat_outline: None,
             model_switcher: None,
             settings: None,
             add_project: None,
@@ -70,6 +74,7 @@ impl Dialogs {
     pub(crate) fn covered(&self, cx: &App) -> bool {
         self.palette.is_some()
             || self.attention_inbox.is_some()
+            || self.chat_outline.is_some()
             || self.model_switcher.is_some()
             || self.settings.is_some()
             || self.background.is_some()

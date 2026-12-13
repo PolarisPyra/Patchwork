@@ -61,6 +61,58 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn toggle_chat_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialogs.read(cx).chat_outline.is_some() {
+            window.close_dialog(cx);
+            self.dialogs_mut(cx, |d| d.chat_outline = None);
+            cx.notify();
+            return;
+        }
+        let Some(chat) = self.chat.clone() else {
+            return;
+        };
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let dialog_view =
+            cx.new(|cx| crate::dialogs::chat_outline::ChatOutlineDialog::new(&chat, window, cx));
+        cx.subscribe_in(
+            &dialog_view,
+            window,
+            |this, _, event: &crate::dialogs::chat_outline::OutlineEvent, window, cx| {
+                window.close_dialog(cx);
+                this.dialogs_mut(cx, |d| d.chat_outline = None);
+                if let crate::dialogs::chat_outline::OutlineEvent::Jump(row) = event {
+                    this.jump_to_row(*row, window, cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * 0.14;
+        let body = dialog_view.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let closed = workspace.clone();
+            dialog
+                .w(px(crate::dialogs::chat_outline::WIDTH))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        this.dialogs_mut(cx, |d| d.chat_outline = None);
+                    });
+                })
+        });
+        dialog_view.update(cx, |d, cx| d.focus_search(window, cx));
+        self.dialogs_mut(cx, |d| d.chat_outline = Some(dialog_view));
+        cx.notify();
+    }
+
     pub fn open_attention_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialogs.read(cx).attention_inbox.is_some() {
             window.close_dialog(cx);
@@ -323,6 +375,7 @@ impl Workspace {
                 crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
             }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::ChatOutline) => self.toggle_chat_outline(window, cx),
             Some(Action::AttentionInbox) => self.open_attention_inbox(window, cx),
             Some(Action::SwitchModel) => self.open_model_switcher(window, cx),
             Some(Action::ToggleCompactTools) => self.toggle_compact_tools(cx),

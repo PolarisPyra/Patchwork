@@ -60,6 +60,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     if let Some(chat) = chat {
         items.push(item(
             "Actions",
+            "Conversation outline".into(),
+            key_label(&w.core, "chat.outline"),
+            Action::ChatOutline,
+        ));
+        items.push(item(
+            "Actions",
             "Copy chat as Markdown".into(),
             None,
             Action::CopyChatMarkdown(chat.id.clone()),
