@@ -281,6 +281,27 @@ fn notice_text(notice: &ReplyNotice) -> String {
     }
 }
 
+fn current_activity(m: &Message) -> Option<String> {
+    use patchwork_client::local::core::chats::ApprovalStatus;
+    use patchwork_ui::chat::turn_contents::{is_running, tool_label};
+    if let Some(approval) = m
+        .approvals
+        .iter()
+        .rfind(|a| a.status == ApprovalStatus::Pending)
+    {
+        let waiting = if approval.questions.is_empty() {
+            "Waiting for your approval"
+        } else {
+            "Waiting for your answer"
+        };
+        return Some(format!("· {waiting}"));
+    }
+    m.tools
+        .iter()
+        .rfind(|tool| is_running(tool))
+        .map(|tool| format!("· {}", tool_label(tool)))
+}
+
 /// The reply's head line: "Working for 12s" while it streams, else its fold.
 pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let streaming = m.is_streaming();
@@ -327,9 +348,11 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
                     .id(SharedString::from(format!("working-{}", m.id))),
                 )
                 .children(
-                    w.notices.get(&m.id).map(|(_, notice)| {
-                        div().text_color(t.text_subtle).child(notice_text(notice))
-                    }),
+                    w.notices
+                        .get(&m.id)
+                        .map(|(_, notice)| notice_text(notice))
+                        .or_else(|| current_activity(m))
+                        .map(|text| div().text_color(t.text_subtle).child(text)),
                 )
                 .into_any_element(),
         )
