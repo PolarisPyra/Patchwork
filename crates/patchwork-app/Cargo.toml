@@ -33,6 +33,7 @@ dirs.workspace = true
 futures = { workspace = true, default-features = true }
 gpui = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
+indexmap.workspace = true
 log = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }

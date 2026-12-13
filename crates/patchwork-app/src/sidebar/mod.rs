@@ -8,6 +8,7 @@
 
 mod archived_list;
 mod chat_row;
+pub(crate) use chat_row::RowStatus;
 mod chats_section;
 mod collapsed;
 mod frame;

@@ -9,6 +9,7 @@ use patchwork_ui::text::display_title;
 
 use crate::chat::panes::Preset;
 use crate::window::Workspace;
+use crate::sidebar::RowStatus;
 
 /// What search lists: actions, then every chat and task by project, then the projects.
 pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
@@ -98,7 +99,13 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
                 item(
                     group,
                     display_title(&t.title),
-                    None,
+                    match RowStatus::of(t, false) {
+                        RowStatus::Waiting => Some("Needs approval".into()),
+                        RowStatus::Working => Some("Running".into()),
+                        RowStatus::Failed => Some("Failed".into()),
+                        RowStatus::Unread => Some("Unread".into()),
+                        RowStatus::Idle => None,
+                    },
                     Action::OpenChat(t.id.clone()),
                 )
             }),

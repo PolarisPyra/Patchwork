@@ -153,6 +153,7 @@ impl Palette {
                         let muted = t.text_muted;
                         CommandItem::new()
                             .label(label.clone())
+                            .keywords(std::iter::once(name.clone()).chain(hint.clone()))
                             .child(move |_, _| row(label.clone(), hint.clone(), muted))
                     }))
             })
@@ -191,14 +192,14 @@ fn row(label: String, hint: Option<String>, subtle: gpui::Hsla) -> impl IntoElem
 
 /// The items' indexes by group, the groups in first-seen order and each group's items in theirs.
 fn group_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut groups = indexmap::IndexMap::<&str, Vec<usize>>::new();
     for (i, item) in items.iter().enumerate() {
-        match groups.iter_mut().find(|(name, _)| *name == item.group) {
-            Some((_, rows)) => rows.push(i),
-            None => groups.push((item.group.clone(), vec![i])),
-        }
+        groups.entry(&item.group).or_default().push(i);
     }
     groups
+        .into_iter()
+        .map(|(name, rows)| (name.to_owned(), rows))
+        .collect()
 }
 
 /// The item a palette path points at: its group, then its place in that group.
