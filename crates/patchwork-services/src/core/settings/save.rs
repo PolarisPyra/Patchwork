@@ -131,6 +131,20 @@ impl Core {
         self.store.set_state(key, value)
     }
 
+    pub fn saved_prompts(&self) -> Result<Vec<String>, Error> {
+        self.store.saved_prompts()
+    }
+
+    pub fn save_prompt(&self, text: &str, keep: bool) -> Result<(), Error> {
+        use sha2::{Digest, Sha256};
+        let key = format!("prompt-library/{:x}", Sha256::digest(text.as_bytes()));
+        if keep {
+            self.set_state(&key, text)
+        } else {
+            self.store.clear_state(&key)
+        }
+    }
+
     /// Applies what changed between `old` and `new` to the rest of the backend.
     fn settings_changed(&self, old: &Settings, new: &Settings) {
         follow(new);

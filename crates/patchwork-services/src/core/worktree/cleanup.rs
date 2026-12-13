@@ -16,11 +16,46 @@ use super::git::{git, in_progress, locked, main_top, merge_lock, off_branch};
 use super::state::Worktree;
 use super::condition::{Condition, condition};
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct CleanupCandidate {
+    pub worktree: Worktree,
+    pub tasks: Vec<String>,
+    owners: Vec<String>,
+    keep: KeepWorktrees,
+    head: String,
+}
+
+enum Cleanup<'a> {
+    Preview(&'a mut Vec<CleanupCandidate>),
+    Confirm(&'a [CleanupCandidate]),
+    All,
+}
+
 impl Core {
+    #[must_use]
+    pub fn preview_worktree_cleanup(&self, open: Option<&str>) -> Vec<CleanupCandidate> {
+        let mut candidates = Vec::new();
+        self.cleanup_worktrees(open, Cleanup::Preview(&mut candidates));
+        candidates.sort_by(|a, b| a.worktree.top.cmp(&b.worktree.top));
+        candidates
+    }
+
+    pub fn clean_reviewed_worktrees(
+        &self,
+        open: Option<&str>,
+        candidates: &[CleanupCandidate],
+    ) -> usize {
+        self.cleanup_worktrees(open, Cleanup::Confirm(candidates))
+    }
+
     /// Removes the folder of every stale task worktree, once for each worktree, and returns how
     /// many it removed. A worktree the keep setting keeps, a task is running in, or a merge,
     /// update or other step holds, stays.
     pub fn delete_stale_worktrees(&self, open: Option<&str>) -> usize {
+        self.cleanup_worktrees(open, Cleanup::All)
+    }
+
+    fn cleanup_worktrees(&self, open: Option<&str>, mut mode: Cleanup<'_>) -> usize {
         let keep = self.store.settings().worktrees.cleanup.keep;
         let mut seen = HashSet::new();
         let mut removed = 0;
@@ -34,6 +69,13 @@ impl Core {
             if !seen.insert(worktree.top.clone()) {
                 continue;
             }
+            if let Cleanup::Confirm(items) = &mode
+                && !items
+                    .iter()
+                    .any(|c| c.worktree == worktree && c.keep == keep)
+            {
+                continue;
+            }
             let sharers = self.sharers(&worktree.top);
             if open.is_some_and(|open| sharers.iter().any(|id| id == open)) {
                 continue;
@@ -45,7 +87,7 @@ impl Core {
                 .filter_map(|id| self.store.chat(id))
                 .min_by_key(|t| t.created_at)
                 .map_or_else(|| id.to_owned(), |t| t.id);
-            match self.delete_if_stale(keep, &owner, &worktree) {
+            match self.delete_if_stale(keep, &owner, &worktree, &mut mode) {
                 Ok(true) => removed += 1,
                 Ok(false) => {}
                 Err(e) => {
@@ -65,6 +107,7 @@ impl Core {
         keep: KeepWorktrees,
         owner: &str,
         worktree: &Worktree,
+        mode: &mut Cleanup<'_>,
     ) -> Result<bool, crate::core::Error> {
         let Some(top) = main_top(&worktree.top) else {
             return Ok(false);
@@ -91,6 +134,29 @@ impl Core {
         let _merging = merge_lock(&top, || {})?;
         if kept(worktree, keep)? {
             return Ok(false);
+        }
+        if !matches!(mode, Cleanup::All) {
+            let mut owners = self.sharers(&worktree.top);
+            owners.sort();
+            let tasks = owners
+                .iter()
+                .filter_map(|id| self.store.chat(id).map(|chat| chat.title))
+                .collect();
+            let candidate = CleanupCandidate {
+                worktree: worktree.clone(),
+                tasks,
+                owners,
+                keep,
+                head: git(&worktree.top, &["rev-parse", "--verify", "HEAD"])?,
+            };
+            match mode {
+                Cleanup::Preview(items) => {
+                    items.push(candidate);
+                    return Ok(false);
+                }
+                Cleanup::Confirm(items) if !items.contains(&candidate) => return Ok(false),
+                _ => {}
+            }
         }
         log::info!(branch:% = worktree.branch; "deleting the stale worktree on {{branch}}");
         if self.store.chat(owner).is_some() {

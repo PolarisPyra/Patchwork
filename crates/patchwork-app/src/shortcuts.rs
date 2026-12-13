@@ -25,6 +25,12 @@ impl Workspace {
         }
         let items = crate::screens::search::items(self, cx);
         let palette = cx.new(|cx| Palette::new(items, window, cx));
+        if let Some(project) = self.project(cx).map(|p| p.id.clone()) {
+            let chat = self.chat.as_ref().map(|chat| chat.id.clone());
+            palette.update(cx, |p, cx| {
+                p.load_files(Arc::clone(&self.core), project, chat, cx);
+            });
+        }
         cx.subscribe_in(&palette, window, |this, _, picked: &Picked, window, cx| {
             window.close_dialog(cx);
             this.close_palette(Some(picked.0.clone()), window, cx);
@@ -149,16 +155,77 @@ impl Workspace {
             Some(Action::NewTask(id)) => self.new_chat_in(Some(id), None, window, cx),
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
+            Some(Action::PrepareHandoff) => {
+                crate::dialogs::handoff::open_handoff(cx.entity().downgrade(), window, cx);
+            }
+            Some(Action::ActivityReplay) => {
+                crate::dialogs::activity_replay::open_activity_replay(
+                    cx.entity().downgrade(),
+                    window,
+                    cx,
+                );
+            }
+            Some(Action::Workflows) => {
+                crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
+            }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
             Some(Action::ToggleCompactTools) => self.toggle_compact_tools(cx),
+            Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),
+            Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
+            Some(Action::Setting(hit)) => {
+                self.open_settings(None, window, cx);
+                if let Some(dialog) = self.settings_dialog(cx) {
+                    dialog.update(cx, |dialog, cx| dialog.open_destination(hit, window, cx));
+                }
+            }
             Some(Action::OpenFolder) => self.open_folder(window, cx),
+            Some(Action::PromptTemplates) => {
+                let project_name = self
+                    .chat
+                    .as_ref()
+                    .and_then(|chat| chat.project_id.as_deref())
+                    .and_then(|id| {
+                        patchwork_client::AppState::get(cx)
+                            .settings
+                            .projects
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
+                crate::dialogs::prompt_studio::open_prompt_studio(
+                    cx.entity().downgrade(),
+                    project_name,
+                    window,
+                    cx,
+                );
+            }
             Some(Action::OpenChat(id)) => self.reveal_chat(&id, cx),
             Some(Action::OpenProject(id)) => self.select_project(&id, cx),
             Some(Action::Command(id)) => {
                 if let Some(action) = crate::settings::command_action(id) {
                     window.dispatch_action(action, cx);
+                }
+            }
+            Some(Action::OpenFile {
+                project,
+                chat,
+                root,
+                path,
+            }) => {
+                if self.project(cx).is_some_and(|p| p.id == project)
+                    && self.chat.as_ref().map(|c| &c.id) == chat.as_ref()
+                {
+                    self.open_canvas_at(
+                        &path,
+                        root,
+                        None,
+                        crate::canvas::CanvasTab::Code,
+                        window,
+                        cx,
+                    );
                 }
             }
             Some(Action::Preset(at)) => {

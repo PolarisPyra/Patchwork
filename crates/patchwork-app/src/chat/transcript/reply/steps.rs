@@ -50,11 +50,24 @@ pub(super) fn reply_step(
             div()
                 .when(part.start == 0, gpui::Styled::pt_0p5)
                 .when(part.end >= text.len(), gpui::Styled::pb_2)
-                .child(markdown_part(
-                    text.get(part.clone()).unwrap_or_default(),
-                    key,
-                    part.start > 0,
-                ))
+                .child({
+                    let body = markdown_part(
+                        text.get(part.clone()).unwrap_or_default(),
+                        key,
+                        part.start > 0,
+                    );
+                    if w.composer_shown() {
+                        let composer = w.composer.downgrade();
+                        body.on_code_reply(move |code, lang, window, cx| {
+                            if let Some(target) = composer.upgrade() {
+                                target
+                                    .update(cx, |draft, cx| draft.add_code(code, lang, window, cx));
+                            }
+                        })
+                    } else {
+                        body
+                    }
+                })
         }
         Step::Plan(text) => div().pb_2().child(proposed_plan::proposed_plan(
             w,

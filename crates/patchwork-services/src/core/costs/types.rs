@@ -21,6 +21,11 @@ pub struct Tally {
     pub cache_saved: f64,
     /// Tokens of replies without a known cost, which add none.
     pub unpriced: u64,
+    pub unpriced_input: u64,
+    pub unpriced_read: u64,
+    pub unpriced_write: u64,
+    pub unpriced_output: u64,
+    pub unpriced_subagent: u64,
     /// Replies counted.
     pub replies: u64,
     /// The part of the tokens that subagents and background tasks used. Replies saved before
@@ -65,6 +70,11 @@ impl Tally {
         self.output_cost += other.output_cost;
         self.cache_saved += other.cache_saved;
         self.unpriced += other.unpriced;
+        self.unpriced_input += other.unpriced_input;
+        self.unpriced_read += other.unpriced_read;
+        self.unpriced_write += other.unpriced_write;
+        self.unpriced_output += other.unpriced_output;
+        self.unpriced_subagent += other.unpriced_subagent;
         self.replies += other.replies;
         self.subagent_tokens += other.subagent_tokens;
         self.subagent_cost += other.subagent_cost;

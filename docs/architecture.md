@@ -28,6 +28,26 @@ config folders.
 | The SSH helper binary | `crates/patchwork-runtime/src/bin/patchwork-remote/` |
 | GPUI on Android | `crates/loom/loom-android/` |
 
+## Changing the composer
+
+The desktop entry point is `crates/patchwork-app/src/chat/composer/`. The editor in
+`crates/patchwork-ui/src/editor/` owns text input, selection and undo. Keep task and
+provider behavior in the composer and client so other text fields stay independent.
+
+| Change | Starting point |
+| --- | --- |
+| Desktop writing surface and expansion | `layout.rs`, `footer.rs` and `draft.rs` in the desktop composer |
+| File mention ranking | `sigil_menu/commands.rs` builds candidates on the worker launched in `sigil_menu/open_menu.rs` |
+| Prompt recall and attachment restoration | `recall.rs` in the desktop composer |
+| Empty drafts and send, queue or steer intent | `crates/patchwork-client/src/composer.rs` |
+| Local commands, answers and queued overrides | Desktop composer `send.rs` |
+| Remote upload readiness and retry | `apps/android/guest/screens/chat/composer/send.rs` |
+| Remote turn dispatch | `crates/patchwork-client/src/ops/turns.rs` |
+
+Desktop handles answers and the shortcut for steering an already queued message before
+ordinary submission. Android counts only ready uploads and selected chat context and
+queues follow-ups while a turn runs. Keep these platform decisions at the call sites.
+
 ## Layers
 
 Each layer depends only on the ones above it.
@@ -68,6 +88,19 @@ Package names match the names used in code: `patchwork-domain` is `patchwork_dom
 `patchwork-ui` is `patchwork_ui`. The one exception is GPUI: the `gpui` dependency is the
 `gpui-kit` package from crates.io (Longbridge's bundle of GPUI, gpui-base and gpui-component), so
 `use gpui::…` resolves to it.
+
+### State ownership
+
+Every piece of state belongs to one layer so desktop and phone screens do not duplicate sources of truth:
+
+| Category | Examples | Owner |
+| --- | --- | --- |
+| Persistent | Projects, chats, messages, settings, KV app state | `patchwork-services` + `patchwork-storage` |
+| Session | Active selection, connection state, cached lists, approvals | `patchwork-client` (`AppState`, `Session`) |
+| Feature | Unsent draft, picker selections, composer queue override | Feature view or client operation |
+| Presentation | Hover, focus, popover open state, scroll offsets | `patchwork-app` / `apps/android` view |
+
+Pure validation, formatting, and capability helpers shared by desktop and Android belong in `crates/patchwork-domain/src/` so neither app layer re-implements domain rules.
 
 ## Desktop app (`crates/patchwork-app/src/`)
 
