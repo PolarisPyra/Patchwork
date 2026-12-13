@@ -332,6 +332,23 @@ impl Workspace {
         self.open_chat(first, cx);
     }
 
+    pub(crate) fn resize_pane(&mut self, direction: Dir, cx: &mut Context<Self>) {
+        use super::{Axis, draw::LINE_STEP};
+        let layout = self.shown_layout(cx);
+        if layout.maximized.is_some() {
+            return;
+        }
+        let (axis, step) = match direction {
+            Dir::Left => (Axis::Row, -LINE_STEP),
+            Dir::Right => (Axis::Row, LINE_STEP),
+            Dir::Up => (Axis::Column, -LINE_STEP),
+            Dir::Down => (Axis::Column, LINE_STEP),
+        };
+        if layout.root.resize(layout.focused, axis, step) == Some(true) {
+            cx.notify();
+        }
+    }
+
     /// Shows the focused pane alone, or every pane again when one is shown alone.
     pub(crate) fn toggle_maximized(&mut self, cx: &mut Context<Self>) {
         let layout = self.shown_layout(cx);

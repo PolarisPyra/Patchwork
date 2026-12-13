@@ -352,6 +352,42 @@ pub(super) const COMMANDS: &[Command] = &[
         SwapPaneDown
     ),
     cmd!(
+        "pane.widen",
+        "Panes",
+        "Widen pane",
+        None,
+        None,
+        false,
+        WidenPane
+    ),
+    cmd!(
+        "pane.narrow",
+        "Panes",
+        "Narrow pane",
+        None,
+        None,
+        false,
+        NarrowPane
+    ),
+    cmd!(
+        "pane.heighten",
+        "Panes",
+        "Increase pane height",
+        None,
+        None,
+        false,
+        HeightenPane
+    ),
+    cmd!(
+        "pane.shorten",
+        "Panes",
+        "Decrease pane height",
+        None,
+        None,
+        false,
+        ShortenPane
+    ),
+    cmd!(
         "pane.maximize",
         "Panes",
         "Maximize pane",
