@@ -153,6 +153,11 @@ fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> gpui::Div {
         .gap_1()
         .text_size(px(fs_xs()))
         .text_color(t.text_subtle)
+        .child(super::inspector::expand(
+            code.clone(),
+            code_label(block.lang().as_deref()),
+            hash_of(&code),
+        ))
         .child(code_label(block.lang().as_deref()))
         .child(
             Clipboard::new(ElementId::from(("copy-code", hash_of(&code))))
