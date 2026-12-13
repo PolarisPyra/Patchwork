@@ -2,6 +2,7 @@
 
 use gpui::component::button::ButtonVariants as _;
 use patchwork_ui::switch;
+use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::logos::agent_label;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use patchwork_ui::{fs_sm, fs_xs, theme};
 
 use patchwork_ui::icons::icon;
 use super::editor::{editor};
-use super::tasks::{blank, run_history, when_label};
+use super::tasks::{blank, duplicate, run_history, when_label};
 
 fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let t = *theme(cx);
@@ -33,6 +34,7 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
     let id = task.id.clone();
     let (run_id, toggle, remove, edit) = (id.clone(), task.clone(), id.clone(), task.clone());
     let enabled = task.enabled;
+    let copy_id = task.id.clone();
     let meta = |icon_name: IconName, text: String| {
         div()
             .flex()
@@ -82,16 +84,13 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .child(
                             div()
                                 .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::BOLD)
                                 .child(task.name.clone()),
                         )
                         .when(!enabled, |row| {
                             row.child(
                                 div()
                                     .flex_none()
-                                    .rounded_full()
-                                    .bg(t.bg_hover)
-                                    .px_2()
                                     .text_size(px(fs_xs()))
                                     .text_color(t.text_muted)
                                     .child("Paused"),
@@ -171,11 +170,32 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                 )
                 .child(
                     patchwork_ui::action_button(SharedString::from(format!("sched-edit-{id}")))
+                        .disabled(d.scheduled.editing.is_some())
                         .accessibility_label(format!("Edit {}", task.name))
                         .gap_1p5()
                         .child(icon(IconName::PencilSimple, 16.))
                         .child("Edit")
                         .on_click(cx.listener(move |d, _, _, cx| d.edit_task(edit.clone(), cx))),
+                )
+                .child(
+                    patchwork_ui::button(SharedString::from(format!("sched-copy-{id}")))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Copy)
+                        .disabled(d.scheduled.editing.is_some())
+                        .accessibility_label(format!("Duplicate {} as a paused task", task.name))
+                        .tooltip("Duplicate as a paused task")
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            if let Some(task) = d
+                                .scheduled
+                                .tasks
+                                .iter()
+                                .flatten()
+                                .find(|task| task.id == copy_id)
+                            {
+                                d.edit_task(duplicate(task), cx);
+                            }
+                        })),
                 )
                 .child(
                     switch(
@@ -248,6 +268,7 @@ pub fn render(
         )
         .child(
             patchwork_ui::action_button("sched-new")
+                .disabled(d.scheduled.editing.is_some())
                 .accessibility_label("New task")
                 .gap_1p5()
                 .child(icon(IconName::Plus, 16.))
