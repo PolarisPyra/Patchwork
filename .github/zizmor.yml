@@ -1,7 +1,7 @@
 rules:
   artipacked:
     ignore:
-      - release.yml:546
+      - release.yml:577
   cache-poisoning:
     ignore:
       - release.yml

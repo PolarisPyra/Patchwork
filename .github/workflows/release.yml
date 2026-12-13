@@ -220,6 +220,16 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Reset incomplete sherpa-onnx prebuilt cache
+        run: |
+          found=false
+          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
+            [ -f "$lib" ] && found=true && break
+          done
+          if [ "$found" = false ]; then
+            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
+          fi
+
       # zig compiles the helpers' C (SQLite, ring) for both Linux architectures and Windows.
       - name: Install zig
         run: pip install ziglang==0.15.2
@@ -261,6 +271,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Reset incomplete sherpa-onnx prebuilt cache
+        shell: bash
+        run: |
+          found=false
+          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
+            [ -f "$lib" ] && found=true && break
+          done
+          if [ "$found" = false ]; then
+            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
+          fi
 
       - name: Build the exe
         shell: bash
@@ -307,6 +328,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Reset incomplete sherpa-onnx prebuilt cache
+        run: |
+          found=false
+          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
+            [ -f "$lib" ] && found=true && break
+          done
+          if [ "$found" = false ]; then
+            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
+          fi
 
       # Both helpers build in one cargo run, which compiles their build scripts and proc macros
       # once, beside the app's build. They use their own target dir, as two cargo runs on one
