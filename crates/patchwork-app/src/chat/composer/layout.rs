@@ -34,6 +34,7 @@ use crate::chat::host::ChatEvent;
 const LINE: f32 = 22.;
 /// The widest the composer grows, as the web's `max-w-[760px]`.
 pub(crate) const MAX_W: f32 = 760.;
+const MAX_W_WIDE: f32 = 1040.;
 const CHIP_ENTER: Duration = Duration::from_millis(180);
 const CHIP_RISE: f32 = 6.;
 const COMPOSER_RADIUS: f32 = 16.;
@@ -326,6 +327,12 @@ impl Composer {
         let queued = self.queued_list(&queued, working, &t, cx);
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
+        let draft_chars = editor.content.chars().count();
+        let draft_words = editor.content.split_whitespace().count();
+        let (composer_wide, composer_compact) = {
+            let settings = &AppState::get(cx).settings;
+            (settings.composer_wide, settings.composer_compact)
+        };
         let editor_focus = editor.focus_handle(cx);
         let editor_scroll = editor.scroll.clone();
         let answering = host.answering(cx);
@@ -382,6 +389,9 @@ impl Composer {
             folder_missing,
             queue_next,
             can_compact,
+            compact_layout: composer_compact,
+            draft_words,
+            draft_chars,
         };
         let tasks = host
             .chat(cx)
@@ -493,13 +503,14 @@ impl Composer {
                             .when(voice.is_some(), |editor| editor.opacity(0.))
                             .w_full()
                             .min_w_0()
-                            .min_h_11()
-                            .max_h(px(280.))
+                            .when(composer_compact, |editor| {
+                                editor.min_h_9().max_h(px(240.)).px_2p5().pt_1p5().pb_0p5()
+                            })
+                            .when(!composer_compact, |editor| {
+                                editor.min_h_11().max_h(px(280.)).px_3().pt_2p5().pb_0p5()
+                            })
                             .overflow_y_scroll()
                             .track_scroll(&editor_scroll)
-                            .px_3()
-                            .pt_2p5()
-                            .pb_0p5()
                             .text_size(px(fs_lg()))
                             .line_height(px(LINE))
                             // The field is only as tall as its text; a right-click on the box around it
@@ -610,12 +621,13 @@ impl Composer {
                 .line_height(px(16.))
                 .child(usage)
         });
+        let max_width = if composer_wide { MAX_W_WIDE } else { MAX_W };
         div()
             .id("composer")
             .role(Role::Group)
             .aria_label("Composer")
             .w_full()
-            .max_w(px(MAX_W))
+            .max_w(px(max_width))
             .mx_auto()
             .flex()
             .flex_col()

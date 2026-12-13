@@ -11,7 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md};
+use patchwork_ui::{Theme, fs_md, fs_xs, tabular_figures};
 use gpui::component::Disableable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
@@ -49,6 +49,9 @@ pub(super) struct FooterState {
     pub folder_missing: bool,
     pub queue_next: bool,
     pub can_compact: bool,
+    pub compact_layout: bool,
+    pub draft_words: usize,
+    pub draft_chars: usize,
 }
 
 impl Composer {
@@ -212,6 +215,19 @@ impl Composer {
                 )
         });
         let send = self.send_controls(s, t, window, cx);
+        let draft_count = (s.draft_chars >= 200).then(|| {
+            let word_label = if s.draft_words == 1 { "word" } else { "words" };
+            div()
+                .flex_none()
+                .px_1p5()
+                .text_size(px(fs_xs()))
+                .text_color(t.text_muted)
+                .font_features(tabular_figures())
+                .child(format!(
+                    "{} {word_label} · {} chars",
+                    s.draft_words, s.draft_chars
+                ))
+        });
         div()
             .id("composer-controls")
             .role(Role::Toolbar)
@@ -222,8 +238,8 @@ impl Composer {
             .justify_between()
             .gap_1()
             .px_2()
-            .pt_1()
-            .pb_2()
+            .when(s.compact_layout, |d| d.pt_0p5().pb_1())
+            .when(!s.compact_layout, |d| d.pt_1().pb_2())
             .child(
                 div()
                     .flex_1()
@@ -241,6 +257,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_0p5()
+                    .children(draft_count)
                     .children(tasks)
                     .child(context)
                     .child(access)
