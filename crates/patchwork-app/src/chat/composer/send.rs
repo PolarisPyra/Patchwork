@@ -144,6 +144,39 @@ impl Composer {
         cx.notify();
     }
 
+    pub(crate) fn add_terminal_output(
+        &mut self,
+        output: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_long_paste(&output) {
+            self.attach_with(move |core| Ok(vec![core.attach_text(&output)?]), cx);
+        } else {
+            let width = output
+                .split(|ch| ch != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or_default();
+            let fence = "`".repeat(3.max(width + 1));
+            self.editor.update(cx, |editor, cx| {
+                let end = editor.content.len();
+                let gap = if end == 0 || editor.content.ends_with("\n\n") {
+                    ""
+                } else if editor.content.ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                };
+                let text = output.strip_suffix('\n').unwrap_or(&output);
+                let block = format!("{gap}{fence}text\n{text}\n{fence}\n\n");
+                editor.replace(end..end, &block, window, cx);
+            });
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn attach(&mut self, folders: bool, cx: &mut Context<Self>) {
         patchwork_ui::tasks::pick_paths(
             cx,

@@ -23,6 +23,7 @@ pub enum DockEvent {
     Close,
     /// A log's level changed here.
     SettingsChanged,
+    AddSelection,
 }
 
 #[expect(
@@ -34,6 +35,7 @@ pub struct Dock {
     pub tab: DockTab,
     /// Whether the window shows the panel now.
     pub visible: bool,
+    pub(crate) can_reply: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) term_focus: FocusHandle,
     pub(crate) settings: TerminalSettings,
@@ -112,6 +114,7 @@ impl Dock {
             core,
             tab: DockTab::Terminal,
             visible: false,
+            can_reply: false,
             focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             settings: settings.terminal.clone(),

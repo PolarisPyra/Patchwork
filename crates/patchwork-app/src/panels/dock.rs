@@ -146,7 +146,16 @@ pub(crate) fn new_panel(
     cx.subscribe_in(
         &panel,
         window,
-        |this, _, e: &DockEvent, window, cx| match e {
+        |this, panel, e: &DockEvent, window, cx| match e {
+            DockEvent::AddSelection => {
+                if this.composer_shown()
+                    && let Some(output) = panel.update(cx, |dock, _| dock.selected_output())
+                {
+                    this.composer.update(cx, |composer, cx| {
+                        composer.add_terminal_output(output, window, cx);
+                    });
+                }
+            }
             DockEvent::Close => this.close_panel(window, cx),
             DockEvent::SettingsChanged => {
                 AppState::update(cx, AppState::reload_settings);
@@ -168,8 +177,11 @@ impl Workspace {
             .filter(|p| p.host() == host.as_deref())
             .map(|p| self.local_chat_folder().unwrap_or_else(|| p.path.clone()));
         let settings = AppState::get(cx).settings.shared();
-        self.dock
-            .update(cx, |p, cx| p.sync(&settings, host, cwd, cx));
+        let can_reply = self.composer_shown();
+        self.dock.update(cx, |p, cx| {
+            p.can_reply = can_reply;
+            p.sync(&settings, host, cwd, cx);
+        });
     }
 
     pub(crate) fn open_panel(&mut self, tab: DockTab, cx: &mut Context<Self>) {
