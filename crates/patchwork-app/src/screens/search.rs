@@ -95,6 +95,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        "Switch model".into(),
+        key_label(&w.core, "chat.switchModel"),
+        Action::SwitchModel,
+    ));
+    items.push(item(
+        "Actions",
         if AppState::get(cx).settings.compact_tools {
             "Disable compact tool activity".into()
         } else {

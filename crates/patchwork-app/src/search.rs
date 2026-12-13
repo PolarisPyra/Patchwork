@@ -31,6 +31,7 @@ pub enum Action {
     ExportChatMarkdown(String),
     CopyChatMarkdown(String),
     ToggleTheme,
+    SwitchModel,
     OpenSettings,
     PromptHistory,
     Setting(crate::settings::Hit),

@@ -114,8 +114,7 @@ impl Composer {
             .collect()
     }
 
-    /// Stars the model with `key`, or unstars it, and saves the list off the UI thread.
-    pub(super) fn toggle_favorite(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_favorite(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(i) = self.favorites.iter().position(|f| f == key) {
             self.favorites.remove(i);
         } else {
@@ -125,6 +124,32 @@ impl Composer {
         let favorites = self.favorites.clone();
         cx.background_spawn(async move { save_favorites(&core, &favorites) })
             .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn model_catalog(
+        &self,
+        cx: &gpui::App,
+    ) -> (Vec<ModelRow>, Vec<String>, AgentKind, Option<String>) {
+        let picks = self.picks(cx);
+        let agents = picker_agents(
+            &crate::chat::composer::draft::offered(picks.agent, cx),
+            picks.agent,
+        );
+        let rows = agents
+            .into_iter()
+            .flat_map(|kind| self.rows_of(kind))
+            .collect();
+        (rows, self.favorites.clone(), picks.agent, picks.model)
+    }
+
+    pub(crate) fn select_model(
+        &mut self,
+        kind: AgentKind,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit(crate::chat::composer::menus::Pick::Model(kind, model), cx);
         cx.notify();
     }
 }
