@@ -430,7 +430,8 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
         .and_then(|plan| plan.steps(m))
         .unwrap_or_else(|| steps_of(m, notes));
     let layout = fold_layout_of(m, &steps, streaming);
-    let open = is_open(w, m);
+    let compact = AppState::get(cx).settings.compact_tools;
+    let open = is_open(w, m, compact);
     let author = w
         .chat
         .as_ref()

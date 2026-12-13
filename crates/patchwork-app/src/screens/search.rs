@@ -95,6 +95,16 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        if AppState::get(cx).settings.compact_tools {
+            "Disable compact tool activity".into()
+        } else {
+            "Enable compact tool activity".into()
+        },
+        None,
+        Action::ToggleCompactTools,
+    ));
+    items.push(item(
+        "Actions",
         "Prompt templates…".into(),
         None,
         Action::PromptTemplates,

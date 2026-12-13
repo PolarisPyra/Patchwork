@@ -169,6 +169,7 @@ impl Workspace {
                 crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
             }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::ToggleCompactTools) => self.toggle_compact_tools(cx),
             Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),
             Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
@@ -236,6 +237,17 @@ impl Workspace {
             Some(Action::SaveLayout(name)) => self.save_named_layout(&name, cx),
             Some(Action::RemoveLayout(name)) => self.remove_named_layout(&name, cx),
             None => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_compact_tools(&mut self, cx: &mut Context<Self>) {
+        let next = !AppState::get(cx).settings.compact_tools;
+        AppState::update(cx, |state| {
+            state.settings.make_mut().compact_tools = next;
+        });
+        if let Err(e) = self.core.update_settings(|s| s.compact_tools = next) {
+            log::warn!(error:% = e; "could not save compact tool activity: {{error}}");
         }
         cx.notify();
     }
