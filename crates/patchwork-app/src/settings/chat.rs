@@ -17,6 +17,8 @@ const RESUMES: [(ResumeAtLaunch, &str); 3] = [
 
 /// Where an opened task shows: in the open task's tab, or in a tab of its own.
 const TAB_CHOICES: [(bool, &str); 2] = [(false, "Current tab"), (true, "New tab")];
+const COMPOSER_WIDTH_CHOICES: [(bool, &str); 2] = [(false, "Standard"), (true, "Wide")];
+const COMPOSER_DENSITY_CHOICES: [(bool, &str); 2] = [(false, "Comfortable"), (true, "Compact")];
 
 /// The token limits a turn of Patchwork's own agent can have, with 0 for none.
 const TOKEN_LIMITS: [(u64, &str); 5] = [
@@ -153,8 +155,28 @@ pub fn sections(
                 cx,
             )),
         );
+    let composer = Section::new("Composer")
+        .child(token_row("Composer width", &t).child(segmented(
+            "composer-width",
+            "Composer width",
+            s.composer_wide,
+            &COMPOSER_WIDTH_CHOICES,
+            &t,
+            |d, wide, cx| d.update(|s| s.composer_wide = wide, cx),
+            cx,
+        )))
+        .child(token_row("Composer density", &t).child(segmented(
+            "composer-density",
+            "Composer density",
+            s.composer_compact,
+            &COMPOSER_DENSITY_CHOICES,
+            &t,
+            |d, compact, cx| d.update(|s| s.composer_compact = compact, cx),
+            cx,
+        )));
     vec![
         new_chats.into_any_element(),
+        composer.into_any_element(),
         Section::new("Transcript")
             .children(transcript)
             .into_any_element(),

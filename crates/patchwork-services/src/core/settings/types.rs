@@ -149,6 +149,8 @@ pub struct Settings {
     /// Opening a task, or starting one, gives it a tab of its own beside the open task's,
     /// instead of showing it in the open task's tab.
     pub tasks_in_new_tab: bool,
+    pub composer_wide: bool,
+    pub composer_compact: bool,
     /// Folder of hook bundles. None uses `hooks` in the config folder.
     pub hooks_dir: Option<String>,
     /// Hook bundles switched off in Settings, by folder name.
@@ -222,6 +224,8 @@ impl Default for Settings {
             turn_token_limit: 0,
             resume_at_launch: ResumeAtLaunch::default(),
             tasks_in_new_tab: false,
+            composer_wide: false,
+            composer_compact: false,
             hooks_dir: None,
             disabled_hooks: Vec::new(),
             checks: CheckSettings::default(),
