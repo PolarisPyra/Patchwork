@@ -181,6 +181,54 @@ fn item_marker(source: &str) -> usize {
 }
 
 impl TextArea {
+    pub(crate) fn continue_list(&self) -> Option<(Range<usize>, String)> {
+        if !self.markdown || self.marked.is_some() {
+            return None;
+        }
+        let caret = self.caret()?;
+        let line = self.line_at(caret);
+        if caret != line.end {
+            return None;
+        }
+        let source = &self.content[line.clone()];
+        let item = source.trim_start();
+        let indent = source.len() - item.len();
+        let marker = item_marker(item);
+        if marker == 0 || !item[..marker].ends_with(' ') {
+            return None;
+        }
+        let start = line.start + indent;
+        if !Parser::new(&self.content)
+            .into_offset_iter()
+            .any(|(event, range)| range.start == start && matches!(event, Event::Start(Tag::Item)))
+        {
+            return None;
+        }
+        let body = &item[marker..];
+        let checkbox = ["[ ] ", "[x] ", "[X] "]
+            .into_iter()
+            .find_map(|prefix| body.strip_prefix(prefix));
+        if checkbox.unwrap_or(body).trim().is_empty() {
+            return Some((line, String::new()));
+        }
+        let bullet = &item[..marker];
+        let digits = bullet.bytes().take_while(u8::is_ascii_digit).count();
+        let next = if digits == 0 {
+            bullet.to_owned()
+        } else {
+            let number = bullet[..digits].parse::<u32>().ok()?.checked_add(1)?;
+            if number > 999_999_999 {
+                return None;
+            }
+            format!("{number}{}", &bullet[digits..])
+        };
+        let check = if checkbox.is_some() { "[ ] " } else { "" };
+        Some((
+            caret..caret,
+            format!("\n{}{next}{check}", &source[..indent]),
+        ))
+    }
+
     /// The style of each byte, when the field styles Markdown and has text to style.
     pub(crate) fn styles(&self) -> Option<Rc<[u8]>> {
         if self.masked || self.content.is_empty() || !(self.markdown || self.chips) {

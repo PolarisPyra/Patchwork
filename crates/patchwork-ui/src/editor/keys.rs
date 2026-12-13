@@ -350,6 +350,9 @@ impl TextArea {
         if self.single_line {
             return cx.emit(SubmittedBack);
         }
+        if let Some((range, replacement)) = self.continue_list() {
+            return self.replace(range, &replacement, window, cx);
+        }
         self.replace_text_in_range(None, "\n", window, cx);
     }
 
