@@ -13,7 +13,7 @@ use patchwork_client::{PendingApproval, Session};
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::TOUCH;
 use crate::shared::time::{now_ms};
-use super::{AWAY, NEAR_TOP, PAGE, WINDOW};
+use super::{AWAY, NEAR_TOP, PAGE, State, WINDOW};
 use crate::shell::{Shell};
 use crate::ui::{Ui as _, col, scroll, text};
 
@@ -39,6 +39,13 @@ fn first_shown(len: usize, older: usize) -> usize {
 fn shown(len: usize, older: usize) -> Range<usize> {
     let start = first_shown(len, older);
     start..len.min(start.saturating_add(PAGE.saturating_mul(WINDOW)))
+}
+
+pub(super) fn visible_range(state: &State, len: usize) -> Range<usize> {
+    state
+        .from
+        .filter(|&ix| ix < len)
+        .map_or_else(|| shown(len, state.older), |ix| ix..len)
 }
 
 /// The messages, scrolled to the newest, or from the turn picked in the turns sheet.
@@ -69,8 +76,9 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
                 .min_h(TOUCH)
                 .press(t.bg_hover)
                 .label("Show all messages")
-                .tap(|shell, _| {
+                .tap(|shell, cx| {
                     shell.screens.chat.show_newest();
+                    super::load_visible_images(shell, cx);
                     shell.refresh();
                 }),
         );
@@ -133,7 +141,7 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
             "scroll_end",
             i64::try_from(state.scroll_end).unwrap_or(i64::MAX),
         )
-        .on_scroll(move |shell, from_top, from_bottom, _| {
+        .on_scroll(move |shell, from_top, from_bottom, cx| {
             let away = newer || from_bottom > AWAY;
             let state = &mut shell.screens.chat;
             let load = if more && from_top <= NEAR_TOP {
@@ -147,6 +155,9 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
             };
             if state.away != away || load {
                 state.away = away;
+                if load {
+                    super::load_visible_images(shell, cx);
+                }
                 shell.refresh();
             }
         })

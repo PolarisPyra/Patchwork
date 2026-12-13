@@ -9,6 +9,7 @@ mod chats;
 mod desktop_update;
 mod devices;
 mod messages;
+pub use messages::{AttachmentLoadError, LoadedAttachment};
 mod projects;
 mod server;
 mod turns;

@@ -18,9 +18,9 @@ mod talk;
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use gpui::{App, BorrowAppContext as _, Global, Subscription};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Subscription};
 use loom_core::{Element, ElementKind};
-use patchwork_client::{Features, Session};
+use patchwork_client::{AttachmentLoadError, Features, Session};
 use patchwork_ui::{fs_lg, fs_sm, radius_lg, theme};
 use loom_android::Speech;
 use crate::shared::{CONTROL_RADIUS, TOUCH, UNTITLED, compat, model_name, title_of};
@@ -58,6 +58,20 @@ const HANDLE_ROOM: f32 = 24.0;
 const HANDLE_WIDE: f32 = 32.0;
 /// The thickness of a sheet's handle.
 const HANDLE_TALL: f32 = 4.0;
+const MAX_CACHED_IMAGES: usize = 32;
+
+pub(crate) type AttachmentKey = (String, String, usize);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AttachmentImage {
+    Loading,
+    Ready {
+        key: String,
+        width: Option<u32>,
+        height: Option<u32>,
+    },
+    Failed,
+}
 
 /// A file picked for the next message.
 #[derive(Debug)]
@@ -136,6 +150,10 @@ pub(crate) struct State {
     pub(crate) talk: Option<talk::Talk>,
     /// Whether the composer's field has the keyboard.
     pub(crate) focused: bool,
+    pub(crate) attachment_images: HashMap<AttachmentKey, AttachmentImage>,
+    attachment_order: Vec<AttachmentKey>,
+    next_attachment_image: u64,
+    pending_open_image: Option<(AttachmentKey, String)>,
     ticking: bool,
 }
 
@@ -152,6 +170,9 @@ impl State {
         self.from = None;
         self.older = 0;
         self.scroll_end += 1;
+        self.pending_open_image = None;
+        self.attachment_images
+            .retain(|_, status| !matches!(status, AttachmentImage::Failed));
         if !keep_draft && previous != self.chat {
             if self.draft.is_empty() && self.files.is_empty() && self.picked_chats.is_empty() {
                 self.drafts.remove(&previous);
@@ -373,7 +394,228 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
         state.follow(open, keep);
     }
     talk::follow_reply(shell, cx);
+    load_visible_images(shell, cx);
     tick(shell, cx);
+}
+
+fn store_attachment_image(
+    state: &mut State,
+    att_key: AttachmentKey,
+    image_key: String,
+    width: Option<u32>,
+    height: Option<u32>,
+) {
+    state.attachment_order.retain(|k| k != &att_key);
+    state.attachment_order.push(att_key.clone());
+    state.attachment_images.insert(
+        att_key,
+        AttachmentImage::Ready {
+            key: image_key,
+            width,
+            height,
+        },
+    );
+    let open_key = match &state.sheet {
+        Some(Sheet::Image { key, .. }) => Some(key.clone()),
+        _ => None,
+    };
+    while state.attachment_order.len() > MAX_CACHED_IMAGES {
+        let Some(pos) =
+            state
+                .attachment_order
+                .iter()
+                .position(|k| match state.attachment_images.get(k) {
+                    Some(AttachmentImage::Ready { key, .. }) => {
+                        open_key.as_deref() != Some(key.as_str())
+                    }
+                    _ => true,
+                })
+        else {
+            break;
+        };
+        let oldest = state.attachment_order.remove(pos);
+        if let Some(AttachmentImage::Ready { key, .. }) = state.attachment_images.remove(&oldest) {
+            loom_android::image(&key, &[]);
+        }
+    }
+}
+
+fn fetch_attachment_image(
+    shell: &mut Shell,
+    chat_id: String,
+    message_id: String,
+    index: usize,
+    open_name: Option<String>,
+    cx: &mut Cx<'_>,
+) {
+    let key = (chat_id.clone(), message_id.clone(), index);
+    if let Some(name) = open_name {
+        if let Some(AttachmentImage::Ready { key: img_key, .. }) =
+            shell.screens.chat.attachment_images.get(&key)
+        {
+            let img_key = img_key.clone();
+            loom_android::call("keyboard_hide", "");
+            shell.screens.chat.sheet = Some(Sheet::Image { key: img_key, name });
+            shell.refresh();
+            return;
+        }
+        shell.screens.chat.pending_open_image = Some((key.clone(), name));
+        if matches!(
+            shell.screens.chat.attachment_images.get(&key),
+            Some(AttachmentImage::Loading)
+        ) {
+            return;
+        }
+        shell.screens.chat.attachment_images.remove(&key);
+    } else if shell.screens.chat.attachment_images.contains_key(&key) {
+        return;
+    }
+
+    let weak = cx.entity().downgrade();
+    let cb_key = key.clone();
+    let started =
+        Session::load_attachment(
+            chat_id,
+            message_id,
+            index,
+            cx,
+            move |result, cx| match result {
+                Ok(loaded) => {
+                    let image_key = weak
+                        .update(cx, |shell, _| {
+                            shell.screens.chat.next_attachment_image =
+                                shell.screens.chat.next_attachment_image.wrapping_add(1);
+                            format!("chat-att-{}", shell.screens.chat.next_attachment_image)
+                        })
+                        .ok();
+                    let Some(image_key) = image_key else {
+                        return;
+                    };
+                    let bg_key = image_key.clone();
+                    let bytes = loaded.bytes;
+                    let width = loaded.width;
+                    let height = loaded.height;
+                    let decode = cx.background_spawn(async move {
+                        loom_android::image(&bg_key, &bytes);
+                    });
+                    cx.spawn(async move |cx| {
+                        decode.await;
+                        let _ = weak.update(cx, |shell, _| {
+                            let state = &mut shell.screens.chat;
+                            store_attachment_image(
+                                state,
+                                cb_key.clone(),
+                                image_key.clone(),
+                                width,
+                                height,
+                            );
+                            if let Some((pending_key, name)) = state.pending_open_image.take() {
+                                if pending_key == cb_key {
+                                    loom_android::call("keyboard_hide", "");
+                                    state.sheet = Some(Sheet::Image {
+                                        key: image_key,
+                                        name,
+                                    });
+                                } else {
+                                    state.pending_open_image = Some((pending_key, name));
+                                }
+                            }
+                            shell.refresh();
+                        });
+                    })
+                    .detach();
+                }
+                Err(AttachmentLoadError::Disconnected) => {
+                    let _ = weak.update(cx, |shell, cx| {
+                        let state = &mut shell.screens.chat;
+                        state.attachment_images.remove(&cb_key);
+                        let was_pending = state
+                            .pending_open_image
+                            .as_ref()
+                            .is_some_and(|(k, _)| k == &cb_key);
+                        if was_pending {
+                            state.pending_open_image = None;
+                            shell.toast("Not connected to Patchwork", None, cx);
+                        }
+                        shell.refresh();
+                    });
+                }
+                Err(AttachmentLoadError::Failed(_)) => {
+                    let _ = weak.update(cx, |shell, cx| {
+                        let state = &mut shell.screens.chat;
+                        state
+                            .attachment_images
+                            .insert(cb_key.clone(), AttachmentImage::Failed);
+                        let was_pending = state
+                            .pending_open_image
+                            .as_ref()
+                            .is_some_and(|(k, _)| k == &cb_key);
+                        if was_pending {
+                            state.pending_open_image = None;
+                            shell.toast("Image unavailable", None, cx);
+                        }
+                        shell.refresh();
+                    });
+                }
+            },
+        );
+    if started {
+        shell
+            .screens
+            .chat
+            .attachment_images
+            .insert(key, AttachmentImage::Loading);
+    } else if shell
+        .screens
+        .chat
+        .pending_open_image
+        .as_ref()
+        .is_some_and(|(k, _)| k == &key)
+    {
+        shell.screens.chat.pending_open_image = None;
+        shell.toast("Not connected to Patchwork", None, cx);
+    }
+}
+
+pub(super) fn load_visible_images(shell: &mut Shell, cx: &mut Cx<'_>) {
+    let needed: Vec<AttachmentKey> = {
+        let session = Session::get(cx);
+        if !session.connection.is_online() {
+            return;
+        }
+        let messages = &session.messages.list;
+        let range = messages::visible_range(&shell.screens.chat, messages.len());
+        let mut keys = Vec::new();
+        for m in &messages[range] {
+            if m.status == MessageStatus::Queued {
+                continue;
+            }
+            for (ix, name) in m.attachments.iter().enumerate() {
+                if name.ends_with(" chat.md") || !messages::is_image_name(name) {
+                    continue;
+                }
+                let key = (m.chat_id.clone(), m.id.clone(), ix);
+                if !shell.screens.chat.attachment_images.contains_key(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
+    };
+    for (chat_id, message_id, ix) in needed {
+        fetch_attachment_image(shell, chat_id, message_id, ix, None, cx);
+    }
+}
+
+pub(super) fn open_attachment_image(
+    shell: &mut Shell,
+    chat_id: String,
+    message_id: String,
+    index: usize,
+    name: String,
+    cx: &mut Cx<'_>,
+) {
+    fetch_attachment_image(shell, chat_id, message_id, index, Some(name), cx);
 }
 
 /// Redraws the screen each second while the open chat's turn runs, so its clock moves on.
@@ -655,6 +897,7 @@ fn image_overlay(key: &str, name: &str, cx: &App) -> Element {
         .prop("bottom", 0.0_f32)
         .with_key("chat-image-preview")
         .bg(t.bg_app)
+        .tap(|_, _| {})
         .with_child(
             row()
                 .h(56.0)
@@ -764,6 +1007,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         talk::end(state, cx);
         state.follow(open, false);
     }
+    load_visible_images(shell, cx);
     tick(shell, cx);
 }
 

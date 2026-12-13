@@ -74,33 +74,15 @@ pub(super) fn files(state: &State, cx: &App) -> Option<Element> {
     let mut list = col().pad_h(SIDE).pad_top(8.0).gap(4.0).with_key("files");
     for file in &state.files {
         let lead = match &file.preview {
-            Some(key) => {
-                let preview_key = key.clone();
-                let preview_name = file.name.clone();
-                row()
-                    .w(TOUCH)
-                    .h(TOUCH)
-                    .justify("center")
+            Some(key) => row().w(TOUCH).h(TOUCH).justify("center").with_child(
+                Element::new(ElementKind::Image)
+                    .with_prop("src", format!("data:{key}"))
+                    .with_prop("fit", "cover")
+                    .w(PREVIEW)
+                    .h(PREVIEW)
                     .radius(radius_sm())
-                    .press(t.bg_hover)
-                    .label(&format!("Preview {}", file.name))
-                    .with_child(
-                        Element::new(ElementKind::Image)
-                            .with_prop("src", format!("data:{key}"))
-                            .w(PREVIEW)
-                            .h(PREVIEW)
-                            .radius(radius_sm())
-                            .clip(),
-                    )
-                    .tap(move |shell, _| {
-                        loom_android::call("keyboard_hide", "");
-                        shell.screens.chat.sheet = Some(Sheet::Image {
-                            key: preview_key.clone(),
-                            name: preview_name.clone(),
-                        });
-                        shell.refresh();
-                    })
-            }
+                    .clip(),
+            ),
             None => row().w(TOUCH).h(PREVIEW).justify("center").with_child(icon(
                 if is_image_name(&file.name) {
                     "image"
@@ -115,18 +97,34 @@ pub(super) fn files(state: &State, cx: &App) -> Option<Element> {
             Ok(data) => (size_of(data.len()), t.text_subtle),
             Err(why) => ((*why).to_string(), t.danger),
         };
+        let mut content = row().gap(8.0).grow(1.0).with_child(lead).with_child(
+            col()
+                .grow(1.0)
+                .with_child(text(file.name.clone()).size(fs_sm()).fg(t.text).lines(1))
+                .with_child(text(note).size(fs_xs()).fg(tint).lines(2)),
+        );
+        if let Some(key) = &file.preview {
+            let preview_key = key.clone();
+            let preview_name = file.name.clone();
+            content = content
+                .radius(radius_sm())
+                .press(t.bg_hover)
+                .label(&format!("Preview {}", file.name))
+                .tap(move |shell, _| {
+                    loom_android::call("keyboard_hide", "");
+                    shell.screens.chat.sheet = Some(Sheet::Image {
+                        key: preview_key.clone(),
+                        name: preview_name.clone(),
+                    });
+                    shell.refresh();
+                });
+        }
         let id = file.id;
         list = list.with_child(
             row()
                 .with_key(format!("file-{id}"))
                 .gap(8.0)
-                .with_child(lead)
-                .with_child(
-                    col()
-                        .grow(1.0)
-                        .with_child(text(file.name.clone()).size(fs_sm()).fg(t.text).lines(1))
-                        .with_child(text(note).size(fs_xs()).fg(tint).lines(2)),
-                )
+                .with_child(content)
                 .with_child(small_button(
                     format!("unpick-{id}"),
                     "x",

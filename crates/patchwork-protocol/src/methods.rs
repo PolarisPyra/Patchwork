@@ -10,7 +10,7 @@ use crate::app::{
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
-use crate::messages::Message;
+use crate::messages::{AttachmentData, AttachmentParams, Message};
 use crate::turns::{AnswerParams, PendingApprovals, QueuedParams, SendParams, Sent};
 use crate::usage::{UsageParams, UsageSnapshot};
 
@@ -44,6 +44,12 @@ method!(
 method!(
     /// `messages.list`: one chat's messages, oldest first.
     ListMessages, "messages.list", ChatParams, Vec<Message>
+);
+method!(
+    GetAttachment,
+    "messages.attachment",
+    AttachmentParams,
+    AttachmentData
 );
 method!(
     /// `chats.create`: a new chat, on the defaults where params leave them out.

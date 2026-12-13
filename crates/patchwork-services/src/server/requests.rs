@@ -17,11 +17,12 @@ use patchwork_protocol::app::{
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
 };
+use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetServerInfo, GetSettings, GetUpdate,
-    GetUsage, InstallUpdate, ListAgents, ListApprovals, ListChats, ListMessages, ListModels,
-    ListProjects, ListProviders, RemoveProject, SendTurn, SetDefaultEffort, SetDefaultModel,
-    SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetServerInfo, GetSettings,
+    GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals, ListChats, ListMessages,
+    ListModels, ListProjects, ListProviders, RemoveProject, SendTurn, SetDefaultEffort,
+    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -62,6 +63,44 @@ impl Core {
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
                 let chat = core.chat(&chat_id)?;
                 Ok(client_messages(&chat.id, &chat.messages))
+            }),
+            GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
+                const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+                let chat = core.chat(&p.chat_id)?;
+                let message = chat
+                    .messages
+                    .iter()
+                    .find(|m| m.id == p.message_id)
+                    .ok_or("No such message")?;
+                let attachment = message
+                    .attachments
+                    .get(p.index)
+                    .ok_or("No such attachment")?;
+                if attachment.kind != patchwork_domain::chats::AttachmentKind::Image {
+                    return Err("Attachment is not an image".into());
+                }
+                let media_type = patchwork_domain::chats::image_media_type(&attachment.path)
+                    .or_else(|| patchwork_domain::chats::image_media_type(&attachment.name))
+                    .ok_or("Attachment is not a previewable image")?;
+                let meta = std::fs::metadata(&attachment.path).map_err(|e| e.to_string())?;
+                if !meta.is_file() {
+                    return Err("Attachment is not a file".into());
+                }
+                if meta.len() > MAX_ATTACHMENT_BYTES {
+                    return Err("Attachment is too large to preview".into());
+                }
+                let bytes = std::fs::read(&attachment.path).map_err(|e| e.to_string())?;
+                let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                    .with_guessed_format()
+                    .ok()
+                    .and_then(|r| r.into_dimensions().ok());
+                Ok(AttachmentData {
+                    name: attachment.name.clone(),
+                    media_type: media_type.to_string(),
+                    data: BASE64_STANDARD.encode(&bytes),
+                    width: dims.map(|(w, _)| w),
+                    height: dims.map(|(_, h)| h),
+                })
             }),
             CreateChat::NAME => answer::<CreateChat>(params, |new| create_chat(core, new)),
             ArchiveChat::NAME => answer::<ArchiveChat>(params, |p: ArchiveParams| {
