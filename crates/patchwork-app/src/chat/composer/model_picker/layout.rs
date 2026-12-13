@@ -48,8 +48,18 @@ impl Composer {
             } else {
                 None
             };
-            if let Some(place) = place {
-                item = item.detail(place);
+            let capacity = row
+                .item
+                .context_window
+                .filter(|&n| n > 0)
+                .map(|n| format!("{} context", patchwork_ui::text::format_tokens(n)));
+            let detail = place
+                .into_iter()
+                .chain(capacity)
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !detail.is_empty() {
+                item = item.detail(detail);
             }
             item
         };
@@ -97,6 +107,11 @@ impl Composer {
             .iter()
             .map(|row| model_row(row, agents.len() > 1))
             .collect();
+        let recent = self.recent_models(&agents, cx);
+        if !recent.is_empty() {
+            let choices = recent.iter().map(|row| model_row(row, true)).collect();
+            items.push(Choice::submenu("Recently used", choices));
+        }
         let starred = !items.is_empty();
         let mut groups: Vec<Choice> = if agents.len() > 1 {
             agents
