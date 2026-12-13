@@ -87,7 +87,9 @@ impl SettingsDialog {
     pub(super) fn query(&self, cx: &Context<Self>) -> String {
         self.search
             .as_ref()
-            .map(|s| s.read(cx).value().trim().to_lowercase())
+            .map(|s| {
+                super::pages::search_term(&s.read(cx).value().trim().to_lowercase()).to_owned()
+            })
             .unwrap_or_default()
     }
 
