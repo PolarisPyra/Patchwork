@@ -24,8 +24,7 @@ pub(super) use attach::attach;
 pub(super) use send::send;
 pub(super) use buttons::agent_mark;
 
-/// What the field shows while it is empty.
-const PLACEHOLDER: &str = "Ask anything";
+const PLACEHOLDER: &str = "What are we working on?";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
@@ -84,14 +83,25 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if let Some(menu) = commands::menu(shell, cx) {
         out = out.with_child(menu);
     }
+    let busy = super::running(cx);
+    let placeholder = talk::placeholder(state).unwrap_or_else(|| {
+        if busy {
+            "Add a follow-up"
+        } else if state.files.iter().any(|file| file.preview.is_some()) {
+            "What should I look at?"
+        } else if !state.files.is_empty() {
+            "What should I do with these files?"
+        } else if state.chat.is_some() {
+            "What should we change next?"
+        } else {
+            PLACEHOLDER
+        }
+    });
     let field = input(&state.draft, state.seq)
         .prop("caret_color", color(t.accent))
         .with_key("draft")
         .prop("multiline", true)
-        .prop(
-            "placeholder",
-            talk::placeholder(state).unwrap_or(PLACEHOLDER),
-        )
+        .prop("placeholder", placeholder)
         .prop("placeholder_color", color(t.text_subtle))
         .size(fs_lg())
         .prop("line_height", LINE)
@@ -169,7 +179,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let mut card = col()
         .with_key("box")
         .prop("morph", pill)
-        .prop("goal_border", goal)
         .bg(t.bg_tint())
         .border(
             1.0,
