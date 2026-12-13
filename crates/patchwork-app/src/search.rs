@@ -23,6 +23,7 @@ pub enum Action {
     NewWorktreeTask(String),
     /// Runs the checks for the reply, by its id.
     RunChecks(String),
+    ActivityReplay,
     ChatBackground(String),
     ToggleTheme,
     OpenSettings,
