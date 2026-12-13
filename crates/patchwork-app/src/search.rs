@@ -13,7 +13,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use patchwork_ui::{Theme, font_mono, fs_md, fs_xs, theme};
+use patchwork_ui::{Theme, fs_md, fs_xs, theme};
 
 /// What a row does when run.
 #[derive(Debug, Clone)]
@@ -183,7 +183,6 @@ fn row(label: String, hint: Option<String>, subtle: gpui::Hsla) -> impl IntoElem
                 .flex_none()
                 .max_w_56()
                 .truncate()
-                .font_family(font_mono())
                 .text_size(px(fs_xs()))
                 .text_color(subtle)
                 .child(hint)
