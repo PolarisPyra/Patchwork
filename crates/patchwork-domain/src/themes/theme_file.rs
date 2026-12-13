@@ -9,6 +9,14 @@ use crate::themes::backdrop::BackdropChoice;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color(pub u32);
 
+impl Color {
+    #[must_use]
+    pub fn low_text_contrast(self, background: Self) -> Option<f32> {
+        let contrast = ratio(self, background);
+        (contrast < TEXT).then_some(contrast)
+    }
+}
+
 impl Serialize for Color {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format!("#{:06x}", self.0))

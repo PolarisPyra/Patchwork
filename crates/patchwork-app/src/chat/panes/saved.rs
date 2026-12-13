@@ -84,7 +84,11 @@ fn layout_to(project: Option<&str>, layout: &Layout) -> Value {
     let panes: Vec<Value> = layout
         .panes
         .iter()
-        .map(|p| json!({ "id": p.id, "tabs": p.tabs, "shown": p.shown }))
+        .map(|p| {
+            let mut pinned: Vec<&str> = p.pinned.iter().map(String::as_str).collect();
+            pinned.sort_unstable();
+            json!({ "id": p.id, "tabs": p.tabs, "pinned": pinned, "shown": p.shown })
+        })
         .collect();
     json!({
         "project": project,
@@ -113,13 +117,26 @@ fn layout_from(entry: &Value) -> Option<Layout> {
         .as_array()?
         .iter()
         .filter_map(|p| {
+            let tabs: Vec<String> = p["tabs"]
+                .as_array()?
+                .iter()
+                .filter_map(|t| t.as_str().map(str::to_owned))
+                .collect();
+            let pinned: HashSet<String> = p["pinned"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|t| t.as_str())
+                        .filter(|id| tabs.iter().any(|t| t == id))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(Pane {
                 id: p["id"].as_u64()?,
-                tabs: p["tabs"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|t| t.as_str().map(str::to_owned))
-                    .collect(),
+                tabs,
+                pinned,
                 shown: p["shown"].as_str().map(str::to_owned),
                 view: None,
             })

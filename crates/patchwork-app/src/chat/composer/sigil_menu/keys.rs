@@ -227,6 +227,8 @@ impl Composer {
         match name {
             "/compact" => cx.emit(ChatEvent::Command("/compact")),
             "/model" => self.open_menu(Menu::Model, window, cx),
+            "/access" => self.open_menu(Menu::Access, window, cx),
+            "/role" => self.open_menu(Menu::Agent, window, cx),
             // /new starts a fresh chat; the current one is kept in the sidebar.
             "/new" => cx.emit(ChatEvent::NewChat),
             _ => {}

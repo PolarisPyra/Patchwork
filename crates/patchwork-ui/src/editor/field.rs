@@ -29,6 +29,7 @@ actions!(
         Home,
         End,
         Paste,
+        PastePlain,
         Cut,
         Copy,
         Newline,
@@ -75,6 +76,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("home", Home, context),
         KeyBinding::new("end", End, context),
         KeyBinding::new("ctrl-v", Paste, context),
+        KeyBinding::new("ctrl-shift-v", PastePlain, context),
+        KeyBinding::new("ctrl-shift-z", Redo, context),
         KeyBinding::new("ctrl-x", Cut, context),
         KeyBinding::new("ctrl-c", Copy, context),
         KeyBinding::new("shift-enter", Newline, context),
@@ -522,5 +525,69 @@ impl TextArea {
         };
         self.content_offset(line.start + index)
             .min(self.content.len())
+    }
+}
+
+#[derive(Default)]
+pub struct EditorDraft {
+    content: String,
+    selected: Range<usize>,
+    reversed: bool,
+    history: History,
+    offset: Point<Pixels>,
+}
+
+impl EditorDraft {
+    #[must_use]
+    pub fn from_text(content: String) -> Self {
+        let len = content.len();
+        Self {
+            content,
+            selected: len..len,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty()
+    }
+}
+
+impl TextArea {
+    #[must_use]
+    pub fn swap_draft(&mut self, next: EditorDraft, cx: &mut Context<Self>) -> EditorDraft {
+        let mut previous = EditorDraft {
+            content: std::mem::replace(&mut self.content, next.content),
+            selected: std::mem::replace(&mut self.selected, next.selected),
+            reversed: std::mem::replace(&mut self.reversed, next.reversed),
+            history: std::mem::replace(&mut self.history, next.history),
+            offset: self.scroll.offset(),
+        };
+        previous.history.typing_at = None;
+        self.scroll.set_offset(next.offset);
+        self.revealed = (self.cursor(), self.content.len());
+        self.marked = None;
+        self.selecting = false;
+        self.moving = None;
+        self.drop_at = None;
+        self.scrolling = None;
+        self.pointer = None;
+        self.lines.clear();
+        cx.notify();
+        previous
+    }
+}
+
+impl std::fmt::Debug for EditorDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditorDraft")
+            .field("bytes", &self.content.len())
+            .finish_non_exhaustive()
     }
 }

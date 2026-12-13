@@ -115,6 +115,8 @@ impl Workspace {
         if let Some(canvas) = &self.canvas {
             canvas.update(cx, |c, cx| c.on_paths(&changed.paths, cx));
         }
+        self.changes_view
+            .update(cx, |view, cx| view.invalidate_reviews(&changed.paths, cx));
         let Some(files) = changed.changes else {
             return;
         };

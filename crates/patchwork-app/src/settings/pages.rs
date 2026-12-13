@@ -93,6 +93,8 @@ pub(super) const PAGES: &[Page] = &[
             "Orchestrator theme",
             "Chat theme",
             "Interface",
+            "Font",
+            "Density",
             "Text size",
             "Reduce motion",
             "Blinking cursor",
@@ -113,6 +115,7 @@ pub(super) const PAGES: &[Page] = &[
         label: "Notifications",
         icon: Glyph::Pool(IconName::Bell),
         words: &[
+            "Desktop previews",
             "Asks something",
             "Finished",
             "Goal met",
@@ -324,6 +327,8 @@ pub(super) const PAGES: &[Page] = &[
             "Version",
             "Platform",
             "Data folder",
+            "Health",
+            "Database",
             "Updates",
             "Check for updates every",
             "Release notes",
@@ -368,4 +373,32 @@ pub(super) fn resolve(id: &str) -> Option<(&'static Page, Option<&'static str>)>
     }
     let &(_, to, section) = OLD_IDS.iter().find(|(old, _, _)| *old == id)?;
     Some((page(to)?, section))
+}
+
+pub(super) fn search_term(query: &str) -> &str {
+    match query {
+        "hotkeys" | "hotkey" | "keybindings" | "key bindings" | "keybinds" => "shortcuts",
+        "light mode" | "dark mode" | "system theme" => "mode",
+        "compact" | "roomy" | "comfortable" | "ui spacing" => "density",
+        "typeface" | "ui font" | "font family" => "font",
+        "ui size" | "zoom" | "ui scale" | "ui font size" => "text size",
+        "animation" | "animations" | "reduced motion" => "reduce motion",
+        "caret" | "cursor blink" => "blinking cursor",
+        "colour" | "color" | "accent color" | "accent colour" => "accent",
+        "mic" | "audio input" | "recording device" => "microphone",
+        "dictation" | "speech to text" | "stt" => "speech recognition",
+        "text to speech" | "tts" => "reply voice",
+        "noise suppression" | "noise cancellation" => "reduce background noise",
+        "alerts" | "desktop notifications" => "notifications",
+        "billing" | "spending" | "pricing" => "costs",
+        "tokens" | "token usage" => "token counts",
+        "scheduled tasks" | "automation" | "cron" => "scheduled",
+        "mobile" | "android" | "pair phone" => "pair a device",
+        "env" | "env vars" => "environment variables",
+        "terminal history" => "scrollback",
+        "approvals" | "sandbox" => "permissions",
+        "reasoning" | "thinking" => "show thoughts",
+        "recovery" | "auto resume" => "resume interrupted replies",
+        _ => query,
+    }
 }

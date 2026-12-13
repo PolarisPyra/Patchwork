@@ -17,6 +17,24 @@ use crate::orchestrator::host::{OrchestratorEvent, PageHost};
 
 /// The most requests the page lists. Older ones leave it; their chats stay in the task list.
 const MAX_REQUESTS: usize = 6;
+const SECTIONS_STATE_KEY: &str = "orchestrator.sections";
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(super) struct CommandCenterPrefs {
+    pub(super) attention: bool,
+    pub(super) running: bool,
+    pub(super) recent: bool,
+}
+
+impl Default for CommandCenterPrefs {
+    fn default() -> Self {
+        Self {
+            attention: true,
+            running: true,
+            recent: true,
+        }
+    }
+}
 
 /// What became of a request.
 pub(super) enum Outcome {
@@ -82,6 +100,7 @@ pub struct Orchestrator {
     pub(super) flight: Rc<RefCell<Flight>>,
     /// The picture last drawn behind the page, under the one drawn now.
     pub(super) pictures: [Option<PathBuf>; 2],
+    pub(super) sections: CommandCenterPrefs,
     _subscriptions: [Subscription; 2],
 }
 
@@ -112,6 +131,11 @@ impl Orchestrator {
                 cx.notify();
             }),
         ];
+        let sections = AppState::get(cx)
+            .core()
+            .state(SECTIONS_STATE_KEY)
+            .and_then(|json| serde_json::from_str::<CommandCenterPrefs>(&json).ok())
+            .unwrap_or_default();
         Self {
             composer,
             requests: Vec::new(),
@@ -122,8 +146,23 @@ impl Orchestrator {
             pinned: None,
             flight: Rc::default(),
             pictures: [None, None],
+            sections,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn toggle_section(
+        &mut self,
+        which: impl FnOnce(&mut CommandCenterPrefs),
+        cx: &mut Context<Self>,
+    ) {
+        which(&mut self.sections);
+        if let Ok(json) = serde_json::to_string(&self.sections) {
+            let _ = AppState::get(cx)
+                .core()
+                .set_state(SECTIONS_STATE_KEY, &json);
+        }
+        cx.notify();
     }
 
     /// Puts the cursor in the chat box.

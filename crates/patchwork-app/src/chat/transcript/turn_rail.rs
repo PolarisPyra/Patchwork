@@ -122,6 +122,37 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(crate) fn step_turn(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        let shown: Vec<&Message> = chat
+            .messages
+            .iter()
+            .map(std::sync::Arc::as_ref)
+            .filter(|m| !m.queued)
+            .collect();
+        let starts: Vec<usize> = turns_of(&shown).iter().map(|turn| turn.index).collect();
+        let Some((first, last)) = rows_in_view(self).or(self.transcript.rail.seen.get()) else {
+            return;
+        };
+        let view = &self.transcript.list;
+        let line = view.viewport_bounds().top() + px(VIEW_OFFSET);
+        let top_of = |row: usize| view.bounds_for_item(self.item_of(row)).map(|b| b.top());
+        let target = if forward {
+            starts.iter().copied().find(|&row| {
+                row > last || (row >= first && top_of(row).is_some_and(|top| top > line + px(1.)))
+            })
+        } else {
+            starts.iter().rev().copied().find(|&row| {
+                row < first || (row <= last && top_of(row).is_some_and(|top| top < line - px(1.)))
+            })
+        };
+        if let Some(row) = target {
+            self.jump_to_row(row, window, cx);
+        }
+    }
+
     /// Scrolls to the turn the rail's slider is moved to, by the pointer or the keys.
     pub(crate) fn watch_rail_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slider = self.transcript.rail.slider.clone();

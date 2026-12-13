@@ -2,11 +2,12 @@
 //!
 //! The files are served by `crate::Assets`; this draws them.
 
-use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use gpui::{AnyElement, Image, ImageFormat, IntoElement, Styled, img, px};
+use lru::LruCache;
 use crate::icons::{IconName, icon, mono_svg};
 use crate::asset;
 
@@ -32,10 +33,11 @@ pub fn provider_logo(preset: &str, logo: Option<&str>, size: f32) -> AnyElement 
     }
 }
 
-/// A `data:image/…;base64,` logo as an image, decoded once.
+const LOGO_CACHE_CAP: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
+
 fn logo_image(url: &str) -> Option<Arc<Image>> {
-    static DECODED: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
-    let decoded = DECODED.get_or_init(Default::default);
+    static DECODED: OnceLock<Mutex<LruCache<String, Arc<Image>>>> = OnceLock::new();
+    let decoded = DECODED.get_or_init(|| Mutex::new(LruCache::new(LOGO_CACHE_CAP)));
     let mut decoded = decoded.lock().ok()?;
     if let Some(image) = decoded.get(url) {
         return Some(Arc::clone(image));
@@ -46,7 +48,7 @@ fn logo_image(url: &str) -> Option<Arc<Image>> {
         .decode(data)
         .ok()?;
     let image = Arc::new(Image::from_bytes(format, bytes));
-    decoded.insert(url.to_string(), Arc::clone(&image));
+    decoded.put(url.to_string(), Arc::clone(&image));
     Some(image)
 }
 

@@ -20,6 +20,7 @@ use crate::core::chats::{ApprovalStatus, GoalStatus, MessageStatus, Chat};
 pub struct NotificationSettings {
     /// What the desktop shows while Patchwork is not the focused window.
     pub desktop: Events,
+    pub desktop_preview: DesktopPreview,
     /// What the pairings on the chat apps are sent.
     pub chat_apps: Events,
     /// When the chat apps are sent anything.
@@ -38,6 +39,7 @@ pub struct NotificationSettings {
 impl Default for NotificationSettings {
     fn default() -> Self {
         Self {
+            desktop_preview: DesktopPreview::Event,
             desktop: Events {
                 asks: true,
                 finished: true,
@@ -53,6 +55,14 @@ impl Default for NotificationSettings {
             cli_updates: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DesktopPreview {
+    Event,
+    Title,
+    Full,
 }
 
 impl NotificationSettings {
@@ -263,6 +273,16 @@ impl Core {
     /// The kind of notification `event` of `chat` makes at `place`, when it makes one there:
     /// the chat is one a person started, and the settings ask for that kind there.
     pub fn notice_kind(&self, place: Place, chat: &Chat, event: &ChatEvent) -> Option<Kind> {
+        self.notice_options(place, chat, event)
+            .map(|(kind, _)| kind)
+    }
+
+    fn notice_options(
+        &self,
+        place: Place,
+        chat: &Chat,
+        event: &ChatEvent,
+    ) -> Option<(Kind, DesktopPreview)> {
         let (effective_chat_id, effective_project_id) = if let Some(parent) = &chat.parent {
             let is_pending_approval = matches!(
                 event,
@@ -311,16 +331,15 @@ impl Core {
             }
             _ => return None,
         };
-        self.store
-            .settings()
-            .notifications
+        let settings = self.store.settings().notifications;
+        settings
             .wants(
                 place,
                 kind,
                 effective_chat_id,
                 effective_project_id.as_deref(),
             )
-            .then_some(kind)
+            .then_some((kind, settings.desktop_preview))
     }
 
     /// Sends the desktop a notice of `event`, while Patchwork's window is out of focus and the
@@ -332,67 +351,60 @@ impl Core {
         let Some(chat) = self.store.chat(chat_id) else {
             return;
         };
-        let Some(kind) = self.notice_kind(Place::Desktop, &chat, event) else {
+        let Some((kind, preview)) = self.notice_options(Place::Desktop, &chat, event) else {
             return;
         };
-        let title = &chat.title;
-        let (tag, title, body) = match (kind, event) {
-            (Kind::Asks, ChatEvent::ApprovalRequested { approval, .. }) => (
-                approval.id.clone(),
-                format!("{title} asks"),
-                approval.title.clone(),
-            ),
-            (Kind::Goal, ChatEvent::GoalUpdated { goal: Some(goal) }) => (
-                format!("{chat_id}/goal"),
-                format!("{title} met its goal"),
-                goal.objective.clone(),
-            ),
-            (Kind::Usage, ChatEvent::TurnCompleted { .. }) => {
-                let resets = self
-                    .limit_reset(&chat)
-                    .map(|at| format!("Usage resets {}.", resets_in(at, now_ms())))
-                    .unwrap_or_default();
-                (
-                    format!("{chat_id}/turn"),
-                    format!("{title} ran out of usage"),
-                    resets,
-                )
-            }
-            (
-                _,
-                ChatEvent::TurnCompleted {
-                    message_id, error, ..
-                },
-            ) => {
-                let message = chat.messages.iter().find(|m| &m.id == message_id);
-                let body = if kind == Kind::Failed {
-                    error
-                        .clone()
-                        .or_else(|| message.and_then(|m| m.error.clone()))
-                        .unwrap_or_default()
-                } else {
-                    message
-                        .map(|m| m.text.trim().to_string())
-                        .unwrap_or_default()
-                };
-                let how = if kind == Kind::Failed {
-                    "failed"
-                } else {
-                    "finished"
-                };
-                (format!("{chat_id}/turn"), format!("{title} {how}"), body)
-            }
-            _ => return,
+        let tag = match event {
+            ChatEvent::ApprovalRequested { approval, .. } => approval.id.clone(),
+            ChatEvent::GoalUpdated { .. } => format!("{chat_id}/goal"),
+            _ => format!("{chat_id}/turn"),
+        };
+        let summary = match kind {
+            Kind::Asks => "Needs your input",
+            Kind::Goal => "Goal met",
+            Kind::Usage => "Usage limit reached",
+            Kind::Failed => "Reply failed",
+            Kind::Finished => "Reply finished",
+        };
+        let title = match preview {
+            DesktopPreview::Event => "Patchwork".to_owned(),
+            DesktopPreview::Title | DesktopPreview::Full => format!("{} · {summary}", chat.title),
+        };
+        let body = match preview {
+            DesktopPreview::Event => summary.to_owned(),
+            DesktopPreview::Title => String::new(),
+            DesktopPreview::Full => self.notice_body(&chat, event, kind),
         };
         // Sent to the window alone: a notice is not a chat event, and the log leaves it out.
         (self.sink)(ToWindow::Command(WindowCommand::Notify {
             chat_id: chat_id.to_string(),
-            notice: DesktopNotice {
-                tag,
-                title,
-                body: shorten(&body),
-            },
+            notice: DesktopNotice { tag, title, body },
         }));
+    }
+
+    fn notice_body(&self, chat: &Chat, event: &ChatEvent, kind: Kind) -> String {
+        match event {
+            ChatEvent::ApprovalRequested { approval, .. } => shorten(&approval.title),
+            ChatEvent::GoalUpdated { goal: Some(goal) } => shorten(&goal.objective),
+            ChatEvent::TurnCompleted { .. } if kind == Kind::Usage => self
+                .limit_reset(chat)
+                .map(|at| format!("Usage resets {}.", resets_in(at, now_ms())))
+                .unwrap_or_default(),
+            ChatEvent::TurnCompleted {
+                message_id, error, ..
+            } => {
+                let message = chat.messages.iter().find(|m| &m.id == message_id);
+                let text = if kind == Kind::Failed {
+                    error
+                        .as_deref()
+                        .or_else(|| message.and_then(|m| m.error.as_deref()))
+                } else {
+                    message.map(|m| m.text.as_str())
+                };
+                shorten(text.unwrap_or_default())
+            }
+            _ => String::new(),
+        }
     }
 
     /// Gives the chat `chat_id` its own choice of notifications, or, with none, the one its

@@ -134,6 +134,7 @@ pub(crate) fn dispatch(
     method: &str,
     params: &Value,
 ) -> Result<Value, Error> {
+    let _span = tracing::debug_span!("server.rpc.dispatch", method).entered();
     let store = backend.store();
     if method == CLAIM {
         let (token, paired) = pairing::claim(

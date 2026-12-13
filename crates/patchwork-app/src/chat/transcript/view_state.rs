@@ -2,9 +2,11 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use gpui::{App, Pixels, px};
+use lru::LruCache;
 use patchwork_ui::MeasuredList;
 
 use crate::chat::transcript::message_list::{Pieces, Row};
@@ -44,18 +46,17 @@ pub struct TranscriptView {
     pub rail: RailState,
     pub user: UserState,
     pub checks: ChecksState,
-    pub(crate) kept: Vec<Kept>,
+    pub(crate) kept: LruCache<String, Kept>,
     pub(crate) keep_out: bool,
 }
 
 pub(crate) struct Kept {
-    chat_id: String,
     list: TranscriptList,
     rows: Vec<Row>,
     pieces: Vec<Pieces>,
 }
 
-const KEPT: usize = 6;
+const KEPT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(5);
 
 impl TranscriptView {
     /// Nothing laid out, scrolled, or opened yet.
@@ -80,7 +81,7 @@ impl TranscriptView {
             rail: RailState::new(cx),
             user: UserState::default(),
             checks: ChecksState::default(),
-            kept: Vec::new(),
+            kept: LruCache::new(KEPT),
             keep_out: false,
         }
     }
@@ -91,23 +92,23 @@ impl TranscriptView {
             && keep
             && from != id
         {
-            self.kept.retain(|k| k.chat_id != from);
-            self.kept.push(Kept {
-                chat_id: from,
-                list: std::mem::replace(&mut self.list, TranscriptList::following_tail(OVERDRAW)),
-                rows: std::mem::take(&mut self.rows.1),
-                pieces: std::mem::take(&mut self.pieces),
-            });
-            if self.kept.len() > KEPT {
-                self.kept.remove(0);
-            }
+            self.kept.put(
+                from,
+                Kept {
+                    list: std::mem::replace(
+                        &mut self.list,
+                        TranscriptList::following_tail(OVERDRAW),
+                    ),
+                    rows: std::mem::take(&mut self.rows.1),
+                    pieces: std::mem::take(&mut self.pieces),
+                },
+            );
         }
-        let Some(i) = self.kept.iter().position(|k| k.chat_id == id) else {
+        let Some((chat_id, k)) = self.kept.pop_entry(id) else {
             return false;
         };
-        let k = self.kept.remove(i);
         self.list = k.list;
-        self.rows = (Some(k.chat_id), k.rows);
+        self.rows = (Some(chat_id), k.rows);
         self.pieces = k.pieces;
         true
     }
