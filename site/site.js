@@ -1,9 +1,3 @@
-// Downloads (the three desktop builds and the Android APK), the mobile menu, the carousels and the pop-ins as you scroll. Everything here is progressive: without
-// JavaScript the links are real anchors and the page is complete.
-//
-// It runs in the head, so the page knows it can hold blocks back for their pop-in before anything
-// is painted, and does the rest once the page is parsed.
-document.documentElement.classList.add("js");
 document.addEventListener("DOMContentLoaded", start);
 
 function start() {
@@ -37,19 +31,6 @@ function start() {
   const yours = platform && document.querySelector(`.dl [data-download="${platform}"]`);
   yours?.closest(".dl")?.classList.add("is-yours");
 
-  // Only the page under the header scrolls. Before anything has focus, the scroll keys reach the
-  // document, which no longer scrolls, so the first one hands focus to the page and scrolls it.
-  const page = document.querySelector("[data-page]");
-  const scrollKeys = new Set([" ", "PageDown", "PageUp", "Home", "End", "ArrowDown", "ArrowUp"]);
-
-  if (page) {
-    document.addEventListener("keydown", (event) => {
-      if (scrollKeys.has(event.key) && document.activeElement === document.body) {
-        page.focus({ preventScroll: true });
-      }
-    });
-  }
-
   const nav = document.querySelector(".nav");
   const toggle = document.querySelector("[data-nav-toggle]");
 
@@ -78,91 +59,6 @@ function start() {
       if (event.matches) setOpen(false);
     });
   }
-
-  // Each block pops in once, the first time it scrolls into view. The styles only hold blocks back
-  // when motion is welcome, so with reduced motion they are simply there.
-  const blocks = document.querySelectorAll(".reveal");
-  if ("IntersectionObserver" in window) {
-    const seen = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          entry.target.classList.add("is-seen");
-          seen.unobserve(entry.target);
-        }
-      },
-      { root: page, threshold: 0.15 },
-    );
-    for (const block of blocks) seen.observe(block);
-  } else {
-    for (const block of blocks) block.classList.add("is-seen");
-  }
-
-  for (const carousel of document.querySelectorAll("[data-carousel]")) startCarousel(carousel);
-}
-
-// A carousel. A slide stays for as long as its pill takes to fill, and the fill only runs while the
-// carousel is on screen and nobody has paused it, wherever the pointer is. The tabs beside the
-// picture and the pills under it both pick a slide. With reduced motion it starts paused, on the
-// first slide, and nothing plays until the visitor asks.
-function startCarousel(root) {
-  const slides = [...root.querySelectorAll("[data-slide]")];
-  const pills = [...root.querySelectorAll("[data-pill]")];
-  const tabs = [...root.querySelectorAll("[data-tab]")];
-  const toggle = root.querySelector("[data-carousel-toggle]");
-  let current = 0;
-  let stopped = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let onScreen = !("IntersectionObserver" in window);
-
-  const sync = () => {
-    const running = !stopped && onScreen;
-    root.classList.toggle("is-running", running);
-    root.classList.toggle("is-stopped", stopped);
-    toggle?.setAttribute("aria-label", stopped ? "Play the slides" : "Pause the slides");
-    const video = slides[current].querySelector("video");
-    if (!video) return;
-    if (running) video.play().catch(() => {});
-    else video.pause();
-  };
-
-  const show = (index) => {
-    slides[current].querySelector("video")?.pause();
-    current = (index + slides.length) % slides.length;
-    slides.forEach((slide, i) => slide.classList.toggle("is-active", i === current));
-    pills.forEach((pill, i) => pill.classList.toggle("is-active", i === current));
-    tabs.forEach((tab, i) => {
-      tab.classList.toggle("is-active", i === current);
-      if (i === current) tab.setAttribute("aria-current", "true");
-      else tab.removeAttribute("aria-current");
-    });
-    const video = slides[current].querySelector("video");
-    if (video) video.currentTime = 0;
-    sync();
-  };
-
-  pills.forEach((pill, i) => {
-    pill.addEventListener("click", () => show(i));
-    // Only the fill moves the carousel on.
-    pill.addEventListener("animationend", (event) => {
-      if (event.animationName === "pill-fill") show(current + 1);
-    });
-  });
-  tabs.forEach((tab, i) => tab.addEventListener("click", () => show(i)));
-  toggle?.addEventListener("click", () => {
-    stopped = !stopped;
-    sync();
-  });
-
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver(
-      ([entry]) => {
-        onScreen = entry.isIntersecting;
-        sync();
-      },
-      { threshold: 0.4 },
-    ).observe(root);
-  }
-  sync();
 }
 
 function hostPlatform() {
@@ -174,3 +70,21 @@ function hostPlatform() {
   if (/linux|x11/i.test(platform) && !/android/i.test(agent)) return "linux";
   return null;
 }
+
+document.addEventListener("DOMContentLoaded", () => {
+  const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+
+  for (const link of document.querySelectorAll(".btn[data-download], .btn[href='#download'], .nav-links a[href$='#download']")) {
+    let box;
+    link.addEventListener("pointerenter", () => { box = link.getBoundingClientRect(); });
+    link.addEventListener("pointermove", event => {
+      if (!box || !motion.matches || event.pointerType !== "mouse") return;
+      const x = (event.clientX - box.left) / box.width - .5;
+      const y = (event.clientY - box.top) / box.height - .5;
+      link.style.transform = `translate(${x * 6}%, ${y * 12}%)`;
+    });
+    const reset = () => { link.style.transform = ""; };
+    link.addEventListener("pointerleave", reset);
+    motion.addEventListener("change", reset);
+  }
+});

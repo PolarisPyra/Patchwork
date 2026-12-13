@@ -9,14 +9,13 @@ site/
   claude-code/ codex/ antigravity/ opencode/ agent-orchestrator/ ade/
                           one landing page each (index.html), for people searching for that
   styles.css              one stylesheet
-  site.js                 platform detection for the download button, mobile menu, carousels, pop-ins on scroll
+  site.js                 platform detection and mobile menu
+  particles.js            animated Patchwork cube
+  Phosphor-LICENSE.txt    license for inline icons from assets/icons/
   _headers                Cloudflare Pages headers (CSP, cache lifetimes)
   robots.txt
   sitemap.xml             every page, for search engines
-  fonts/                  Inter and JetBrains Mono, subset to Latin, self hosted
-  img/                    screenshots of the app as WebP, plus the social card
-  favicon.svg
-  apple-touch-icon.png
+  fonts/                  Allo Latin variable webfont (weights 400 to 700) and its SIL Open Font License, self hosted
 ```
 
 ## Landing pages
@@ -67,26 +66,12 @@ project on every push to main that changes it. It needs two repository secrets, 
 
 Without the token the Site workflow fails and the page stays as it was.
 
-`site.js` only picks which of the four files the download button points at, from the visitor's
+`site.js` picks which of the four files the download button points at, from the visitor's
 platform (the APK on Android), and falls back to the download section on an iPhone or an unknown
 system.
 
-## The social card
-
-`img/og.png` is the preview chat apps and search results show for every page: the top of the home
-page's hero at 1200 × 630. When the hero changes, take it again with any Chromium, with reduced
-motion forced so nothing is still waiting to pop in, and cut off the header:
-
-```sh
-chromium --headless=new --hide-scrollbars --force-device-scale-factor=1 --force-prefers-reduced-motion \
-  --window-size=1200,800 --virtual-time-budget=4000 --screenshot=hero.png "file://$PWD/site/index.html"
-magick hero.png -crop 1200x630+0+100 +repage -strip site/img/og.png
-```
-
-Then raise the `?v=` on every page's `og:image` and `twitter:image`, and on the home page's
-`"image"`, so chat apps that cache the card by its address fetch the new one.
+Keep product screenshots out of the website and README while the app interface changes.
 
 ## Before the domain changes
 
-`index.html` names `https://patchworkeditor.com/` as its canonical URL and its social card base. If
-the site is going somewhere else, change those, and the `og:image` path, to match.
+Update the canonical URLs and structured data on all seven pages if the domain changes.

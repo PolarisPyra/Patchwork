@@ -1,38 +1,18 @@
-<p align="center">
-  <img src="assets/logo.png" width="96" alt="">
-</p>
-
 <h1 align="center">Patchwork</h1>
 
 <p align="center">
   All your coding agents, in one window.<br>
-  Claude Code, Codex, Antigravity and OpenCode, with API support. Free, with no account and no telemetry.
-</p>
-
-<p align="center">
-  <a href="https://github.com/PolarisPyra/Patchwork/releases/latest"><img src="https://img.shields.io/github/v/release/PolarisPyra/Patchwork?label=release&color=9b5de5" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-555" alt="Linux, Windows, and macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/PolarisPyra/Patchwork?color=5bc0eb" alt="MIT License"></a>
+  Claude Code, Codex, Antigravity and OpenCode, with API support. Free to use without a Patchwork account.
 </p>
 
 <p align="center">
   <a href="https://patchworkeditor.com">Website</a> ·
   <a href="#download">Download</a> ·
+  <a href="https://github.com/PolarisPyra/Patchwork/releases/latest">Latest release</a> ·
+  <a href="LICENSE">MIT License</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="https://ko-fi.com/polarispyra">Donate</a>
 </p>
-
-<p align="center">
-  <img src="docs/screenshots/grid-1.png" alt="A task in progress on router firmware: the agent reads the image header, searches for the checksum, edits the parser, and runs the tests while it explains the CRC-32 it found" width="860">
-</p>
-
-<table>
-  <tr>
-    <td><img src="docs/screenshots/grid-2.png" alt="A new task in the dotfiles project, with the prompt box and a few suggestions for getting started"></td>
-    <td><img src="docs/screenshots/grid-4.png" alt="A finished task in a save editor listing the three files it changed, with the Usage panel open showing the 5-hour session and weekly limits"></td>
-    <td><img src="docs/screenshots/grid-3.png" alt="Settings on General, with the theme toggle, app icons, and chat backgrounds"></td>
-  </tr>
-</table>
 
 ## What it does
 
@@ -49,17 +29,13 @@ and tasks in a sidebar, and the agent's work laid out step by step as it goes.
   **Settings → Providers**.
 - **Pick up old sessions.** Import past conversations from Claude Code, Codex, the Gemini CLI, or
   OpenCode and carry on where you left off.
-- **It all stays on your machine.** No account, no proxy, no telemetry. Requests go straight from
-  your computer to your provider.
+- **Use your existing login.** Requests go straight from your computer to your provider.
+  You don’t need a Patchwork account.
 
 There's more: scheduled tasks, skills, MCP servers, hooks, a Usage view for your subscription
 limits, a diff of each task's changes, and diagrams or HTML mocks that render right in the chat.
 
 ## Orchestrator
-
-<p align="center">
-  <img src="docs/screenshots/orchestrator.png" alt="The Orchestrator page: a request box under an animated butterfly, and four request cards below it. Two tasks are still working and two are done, each card naming the task and project it went to and the last line its agent wrote" width="860">
-</p>
 
 Patchwork opens on the Orchestrator page, and **Ctrl+1** brings you to it from anywhere. Write
 what you want done, pin a project with `@`, and it starts a task there while you stay on the page.
@@ -71,17 +47,6 @@ what you want done, pin a project with `@`, and it starts a task there while you
 - When an agent needs an answer or a permission, the question shows on this page.
 
 ## Themes
-
-<table>
-  <tr>
-    <td><img src="docs/screenshots/theme-window.png" alt="Settings on Window theme with Night Reef picked: nine color schemes, a field that generates a scheme from a description, and the accent colors"></td>
-    <td><img src="docs/screenshots/theme-orchestrator.png" alt="Settings on Orchestrator theme: fourteen backgrounds, among them Butterfly, Night Sky, Night Reef, Lagoon and Terminal, and a field that generates one from a description"></td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="docs/screenshots/orchestrator-night-reef.png" alt="The Orchestrator page in the Night Reef theme, with a turtle, fish and a jellyfish drawn in text characters behind four finished request cards" width="860">
-</p>
 
 **Settings → Appearance** sets each part of the look in its own pane: Window theme, Orchestrator
 theme and Chat theme. Code is colored by gpui-kit's syntax theme, in its light or dark version.
@@ -96,15 +61,15 @@ theme and Chat theme. Code is colored by gpui-kit's syntax theme, in its light o
 
 ## How it compares
 
-| | Patchwork | Claude desktop app | Codex app | Cursor |
+| | Patchwork | Claude desktop app | Codex app | Grok Build |
 | --- | --- | --- | --- | --- |
 | **Providers** | | | | |
 | Coding agents | Claude Code, Codex, Antigravity, OpenCode | Claude only | Codex only | Its own agent |
 | API support | DeepSeek, OpenRouter or any OpenAI-compatible endpoint | Claude models only, through Anthropic or a cloud provider | Not documented for the app | OpenAI-compatible endpoints, not for every feature |
-| Imports chats from | Claude Code, Codex, Gemini CLI, OpenCode | Earlier Claude installs | Claude Code, Claude Cowork, Cursor (last 30 days) | Not documented |
+| Imports chats from | Claude Code, Codex, Gemini CLI, OpenCode | Earlier Claude installs | Claude Code, Claude Cowork, Grok Build (last 30 days) | Not documented |
 | **Supported Platforms** | | | | |
 | Platforms | Linux, Windows, macOS (Apple silicon) | macOS, Windows, Linux (beta) | macOS, Windows, Linux (preview) | macOS, Windows, Linux |
-| Account | None | Claude account | ChatGPT account | Cursor account |
+| Account | None | Claude account | ChatGPT account | Grok Build account |
 | Price | Free | Paid Claude plan | ChatGPT plan, free tier included | Free tier, paid from $8 a month |
 | Open source | Yes, MIT | No | The CLI is; the app is not stated | No |
 | **Agent use** | | | | |
