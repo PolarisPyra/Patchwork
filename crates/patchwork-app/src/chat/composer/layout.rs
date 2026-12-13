@@ -11,7 +11,7 @@ use gpui::{
     LineJoin, MouseButton, PathBuilder, PathStyle, Pixels, Point, Role, SharedString,
     StrokeOptions, Window, canvas, div, ease_out_quint, hsla, point, prelude::*, px,
 };
-use gpui::component::menu::ContextMenuExt as _;
+use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use patchwork_ui::editor::{Paste, TextArea};
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_ui::{fs_lg, fs_xs, theme};
@@ -512,7 +512,18 @@ impl Composer {
                             })
                             .context_menu({
                                 let editor = self.editor.clone();
-                                move |menu, _, cx| TextArea::edit_menu(&editor, menu, cx)
+                                move |menu, _, cx| {
+                                    let paste_editor = editor.clone();
+                                    TextArea::edit_menu(&editor, menu, cx).item(
+                                        PopupMenuItem::new("Paste as code block").on_click(
+                                            move |_, window, cx| {
+                                                paste_editor.update(cx, |ed, cx| {
+                                                    ed.paste_as_code_block(window, cx);
+                                                });
+                                            },
+                                        ),
+                                    )
+                                }
                             })
                             .child(self.editor.clone()),
                     )
@@ -610,6 +621,7 @@ impl Composer {
                 .line_height(px(16.))
                 .child(usage)
         });
+        let secret_notice = self.secret_notice(&t, cx);
         div()
             .id("composer")
             .role(Role::Group)
@@ -620,6 +632,7 @@ impl Composer {
             .flex()
             .flex_col()
             .children(notice)
+            .children(secret_notice)
             .children(worktree_told)
             .children(worktree_files)
             .children(usage)

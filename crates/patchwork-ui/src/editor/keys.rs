@@ -376,6 +376,15 @@ impl TextArea {
         }
     }
 
+    pub fn paste_as_code_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let normalized = text.replace("\r\n", "\n");
+            let trimmed = normalized.trim_end_matches('\n');
+            let fenced = format!("```\n{trimmed}\n```");
+            self.insert_pasted(&fenced, window, cx);
+        }
+    }
+
     /// Puts pasted `text` in place of the selection, as one undo step of its own.
     pub(crate) fn insert_pasted(
         &mut self,

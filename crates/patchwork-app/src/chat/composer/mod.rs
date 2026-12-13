@@ -13,6 +13,7 @@ pub mod footer;
 pub mod menus;
 pub mod model_notice;
 pub mod model_picker;
+pub mod secret_notice;
 pub mod recall;
 pub mod layout;
 pub mod send;
