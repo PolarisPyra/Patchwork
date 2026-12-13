@@ -66,6 +66,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        "Prompt templates…".into(),
+        None,
+        Action::PromptTemplates,
+    ));
+    items.push(item(
+        "Actions",
         "Toggle theme".into(),
         None,
         Action::ToggleTheme,

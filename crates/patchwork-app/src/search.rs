@@ -27,6 +27,7 @@ pub enum Action {
     ToggleTheme,
     OpenSettings,
     OpenFolder,
+    PromptTemplates,
     OpenChat(String),
     OpenProject(String),
     /// Runs a command that has a key, by its id.
