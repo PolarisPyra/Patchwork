@@ -190,7 +190,7 @@ impl CostReport {
     #[must_use]
     pub fn csv(&self) -> String {
         let mut out = String::from(
-            "Period,Input,Cache reads,Cache writes,Output,Tokens,Cost (USD),Replies\n",
+            "Period,Input,Cache reads,Cache writes,Output,Tokens,Cost (USD),Replies,Unpriced tokens\n",
         );
         for b in &self.buckets {
             let period = if self.monthly {
@@ -201,7 +201,7 @@ impl CostReport {
             push_row(&mut out, &[period], &b.tally);
         }
         out.push_str(
-            "\nAgent,Model,Input,Cache reads,Cache writes,Output,Tokens,Cost (USD),Replies\n",
+            "\nAgent,Model,Input,Cache reads,Cache writes,Output,Tokens,Cost (USD),Replies,Unpriced tokens\n",
         );
         for m in &self.models {
             let agent = serde_json::to_value(m.agent)
@@ -229,13 +229,18 @@ fn push_row(out: &mut String, lead: &[String], t: &Tally) {
     }
     let _ = writeln!(
         out,
-        "{},{},{},{},{},{:.4},{}",
+        "{},{},{},{},{},{},{},{}",
         t.input,
         t.cache_read,
         t.cache_write,
         t.output,
         t.tokens(),
-        t.cost(),
-        t.replies
+        if t.unpriced > 0 && t.unpriced == t.tokens() {
+            String::new()
+        } else {
+            format!("{:.4}", t.cost())
+        },
+        t.replies,
+        t.unpriced
     );
 }

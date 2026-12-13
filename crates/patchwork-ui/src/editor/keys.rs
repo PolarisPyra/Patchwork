@@ -5,8 +5,8 @@ use std::ops::Range;
 use gpui::{ClipboardItem, EntityInputHandler, Window, point, prelude::*, px};
 use super::field::{
     Arrow, Backspace, BackspaceEmpty, Bottom, Copy, CtrlSubmit, Cut, Delete, DeleteWordLeft,
-    DeleteWordRight, Down, Edge, End, Home, Left, Newline, PageDown, PageUp, Paste, Right,
-    SelectAll, SelectBottom, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
+    DeleteWordRight, Down, Edge, End, Home, Left, Newline, PageDown, PageUp, Paste, PastePlain,
+    Right, SelectAll, SelectBottom, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
     SelectPageUp, SelectRight, SelectTop, SelectUp, SelectWordLeft, SelectWordRight, Submit,
     Submitted, SubmittedBack, Tab, Tabbed, TextArea, Top, Up, WordLeft, WordRight,
 };
@@ -344,13 +344,22 @@ impl TextArea {
     }
 
     pub(crate) fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.is_some() {
+            return cx.propagate();
+        }
         if self.single_line {
             return cx.emit(SubmittedBack);
+        }
+        if let Some((range, replacement)) = self.continue_list() {
+            return self.replace(range, &replacement, window, cx);
         }
         self.replace_text_in_range(None, "\n", window, cx);
     }
 
     pub(crate) fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.is_some() {
+            return cx.propagate();
+        }
         if self.enter_newline {
             return self.replace_text_in_range(None, "\n", window, cx);
         }
@@ -358,6 +367,9 @@ impl TextArea {
     }
 
     pub(crate) fn ctrl_submit(&mut self, _: &CtrlSubmit, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.is_some() {
+            return cx.propagate();
+        }
         cx.emit(Submitted);
     }
 
@@ -371,6 +383,15 @@ impl TextArea {
     }
 
     pub(crate) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_plain(&PastePlain, window, cx);
+    }
+
+    pub(crate) fn paste_plain(
+        &mut self,
+        _: &PastePlain,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.insert_pasted(&text, window, cx);
         }

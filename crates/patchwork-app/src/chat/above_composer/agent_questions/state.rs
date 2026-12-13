@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui::{Focusable, Keystroke, Window, prelude::*};
+use gpui::{Keystroke, Window, prelude::*};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, MessageStatus, Role as MsgRole};
 
@@ -349,23 +349,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.dialogs.read(cx).covered(cx) {
+            return;
+        }
         let m = &keystroke.modifiers;
         if m.control || m.alt || m.shift || m.platform {
             return;
         }
         let editor = &self.composer.read(cx).editor;
-        let composer = editor.focus_handle(cx);
         let empty = editor.read(cx).content.is_empty();
         if self.answering_in_composer() && keystroke.key == "escape" && empty {
             self.back_to_options(cx);
             cx.stop_propagation();
             return;
         }
-        let writing = !empty && keystroke.key != "escape";
-        if window
-            .focused(cx)
-            .is_some_and(|f| (f != composer && f != self.focus) || (f == composer && writing))
-        {
+        if window.focused(cx).is_some_and(|f| f != self.focus) {
             return;
         }
         let Some(prompt) = self.prompt() else {

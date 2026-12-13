@@ -250,7 +250,11 @@ impl Composer {
                                 row
                             }
                         });
-                attach.chain(sigils).chain(formats).collect()
+                attach
+                    .chain(sigils)
+                    .chain(self.prompt_menu(cx))
+                    .chain(formats)
+                    .collect()
             }
             Menu::Compact => {
                 let mut rows: Vec<Choice> = std::iter::once(row(
