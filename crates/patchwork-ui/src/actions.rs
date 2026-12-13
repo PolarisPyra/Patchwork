@@ -49,6 +49,10 @@ actions!(
         SwapPaneRight,
         SwapPaneUp,
         SwapPaneDown,
+        WidenPane,
+        NarrowPane,
+        HeightenPane,
+        ShortenPane,
         MaximizePane
     ]
 );

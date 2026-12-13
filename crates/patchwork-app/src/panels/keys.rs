@@ -294,6 +294,26 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::WidenPane, _, cx| {
+                this.resize_pane(Dir::Right, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NarrowPane, _, cx| {
+                this.resize_pane(Dir::Left, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::HeightenPane, _, cx| {
+                this.resize_pane(Dir::Down, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShortenPane, _, cx| {
+                this.resize_pane(Dir::Up, cx);
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::MaximizePane, _, cx| {
                 this.toggle_maximized(cx);
             }),
