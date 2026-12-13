@@ -1,6 +1,7 @@
 package dev.patchwork.ade.android
 
 import android.animation.LayoutTransition
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -8,11 +9,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PorterDuff
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -113,6 +117,7 @@ object Loom {
     private var activity: PatchworkActivity? = null
     private var root: Flex? = null
     private var frame: Drawer? = null
+    private var activeOrb: VoiceOrbView? = null
 
     /** The app's root view, which moves screens and the menu with the finger. */
     val drawer: Drawer?
@@ -137,6 +142,7 @@ object Loom {
         activity = owner
         density = owner.resources.displayMetrics.density
         VIEWS.clear()
+        activeOrb = null
         val root = Flex(owner)
         this.root = root
         root.axis = Flex.DEPTH
@@ -217,6 +223,20 @@ object Loom {
         }
     }
 
+    @JvmStatic
+    fun voiceLevel(level: Float) {
+        UI.post {
+            activeOrb?.pushLevel(level)
+        }
+    }
+
+    @JvmStatic
+    fun voicePulse(strength: Float = 0.85f) {
+        UI.post {
+            activeOrb?.pushSpeechPulse(strength)
+        }
+    }
+
     class N {
         var id = 0L
         var kind = 0
@@ -269,6 +289,8 @@ object Loom {
         var multiline = false
         var maxLines = 0
         var selectable = false
+        var blurDp = 0f
+        var blurAnimator: ValueAnimator? = null
     }
 
     private fun node(view: View): N? {
@@ -331,7 +353,15 @@ object Loom {
                 view = image
             }
             K_INPUT -> view = input(cx, n)
-            K_CANVAS -> view = View(cx)
+            K_CANVAS -> {
+                if ("voice_orb" == find(props, "src")) {
+                    val orb = VoiceOrbView(cx)
+                    activeOrb = orb
+                    view = orb
+                } else {
+                    view = View(cx)
+                }
+            }
             K_SCROLL -> view = scroll(cx, n, "horizontal" == find(props, "axis"))
             K_MEDIA -> view = if ("camera" == find(props, "src")) Scanner(cx) else View(cx)
             else -> {
@@ -378,6 +408,11 @@ object Loom {
         val n = node(view)
         if (n != null) {
             VIEWS.remove(n.id)
+            n.blurAnimator?.cancel()
+            n.blurAnimator = null
+        }
+        if (view === activeOrb) {
+            activeOrb = null
         }
         if (view is Scanner) {
             view.stop()
@@ -671,6 +706,10 @@ object Loom {
                 view.alpha = if (value == null) 1f else num(value, 1f)
                 return
             }
+            "blur" -> {
+                applyBlur(view, n, if (value == null) 0f else num(value, 0f).coerceAtLeast(0f))
+                return
+            }
             "hidden" -> {
                 view.visibility = if (true == value) View.GONE else View.VISIBLE
                 return
@@ -776,12 +815,65 @@ object Loom {
             }
             else -> {}
         }
-        if (view is TextView) {
+        if (view is VoiceOrbView) {
+            voiceOrbProp(view, name, value)
+        } else if (view is TextView) {
             textProp(view, n, name, value)
         } else if (view is ImageView) {
             imageProp(n, name, value)
         } else if (n.inner != null) {
             scrollProp(view, n, name, value)
+        }
+    }
+
+    private fun applyBlur(view: View, n: N, targetDp: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            n.blurDp = targetDp
+            return
+        }
+        val from = n.blurDp
+        if (kotlin.math.abs(from - targetDp) < 0.05f) {
+            return
+        }
+        n.blurAnimator?.cancel()
+        n.blurAnimator = null
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            n.blurDp = targetDp
+            setBlurRadius(view, targetDp)
+            return
+        }
+        val animator = ValueAnimator.ofFloat(from, targetDp)
+        animator.duration = 240L
+        animator.interpolator = ENTER
+        animator.addUpdateListener { anim ->
+            val current = anim.animatedValue as Float
+            n.blurDp = current
+            setBlurRadius(view, current)
+        }
+        n.blurAnimator = animator
+        animator.start()
+    }
+
+    private fun setBlurRadius(view: View, radiusDp: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return
+        }
+        val radiusPx = radiusDp * density
+        if (radiusPx < 0.5f) {
+            view.setRenderEffect(null)
+        } else {
+            view.setRenderEffect(
+                RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            )
+        }
+    }
+
+    private fun voiceOrbProp(view: VoiceOrbView, name: String, value: Any?) {
+        when (name) {
+            "phase" -> view.setPhase(value as? String)
+            "accent" -> (value as? Int)?.let { view.setAccent(it) }
+            "surface" -> (value as? Int)?.let { view.setSurface(it) }
+            "ink" -> (value as? Int)?.let { view.setInk(it) }
         }
     }
 
@@ -1455,6 +1547,7 @@ object Loom {
         if (n.multiline) {
             edit.minLines = 1
             edit.maxLines = if (n.maxLines > 0) n.maxLines else 6
+            edit.ellipsize = if (n.maxLines == 1) TextUtils.TruncateAt.END else null
             edit.setHorizontallyScrolling(false)
         } else {
             edit.setSingleLine(true)

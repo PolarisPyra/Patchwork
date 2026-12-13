@@ -45,31 +45,31 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
             })
     } else {
         disc.bg(t.bg_selected_muted)
-            .label("Send message, unavailable until you type or attach something")
-            .with_child(icon("arrow-up", SEND_GLYPH, t.text_subtle).with_key("send-idle"))
+            .label("Send message")
+            .with_child(icon("arrow-up", SEND_GLYPH, t.text_subtle).with_key("send-arrow"))
     }
 }
 
-pub(super) fn voice_button(state: &State, cx: &App) -> Element {
+pub(super) fn dictate_button(state: &State, cx: &App) -> Element {
     let t = theme(cx);
     let disc = row()
-        .with_key("voice")
+        .with_key("dictate")
         .w(DISC)
         .h(DISC)
         .justify("center")
         .radius(DISC / 2.0);
-    if state.talk.is_some() {
-        disc.bg(t.text)
-            .press(t.text_muted)
-            .label("End voice mode")
-            .with_child(icon("microphone", QUIET_GLYPH, t.bg_editor).with_key("voice-on"))
-            .tap(talk::toggle)
+    if state.dictating {
+        disc.bg(t.accent)
+            .press(t.bg_hover)
+            .label("Stop dictation")
+            .with_child(icon("stop", QUIET_GLYPH, t.bg_editor).with_key("dictate-on"))
+            .tap(talk::toggle_dictation)
     } else {
         disc.bg(t.bg_selected_muted)
             .press(t.bg_hover)
-            .label("Voice mode")
-            .with_child(icon("microphone", QUIET_GLYPH, t.text).with_key("voice-off"))
-            .tap(talk::toggle)
+            .label("Dictate")
+            .with_child(icon("microphone", QUIET_GLYPH, t.text).with_key("dictate-off"))
+            .tap(talk::toggle_dictation)
     }
 }
 

@@ -12,9 +12,12 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -32,6 +35,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import android.window.BackEvent
@@ -78,6 +82,7 @@ class PatchworkActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        setKeepScreenOn(false)
         Loom.send(0, Loom.PAUSE, null, 0f, 0f)
     }
 
@@ -102,7 +107,10 @@ class PatchworkActivity : Activity() {
             "speech_stop" -> speechStop()
             "speech_cancel" -> speechCancel()
             "speak" -> speak(arg)
+            "speak_chunk" -> speakChunk(arg)
+            "speak_done" -> speakDone()
             "speak_stop" -> speakStop()
+            "keep_screen_on" -> setKeepScreenOn("1" == arg)
             "pick_files" -> pickFiles()
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
@@ -385,13 +393,29 @@ class PatchworkActivity : Activity() {
     // Speech and files.
 
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerOnDevice = false
+    private var preferOnDevice = true
+    private var listeningActive = false
+    private var busyRetries = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingListen: Runnable? = null
     private var voice: TextToSpeech? = null
     private var voiceReady = false
-    private var waitingWords: String? = null
-    private var lastPiece: String? = null
-    private var said = 0
-    /** Whether to listen once the person allows the microphone. */
+    private val pendingChunks = ArrayDeque<String>()
+    private var streamClosed = false
+    private var streamSpeaking = false
+    private var activeSession = 0
+    private var sessionPieces = 0
+    private var activeUtterance: String? = null
     private var listenWhenAllowed = false
+
+    private fun setKeepScreenOn(on: Boolean) {
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     /** Opens the system's file picker for any number of files of any kind. */
     fun pickFiles() {
@@ -553,9 +577,10 @@ class PatchworkActivity : Activity() {
         }
     }
 
-    /** Listens for one phrase, asking for the microphone first if the app may not use it yet. */
     fun speechStart() {
         runOnUiThread {
+            pendingListen?.let { mainHandler.removeCallbacks(it) }
+            pendingListen = null
             if (
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                     PackageManager.PERMISSION_GRANTED
@@ -564,22 +589,29 @@ class PatchworkActivity : Activity() {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MICROPHONE)
                 return@runOnUiThread
             }
+            busyRetries = 0
             listen()
         }
     }
 
-    /** Stops listening; the phrase so far arrives as the final one. */
     fun speechStop() {
         runOnUiThread {
+            pendingListen?.let { mainHandler.removeCallbacks(it) }
+            pendingListen = null
             listenWhenAllowed = false
+            listeningActive = false
+            Loom.voiceLevel(0f)
             recognizer?.stopListening()
         }
     }
 
-    /** Stops listening and drops what was heard. */
     fun speechCancel() {
         runOnUiThread {
+            pendingListen?.let { mainHandler.removeCallbacks(it) }
+            pendingListen = null
             listenWhenAllowed = false
+            listeningActive = false
+            Loom.voiceLevel(0f)
             recognizer?.cancel()
         }
     }
@@ -617,21 +649,39 @@ class PatchworkActivity : Activity() {
     }
 
     private fun listen() {
-        val onDevice =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        val canOnDevice =
+            preferOnDevice &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(this)) {
+        val canDefault = SpeechRecognizer.isRecognitionAvailable(this)
+        if (!canOnDevice && !canDefault) {
             speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
             return
         }
         var current = recognizer
+        if (current != null && recognizerOnDevice != canOnDevice) {
+            current.destroy()
+            recognizer = null
+            current = null
+        }
         if (current == null) {
             current =
-                if (onDevice) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(this)
+                try {
+                    if (canOnDevice) {
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    } else {
+                        SpeechRecognizer.createSpeechRecognizer(this)
+                    }
+                } catch (failed: RuntimeException) {
+                    if (canOnDevice && canDefault) {
+                        preferOnDevice = false
+                        listen()
+                        return
+                    }
+                    speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
+                    return
                 }
+            recognizerOnDevice = canOnDevice
             recognizer = current
             current.setRecognitionListener(Listener())
         }
@@ -641,58 +691,141 @@ class PatchworkActivity : Activity() {
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
         )
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        current.startListening(intent)
+        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        if (canOnDevice) {
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+        listeningActive = true
+        try {
+            current.startListening(intent)
+        } catch (failed: RuntimeException) {
+            listeningActive = false
+            if (canOnDevice && canDefault) {
+                preferOnDevice = false
+                recognizer?.destroy()
+                recognizer = null
+                listen()
+                return
+            }
+            speech(SPEECH_ERROR, null, SpeechRecognizer.ERROR_CLIENT.toFloat())
+        }
     }
 
     fun speak(words: String?) {
         runOnUiThread {
-            val text = words ?: ""
+            val text = (words ?: "").trim()
+            pendingChunks.clear()
+            activeSession += 1
+            sessionPieces = 0
+            activeUtterance = null
+            streamSpeaking = false
+            if (text.isEmpty()) {
+                streamClosed = false
+                speech(SPEECH_SPOKEN, null, 1f)
+                return@runOnUiThread
+            }
+            streamClosed = true
+            pendingChunks.addLast(text)
+            ensureVoiceAndDrain()
+        }
+    }
+
+    fun speakChunk(words: String?) {
+        runOnUiThread {
+            val text = (words ?: "").trim()
+            if (text.isEmpty()) {
+                return@runOnUiThread
+            }
+            if (!streamSpeaking) {
+                pendingChunks.clear()
+                activeSession += 1
+                sessionPieces = 0
+                activeUtterance = null
+                streamClosed = false
+                streamSpeaking = true
+            }
+            pendingChunks.addLast(text)
+            ensureVoiceAndDrain()
+        }
+    }
+
+    fun speakDone() {
+        runOnUiThread {
+            streamClosed = true
             val engine = voice
-            if (engine == null) {
-                waitingWords = text
-                voice = TextToSpeech(this) { status -> runOnUiThread { voiceStarted(status) } }
-            } else if (!voiceReady) {
-                waitingWords = text
-            } else {
-                say(engine, text)
+            if (engine == null && pendingChunks.isEmpty()) {
+                streamSpeaking = false
+                speech(SPEECH_SPOKEN, null, 1f)
+                return@runOnUiThread
+            }
+            if (engine != null && voiceReady) {
+                drainSpeech(engine)
+                if (activeUtterance == null && pendingChunks.isEmpty()) {
+                    streamSpeaking = false
+                    speech(SPEECH_SPOKEN, null, 1f)
+                }
             }
         }
     }
 
     fun speakStop() {
         runOnUiThread {
-            waitingWords = null
-            lastPiece = null
+            pendingChunks.clear()
+            streamClosed = false
+            streamSpeaking = false
+            activeUtterance = null
+            activeSession += 1
+            Loom.voiceLevel(0f)
             voice?.stop()
+        }
+    }
+
+    private fun ensureVoiceAndDrain() {
+        val engine = voice
+        if (engine == null) {
+            voice = TextToSpeech(this) { status -> runOnUiThread { voiceStarted(status) } }
+        } else if (voiceReady) {
+            drainSpeech(engine)
         }
     }
 
     private fun voiceStarted(status: Int) {
         val engine = voice ?: return
-        if (status != TextToSpeech.SUCCESS || !pickLocalVoice(engine)) {
+        if (status != TextToSpeech.SUCCESS || !pickVoice(engine)) {
             engine.shutdown()
             voice = null
             voiceReady = false
-            if (waitingWords != null) {
-                waitingWords = null
+            val hadWork = pendingChunks.isNotEmpty() || streamSpeaking || streamClosed
+            pendingChunks.clear()
+            streamClosed = false
+            streamSpeaking = false
+            activeUtterance = null
+            if (hadWork) {
                 speech(SPEECH_SPOKEN, null, 0f)
             }
             return
         }
+        engine.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
         voiceReady = true
         engine.setOnUtteranceProgressListener(Reader())
-        val waiting = waitingWords
-        waitingWords = null
-        if (waiting != null) {
-            say(engine, waiting)
+        drainSpeech(engine)
+        if (streamClosed && activeUtterance == null && pendingChunks.isEmpty()) {
+            streamSpeaking = false
+            speech(SPEECH_SPOKEN, null, 1f)
         }
     }
 
-    private fun pickLocalVoice(engine: TextToSpeech): Boolean {
+    private fun pickVoice(engine: TextToSpeech): Boolean {
         val here = Locale.getDefault()
-        val best =
-            (engine.voices ?: emptySet())
+        val voices = engine.voices ?: emptySet()
+        val local =
+            voices
                 .filter {
                     !it.isNetworkConnectionRequired &&
                         !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
@@ -702,34 +835,77 @@ class PatchworkActivity : Activity() {
                     compareByDescending<Voice> { it.locale.country == here.country }
                         .thenByDescending { it.quality }
                 )
-                .firstOrNull() ?: return false
-        engine.voice = best
-        return true
+                .firstOrNull()
+        if (local != null) {
+            engine.voice = local
+            return true
+        }
+        val installed =
+            voices
+                .filter {
+                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
+                        it.locale.language == here.language
+                }
+                .sortedWith(
+                    compareByDescending<Voice> { !it.isNetworkConnectionRequired }
+                        .thenByDescending { it.locale.country == here.country }
+                        .thenByDescending { it.quality }
+                )
+                .firstOrNull()
+        if (installed != null) {
+            engine.voice = installed
+            return true
+        }
+        val localeResult = engine.setLanguage(here)
+        if (
+            localeResult != TextToSpeech.LANG_MISSING_DATA &&
+                localeResult != TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            return true
+        }
+        val usResult = engine.setLanguage(Locale.US)
+        if (
+            usResult != TextToSpeech.LANG_MISSING_DATA &&
+                usResult != TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            return true
+        }
+        return engine.defaultVoice != null
     }
 
-    private fun say(engine: TextToSpeech, text: String) {
-        val pieces = pieces(text.trim(), TextToSpeech.getMaxSpeechInputLength())
-        if (pieces.isEmpty()) {
-            speech(SPEECH_SPOKEN, null, 1f)
-            return
-        }
-        said += 1
-        val last = "words-$said-${pieces.lastIndex}"
-        lastPiece = last
-        pieces.forEachIndexed { index, piece ->
-            val mode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            engine.speak(piece, mode, null, "words-$said-$index")
+    private fun drainSpeech(engine: TextToSpeech) {
+        while (pendingChunks.isNotEmpty()) {
+            val chunk = pendingChunks.removeFirst()
+            val items = pieces(chunk, TextToSpeech.getMaxSpeechInputLength())
+            for (piece in items) {
+                val id = "words-$activeSession-$sessionPieces"
+                val mode = if (sessionPieces == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                sessionPieces += 1
+                activeUtterance = id
+                engine.speak(piece, mode, null, id)
+            }
         }
     }
 
     private inner class Reader : UtteranceProgressListener() {
-        override fun onStart(id: String?) {}
+        override fun onStart(id: String?) {
+            Loom.voicePulse(0.75f)
+        }
+
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+            Loom.voicePulse(0.9f)
+        }
 
         override fun onDone(id: String?) {
             runOnUiThread {
-                if (id != null && id == lastPiece) {
-                    lastPiece = null
-                    speech(SPEECH_SPOKEN, null, 1f)
+                if (id != null && id == activeUtterance && pendingChunks.isEmpty()) {
+                    activeUtterance = null
+                    Loom.voiceLevel(0f)
+                    if (streamClosed) {
+                        streamClosed = false
+                        streamSpeaking = false
+                        speech(SPEECH_SPOKEN, null, 1f)
+                    }
                 }
             }
         }
@@ -745,9 +921,13 @@ class PatchworkActivity : Activity() {
 
         private fun failed(id: String?) {
             runOnUiThread {
-                val last = lastPiece ?: return@runOnUiThread
-                if (id != null && last.substringBeforeLast('-') == id.substringBeforeLast('-')) {
-                    lastPiece = null
+                val prefix = "words-$activeSession-"
+                if (id != null && id.startsWith(prefix)) {
+                    pendingChunks.clear()
+                    activeUtterance = null
+                    streamClosed = false
+                    streamSpeaking = false
+                    Loom.voiceLevel(0f)
                     speech(SPEECH_SPOKEN, null, 0f)
                 }
             }
@@ -755,6 +935,9 @@ class PatchworkActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingListen?.let { mainHandler.removeCallbacks(it) }
+        pendingListen = null
+        setKeepScreenOn(false)
         dismissPopup()
         activeToast?.cancel()
         activeToast = null
@@ -769,27 +952,65 @@ class PatchworkActivity : Activity() {
         super.onDestroy()
     }
 
-    /** Hands what the recognizer hears to Rust. */
     private inner class Listener : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            busyRetries = 0
             speech(SPEECH_READY, null, 0f)
         }
 
         override fun onBeginningOfSpeech() {}
 
         override fun onRmsChanged(rmsdB: Float) {
-            speech(SPEECH_LEVEL, null, rmsdB)
+            val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            Loom.voiceLevel(level)
         }
 
         override fun onBufferReceived(buffer: ByteArray?) {}
 
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() {
+            Loom.voiceLevel(0f)
+        }
 
         override fun onError(error: Int) {
+            Loom.voiceLevel(0f)
+            if (!listeningActive) {
+                return
+            }
+            val onDeviceFailed =
+                recognizerOnDevice &&
+                    (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_NETWORK)
+            if (onDeviceFailed && SpeechRecognizer.isRecognitionAvailable(this@PatchworkActivity)) {
+                preferOnDevice = false
+                recognizer?.destroy()
+                recognizer = null
+                listen()
+                return
+            }
+            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && busyRetries < 3) {
+                busyRetries += 1
+                recognizer?.cancel()
+                val retry = Runnable {
+                    pendingListen = null
+                    if (listeningActive) {
+                        listen()
+                    }
+                }
+                pendingListen = retry
+                mainHandler.postDelayed(retry, 220L)
+                return
+            }
+            listeningActive = false
             speech(SPEECH_ERROR, null, error.toFloat())
         }
 
         override fun onResults(results: Bundle?) {
+            listeningActive = false
+            Loom.voiceLevel(0f)
             speech(SPEECH_FINAL, best(results), 0f)
         }
 
