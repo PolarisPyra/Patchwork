@@ -93,6 +93,7 @@ tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = { version = "2", default-features = false }
 toml = { version = "1.1", default-features = false }
+tracing = { version = "0.1", default-features = false }
 trash = { version = "5.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
 # The release gpui-kit builds, so its grammars are compiled into the app once.

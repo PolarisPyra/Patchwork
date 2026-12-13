@@ -135,6 +135,13 @@ impl Core {
         message_id: &str,
         new_worktree: Option<bool>,
     ) -> Result<Chat, Error> {
+        let _span = tracing::debug_span!(
+            "core.fork_chat",
+            chat_id,
+            message_id,
+            new_worktree = ?new_worktree,
+        )
+        .entered();
         let source = self.chat(chat_id)?;
         // A subagent works in the worktree of the task that started it.
         let worktree_of = source
