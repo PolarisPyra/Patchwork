@@ -19,7 +19,7 @@ use super::model_notice;
 use super::sigil_menu;
 
 /// What the empty editor says, as the web composer's.
-pub(super) const PLACEHOLDER: &str = "Ask anything, @ to mention, / for actions";
+pub(super) const PLACEHOLDER: &str = "What are we working on?";
 
 /// What a new chat starts with, picked before its first message is sent.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -100,7 +100,6 @@ pub(super) struct ComposerMotion {
     pub(super) attachments_grow: Rc<Cell<HeightEase>>,
     pub(super) attachment_ids: HashMap<String, u64>,
     pub(super) next_attachment_id: u64,
-    pub(super) send_seq: u64,
     pub(super) stop_seq: u64,
     pub(super) was_busy: bool,
     pub(super) send_mode_seq: u64,
@@ -163,8 +162,10 @@ pub struct Composer {
     pub(super) health: model_notice::ModelHealth,
     pub(super) sigil: sigil_menu::SigilMenu,
     /// The favourite models, as `agent:model` keys, read once in the background and saved there.
+    pub(super) prompts: Vec<String>,
     pub(super) favorites: Vec<String>,
     /// Where Up has stepped to among the messages sent in this chat.
+    pub(super) expanded: bool,
     pub(super) recalled: Option<super::recall::Recall>,
     /// The background tasks chip's state.
     pub(super) tasks: super::background::ChipState,
@@ -172,6 +173,7 @@ pub struct Composer {
     /// The tasks button's state.
     pub(super) plan: super::plan::PlanState,
     pub(super) motion: ComposerMotion,
+    pub(super) dismissed_secret_text: Option<String>,
 }
 
 impl std::fmt::Debug for Composer {
@@ -192,6 +194,7 @@ impl Composer {
         let editor = cx.new(|cx| {
             let mut area = TextArea::new(PLACEHOLDER, "Message", cx);
             area.chips = true;
+            area.markdown = true;
             area
         });
         let subscriptions = vec![
@@ -278,11 +281,14 @@ impl Composer {
             health: model_notice::ModelHealth::default(),
             queues: false,
             sigil: sigil_menu::SigilMenu::default(),
+            expanded: false,
             recalled: None,
             tasks: super::background::ChipState::default(),
             queue_edit: None,
             plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
+            dismissed_secret_text: None,
+            prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
             voice: None,
@@ -465,4 +471,21 @@ fn load_models(kind: AgentKind, cx: &mut Context<Composer>) {
         })
     })
     .detach();
+}
+
+impl Composer {
+    pub(crate) fn swap_draft(
+        &mut self,
+        draft: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),
+        cx: &mut Context<Self>,
+    ) -> (patchwork_ui::editor::EditorDraft, Vec<Attachment>) {
+        let editor = self
+            .editor
+            .update(cx, |field, cx| field.swap_draft(draft.0, cx));
+        let attachments = std::mem::replace(&mut self.attachments, draft.1);
+        self.recalled = None;
+        self.draft_changed();
+        cx.notify();
+        (editor, attachments)
+    }
 }

@@ -25,6 +25,12 @@ impl Workspace {
         }
         let items = crate::screens::search::items(self, cx);
         let palette = cx.new(|cx| Palette::new(items, window, cx));
+        if let Some(project) = self.project(cx).map(|p| p.id.clone()) {
+            let chat = self.chat.as_ref().map(|chat| chat.id.clone());
+            palette.update(cx, |p, cx| {
+                p.load_files(Arc::clone(&self.core), project, chat, cx);
+            });
+        }
         cx.subscribe_in(&palette, window, |this, _, picked: &Picked, window, cx| {
             window.close_dialog(cx);
             this.close_palette(Some(picked.0.clone()), window, cx);
@@ -225,16 +231,79 @@ impl Workspace {
             Some(Action::NewTask(id)) => self.new_chat_in(Some(id), None, window, cx),
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
+            Some(Action::PrepareHandoff) => {
+                crate::dialogs::handoff::open_handoff(cx.entity().downgrade(), window, cx);
+            }
+            Some(Action::ActivityReplay) => {
+                crate::dialogs::activity_replay::open_activity_replay(
+                    cx.entity().downgrade(),
+                    window,
+                    cx,
+                );
+            }
+            Some(Action::Workflows) => {
+                crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
+            }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
             Some(Action::SwitchModel) => self.open_model_switcher(window, cx),
+            Some(Action::ToggleCompactTools) => self.toggle_compact_tools(cx),
+            Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),
+            Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
+            Some(Action::PromptHistory) => self.open_prompt_history(window, cx),
+            Some(Action::Setting(hit)) => {
+                self.open_settings(None, window, cx);
+                if let Some(dialog) = self.settings_dialog(cx) {
+                    dialog.update(cx, |dialog, cx| dialog.open_destination(hit, window, cx));
+                }
+            }
             Some(Action::OpenFolder) => self.open_folder(window, cx),
+            Some(Action::PromptTemplates) => {
+                let project_name = self
+                    .chat
+                    .as_ref()
+                    .and_then(|chat| chat.project_id.as_deref())
+                    .and_then(|id| {
+                        patchwork_client::AppState::get(cx)
+                            .settings
+                            .projects
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_default();
+                crate::dialogs::prompt_studio::open_prompt_studio(
+                    cx.entity().downgrade(),
+                    project_name,
+                    window,
+                    cx,
+                );
+            }
             Some(Action::OpenChat(id)) => self.reveal_chat(&id, cx),
             Some(Action::OpenProject(id)) => self.select_project(&id, cx),
             Some(Action::Command(id)) => {
                 if let Some(action) = crate::settings::command_action(id) {
                     window.dispatch_action(action, cx);
+                }
+            }
+            Some(Action::OpenFile {
+                project,
+                chat,
+                root,
+                path,
+            }) => {
+                if self.project(cx).is_some_and(|p| p.id == project)
+                    && self.chat.as_ref().map(|c| &c.id) == chat.as_ref()
+                {
+                    self.open_canvas_at(
+                        &path,
+                        root,
+                        None,
+                        crate::canvas::CanvasTab::Code,
+                        window,
+                        cx,
+                    );
                 }
             }
             Some(Action::Preset(at)) => {
@@ -246,6 +315,63 @@ impl Workspace {
             Some(Action::SaveLayout(name)) => self.save_named_layout(&name, cx),
             Some(Action::RemoveLayout(name)) => self.remove_named_layout(&name, cx),
             None => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_prompt_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::dialogs::prompt_history::{PromptHistoryDialog, PromptHistoryEvent};
+        let current = self.chat.as_ref().map(|c| c.id.clone());
+        let dialog = cx.new(|cx| PromptHistoryDialog::new(current.as_deref(), window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, event: &PromptHistoryEvent, window, cx| {
+                window.close_dialog(cx);
+                match event {
+                    PromptHistoryEvent::Replace(text, attachments) => {
+                        this.composer.update(cx, |c, cx| {
+                            c.set_draft(text, attachments.clone(), cx);
+                            c.focus(window, cx);
+                        });
+                    }
+                    PromptHistoryEvent::Append(text) => {
+                        this.composer.update(cx, |c, cx| {
+                            let (existing, attachments) = c.draft(cx);
+                            let combined = if existing.trim().is_empty() {
+                                text.clone()
+                            } else {
+                                format!("{}\n\n{text}", existing.trim_end())
+                            };
+                            c.set_draft(&combined, attachments, cx);
+                            c.focus(window, cx);
+                        });
+                    }
+                    PromptHistoryEvent::Close => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        let body = dialog.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            d.w(px(680.))
+                .p_0()
+                .overflow_hidden()
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+        });
+        dialog.update(cx, |d, cx| d.focus_search(window, cx));
+    }
+
+    pub(crate) fn toggle_compact_tools(&mut self, cx: &mut Context<Self>) {
+        let next = !AppState::get(cx).settings.compact_tools;
+        AppState::update(cx, |state| {
+            state.settings.make_mut().compact_tools = next;
+        });
+        if let Err(e) = self.core.update_settings(|s| s.compact_tools = next) {
+            log::warn!(error:% = e; "could not save compact tool activity: {{error}}");
         }
         cx.notify();
     }

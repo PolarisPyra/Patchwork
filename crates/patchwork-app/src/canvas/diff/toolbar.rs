@@ -1,10 +1,10 @@
 //! The bar above the diff, laid out as gpui-kit's diff example: the previous and next change, a
-//! find field, and the viewer's options. The diff is always unified.
+//! find field, and the viewer's options.
 
 use std::ops::Range;
 
 use gpui::component::button::ButtonGroup;
-use gpui::component::diff::{DiffInlineUnit, DiffState};
+use gpui::component::diff::{DiffInlineUnit, DiffMode, DiffState};
 use gpui::component::input::Input;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::Sizable as _;
@@ -45,6 +45,7 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.diff_state.read(cx);
+        let split = state.mode() == DiffMode::Split;
         let (context, unit) = (state.context_lines(), state.inline_unit());
         let (wrap, hover) = (self.diff_wrap, self.diff_hover);
         let searching = !self.diff_find.read(cx).value().trim().is_empty();
@@ -160,19 +161,34 @@ impl Canvas {
                         )
                     }
                 };
-                menu.submenu("Context", window, cx, context_menu)
-                    .submenu("Inline changes", window, cx, inline_menu)
-                    .separator()
-                    .item(
-                        PopupMenuItem::new("Wrap long lines")
-                            .checked(wrap)
-                            .on_click(set(|this, _| this.diff_wrap = !this.diff_wrap)),
-                    )
-                    .item(
-                        PopupMenuItem::new("Highlight the line under the pointer")
-                            .checked(hover)
-                            .on_click(set(|this, _| this.diff_hover = !this.diff_hover)),
-                    )
+                menu.item(
+                    PopupMenuItem::new("Side by side")
+                        .checked(split)
+                        .on_click(set(|this, cx| {
+                            let mode = if this.diff_state.read(cx).mode() == DiffMode::Split {
+                                DiffMode::Unified
+                            } else {
+                                DiffMode::Split
+                            };
+                            this.diff_state
+                                .update(cx, |state, cx| state.set_mode(mode, cx));
+                            cx.set_global(crate::canvas::Layout(mode));
+                            cx.emit(crate::canvas::CanvasEvent::LayoutChanged);
+                        })),
+                )
+                .submenu("Context", window, cx, context_menu)
+                .submenu("Inline changes", window, cx, inline_menu)
+                .separator()
+                .item(
+                    PopupMenuItem::new("Wrap long lines")
+                        .checked(wrap)
+                        .on_click(set(|this, _| this.diff_wrap = !this.diff_wrap)),
+                )
+                .item(
+                    PopupMenuItem::new("Highlight the line under the pointer")
+                        .checked(hover)
+                        .on_click(set(|this, _| this.diff_hover = !this.diff_hover)),
+                )
             });
 
         div()

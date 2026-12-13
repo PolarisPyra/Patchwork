@@ -9,6 +9,7 @@ use patchwork_ui::text::display_title;
 
 use crate::chat::panes::Preset;
 use crate::window::Workspace;
+use crate::sidebar::RowStatus;
 
 /// What search lists: actions, then every chat and task by project, then the projects.
 pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
@@ -56,7 +57,35 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             Action::RunChecks(reply.id.clone()),
         ));
     }
+    if let Some(chat) = chat {
+        items.push(item(
+            "Actions",
+            "Copy chat as Markdown".into(),
+            None,
+            Action::CopyChatMarkdown(chat.id.clone()),
+        ));
+        items.push(item(
+            "Actions",
+            "Export chat as Markdown…".into(),
+            None,
+            Action::ExportChatMarkdown(chat.id.clone()),
+        ));
+    }
     if let Some(chat) = chat.filter(|t| t.parent.is_none()) {
+        if !chat.messages.is_empty() {
+            items.push(item(
+                "Actions",
+                "Prepare task handoff…".into(),
+                None,
+                Action::PrepareHandoff,
+            ));
+            items.push(item(
+                "Actions",
+                "Task activity timeline…".into(),
+                None,
+                Action::ActivityReplay,
+            ));
+        }
         items.push(item(
             "Actions",
             "Change this chat’s background".into(),
@@ -72,9 +101,43 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     ));
     items.push(item(
         "Actions",
+        if AppState::get(cx).settings.compact_tools {
+            "Disable compact tool activity".into()
+        } else {
+            "Enable compact tool activity".into()
+        },
+        None,
+        Action::ToggleCompactTools,
+    ));
+    items.push(item(
+        "Actions",
+        "Prompt templates…".into(),
+        None,
+        Action::PromptTemplates,
+    ));
+    items.push(item(
+        "Actions",
+        "Run workflow template…".into(),
+        None,
+        Action::Workflows,
+    ));
+    items.push(item(
+        "Actions",
+        "Toggle focus mode".into(),
+        key_label(&w.core, "view.focusMode"),
+        Action::Command("view.focusMode"),
+    ));
+    items.push(item(
+        "Actions",
         "Toggle theme".into(),
         None,
         Action::ToggleTheme,
+    ));
+    items.push(item(
+        "Actions",
+        "Search prompt history".into(),
+        key_label(&w.core, "chat.promptHistory"),
+        Action::PromptHistory,
     ));
     items.push(item(
         "Actions",
@@ -104,7 +167,13 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
                 item(
                     group,
                     display_title(&t.title),
-                    None,
+                    match RowStatus::of(t, false) {
+                        RowStatus::Waiting => Some("Needs approval".into()),
+                        RowStatus::Working => Some("Running".into()),
+                        RowStatus::Failed => Some("Failed".into()),
+                        RowStatus::Unread => Some("Unread".into()),
+                        RowStatus::Idle => None,
+                    },
                     Action::OpenChat(t.id.clone()),
                 )
             }),
@@ -115,6 +184,15 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             p.name.clone(),
             Some(p.path.clone()),
             Action::OpenProject(p.id.clone()),
+        )
+    }));
+    items.extend(crate::settings::destinations().map(|hit| {
+        let (name, section) = hit.labels();
+        item(
+            "Settings",
+            name.into(),
+            Some(section.into()),
+            Action::Setting(hit),
         )
     }));
     items

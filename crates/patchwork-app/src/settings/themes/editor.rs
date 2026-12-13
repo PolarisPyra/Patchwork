@@ -276,7 +276,25 @@ pub(super) fn editor(
     let palette = Colors::from_file(&editing.file);
     let shown = (entry.shown)(&palette);
     let named = (entry.get)(&editing.file);
-    let notes = editing.file.notes();
+    let mut notes = editing.file.notes();
+    let low: Vec<_> = [
+        ("Reading area", palette.text, palette.bg_editor),
+        ("Inputs", palette.text, palette.bg_input),
+        ("Your messages", palette.text, palette.bubble),
+        ("Links", palette.accent_text, palette.bg_editor),
+        ("Text on accent", palette.text_on_accent, palette.accent),
+    ]
+    .into_iter()
+    .filter(|(_, text, background)| (*text, *background) != (palette.text, palette.bg_app))
+    .filter_map(|(label, text, background)| {
+        code(text)
+            .low_text_contrast(code(background))
+            .map(|ratio| format!("{label} ({ratio:.2})"))
+    })
+    .collect();
+    if !low.is_empty() {
+        notes.push(format!("Low text contrast in {}.", low.join(", ")));
+    }
     let title = format!("Edit {}", editing.file.name);
     let picker = chips(token, &palette, &editing.file, cx);
     let controls = editing

@@ -43,6 +43,8 @@ pub trait SidebarHost {
     /// What task `chat`'s worktree needs from the user.
     fn worktree_mark(&self, chat: &str, cx: &App) -> Option<WorktreeMark>;
 
+    fn has_draft(&self, chat: &str, cx: &App) -> bool;
+
     /// Source Control's view, which the Changes view shows.
     fn changes(&self, cx: &App) -> Option<AnyView>;
 

@@ -13,34 +13,39 @@ pub(super) struct Recall {
     /// What was written and attached before the first Up, which Down past the newest brings back.
     draft: (String, Vec<Attachment>),
     /// The message shown, so an edit to it ends the stepping.
-    shown: String,
+    shown: (String, Vec<Attachment>),
 }
 
 impl Composer {
-    /// The messages written in this chat with what they carried, newest first, each once in a row.
-    fn sent(&self, cx: &Context<Self>) -> Vec<(String, Vec<Attachment>)> {
-        let mut sent: Vec<(String, Vec<Attachment>)> = Vec::new();
-        let messages = self.host.chat(cx).map(|t| &t.messages);
-        for m in messages.into_iter().flatten().rev() {
-            if m.role != Role::User {
-                continue;
-            }
-            let text = patchwork_ui::chat::image_markdown::without_image_markdown(&m.text)
-                .trim()
-                .to_string();
-            let message = (text, m.attachments.clone());
-            let empty = message.0.is_empty() && message.1.is_empty();
-            if !empty && sent.last() != Some(&message) {
-                sent.push(message);
-            }
-        }
-        sent
+    fn sent(&self, index: usize, cx: &Context<Self>) -> Option<(String, Vec<Attachment>)> {
+        let mut previous = None;
+        self.host
+            .chat(cx)?
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| message.role == Role::User)
+            .filter_map(|message| {
+                let text =
+                    patchwork_ui::chat::image_markdown::without_image_markdown(&message.text);
+                let entry = (text.trim().to_owned(), message.attachments.as_slice());
+                if (entry.0.is_empty() && entry.1.is_empty()) || previous.as_ref() == Some(&entry) {
+                    return None;
+                }
+                previous = Some(entry);
+                Some(())
+            })
+            .nth(index)?;
+        previous.map(|(text, files)| (text, files.to_vec()))
     }
 
     /// Up on the first line (`step` -1) or Down on the last (1).
     pub(super) fn recall(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.editor.read(cx).content.clone();
-        let stepping = self.recalled.as_ref().filter(|r| r.shown == content);
+        let stepping = self
+            .recalled
+            .as_ref()
+            .filter(|r| r.shown.0 == content && r.shown.1 == self.attachments);
         let (index, draft) = match (stepping, step < 0) {
             (Some(r), true) => (Some(r.index + 1), r.draft.clone()),
             (Some(r), false) => (r.index.checked_sub(1), r.draft.clone()),
@@ -48,10 +53,9 @@ impl Composer {
             (None, false) => return,
             (None, true) => (Some(0), (content.clone(), self.attachments.clone())),
         };
-        let sent = self.sent(cx);
         let (text, attachments) = match index {
-            Some(i) => match sent.get(i) {
-                Some(message) => message.clone(),
+            Some(i) => match self.sent(i, cx) {
+                Some(message) => message,
                 // Past the oldest, the oldest stays.
                 None => return,
             },
@@ -70,7 +74,7 @@ impl Composer {
         self.recalled = index.map(|index| Recall {
             index,
             draft,
-            shown: text,
+            shown: (text, self.attachments.clone()),
         });
         cx.notify();
     }
