@@ -1,6 +1,6 @@
 //! Sending the draft, or queueing it, and what fills it: attachments and restored text.
 
-use patchwork_client::AppState;
+use patchwork_client::{AppState, SendIntent};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,7 +29,6 @@ impl Composer {
                     &attachments,
                 );
                 host.answer(answer, cx);
-                self.motion.send_seq = self.motion.send_seq.wrapping_add(1);
                 self.editor.update(cx, |e, cx| e.clear(window, cx));
                 cx.notify();
             }
@@ -50,11 +49,15 @@ impl Composer {
         let queue_next = self
             .queue_next
             .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
-        let queue = working && (alternate != queue_next);
-        if text.is_empty() && self.attachments.is_empty() {
+        let Some(intent) = SendIntent::for_draft(
+            &text,
+            !self.attachments.is_empty(),
+            working,
+            alternate != queue_next,
+        ) else {
             return;
-        }
-        self.send_with_voice(text, queue, working, window, cx);
+        };
+        self.send_with_voice(text, intent == SendIntent::Queue, working, window, cx);
     }
 
     pub(super) fn dispatch(
@@ -87,7 +90,6 @@ impl Composer {
             window,
             cx,
         );
-        self.motion.send_seq = self.motion.send_seq.wrapping_add(1);
         self.editor.update(cx, |e, cx| e.clear(window, cx));
         self.queue_next = None;
         cx.notify();
@@ -95,6 +97,35 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.editor.focus_handle(cx), cx);
+    }
+
+    pub fn quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted = text
+            .lines()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let content = self.editor.read(cx).content.clone();
+        let (range, gap) = if content.trim().is_empty() {
+            (0..content.len(), "")
+        } else if content.ends_with("\n\n") {
+            (content.len()..content.len(), "")
+        } else if content.ends_with('\n') {
+            (content.len()..content.len(), "\n")
+        } else {
+            (content.len()..content.len(), "\n\n")
+        };
+        let insert = format!("{gap}{quoted}\n\n");
+        self.editor
+            .update(cx, |e, cx| e.replace(range, &insert, window, cx));
+        self.focus(window, cx);
+        cx.notify();
     }
 
     /// What is written and attached, unsent.
@@ -114,6 +145,41 @@ impl Composer {
         cx.notify();
     }
 
+    pub fn add_code(
+        &mut self,
+        code: &str,
+        lang: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ticks = code
+            .lines()
+            .map(|line| line.trim_start().bytes().take_while(|&b| b == b'`').count())
+            .max()
+            .unwrap_or_default();
+        let fence = "`".repeat(3.max(ticks + 1));
+        let lang = lang
+            .filter(|v| !v.contains(['`', '\r', '\n']))
+            .unwrap_or_default();
+        let code = code.strip_suffix('\n').unwrap_or(code);
+        let block = format!("{fence}{lang}\n{code}\n{fence}");
+        let content = self.editor.read(cx).content.clone();
+        let (range, gap) = if content.trim().is_empty() {
+            (0..content.len(), "")
+        } else if content.ends_with("\n\n") {
+            (content.len()..content.len(), "")
+        } else if content.ends_with('\n') {
+            (content.len()..content.len(), "\n")
+        } else {
+            (content.len()..content.len(), "\n\n")
+        };
+        let insert = format!("{gap}{block}\n\n");
+        self.editor
+            .update(cx, |e, cx| e.replace(range, &insert, window, cx));
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     /// Puts a restored message back to edit or send again, ahead of anything written since.
     pub fn fill(
         &mut self,
@@ -128,12 +194,9 @@ impl Composer {
 
     /// Puts a message that was not sent back, ahead of anything written since.
     pub fn put_back(&mut self, text: &str, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
-        // The composer lists images with the other attachments, not inline in the text.
-        let mut text = patchwork_ui::chat::image_markdown::without_image_markdown(text);
-        let written = self.editor.read(cx).content.trim().to_string();
-        if !written.is_empty() {
-            text = format!("{text}\n\n{written}");
-        }
+        let restored = patchwork_ui::chat::image_markdown::without_image_markdown(text);
+        let written = self.editor.read(cx).content.clone();
+        let text = patchwork_domain::composer::join_draft_paragraphs(&restored, &written);
         self.editor.update(cx, |e, cx| e.set_text(&text, cx));
         // A file attached again since is kept once.
         self.attachments
@@ -141,6 +204,39 @@ impl Composer {
         self.attachments.splice(0..0, attachments);
         self.recalled = None;
         self.draft_changed();
+        cx.notify();
+    }
+
+    pub(crate) fn add_terminal_output(
+        &mut self,
+        output: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_long_paste(&output) {
+            self.attach_with(move |core| Ok(vec![core.attach_text(&output)?]), cx);
+        } else {
+            let width = output
+                .split(|ch| ch != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or_default();
+            let fence = "`".repeat(3.max(width + 1));
+            self.editor.update(cx, |editor, cx| {
+                let end = editor.content.len();
+                let gap = if end == 0 || editor.content.ends_with("\n\n") {
+                    ""
+                } else if editor.content.ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                };
+                let text = output.strip_suffix('\n').unwrap_or(&output);
+                let block = format!("{gap}{fence}text\n{text}\n{fence}\n\n");
+                editor.replace(end..end, &block, window, cx);
+            });
+        }
+        self.focus(window, cx);
         cx.notify();
     }
 

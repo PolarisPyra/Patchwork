@@ -24,6 +24,7 @@ struct Turn {
 pub(super) struct Session {
     audio: Audio,
     read_only: bool,
+    dictate: bool,
     chat: Option<String>,
     project: Option<String>,
     waiting: Option<Turn>,
@@ -74,6 +75,11 @@ impl Composer {
             return;
         }
         let job = playback.map_or(Job::Conversation, Job::Read);
+        self.start_voice_job(job, window, cx);
+    }
+
+    fn start_voice_job(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
         if !missing_packs(&job).is_empty() {
             self.voice_offer = Some(job);
             return;
@@ -88,7 +94,8 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let read_only = !matches!(job, Job::Conversation);
+        let dictate = matches!(job, Job::Dictate);
+        let read_only = !matches!(job, Job::Conversation | Job::Dictate);
         let audio = match Audio::start(job, AppState::get(cx).settings.voice.clone()) {
             Ok(audio) => audio,
             Err(error) => return AppState::set_error(cx, Some(error.to_string())),
@@ -105,6 +112,7 @@ impl Composer {
         self.voice = Some(Session {
             audio,
             read_only,
+            dictate,
             chat: self.host.chat(cx).map(|c| c.id.clone()),
             project: self.host.project(cx).map(|p| p.id.clone()),
             waiting,
@@ -164,6 +172,7 @@ pub(super) fn missing_packs(job: &Job) -> Vec<models::Pack> {
     let needed: &[models::Pack] = match job {
         Job::Conversation | Job::Test => &[models::Pack::Voices, models::Pack::Recognition],
         Job::Read(_) | Job::Typed => &[models::Pack::Voices],
+        Job::Dictate => &[models::Pack::Recognition],
         Job::Install(_) => &[],
     };
     needed
@@ -238,6 +247,13 @@ impl Session {
                     if let Some(latest) = self.levels.last_mut() {
                         *latest = level;
                     }
+                }
+                Event::Transcript(text) if self.dictate => {
+                    composer
+                        .editor
+                        .update(cx, |field, cx| field.replace(0..0, &text, window, cx));
+                    composer.focus(window, cx);
+                    return Ok(false);
                 }
                 Event::Transcript(text) => {
                     let turn = Turn::new(composer.host.chat(cx), &text);

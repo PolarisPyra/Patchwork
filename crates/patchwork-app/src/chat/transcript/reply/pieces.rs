@@ -51,7 +51,12 @@ pub(crate) const TEXT_PER_PIECE: usize = 600;
 /// Its head line comes first, then each step it shows (a long group of calls a few calls at a
 /// time, a long text a few blocks at a time), then its files, notices and actions.
 #[must_use]
-pub fn pieces_of(w: &crate::chat::ChatUi, notes: bool, m: &Message) -> (Vec<Piece>, StepPlan) {
+pub fn pieces_of(
+    w: &crate::chat::ChatUi,
+    notes: bool,
+    compact: bool,
+    m: &Message,
+) -> (Vec<Piece>, StepPlan) {
     let plan = StepPlan::of(m, notes);
     let steps = plan.steps(m).unwrap_or_default();
     if clears_goal(&steps) {
@@ -59,7 +64,7 @@ pub fn pieces_of(w: &crate::chat::ChatUi, notes: bool, m: &Message) -> (Vec<Piec
     }
     let streaming = m.is_streaming();
     let layout = fold_layout_of(m, &steps, streaming);
-    let open = is_open(w, m);
+    let open = is_open(w, m, compact);
     let mut pieces = Vec::new();
     if streaming || layout.folds {
         pieces.push(Piece::Head);
@@ -115,8 +120,12 @@ pub(crate) fn clears_goal(steps: &[Step]) -> bool {
 
 /// Whether the reply's steps are open: opened by hand, or seen streaming and not closed since.
 #[must_use]
-pub fn is_open(w: &crate::chat::ChatUi, m: &Message) -> bool {
-    w.transcript.open_folds.contains(&m.id) != w.transcript.streamed.contains(&m.id)
+pub fn is_open(w: &crate::chat::ChatUi, m: &Message, compact: bool) -> bool {
+    if compact {
+        w.transcript.open_folds.contains(&m.id)
+    } else {
+        w.transcript.open_folds.contains(&m.id) != w.transcript.streamed.contains(&m.id)
+    }
 }
 
 /// One piece of a reply.

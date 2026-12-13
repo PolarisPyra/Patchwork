@@ -27,10 +27,10 @@ patchwork-ui.workspace = true
 patchwork-domain.workspace = true
 patchwork-protocol.workspace = true
 pulldown-cmark.workspace = true
-rqrr = { version = "0.11", default-features = false }
+rqrr.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-android_logger = "0.15"
+android_logger = { workspace = true, default-features = true }
 rust-embed = { workspace = true, features = ["debug-embed"] }
 
 [lints]

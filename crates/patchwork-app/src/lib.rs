@@ -227,6 +227,9 @@ pub fn run() -> i32 {
             cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
             crate::settings::bind_keys(&core, cx);
             cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));
+            if core.state(canvas::LAYOUT_KEY).as_deref() == Some("split") {
+                cx.set_global(canvas::Layout(gpui::component::diff::DiffMode::Split));
+            }
             crate::settings::show_app_icon(&core.settings(), cx);
             cx.set_prompt_builder(theme::prompt_dialog);
             cx.on_action(|_: &Quit, cx| cx.quit());

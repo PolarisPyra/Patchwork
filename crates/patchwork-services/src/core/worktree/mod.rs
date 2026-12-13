@@ -21,6 +21,7 @@ mod share;
 mod state;
 mod steps;
 
+pub use cleanup::CleanupCandidate;
 pub(crate) use cleanup::ignored_only_here;
 pub(crate) use queued::{Doing, Queued};
 pub(crate) use home::{make_home, top_of};

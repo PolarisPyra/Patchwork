@@ -14,7 +14,7 @@ use crate::settings::general::app_icon_row;
 use patchwork_ui::{FONT_UI, theme};
 
 /// The family name that stands for the system's own font.
-const SYSTEM_FONT: &str = ".SystemUIFont";
+const SYSTEM_FONT: &str = FONT_UI;
 
 /// How tall a row of the kit's list is at its default size, so the menu's height counts rows.
 const ROW_H: f32 = 28.;
@@ -71,7 +71,7 @@ impl SelectItem for FontChoice {
 fn font_choices(all: &[SharedString]) -> Vec<FontChoice> {
     let own = FontChoice {
         family: None,
-        name: SharedString::new_static("Default"),
+        name: SharedString::new_static("Theme default"),
         face: SharedString::new_static(FONT_UI),
     };
     let system = FontChoice {

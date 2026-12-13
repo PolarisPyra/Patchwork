@@ -25,6 +25,12 @@ use crate::panels::dock as place;
 
 pub use crate::sidebar::SIDEBAR_WIDTH;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FocusRestore {
+    pub(crate) view: Option<View>,
+    pub(crate) dock_tab: Option<crate::dock::DockTab>,
+}
+
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
@@ -83,6 +89,9 @@ pub struct Workspace {
     pub(crate) shown_error: Option<String>,
     /// The update the update notification shows, so it is pushed once and taken down after.
     pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
+    pub(crate) fork_lineage_chat: Option<String>,
+    pub(crate) fork_lineage: patchwork_services::core::chats::ForkLineage,
+    pub(crate) focus_restore: Option<FocusRestore>,
 }
 
 impl Workspace {
@@ -101,7 +110,7 @@ impl Workspace {
         let project_events = Self::listen_for_project_changes(cx);
         let outside_events = Self::listen_for_outside_changes(cx);
         let entity = cx.entity();
-        let sidebar = Self::new_sidebar(window, cx);
+        let sidebar = Self::new_sidebar(&composer, window, cx);
         let home_focus = cx.focus_handle();
         let chat_view = cx.new(|cx| ChatView::new(&entity, home_focus.clone(), cx));
         let backdrop_region = cx.new(|cx| {
@@ -175,8 +184,12 @@ impl Workspace {
             context_menu: None,
             shown_error: None,
             shown_update: None,
+            fork_lineage_chat: None,
+            fork_lineage: patchwork_services::core::chats::ForkLineage::default(),
+            focus_restore: None,
         };
         this.restore_layouts();
+        this.restore_chat_drafts();
         let last = this
             .core
             .last_chat_id()

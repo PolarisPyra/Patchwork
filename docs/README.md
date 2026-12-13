@@ -7,6 +7,10 @@ for people using it.
 | --- | --- |
 | [Development](development.md) | Requirements, running the app, building, and checks |
 | [Architecture](architecture.md) | Where to find things, the crate layers, the SQLite data model, and where tasks and chats run |
+| [Adding a provider](adding-a-provider.md) | Registering a new coding agent provider across domain, runtime, engine, and UI |
+| [Adding a setting](adding-a-setting.md) | Persisting a new setting with safe defaults and surfacing it in Settings |
+| [Adding a command](adding-a-command.md) | Wiring actions into keyboard shortcuts, the Command Palette, and composer slash commands |
+| [Dependency policy](dependency-policy.md) | Choosing, centralizing, and auditing third-party crates |
 | [Android app](android.md) | The Rust guest and Kotlin host, the frame contract, and the checks before a phone change ships |
 | [Agent CLIs](agent-clis.md) | How each agent is detected, run, approved, steered, and imported |
 | [Scheduled tasks and hooks](artifacts-and-automation.md) | The two features around the agents, and how each one decides what to do |

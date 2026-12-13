@@ -1,5 +1,7 @@
 //! The rows of the changed-files list, and the groups they sit in.
 
+use std::path::PathBuf;
+
 use patchwork_ui::text_tooltip;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAction};
@@ -33,6 +35,8 @@ fn status_of(status: &str, t: &Theme) -> (&'static str, &'static str, gpui::Hsla
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowCommand {
     Open,
+    AddToDraft,
+    AddDiffToDraft,
     Stage,
     Unstage,
     Ignore,
@@ -44,6 +48,8 @@ impl RowCommand {
     fn label(self) -> &'static str {
         match self {
             RowCommand::Open => "Open changes",
+            RowCommand::AddToDraft => "Add file to draft",
+            RowCommand::AddDiffToDraft => "Add diff to draft",
             RowCommand::Stage => "Stage changes",
             RowCommand::Unstage => "Unstage changes",
             RowCommand::Ignore => "Add to .gitignore",
@@ -55,7 +61,8 @@ impl RowCommand {
     fn icon(self) -> Option<IconName> {
         match self {
             RowCommand::Open => None,
-            RowCommand::Stage => Some(IconName::Plus),
+            RowCommand::AddToDraft | RowCommand::Stage => Some(IconName::Plus),
+            RowCommand::AddDiffToDraft => Some(IconName::ChatText),
             RowCommand::Unstage => Some(IconName::Minus),
             RowCommand::Ignore => Some(IconName::EyeSlash),
             RowCommand::Discard => Some(IconName::Trash),
@@ -65,16 +72,21 @@ impl RowCommand {
 
 /// The rows of a changed file's right-click menu, `None` for a separator: opening its diff and,
 /// when the row offers them, the commands its hover buttons run, with discarding last.
-fn row_commands(staged: bool, untracked: bool, actions: bool) -> Vec<Option<RowCommand>> {
+fn row_commands(change: &FileChange, actions: bool, attachable: bool) -> Vec<Option<RowCommand>> {
     let mut rows = vec![Some(RowCommand::Open)];
+    rows.push(None);
+    if attachable {
+        rows.push(Some(RowCommand::AddToDraft));
+    }
+    rows.push(Some(RowCommand::AddDiffToDraft));
     if actions {
         rows.push(None);
-        rows.push(Some(if staged {
+        rows.push(Some(if change.staged {
             RowCommand::Unstage
         } else {
             RowCommand::Stage
         }));
-        if untracked {
+        if change.status == "untracked" {
             rows.push(Some(RowCommand::Ignore));
         }
         rows.push(None);
@@ -203,6 +215,8 @@ impl ChangesView {
         let hover = t.bg_hover;
         let path = c.path.clone();
         let open = path.clone();
+        let reviewed = since.is_none() && self.reviewed.contains(&path);
+        let review_root = self.root.clone();
         let view = cx.weak_entity();
         // A staged file goes back to its last commit; a change not staged goes back to what is
         // staged, which it keeps.
@@ -274,9 +288,36 @@ impl ChangesView {
         // The hover buttons' commands, for a pointer that rests elsewhere on the row.
         let menu = {
             let view = cx.weak_entity();
-            let rows = row_commands(c.staged, untracked, !full_access);
+            let attachable = !deleted
+                && self
+                    .root
+                    .as_deref()
+                    .is_some_and(|r| !patchwork_services::platform::ssh::is_remote(r));
+            let rows = row_commands(c, !full_access, attachable);
             let (path, since) = (path.clone(), since.clone());
             move |m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let m = if since.is_none() {
+                    let target = path.clone();
+                    let root = review_root.clone();
+                    let action = if reviewed {
+                        "Mark file unreviewed"
+                    } else {
+                        "Mark file reviewed"
+                    };
+                    m.item(item(&view, action, move |this, _, cx| {
+                        if this.root != root {
+                            return;
+                        }
+                        if reviewed {
+                            this.reviewed.remove(&target);
+                        } else {
+                            this.reviewed.insert(target.clone());
+                        }
+                        cx.notify();
+                    }))
+                } else {
+                    m
+                };
                 rows.iter().fold(m, |m, row| {
                     let Some(command) = *row else {
                         return m.separator();
@@ -295,6 +336,19 @@ impl ChangesView {
                                         path,
                                         side: Some(shown),
                                     },
+                                });
+                            }
+                            RowCommand::AddToDraft => {
+                                if let Some(root) = &this.root {
+                                    cx.emit(SourceControlEvent::AttachFile(
+                                        PathBuf::from(root).join(&path),
+                                    ));
+                                }
+                            }
+                            RowCommand::AddDiffToDraft => {
+                                cx.emit(SourceControlEvent::AddDiffToDraft {
+                                    path: path.clone(),
+                                    side: shown,
                                 });
                             }
                             RowCommand::Stage => this.stage(files, window, cx),
@@ -332,7 +386,11 @@ impl ChangesView {
             .child(
                 patchwork_ui::button(SharedString::from(format!("open:{side}:{path}")))
                     .ghost()
-                    .accessibility_label(format!("{path} • {label}"))
+                    .accessibility_label(if reviewed {
+                        format!("{path}, {label}, reviewed")
+                    } else {
+                        format!("{path}, {label}")
+                    })
                     .h_auto()
                     .p_0()
                     .flex_1()
@@ -376,6 +434,13 @@ impl ChangesView {
                         let _ = view.update(cx, |_, cx| cx.emit(event));
                     }),
             )
+            .when(reviewed, |row| {
+                row.child(
+                    div()
+                        .text_color(t.text_muted)
+                        .child(icon(IconName::Check, fs_sm())),
+                )
+            })
             .children(actions)
             .child(
                 div()

@@ -25,15 +25,18 @@ globset = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 libc = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
+tracing = { workspace = true, features = ["std", "log"] }
 regex = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive", "rc"] }
 serde_json = { workspace = true, default-features = true, features = ["preserve_order"] }
 sha2 = { workspace = true, default-features = true }
+similar = { workspace = true, features = ["text"] }
 ureq = { workspace = true, default-features = true, features = ["json"] }
 uuid = { workspace = true, default-features = true, features = ["v4"] }
 dirs.workspace = true
 url = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
+toml_edit = { workspace = true, default-features = true }
 portable-pty = { workspace = true, default-features = true }
 rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
 zeroize = { workspace = true, default-features = true }

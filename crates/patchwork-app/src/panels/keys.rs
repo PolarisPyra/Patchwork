@@ -105,6 +105,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 }
             },
         ))
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::AttentionInbox, window, cx| {
+                this.open_attention_inbox(window, cx);
+            },
+        ))
         // The mouse's side buttons go back and forward, as in a browser.
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
@@ -170,6 +175,35 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             cx.listener(|this, _: &patchwork_ui::actions::FindInChat, window, cx| {
                 if this.chat.is_some() {
                     this.open_find(window, cx);
+                }
+            }),
+        )
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::PromptHistory, window, cx| {
+                if this.composer_shown() {
+                    this.open_prompt_history(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::PreviousTurn, window, cx| {
+                this.step_turn(false, window, cx);
+            },
+        ))
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NextTurn, window, cx| {
+                this.step_turn(true, window, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwitchModel, window, cx| {
+                this.open_model_switcher(window, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ChatOutline, window, cx| {
+                if !this.covered(cx) || this.dialogs.read(cx).chat_outline.is_some() {
+                    this.toggle_chat_outline(window, cx);
                 }
             }),
         )
@@ -294,6 +328,26 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::WidenPane, _, cx| {
+                this.resize_pane(Dir::Right, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::NarrowPane, _, cx| {
+                this.resize_pane(Dir::Left, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::HeightenPane, _, cx| {
+                this.resize_pane(Dir::Down, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::ShortenPane, _, cx| {
+                this.resize_pane(Dir::Up, cx);
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::MaximizePane, _, cx| {
                 this.toggle_maximized(cx);
             }),
@@ -354,6 +408,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(cx.listener(
             |this, _: &patchwork_ui::actions::ToggleOutput, window, cx| {
                 this.toggle_output(window, cx);
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::ToggleFocusMode, window, cx| {
+                this.toggle_focus_mode(window, cx);
             },
         ))
         .on_action(

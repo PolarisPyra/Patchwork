@@ -128,6 +128,8 @@ pub struct Settings {
     pub steer_while_working: bool,
     /// Agents' thoughts show open in the transcript instead of waiting for a click.
     pub show_thoughts: bool,
+    #[serde(default)]
+    pub compact_tools: bool,
     pub voice: VoiceSettings,
     pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
@@ -149,6 +151,8 @@ pub struct Settings {
     /// Opening a task, or starting one, gives it a tab of its own beside the open task's,
     /// instead of showing it in the open task's tab.
     pub tasks_in_new_tab: bool,
+    pub composer_wide: bool,
+    pub composer_compact: bool,
     /// Folder of hook bundles. None uses `hooks` in the config folder.
     pub hooks_dir: Option<String>,
     /// Hook bundles switched off in Settings, by folder name.
@@ -212,6 +216,7 @@ impl Default for Settings {
             confirm_answers: false,
             steer_while_working: false,
             show_thoughts: false,
+            compact_tools: false,
             voice: VoiceSettings::default(),
             keep_tasks_open: false,
             granular_chats: false,
@@ -222,6 +227,8 @@ impl Default for Settings {
             turn_token_limit: 0,
             resume_at_launch: ResumeAtLaunch::default(),
             tasks_in_new_tab: false,
+            composer_wide: false,
+            composer_compact: false,
             hooks_dir: None,
             disabled_hooks: Vec::new(),
             checks: CheckSettings::default(),

@@ -13,7 +13,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use patchwork_ui::{Theme, font_mono, fs_md, fs_xs, theme};
+use patchwork_ui::{Theme, fs_md, fs_xs, theme};
 
 /// What a row does when run.
 #[derive(Debug, Clone)]
@@ -23,17 +23,35 @@ pub enum Action {
     NewWorktreeTask(String),
     /// Runs the checks for the reply, by its id.
     RunChecks(String),
+    PrepareHandoff,
+    ActivityReplay,
+    Workflows,
     ChatBackground(String),
     SwitchBranch,
+    ChatOutline,
+    ToggleCompactTools,
+    ExportChatMarkdown(String),
+    CopyChatMarkdown(String),
     ToggleTheme,
+    AttentionInbox,
+    SwitchModel,
     OpenSettings,
+    PromptHistory,
+    Setting(crate::settings::Hit),
     OpenFolder,
+    PromptTemplates,
     OpenChat(String),
     OpenProject(String),
     /// Runs a command that has a key, by its id.
     Command(&'static str),
     /// Lays the panes out as a ready-made layout, by its place in the list.
     Preset(usize),
+    OpenFile {
+        project: String,
+        chat: Option<String>,
+        root: String,
+        path: String,
+    },
     /// Lays the panes out as a layout the user named, by its name.
     Layout(String),
     /// Keeps the panes' layout under a name; picking it asks for the name before saving.
@@ -42,7 +60,7 @@ pub enum Action {
     RemoveLayout(String),
 }
 
-const SEARCH_PLACEHOLDER: &str = "Search actions, tasks and projects…";
+const SEARCH_PLACEHOLDER: &str = "Search actions, tasks, projects and settings…";
 const NAME_LAYOUT_PLACEHOLDER: &str = "Name this layout…";
 
 /// A row: what it is called, the group it is listed under, a hint at its right, such as its
@@ -62,8 +80,37 @@ pub struct Picked(pub Action);
 /// The palette's width.
 pub const WIDTH: f32 = 600.;
 
+struct FileIndex {
+    project: String,
+    chat: Option<String>,
+    root: String,
+    paths: Vec<(String, String)>,
+}
+
+impl FileIndex {
+    fn matching(&self, query: &str) -> Vec<usize> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let matching = self
+            .paths
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, key))| key.contains(&query));
+        let names = matching
+            .clone()
+            .filter(|(_, (_, key))| patchwork_ui::text::base_name(key).contains(&query));
+        let others =
+            matching.filter(|(_, (_, key))| !patchwork_ui::text::base_name(key).contains(&query));
+        names.chain(others).take(60).map(|(i, _)| i).collect()
+    }
+}
+
 /// The search field over the rows it filters.
 pub struct Palette {
+    files: Option<FileIndex>,
+    matches: Vec<usize>,
     items: Vec<Item>,
     /// The items' indexes by group, the groups in first-seen order, as the palette lists them.
     groups: Vec<(String, Vec<usize>)>,
@@ -89,6 +136,8 @@ impl Palette {
     pub fn new(items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
         Self {
+            files: None,
+            matches: Vec::new(),
             groups: group_rows(&items),
             items,
             state,
@@ -96,9 +145,62 @@ impl Palette {
         }
     }
 
+    pub(crate) fn load_files(
+        &mut self,
+        core: std::sync::Arc<patchwork_services::core::Core>,
+        project: String,
+        chat: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        patchwork_ui::tasks::off_thread(
+            cx,
+            move || {
+                let root = core.source_root(&project, chat.as_deref()).ok()?;
+                let files = patchwork_services::core::source_control::list_files(&root).ok()?;
+                let paths = files
+                    .into_iter()
+                    .map(|path| {
+                        let key = path.to_lowercase();
+                        (path, key)
+                    })
+                    .collect();
+                Some(FileIndex {
+                    project,
+                    chat,
+                    root,
+                    paths,
+                })
+            },
+            |this, index, cx| {
+                this.files = index;
+                this.filter_files(&this.typed(cx), cx);
+            },
+        );
+    }
+
+    fn filter_files(&mut self, query: &str, cx: &mut Context<Self>) {
+        if let Some(index) = &self.files {
+            self.matches = index.matching(query);
+            cx.notify();
+        }
+    }
+
     /// Runs the item at `path` in the palette's groups, or asks for a name when saving the
     /// current layout.
     fn confirm(&mut self, path: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
+        if path.section == self.groups.len() {
+            if let Some(index) = &self.files
+                && let Some(&i) = self.matches.get(path.row)
+            {
+                cx.emit(Picked(Action::OpenFile {
+                    project: index.project.clone(),
+                    chat: index.chat.clone(),
+                    root: index.root.clone(),
+                    path: index.paths[i].0.clone(),
+                }));
+            }
+            return;
+        }
         let Some(i) = item_at(&self.groups, path) else {
             return;
         };
@@ -111,6 +213,7 @@ impl Palette {
     /// Switches the field between asking for the layout's name and searching the palette.
     fn set_naming_layout(&mut self, naming: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.naming_layout = naming;
+        self.matches.clear();
         self.state.update(cx, |state, cx| {
             state.set_query("", window, cx);
             state.focus(window, cx);
@@ -154,6 +257,7 @@ impl Palette {
                         let muted = t.text_muted;
                         CommandItem::new()
                             .label(label.clone())
+                            .keywords(std::iter::once(name.clone()).chain(hint.clone()))
                             .child(move |_, _| row(label.clone(), hint.clone(), muted))
                     }))
             })
@@ -183,7 +287,6 @@ fn row(label: String, hint: Option<String>, subtle: gpui::Hsla) -> impl IntoElem
                 .flex_none()
                 .max_w_56()
                 .truncate()
-                .font_family(font_mono())
                 .text_size(px(fs_xs()))
                 .text_color(subtle)
                 .child(hint)
@@ -192,14 +295,14 @@ fn row(label: String, hint: Option<String>, subtle: gpui::Hsla) -> impl IntoElem
 
 /// The items' indexes by group, the groups in first-seen order and each group's items in theirs.
 fn group_rows(items: &[Item]) -> Vec<(String, Vec<usize>)> {
-    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut groups = indexmap::IndexMap::<&str, Vec<usize>>::new();
     for (i, item) in items.iter().enumerate() {
-        match groups.iter_mut().find(|(name, _)| *name == item.group) {
-            Some((_, rows)) => rows.push(i),
-            None => groups.push((item.group.clone(), vec![i])),
-        }
+        groups.entry(&item.group).or_default().push(i);
     }
     groups
+        .into_iter()
+        .map(|(name, rows)| (name.to_owned(), rows))
+        .collect()
 }
 
 /// The item a palette path points at: its group, then its place in that group.
@@ -240,10 +343,31 @@ impl Render for Palette {
                 .empty(|_, _, cx| empty("Type a name for this layout", theme(cx)))
         } else {
             let then = this.clone();
-            self.command_groups(&t)
+            let filter = this.clone();
+            let mut groups = self.command_groups(&t);
+            if let Some(index) = &self.files
+                && !self.matches.is_empty()
+            {
+                groups.push(
+                    CommandGroup::new()
+                        .label("Files")
+                        .items(self.matches.iter().map(|&i| {
+                            let path = &index.paths[i].0;
+                            let name = patchwork_ui::text::base_name(path).to_owned();
+                            let dir = patchwork_ui::text::dir_name(path).to_owned();
+                            CommandItem::new().label(path.clone()).child(move |_, _| {
+                                row(name.clone(), Some(dir.clone()), t.text_muted)
+                            })
+                        })),
+                );
+            }
+            groups
                 .into_iter()
                 .fold(Command::new(&self.state), Command::group)
                 .placeholder(SEARCH_PLACEHOLDER)
+                .on_query(move |query, _, cx| {
+                    let _ = filter.update(cx, |this, cx| this.filter_files(query, cx));
+                })
                 .on_confirm(move |path, window, cx| {
                     let _ = then.update(cx, |this, cx| this.confirm(path, window, cx));
                 })
