@@ -91,7 +91,7 @@ pub(super) fn foot(
         } else {
             retry
         };
-        out.push(error_callout(&m.id, error, retry, t).into_any_element());
+        out.push(error_callout(&m.id, error, retry, t, cx).into_any_element());
     }
     if let Some(row) =
         interrupted_reply::resume_row(&w.core, &w.composer, chat, m, row_retry, t, cx)
@@ -213,15 +213,133 @@ fn retry_button(id: &str) -> Button {
         .child("Retry")
 }
 
-/// The callout under a reply that failed: what went wrong, with `retry` under it.
-fn error_callout(id: &str, error: &str, retry: Option<Button>, t: &Theme) -> Div {
-    let alert = Alert::error(SharedString::from(format!("error-{id}")), error.to_owned())
+#[derive(Clone, Copy)]
+enum ErrorCategory {
+    Auth,
+    Network,
+    Limit,
+    Context,
+    Other,
+}
+
+fn classify_error(error: &str) -> ErrorCategory {
+    let lower = error.to_lowercase();
+    if [
+        "401",
+        "unauthorized",
+        "invalid api key",
+        "api key",
+        "expired token",
+        "not logged in",
+        "sign in",
+        "login required",
+        "authentication",
+        "forbidden",
+        "403",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        ErrorCategory::Auth
+    } else if [
+        "429",
+        "rate limit",
+        "too many requests",
+        "quota",
+        "usage limit",
+        "billing",
+        "credit",
+        "overloaded",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        ErrorCategory::Limit
+    } else if [
+        "context length",
+        "maximum context",
+        "too many tokens",
+        "prompt is too long",
+        "token limit",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        ErrorCategory::Context
+    } else if [
+        "connection refused",
+        "dns",
+        "timed out",
+        "timeout",
+        "network",
+        "unreachable",
+        "broken pipe",
+        "reset by peer",
+        "econnreset",
+        "tls",
+        "handshake",
+        "offline",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        ErrorCategory::Network
+    } else {
+        ErrorCategory::Other
+    }
+}
+
+fn error_callout(
+    id: &str,
+    error: &str,
+    retry: Option<Button>,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    let category = classify_error(error);
+    let mut alert = Alert::error(SharedString::from(format!("error-{id}")), error.to_owned())
         .icon(Icon::from(IconName::Warning).text_color(t.danger))
         .small()
         .bg(t.danger_soft)
         .border_color(t.danger)
         .text_color(t.danger)
         .text_size(px(fs_sm()));
+    let title = match category {
+        ErrorCategory::Auth => Some("Authentication required"),
+        ErrorCategory::Network => Some("Connection interrupted"),
+        ErrorCategory::Limit => Some("Provider limit reached"),
+        ErrorCategory::Context => Some("Context limit exceeded"),
+        ErrorCategory::Other => None,
+    };
+    if let Some(title) = title {
+        alert = alert.title(title);
+    }
+    let recovery = match category {
+        ErrorCategory::Auth => Some(
+            patchwork_ui::action_button(SharedString::from(format!("error-auth-{id}")))
+                .accessibility_label("Open provider settings")
+                .child("Provider settings")
+                .on_click(cx.listener(|w, _, window, cx| {
+                    w.open_settings(Some("providers"), window, cx);
+                })),
+        ),
+        ErrorCategory::Limit => Some(
+            patchwork_ui::action_button(SharedString::from(format!("error-usage-{id}")))
+                .accessibility_label("Open usage settings")
+                .child("Check usage")
+                .on_click(cx.listener(|w, _, window, cx| {
+                    w.open_settings(Some("usage"), window, cx);
+                })),
+        ),
+        ErrorCategory::Network | ErrorCategory::Context | ErrorCategory::Other => None,
+    };
+    let mut actions = Vec::new();
+    if let Some(retry) = retry {
+        actions.push(retry);
+    }
+    if let Some(recovery) = recovery {
+        actions.push(recovery);
+    }
     div()
         .flex()
         .flex_col()
@@ -229,7 +347,9 @@ fn error_callout(id: &str, error: &str, retry: Option<Button>, t: &Theme) -> Div
         .gap_2()
         .w_full()
         .child(div().w_full().child(alert))
-        .children(retry)
+        .when(!actions.is_empty(), |d| {
+            d.child(div().flex().items_center().gap_2().children(actions))
+        })
 }
 
 /// The button that folds and unfolds the steps of reply `id`: what the turn did, then what
