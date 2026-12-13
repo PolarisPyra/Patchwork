@@ -7,6 +7,7 @@
 pub mod backgrounds;
 pub mod capability;
 pub mod chats;
+pub mod composer;
 pub mod device;
 pub mod goal;
 pub mod import;
