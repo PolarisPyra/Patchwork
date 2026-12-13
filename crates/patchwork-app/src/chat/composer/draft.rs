@@ -162,6 +162,7 @@ pub struct Composer {
     pub(super) health: model_notice::ModelHealth,
     pub(super) sigil: sigil_menu::SigilMenu,
     /// The favourite models, as `agent:model` keys, read once in the background and saved there.
+    pub(super) prompts: Vec<String>,
     pub(super) favorites: Vec<String>,
     /// Where Up has stepped to among the messages sent in this chat.
     pub(super) expanded: bool,
@@ -285,6 +286,7 @@ impl Composer {
             queue_edit: None,
             plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
+            prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
             voice: None,
