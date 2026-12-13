@@ -276,6 +276,29 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(saved) = self.focus_restore.take() {
+            self.view = saved.view;
+            if let Some(tab) = saved.dock_tab {
+                self.open_panel(tab, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let saved_view = self.view;
+        let saved_dock = self.panel_open(cx).then(|| self.dock.read(cx).tab);
+        self.focus_restore = Some(crate::window::FocusRestore {
+            view: saved_view,
+            dock_tab: saved_dock,
+        });
+        self.view = None;
+        if saved_dock.is_some() {
+            self.close_panel(window, cx);
+        }
+        self.composer.update(cx, |c, cx| c.focus(window, cx));
+        cx.notify();
+    }
+
     /// Whether the panel under the chat shows.
     pub(crate) fn panel_open(&self, cx: &App) -> bool {
         self.dock.read(cx).visible

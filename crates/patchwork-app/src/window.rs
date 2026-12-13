@@ -25,6 +25,12 @@ use crate::panels::dock as place;
 
 pub use crate::sidebar::SIDEBAR_WIDTH;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FocusRestore {
+    pub(crate) view: Option<View>,
+    pub(crate) dock_tab: Option<crate::dock::DockTab>,
+}
+
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
@@ -85,6 +91,7 @@ pub struct Workspace {
     pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
     pub(crate) fork_lineage_chat: Option<String>,
     pub(crate) fork_lineage: patchwork_services::core::chats::ForkLineage,
+    pub(crate) focus_restore: Option<FocusRestore>,
 }
 
 impl Workspace {
@@ -179,6 +186,7 @@ impl Workspace {
             shown_update: None,
             fork_lineage_chat: None,
             fork_lineage: patchwork_services::core::chats::ForkLineage::default(),
+            focus_restore: None,
         };
         this.restore_layouts();
         this.restore_chat_drafts();

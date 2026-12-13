@@ -386,6 +386,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 this.toggle_output(window, cx);
             },
         ))
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::ToggleFocusMode, window, cx| {
+                this.toggle_focus_mode(window, cx);
+            },
+        ))
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::OpenGitLog, _, cx| {
                 this.open_panel(crate::dock::DockTab::Output, cx);

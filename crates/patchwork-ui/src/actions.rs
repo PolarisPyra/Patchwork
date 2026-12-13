@@ -25,6 +25,7 @@ actions!(
         NewTerminal,
         TogglePanel,
         ToggleOutput,
+        ToggleFocusMode,
         OpenGitLog,
         DeleteChat,
         GoBack,
