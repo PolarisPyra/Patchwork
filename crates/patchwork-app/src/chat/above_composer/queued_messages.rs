@@ -14,15 +14,35 @@ use patchwork_client::local::core::chats::{Attachment, Message};
 
 use crate::chat::window::{is_working};
 
-/// What is written and attached in the composer, unsent.
 type Draft = (String, Vec<Attachment>);
 
-/// Each chat's draft while another chat is open, so the composer shows only the open chat's.
+const DRAFTS_KEY: &str = "chat_drafts_text";
+
 #[derive(Default)]
 pub struct ChatDrafts {
-    /// The chat the composer's draft belongs to: `None` is a chat not started yet.
     shown: Option<String>,
     kept: HashMap<Option<String>, Draft>,
+}
+
+impl ChatDrafts {
+    pub(crate) fn has_draft(&self, chat_id: &str) -> bool {
+        self.kept
+            .get(&Some(chat_id.to_owned()))
+            .is_some_and(|(text, atts)| !text.trim().is_empty() || !atts.is_empty())
+    }
+
+    pub(crate) fn kept_chat_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .kept
+            .iter()
+            .filter_map(|(key, (text, atts))| {
+                let id = key.as_ref()?;
+                (!text.trim().is_empty() || !atts.is_empty()).then(|| id.clone())
+            })
+            .collect();
+        ids.sort();
+        ids
+    }
 }
 
 impl Workspace {
@@ -51,15 +71,72 @@ impl Workspace {
             .update(cx, |c, cx| c.set_draft(&draft.0, draft.1, cx));
     }
 
-    /// The composer shows the open chat's draft: opening another chat, or starting one, keeps
-    /// what was written and attached for the chat left and brings back the other's. An edit of a
-    /// queued message is dropped on the way, and the draft it set aside is the one kept.
+    pub(crate) fn restore_chat_drafts(&mut self) {
+        let Some(raw) = self.core.state(DRAFTS_KEY) else {
+            return;
+        };
+        let Ok(saved) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
+            return;
+        };
+        for (id, text) in saved {
+            if !text.trim().is_empty() {
+                self.chat_drafts.kept.insert(Some(id), (text, Vec::new()));
+            }
+        }
+    }
+
+    pub(crate) fn save_chat_drafts(&self, cx: &App) {
+        let mut texts: HashMap<String, String> = HashMap::new();
+        for (key, (text, _)) in &self.chat_drafts.kept {
+            if let Some(id) = key
+                && !text.trim().is_empty()
+            {
+                texts.insert(id.clone(), text.clone());
+            }
+        }
+        if let Some(open_id) = self.chat.as_ref().map(|c| &c.id) {
+            let (text, _) = self.composer_draft(cx);
+            if text.trim().is_empty() {
+                texts.remove(open_id);
+            } else {
+                texts.insert(open_id.clone(), text);
+            }
+        }
+        if let Ok(json) = serde_json::to_string(&texts)
+            && let Err(e) = self.core.set_state(DRAFTS_KEY, &json)
+        {
+            log::warn!(error:% = e; "could not save chat drafts: {{error}}");
+        }
+    }
+
+    pub(crate) fn has_chat_draft(&self, chat_id: &str, cx: &App) -> bool {
+        if self.chat.as_ref().is_some_and(|c| c.id == chat_id) {
+            let (text, atts) = self.composer_draft(cx);
+            return !text.trim().is_empty() || !atts.is_empty();
+        }
+        self.chat_drafts.has_draft(chat_id)
+    }
+
+    pub(crate) fn draft_chat_ids(&self, cx: &App) -> Vec<String> {
+        let mut ids = self.chat_drafts.kept_chat_ids();
+        if let Some(open_id) = self.chat.as_ref().map(|c| &c.id) {
+            let (text, atts) = self.composer_draft(cx);
+            let has_open = !text.trim().is_empty() || !atts.is_empty();
+            if has_open && !ids.iter().any(|id| id == open_id) {
+                ids.push(open_id.clone());
+                ids.sort();
+            } else if !has_open {
+                ids.retain(|id| id != open_id);
+            }
+        }
+        ids
+    }
+
     pub(crate) fn sync_chat_draft(&mut self, cx: &mut Context<Self>) {
         let open = |w: &Self| w.chat.as_ref().map(|t| t.id.clone());
         if self.chat_drafts.shown == open(self) {
             return;
         }
-        // Deferred: the composer is not changed while the chat is drawn.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
                 let now = open(this);
@@ -70,9 +147,12 @@ impl Workspace {
                 let was = std::mem::replace(&mut this.chat_drafts.shown, now.clone());
                 if !left.0.trim().is_empty() || !left.1.is_empty() {
                     this.chat_drafts.kept.insert(was, left);
+                } else {
+                    this.chat_drafts.kept.remove(&was);
                 }
                 let draft = this.chat_drafts.kept.remove(&now).unwrap_or_default();
                 this.set_composer_draft(draft, cx);
+                this.save_chat_drafts(cx);
                 cx.notify();
             });
         })
