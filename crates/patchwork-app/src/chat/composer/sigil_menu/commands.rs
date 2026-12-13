@@ -1,6 +1,6 @@
 //! What the menu can list: the slash commands, the files and skills of a project, and how well each matches what is typed.
 
-use std::collections::HashSet;
+use indexmap::IndexSet;
 use std::ops::Range;
 use patchwork_domain::provider::{AgentKind, ProviderSlashCommand};
 use patchwork_ui::chat::{sigils::SigilKind, sigils::Sigils, sigils::default_sigil};
@@ -120,32 +120,56 @@ pub(super) struct Item {
     pub(super) description: String,
 }
 
-/// Folders, written with a trailing "/", are listed with the files. Paths starting with what was
-/// typed come first, then the shallower ones, so a folder drilled into lists what is directly in
-/// it.
-pub(super) fn file_items(files: &[String], query: &str) -> Vec<Item> {
-    let mut seen = HashSet::new();
-    let folders: Vec<&str> = files
+pub(super) struct Candidate {
+    name: String,
+    folded: String,
+    depth: usize,
+}
+
+pub(super) fn index_files(files: Vec<String>) -> Vec<Candidate> {
+    let mut paths = IndexSet::new();
+    for file in &files {
+        for (i, _) in file.match_indices('/') {
+            let folder = &file[..=i];
+            if !paths.contains(folder) {
+                paths.insert(folder.to_owned());
+            }
+        }
+    }
+    paths.extend(files);
+    let mut candidates: Vec<_> = paths
+        .into_iter()
+        .map(|name| Candidate {
+            folded: name.to_lowercase(),
+            depth: name.trim_end_matches('/').split('/').count(),
+            name,
+        })
+        .collect();
+    candidates.sort_by_key(|path| path.depth);
+    candidates
+}
+
+pub(super) fn file_items(files: &[Candidate], query: &str) -> Vec<Item> {
+    let prefix = files.iter().filter(|path| path.folded.starts_with(query));
+    let basename_matches = |path: &Candidate| {
+        path.folded
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with(query))
+    };
+    let basename = files
         .iter()
-        .flat_map(|path| path.match_indices('/').map(move |(i, _)| &path[..=i]))
-        .filter(|folder| seen.insert(*folder))
-        .collect();
-    let mut paths: Vec<&str> = folders
-        .into_iter()
-        .chain(files.iter().map(String::as_str))
-        .filter(|path| path.to_lowercase().contains(query))
-        .collect();
-    paths.sort_by_key(|path| {
-        (
-            !path.to_lowercase().starts_with(query),
-            path.trim_end_matches('/').split('/').count(),
-        )
+        .filter(|path| !path.folded.starts_with(query) && basename_matches(path));
+    let other = files.iter().filter(|path| {
+        !path.folded.starts_with(query) && path.folded.contains(query) && !basename_matches(path)
     });
-    paths
-        .into_iter()
+    prefix
+        .chain(basename)
+        .chain(other)
         .take(FILE_LIMIT)
         .map(|path| Item {
-            name: path.to_string(),
+            name: path.name.clone(),
             description: String::new(),
         })
         .collect()

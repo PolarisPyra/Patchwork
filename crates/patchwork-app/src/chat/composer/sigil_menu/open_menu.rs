@@ -48,7 +48,7 @@ pub struct SigilMenu {
     /// The kind of word last under the caret, and the project it was typed in: its list is read
     /// again each time a menu opens, and when the project changes under it.
     pub(super) kind: Option<(SigilKind, Option<String>)>,
-    pub(super) files: Vec<String>,
+    pub(super) files: Vec<super::commands::Candidate>,
     /// The menu `@` opens when the host lists its own places in place of files.
     pub(super) mentions: Option<Mentions>,
     /// The enabled skills' names and descriptions.
@@ -103,10 +103,11 @@ impl Composer {
             return;
         };
         let core = Arc::clone(AppState::get(cx).core());
+        self.sigil.files.clear();
         let listed = project.clone();
         patchwork_ui::tasks::off_thread(
             cx,
-            move || core.list_files(&project),
+            move || core.list_files(&project).map(super::commands::index_files),
             move |this, files, cx| {
                 // A listing that arrives after the project changed is another project's files.
                 let current = this
