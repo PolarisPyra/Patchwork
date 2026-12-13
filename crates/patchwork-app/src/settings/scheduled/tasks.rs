@@ -153,6 +153,26 @@ pub(super) fn run_history(task: &Task, t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+pub(super) fn duplicate(task: &Task) -> Task {
+    let trigger = match &task.trigger {
+        Trigger::Webhook { .. } => Trigger::Webhook {
+            token: String::new(),
+        },
+        trigger => trigger.clone(),
+    };
+    Task {
+        name: format!("Copy of {}", task.name),
+        prompt: task.prompt.clone(),
+        schedule: task.schedule.clone(),
+        project_id: task.project_id.clone(),
+        model: task.model.clone(),
+        access_mode: task.access_mode,
+        enabled: false,
+        trigger,
+        ..blank(task.agent)
+    }
+}
+
 /// A blank task, with the settings a new one starts from.
 pub(super) fn blank(agent: AgentKind) -> Task {
     Task {
@@ -228,7 +248,11 @@ impl SettingsDialog {
     }
 
     pub(super) fn edit_task(&mut self, task: Task, cx: &mut Context<Self>) {
+        if self.scheduled.saving || self.scheduled.editing.is_some() {
+            return;
+        }
         self.drop_fields(PREFIX);
+        self.scheduled.error = None;
         self.scheduled.editing = Some(task);
         cx.notify();
     }

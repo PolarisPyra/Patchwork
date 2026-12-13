@@ -358,7 +358,8 @@ pub(super) fn editor(
         .and_then(|id| projects.iter().find(|p| p.id == *id))
         .map(|p| p.path.clone());
 
-    let ready = !draft.name.trim().is_empty() && !draft.prompt.trim().is_empty();
+    let ready =
+        !d.scheduled.saving && !draft.name.trim().is_empty() && !draft.prompt.trim().is_empty();
     let enabled = draft.enabled;
     Some(
         div()
@@ -441,6 +442,7 @@ pub(super) fn editor(
                             .gap_1p5()
                             .child(
                                 patchwork_ui::action_button("sched-cancel")
+                                    .disabled(d.scheduled.saving)
                                     .label("Cancel")
                                     .on_click(cx.listener(|d, _, _, cx| d.close_task(cx))),
                             )
