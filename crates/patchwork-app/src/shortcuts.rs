@@ -162,6 +162,9 @@ impl Workspace {
                     cx,
                 );
             }
+            Some(Action::Workflows) => {
+                crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);
+            }
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
             Some(Action::ExportChatMarkdown(id)) => self.export_chat(&id, cx),
             Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),

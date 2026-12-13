@@ -24,6 +24,7 @@ pub enum Action {
     /// Runs the checks for the reply, by its id.
     RunChecks(String),
     ActivityReplay,
+    Workflows,
     ChatBackground(String),
     ExportChatMarkdown(String),
     CopyChatMarkdown(String),
