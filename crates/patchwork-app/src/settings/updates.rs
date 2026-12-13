@@ -10,9 +10,12 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{AnyElement, App, ElementId, FontWeight, Role, SharedString, div, prelude::*, px};
+use patchwork_client::local::core::chats::MessageStatus;
 use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateState, UpdateStatus};
 
 use patchwork_ui::text::markdown::markdown;
@@ -20,10 +23,142 @@ use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_ui::{font_mono, fs_md, fs_sm, fs_xs, tabular_figures, theme};
 
-/// The releases opened, by version; None until the pane first draws, which opens the newest.
+#[derive(Clone, Debug)]
+struct HealthReport {
+    db_bytes: Option<u64>,
+    projects_total: usize,
+    projects_missing: usize,
+    chats_total: usize,
+    chats_running: usize,
+    chats_interrupted: usize,
+    vault_locked: bool,
+    agents_configured: usize,
+    agents_disconnected: usize,
+}
+
 #[derive(Default)]
 pub struct UpdatesState {
     open: Option<HashSet<String>>,
+    health: Option<HealthReport>,
+    health_loading: bool,
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        let tenths = (bytes * 10) >> 10;
+        format!("{}.{} KB", tenths / 10, tenths % 10)
+    } else {
+        let tenths = (bytes * 10) >> 20;
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    }
+}
+
+fn collect_health(
+    core: &patchwork_client::local::core::Core,
+    projects: &[patchwork_client::local::core::projects::Project],
+    agents_configured: usize,
+    agents_disconnected: usize,
+) -> HealthReport {
+    let db_bytes = core
+        .backgrounds_dir()
+        .parent()
+        .map(|dir| dir.join("patchwork.db"))
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len());
+    let projects_missing = projects
+        .iter()
+        .filter(|project| project.host().is_none() && !Path::new(&project.path).exists())
+        .count();
+    let chats = core.list_chats();
+    let chats_running = chats
+        .iter()
+        .filter(|chat| {
+            chat.messages
+                .iter()
+                .any(|message| message.status == MessageStatus::Streaming)
+        })
+        .count();
+    let chats_interrupted = chats
+        .iter()
+        .filter(|chat| chat.interrupted_reply().is_some())
+        .count();
+    HealthReport {
+        db_bytes,
+        projects_total: projects.len(),
+        projects_missing,
+        chats_total: chats.len(),
+        chats_running,
+        chats_interrupted,
+        vault_locked: core.secret_needs_password(),
+        agents_configured,
+        agents_disconnected,
+    }
+}
+
+fn redacted_diagnostics(report: &HealthReport, status: &UpdateStatus) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "App: {}", version_copy_text());
+    let _ = writeln!(
+        out,
+        "Database: {}",
+        report
+            .db_bytes
+            .map_or_else(|| "unavailable".to_string(), format_bytes)
+    );
+    let _ = writeln!(
+        out,
+        "Projects: {} ({} missing local folders)",
+        report.projects_total, report.projects_missing
+    );
+    let _ = writeln!(
+        out,
+        "Chats: {} ({} running, {} interrupted)",
+        report.chats_total, report.chats_running, report.chats_interrupted
+    );
+    let _ = writeln!(
+        out,
+        "Vault: {}",
+        if report.vault_locked {
+            "locked"
+        } else {
+            "unlocked"
+        }
+    );
+    let _ = writeln!(
+        out,
+        "Agents: {} enabled ({} disconnected)",
+        report.agents_configured, report.agents_disconnected
+    );
+    let _ = writeln!(out, "Updates: {}", status_text(status));
+    out
+}
+
+impl SettingsDialog {
+    fn refresh_health(&mut self, cx: &mut Context<Self>) {
+        if self.updates.health_loading {
+            return;
+        }
+        self.updates.health_loading = true;
+        let core = Arc::clone(&self.core);
+        let projects = self.settings.projects.clone();
+        let agents_configured = self.settings.agents.len();
+        let agents_disconnected = self.settings.disconnected_agents.len();
+        cx.spawn(async move |this, cx| {
+            let report = cx
+                .background_spawn(async move {
+                    collect_health(&core, &projects, agents_configured, agents_disconnected)
+                })
+                .await;
+            let _ = this.update(cx, |d, cx| {
+                d.updates.health = Some(report);
+                d.updates.health_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 /// How wide the About list's names are: room for "Data folder" with the list's padding.
@@ -154,6 +289,9 @@ fn releases() -> &'static [Release] {
 
 pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let t = *theme(cx);
+    if d.updates.health.is_none() && !d.updates.health_loading {
+        d.refresh_health(cx);
+    }
     let open = d.updates.open.get_or_insert_with(|| {
         releases()
             .iter()
@@ -328,10 +466,100 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                 1,
             ),
     );
+    let health_section = {
+        let mut actions = div().flex().items_center().gap_2();
+        if let Some(report) = &d.updates.health {
+            actions = actions.child(
+                Clipboard::new("about-copy-diagnostics")
+                    .small()
+                    .label("Copy diagnostics")
+                    .accessibility_label("Copy redacted diagnostics")
+                    .value(redacted_diagnostics(report, &status)),
+            );
+        }
+        actions = actions.child(
+            patchwork_ui::action_button("about-refresh-health")
+                .loading(d.updates.health_loading)
+                .disabled(d.updates.health_loading)
+                .accessibility_label("Refresh application health")
+                .label("Refresh")
+                .on_click(cx.listener(|d, _, _, cx| d.refresh_health(cx))),
+        );
+        let body = if let Some(report) = &d.updates.health {
+            let project_summary = if report.projects_missing > 0 {
+                format!(
+                    "{} configured · {} missing",
+                    report.projects_total, report.projects_missing
+                )
+            } else {
+                format!("{} configured", report.projects_total)
+            };
+            let mut chat_parts = vec![format!("{} total", report.chats_total)];
+            if report.chats_running > 0 {
+                chat_parts.push(format!("{} running", report.chats_running));
+            }
+            if report.chats_interrupted > 0 {
+                chat_parts.push(format!("{} interrupted", report.chats_interrupted));
+            }
+            let db_summary = report
+                .db_bytes
+                .map_or_else(|| "Unavailable".to_string(), format_bytes);
+            let vault_summary = if report.vault_locked {
+                "Locked"
+            } else {
+                "Unlocked"
+            };
+            DescriptionList::new()
+                .columns(1)
+                .large()
+                .label_width(px(ABOUT_LABEL_W))
+                .item(
+                    about_label("Database"),
+                    mono(db_summary).into_any_element(),
+                    1,
+                )
+                .item(
+                    about_label("Projects"),
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(if report.projects_missing > 0 {
+                            t.danger
+                        } else {
+                            t.text_muted
+                        })
+                        .child(project_summary)
+                        .into_any_element(),
+                    1,
+                )
+                .item(
+                    about_label("Chats"),
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(chat_parts.join(" · "))
+                        .into_any_element(),
+                    1,
+                )
+                .item(
+                    about_label("Vault"),
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(vault_summary)
+                        .into_any_element(),
+                    1,
+                )
+                .into_any_element()
+        } else {
+            patchwork_ui::loading_row("Checking application health…", &t).into_any_element()
+        };
+        Section::new("Health").bare().action(actions).child(body)
+    };
     div()
         .flex()
         .flex_col()
         .child(about)
+        .child(health_section)
         .child(
             Section::new("Updates")
                 .child(
