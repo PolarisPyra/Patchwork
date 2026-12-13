@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.51] - 2026-12-13
+
+## What's Changed
+* fix(android): prevent a grey screen on relaunch by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/703
+* fix(chat): wait for edits before sending queued messages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/704
+* feat(site): redesign the Patchwork website around the interactive cube by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/705
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.50...26.12.51
+
 ## [26.12.50] - 2026-12-13
 
 ## What's Changed

@@ -4355,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "loom-android"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "anyhow",
  "futures",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "26.12.50"
+version = "26.12.51"
 
 [[package]]
 name = "loop9"
@@ -5598,7 +5598,7 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "patchwork"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "embed-resource",
  "mimalloc",
@@ -5607,7 +5607,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-android"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "android_logger",
  "chrono",
@@ -5626,7 +5626,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-app"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5660,7 +5660,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-client"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -5681,14 +5681,14 @@ dependencies = [
 
 [[package]]
 name = "patchwork-domain"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "patchwork-protocol"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "patchwork-domain",
  "serde",
@@ -5697,7 +5697,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-runtime"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "async-io",
  "base64 0.22.1",
@@ -5727,7 +5727,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-services"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -5771,7 +5771,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-socket"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "log",
  "mio",
@@ -5780,7 +5780,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-storage"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "patchwork-domain",
  "rusqlite",
@@ -5789,7 +5789,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-ui"
-version = "26.12.50"
+version = "26.12.51"
 dependencies = [
  "base64 0.22.1",
  "chrono",
