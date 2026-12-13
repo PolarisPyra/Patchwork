@@ -5753,6 +5753,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "similar",
  "toml 1.2.0+spec-1.1.0",
  "tungstenite",
  "ureq 3.5.2",
