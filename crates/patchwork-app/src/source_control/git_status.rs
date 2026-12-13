@@ -12,7 +12,7 @@ use patchwork_client::local::core::source_control::{
     CommitDetail, CommitOptions, GitCommit, GitSyncState, Operation, PullRequest,
 };
 
-use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::input::{InputEvent, InputState, TextareaState};
 use gpui::component::resizable::ResizableState;
 use crate::source_control::host::{SourceControlEvent, SourceControlHost};
 use super::header_menu::Asking;
@@ -170,6 +170,8 @@ pub struct ChangesView {
     pub(super) root: Option<String>,
     pub(super) sync: Option<GitSyncState>,
     pub commits: Vec<GitCommit>,
+    pub(super) log_search: Entity<InputState>,
+    log_seq: u64,
     pages: usize,
     pub more: bool,
     pub log_error: Option<String>,
@@ -196,6 +198,7 @@ pub struct ChangesView {
     pub(super) pr_busy: bool,
     pub(super) pr_error: Option<String>,
     pub undo_error: Option<String>,
+    pub(super) reviewed: HashSet<String>,
     /// The reply files that no longer exist.
     pub(super) missing: HashSet<String>,
     /// The menu that is open, by its key: the repository's, or a commit's actions or undo.
@@ -253,6 +256,33 @@ impl ChangesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let log_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search commits or author:name"));
+        cx.subscribe(&log_search, |this, _, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            this.pages = 1;
+            this.commits.clear();
+            this.log_error = None;
+            this.log_loaded = false;
+            this.more = false;
+            this.log_seq += 1;
+            let seq = this.log_seq;
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if seq == this.log_seq {
+                        this.load_log(cx);
+                    }
+                });
+            })
+            .detach();
+        })
+        .detach();
         let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 10));
         cx.subscribe(&message, |this, area, event: &InputEvent, cx| match event {
             // Enter makes a new line; Ctrl+Enter commits.
@@ -279,6 +309,8 @@ impl ChangesView {
             root: None,
             sync: None,
             commits: Vec::new(),
+            log_seq: 0,
+            log_search,
             pages: 1,
             more: false,
             log_error: None,
@@ -298,6 +330,7 @@ impl ChangesView {
             pr_busy: false,
             pr_error: None,
             undo_error: None,
+            reviewed: HashSet::new(),
             missing: HashSet::new(),
             menu_open: None,
             list: patchwork_ui::MeasuredList::new(gpui::px(200.)),
@@ -328,6 +361,31 @@ impl ChangesView {
         !self.host.changes(cx).is_empty()
     }
 
+    pub(crate) fn invalidate_reviews(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let count = self.reviewed.len();
+        if count == 0 {
+            return;
+        }
+        if paths.is_empty() {
+            self.reviewed.clear();
+        }
+        for path in paths {
+            if path == ".git/HEAD" || path.starts_with(".git/refs/heads/") {
+                self.reviewed.clear();
+                break;
+            }
+            if path == ".git/index" {
+                for file in self.host.changes(cx).iter().filter(|file| file.staged) {
+                    self.reviewed.remove(&file.path);
+                }
+            }
+            self.reviewed.remove(path);
+        }
+        if self.reviewed.len() != count {
+            cx.notify();
+        }
+    }
+
     /// Reads git's state again for `project`, shown at `root`: the graph always, and where the
     /// branch stands (which asks `gh` over the network) when `sync` is set or the folder changed.
     pub fn refresh(
@@ -338,7 +396,17 @@ impl ChangesView {
         cx: &mut Context<Self>,
     ) {
         let switched = root != self.root;
+        if !switched && !self.reviewed.is_empty() {
+            let current: HashSet<_> = self
+                .host
+                .changes(cx)
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect();
+            self.reviewed.retain(|path| current.contains(path.as_str()));
+        }
         if switched {
+            self.reviewed.clear();
             self.pages = 1;
             self.sync = None;
             self.commits.clear();
@@ -438,17 +506,20 @@ impl ChangesView {
             self.log_loaded = true;
             return;
         };
+        self.log_seq += 1;
+        let seq = self.log_seq;
+        let query = self.log_search.read(cx).value().trim().to_owned();
         let limit = PAGE * self.pages;
         let chat = self.chat_id(cx);
         let task = cx.background_spawn(async move {
-            let log = core.git_log(&id, chat.as_deref(), 0, limit);
+            let log = core.search_git_log(&id, chat.as_deref(), 0, limit, &query);
             (root, log)
         });
         cx.spawn(async move |this, cx| {
             let (root, log) = task.await;
             this.update(cx, |this, cx| {
                 // Another folder, or a longer page, was asked for since.
-                if Some(&root) != this.root.as_ref() || limit != PAGE * this.pages {
+                if Some(&root) != this.root.as_ref() || seq != this.log_seq {
                     return;
                 }
                 match log {

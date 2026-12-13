@@ -63,9 +63,11 @@ gpui = { package = "gpui-kit", version = "0.11", default-features = false, featu
 gpui-kit-phosphor = { version = "0.2", default-features = false }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
+indexmap = "2.14"
 keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
+lru = { version = "0.18", default-features = false }
 mimalloc = { version = "0.1", default-features = false }
 mio = { version = "1", default-features = false }
 miniz_oxide = { version = "0.8", default-features = false }
@@ -88,11 +90,13 @@ serde = { version = "1.0", default-features = false }
 serde_json = { version = "1.0", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 sherpa-onnx = "1.13.8"
+similar = { version = "2", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = { version = "2", default-features = false }
 toml = { version = "1.1", default-features = false }
+toml_edit = { version = "0.25", default-features = false }
 trash = { version = "5.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
 # The release gpui-kit builds, so its grammars are compiled into the app once.

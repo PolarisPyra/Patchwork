@@ -576,6 +576,7 @@ impl Workspace {
             let forked = task.await;
             this.update(cx, |this, cx| match forked {
                 Ok(chat) => {
+                    this.fork_lineage_chat = None;
                     this.reload(cx);
                     this.open_chat(&chat.id, cx);
                 }

@@ -72,13 +72,33 @@ impl Composer {
         } else if self.voice.is_some() {
             ("End voice mode", PhosphorIcon::PhoneDisconnect)
         } else {
-            ("Voice mode", PhosphorIcon::Waveform)
+            (
+                "Voice conversation (sends automatically)",
+                PhosphorIcon::Waveform,
+            )
         };
         div()
             .flex()
             .items_center()
             .gap_0p5()
             .children(speaker)
+            .when(
+                self.voice.is_none() && self.voice_offer.is_none(),
+                |controls| {
+                    controls.child(
+                        patchwork_ui::button("composer-dictate")
+                            .ghost()
+                            .size_7()
+                            .p_0()
+                            .icon(PhosphorIcon::Microphone)
+                            .accessibility_label("Dictate a draft")
+                            .tooltip("Dictate a draft to review before sending")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_voice_job(super::Job::Dictate, window, cx);
+                            })),
+                    )
+                },
+            )
             .child(
                 patchwork_ui::button("composer-voice")
                     .custom(
