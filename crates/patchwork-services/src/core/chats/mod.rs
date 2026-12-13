@@ -24,7 +24,7 @@ pub(crate) use messages::{ApprovalExt, AttachmentExt, MessageExt};
 pub use granular::{AgentPick, Granular, Reserves};
 pub(crate) use granular::{project_key, sub_agent_of};
 #[doc(inline)]
-pub use lifecycle::NewChat;
+pub use lifecycle::{ForkLineage, NewChat};
 #[doc(inline)]
 pub use patchwork_domain::chats::{Ask, AskKind, Standing, asks};
 #[doc(inline)]

@@ -1,5 +1,7 @@
 //! The canvas's header and tabs.
 
+use std::path::PathBuf;
+
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Selectable as _, Sizable as _};
 use gpui::component::clipboard::Clipboard;
@@ -8,13 +10,65 @@ use gpui::{FontWeight, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Message;
 use patchwork_ui::text::highlight::file_label;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_lg, fs_sm, radius_lg, tabular_figures};
+use patchwork_ui::{Theme, fs_lg, fs_sm, tabular_figures};
 use patchwork_ui::text::{base_name, dir_name};
 use patchwork_ui::icons::icon;
 use super::diff::Review;
+use super::host::CanvasEvent;
 use super::open_file::{Canvas, CanvasTab};
 
 impl Canvas {
+    fn file_navigation(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let git = patchwork_client::GitModel::read(cx);
+        let files = &git.changes;
+        if files.len() < 2
+            || git.git_root.as_deref() != Some(self.root.as_str())
+            || self.message.is_some()
+            || self.since.is_some()
+            || self.revision.is_some()
+            || self.side != patchwork_client::local::core::source_control::DiffSide::All
+            || !matches!(self.tab, CanvasTab::Diff | CanvasTab::Code)
+        {
+            return None;
+        }
+        let path = self.path.as_ref()?;
+        let index = files.iter().position(|file| &file.path == path)?;
+        let button = |id: &'static str, icon, label: &'static str, target: usize| {
+            use gpui::component::Disableable as _;
+            let destination = files[target].path.clone();
+            patchwork_ui::button(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .accessibility_label(label)
+                .tooltip(format!("{label}: {destination}"))
+                .disabled(self.draft.is_some() || self.editing.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.draft.is_none() && this.editing.is_none() {
+                        this.host.open_change(&this.root, &destination, window, cx);
+                    }
+                }))
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .child(button(
+                    "previous-file",
+                    IconName::CaretLeft,
+                    "Previous changed file",
+                    (index + files.len() - 1) % files.len(),
+                ))
+                .child(button(
+                    "next-file",
+                    IconName::CaretRight,
+                    "Next changed file",
+                    (index + 1) % files.len(),
+                )),
+        )
+    }
+
     pub(super) fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let name = self
             .path
@@ -43,20 +97,7 @@ impl Canvas {
             .flex_none()
             .py_3()
             .px_5()
-            .border_b_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .size_9()
-                    .rounded(px(radius_lg()))
-                    .bg(t.bg_accent_soft)
-                    .text_color(t.accent_text)
-                    .child(icon(IconName::Code, 18.)),
-            )
+            .children(self.file_navigation(cx))
             .child(
                 div()
                     .flex_1()
@@ -99,7 +140,45 @@ impl Canvas {
                         self.path.is_some()
                             && !patchwork_services::platform::ssh::is_remote(&self.root),
                         |d| {
-                            d.child(
+                            let attach_path = self
+                                .path
+                                .as_deref()
+                                .map(|p| PathBuf::from(&self.root).join(p));
+                            let diff_snippet = (self.tab == CanvasTab::Diff)
+                                .then(|| {
+                                    let path = self.path.as_deref()?;
+                                    let diff = self.diff.as_ref()?.as_ref().ok()?;
+                                    (!diff.trim().is_empty())
+                                        .then(|| format!("```diff\n# {path}\n{diff}\n```"))
+                                })
+                                .flatten();
+                            d.when_some(attach_path, |d, full| {
+                                d.child(
+                                    patchwork_ui::button("canvas-add-to-draft")
+                                        .small()
+                                        .accessibility_label("Add file to draft")
+                                        .tooltip("Add file to active draft")
+                                        .child(icon(IconName::Plus, 14.))
+                                        .child("Add to draft")
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CanvasEvent::AttachFile(full.clone()));
+                                        })),
+                                )
+                            })
+                            .when_some(diff_snippet, |d, snippet| {
+                                d.child(
+                                    patchwork_ui::button("canvas-add-diff-to-draft")
+                                        .small()
+                                        .accessibility_label("Add diff to draft")
+                                        .tooltip("Insert diff into active draft")
+                                        .child(icon(IconName::ChatText, 14.))
+                                        .child("Add diff")
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CanvasEvent::AddSnippet(snippet.clone()));
+                                        })),
+                                )
+                            })
+                            .child(
                                 patchwork_ui::button("open-in-editor")
                                     .small()
                                     .accessibility_label("Open in editor")

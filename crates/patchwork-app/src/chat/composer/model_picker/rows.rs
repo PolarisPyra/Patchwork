@@ -59,6 +59,35 @@ pub(super) fn provider_of(item: &ModelOption) -> Option<String> {
 }
 
 impl Composer {
+    pub(super) fn recent_models(&self, agents: &[AgentKind], cx: &gpui::App) -> Vec<ModelRow> {
+        if agents.len() < 2 {
+            return Vec::new();
+        }
+        let mut usage = std::collections::HashMap::new();
+        for chat in patchwork_client::AppState::get(cx).chats.iter() {
+            if chat.archived_at.is_some() || !agents.contains(&chat.agent) {
+                continue;
+            }
+            if let Some(message) = chat.messages.last() {
+                let last = usage
+                    .entry((chat.agent, chat.model.as_deref()))
+                    .or_insert(0);
+                *last = (*last).max(message.created_at);
+            }
+        }
+        let mut recent: Vec<_> = agents
+            .iter()
+            .flat_map(|&kind| self.rows_of(kind))
+            .filter(|row| !self.favorites.contains(&row.key) && !row.item.is_legacy)
+            .filter_map(|row| {
+                let last = *usage.get(&(row.kind, row.item.id.as_deref()))?;
+                Some((last, row))
+            })
+            .collect();
+        recent.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
+        recent.into_iter().take(5).map(|(_, row)| row).collect()
+    }
+
     /// `kind`'s models, its CLI default first and its legacy models last.
     pub(super) fn rows_of(&self, kind: AgentKind) -> Vec<ModelRow> {
         let mut rows: Vec<ModelRow> = self

@@ -1,6 +1,5 @@
 //! What Patchwork sends `codex app-server`: its arguments, and the JSON-RPC requests that start, steer and stop a turn.
 
-use std::fmt::Write as _;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -59,17 +58,17 @@ fn agents_config(spec: &TurnSpec) -> Option<Value> {
     let models = models();
     let mut roles = serde_json::Map::new();
     for agent in spec.agents {
-        // JSON strings are TOML strings too.
-        let mut role = format!("developer_instructions = {}\n", json!(agent.prompt.trim()));
-        // Codex can't run another CLI's model, so the role takes the chat's.
+        let mut doc = toml_edit::DocumentMut::new();
+        doc["developer_instructions"] = toml_edit::value(agent.prompt.trim());
         if let Some(model) = agent.model.as_deref().and_then(|m| {
             crate::core::extensions::agents::offered(
                 m,
                 models.iter().filter_map(|o| o.id.as_deref()),
             )
         }) {
-            let _ = writeln!(role, "model = {}", json!(model));
+            doc["model"] = toml_edit::value(model);
         }
+        let role = doc.to_string();
         match crate::core::extensions::agents::launch_file(
             "codex",
             spec.root,

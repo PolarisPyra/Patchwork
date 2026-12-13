@@ -17,6 +17,8 @@ const RESUMES: [(ResumeAtLaunch, &str); 3] = [
 
 /// Where an opened task shows: in the open task's tab, or in a tab of its own.
 const TAB_CHOICES: [(bool, &str); 2] = [(false, "Current tab"), (true, "New tab")];
+const COMPOSER_WIDTH_CHOICES: [(bool, &str); 2] = [(false, "Standard"), (true, "Wide")];
+const COMPOSER_DENSITY_CHOICES: [(bool, &str); 2] = [(false, "Comfortable"), (true, "Compact")];
 
 /// The token limits a turn of Patchwork's own agent can have, with 0 for none.
 const TOKEN_LIMITS: [(u64, &str); 5] = [
@@ -34,7 +36,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 8] = [
+const FLAGS: [Flag; 9] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -46,6 +48,12 @@ const FLAGS: [Flag; 8] = [
         "Show thoughts",
         |s| s.show_thoughts,
         |s, on| s.show_thoughts = on,
+    ),
+    (
+        "compact-tools",
+        "Compact tool activity",
+        |s| s.compact_tools,
+        |s, on| s.compact_tools = on,
     ),
     (
         "keep-tasks-open",
@@ -86,8 +94,9 @@ const FLAGS: [Flag; 8] = [
 ];
 
 /// The ids of the switches the Transcript section holds; the rest are about the agent.
-const TRANSCRIPT: [&str; 4] = [
+const TRANSCRIPT: [&str; 5] = [
     "show-thoughts",
+    "compact-tools",
     "confirm-answers",
     "steer-while-working",
     "granular-chats",
@@ -153,8 +162,28 @@ pub fn sections(
                 cx,
             )),
         );
+    let composer = Section::new("Composer")
+        .child(token_row("Composer width", &t).child(segmented(
+            "composer-width",
+            "Composer width",
+            s.composer_wide,
+            &COMPOSER_WIDTH_CHOICES,
+            &t,
+            |d, wide, cx| d.update(|s| s.composer_wide = wide, cx),
+            cx,
+        )))
+        .child(token_row("Composer density", &t).child(segmented(
+            "composer-density",
+            "Composer density",
+            s.composer_compact,
+            &COMPOSER_DENSITY_CHOICES,
+            &t,
+            |d, compact, cx| d.update(|s| s.composer_compact = compact, cx),
+            cx,
+        )));
     vec![
         new_chats.into_any_element(),
+        composer.into_any_element(),
         Section::new("Transcript")
             .children(transcript)
             .into_any_element(),

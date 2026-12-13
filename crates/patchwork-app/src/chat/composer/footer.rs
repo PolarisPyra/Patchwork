@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use patchwork_client::AppState;
 use patchwork_ui::logos::agent_logo;
+use patchwork_ui::chat::sigils::{Sigils, SigilKind};
 use gpui::base::Popup;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, Role, Stateful, Window, div, ease_out_quint,
     prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md};
+use patchwork_ui::{Theme, fs_md, fs_xs, tabular_figures};
 use gpui::component::Disableable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
@@ -24,7 +25,6 @@ use super::menus::Menu;
 /// The send and stop discs, as the web's `size-7`.
 const DISC: f32 = 28.;
 const CONTROL_ENTER: Duration = Duration::from_millis(160);
-const SEND_PULSE: Duration = Duration::from_millis(180);
 
 /// What the footer shows, read from the window before any of its buttons is built.
 #[expect(
@@ -49,6 +49,9 @@ pub(super) struct FooterState {
     pub folder_missing: bool,
     pub queue_next: bool,
     pub can_compact: bool,
+    pub compact_layout: bool,
+    pub draft_words: usize,
+    pub draft_chars: usize,
 }
 
 impl Composer {
@@ -64,6 +67,9 @@ impl Composer {
         let picks = &s.picks;
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
+            let sigils = cx.try_global::<Sigils>().cloned().unwrap_or_default();
+            let mention = sigils.of(SigilKind::Files);
+            let command = sigils.of(SigilKind::Commands);
             let plus = patchwork_ui::button("attach")
                 .custom(
                     ButtonCustomVariant::new(cx)
@@ -72,7 +78,9 @@ impl Composer {
                         .active(hover),
                 )
                 .accessibility_label("Add context")
-                .tooltip("Add context")
+                .tooltip(format!(
+                    "Add context ({mention} for mentions, {command} for actions)"
+                ))
                 .size_6()
                 .px_0()
                 .flex_none()
@@ -211,7 +219,37 @@ impl Composer {
                     |el, d| el.opacity(d).top(px(4. * (1. - d))),
                 )
         });
+        let (label, glyph) = if self.expanded {
+            ("Collapse composer", IconName::ArrowsInSimple)
+        } else {
+            ("Expand composer", IconName::ArrowsOutSimple)
+        };
+        let expand = patchwork_ui::button("composer-expand")
+            .accessibility_label(label)
+            .tooltip(format!("{label} (Ctrl+Shift+Enter)"))
+            .size_6()
+            .p_0()
+            .text_color(t.text_muted)
+            .child(icon(glyph, fs_md()))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.expanded = !this.expanded;
+                this.focus(window, cx);
+                cx.notify();
+            }));
         let send = self.send_controls(s, t, window, cx);
+        let draft_count = (s.draft_chars >= 200).then(|| {
+            let word_label = if s.draft_words == 1 { "word" } else { "words" };
+            div()
+                .flex_none()
+                .px_1p5()
+                .text_size(px(fs_xs()))
+                .text_color(t.text_muted)
+                .font_features(tabular_figures())
+                .child(format!(
+                    "{} {word_label} · {} chars",
+                    s.draft_words, s.draft_chars
+                ))
+        });
         div()
             .id("composer-controls")
             .role(Role::Toolbar)
@@ -222,8 +260,8 @@ impl Composer {
             .justify_between()
             .gap_1()
             .px_2()
-            .pt_1()
-            .pb_2()
+            .when(s.compact_layout, |d| d.pt_0p5().pb_1())
+            .when(!s.compact_layout, |d| d.pt_1().pb_2())
             .child(
                 div()
                     .flex_1()
@@ -241,6 +279,8 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_0p5()
+                    .children(draft_count)
+                    .child(expand)
                     .children(tasks)
                     .child(context)
                     .child(access)
@@ -268,17 +308,19 @@ impl Composer {
                 t,
                 cx,
             )
+            .tooltip(detail.clone())
             .h(px(DISC))
             .px_2()
             .text_color(t.text_muted),
             None => chip(
                 "compact",
-                format!("Compact at: {compact}"),
+                format!("Context usage unavailable. Compact at {compact}"),
                 icon(IconName::ArrowsInSimple, 14.).into_any_element(),
                 compact.clone(),
                 t,
                 cx,
-            ),
+            )
+            .tooltip(format!("Context usage unavailable. Compact at {compact}")),
         };
         self.chip_with_menu(
             Menu::Compact,
@@ -354,17 +396,6 @@ impl Composer {
             .items_center()
             .justify_center()
             .child(icon(IconName::ArrowUp, 16.));
-        let glyph_el = if self.motion.send_seq > 0 {
-            glyph_el
-                .with_animation(
-                    ("composer-send-pulse", self.motion.send_seq),
-                    Animation::new(SEND_PULSE).with_easing(ease_out_quint()),
-                    |el, d| el.top(px(-(d * std::f32::consts::PI).sin() * 4.)),
-                )
-                .into_any_element()
-        } else {
-            glyph_el.into_any_element()
-        };
         let glyph_el = div()
             .relative()
             .flex()
@@ -380,16 +411,22 @@ impl Composer {
             .custom(look)
             .accessibility_label(label)
             .disabled(blocked)
-            .tooltip(label)
+            .tooltip(if split && self.host.has_queued(cx) {
+                "Ctrl+Enter steers with the first queued message"
+            } else if split && s.queue_next {
+                "Enter queues this message. Ctrl+Enter steers now"
+            } else if split {
+                "Enter steers now. Ctrl+Enter queues this message"
+            } else {
+                label
+            })
             .h(px(DISC))
-            .w(px(DISC))
-            .px_0()
             .rounded(px(0.))
             .map(|b| {
                 if split {
-                    b.rounded_l_full()
+                    b.pl_2().pr_1().rounded_l_full()
                 } else {
-                    b.rounded_full()
+                    b.w(px(DISC)).px_0().rounded_full()
                 }
             })
             .map(|b| {
@@ -400,12 +437,16 @@ impl Composer {
                 }
             })
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
-            .child(glyph_el);
+            .map(|button| {
+                if split {
+                    button.label(if s.queue_next { "Queue" } else { "Steer" })
+                } else {
+                    button.child(glyph_el)
+                }
+            });
         let mode = show_mode.then(|| {
             let hover = fill.opacity(0.9);
-            // The border's colour is also the variant's, so hovering keeps it.
             let look = ButtonCustomVariant::new(cx)
-                .color(glyph.opacity(0.2))
                 .foreground(glyph)
                 .hover(hover)
                 .active(hover);
@@ -419,8 +460,6 @@ impl Composer {
                 .flex_none()
                 .rounded(px(0.))
                 .rounded_r_full()
-                .border_l_1()
-                .border_color(glyph.opacity(0.2))
                 .bg(fill)
                 .text_color(glyph)
                 .child(icon(IconName::CaretDown, 12.));

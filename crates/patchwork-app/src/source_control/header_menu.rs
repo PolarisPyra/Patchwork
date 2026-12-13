@@ -161,7 +161,15 @@ fn stash_menu(
         })
     };
     let m = m
-        .min_w(px(180.))
+        .min_w(px(200.))
+        .item(item(
+            view,
+            "Save workspace snapshot…",
+            |this, window, cx| {
+                this.ask(Ask::Snapshot, window, cx);
+            },
+        ))
+        .separator()
         .item(save("Stash changes…", false, false))
         .item(save("Stash including new files…", true, false))
         .item(save("Stash staged…", false, true))
@@ -238,6 +246,7 @@ pub(super) enum Ask {
         from: Option<String>,
     },
     RenameBranch,
+    Snapshot,
     /// A stash entry's message, which may be left empty.
     Stash {
         untracked: bool,
@@ -258,6 +267,7 @@ impl Ask {
         match self {
             Self::NewBranch { .. } => "New branch name",
             Self::RenameBranch => "Branch name",
+            Self::Snapshot => "Snapshot name",
             Self::Stash { .. } => "Stash message",
             Self::Tag { .. } => "Tag name",
             Self::RemoteName => "Remote name",
@@ -396,6 +406,9 @@ impl ChangesView {
         };
         let text = asking.field.read(cx).value().trim().to_string();
         match asking.what {
+            Ask::Snapshot => {
+                self.act("Saving snapshot…", RepoAction::Snapshot { name: text }, cx);
+            }
             Ask::Stash {
                 untracked,
                 staged_only,
