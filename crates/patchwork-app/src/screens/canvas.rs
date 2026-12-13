@@ -14,6 +14,15 @@ use crate::window::Workspace;
 struct Host(WeakEntity<Workspace>);
 
 impl CanvasHost for Host {
+    fn open_change(&self, root: &str, path: &str, window: &mut Window, cx: &mut App) {
+        let git = GitModel::read(cx);
+        if git.git_root.as_deref() == Some(root) && git.changes.iter().any(|c| c.path == path) {
+            let _ = self
+                .0
+                .update(cx, |workspace, cx| workspace.open_change(path, window, cx));
+        }
+    }
+
     fn message(&self, id: &str, cx: &App) -> Option<Arc<Message>> {
         let workspace = self.0.upgrade()?;
         let chat = workspace.read(cx).chat.as_ref()?;
