@@ -1,8 +1,9 @@
 name: Site
 
 # Checks the website on a PR that changes it, and deploys it to Cloudflare Pages on every push to
-# main that changes it. Its download links point at the latest GitHub release, so a release needs
-# no deploy. It builds nothing and shares no job, cache or file with CI or the Release workflow.
+# main that changes it. Its download links point at the latest GitHub release; each release starts
+# a deploy only to refresh latest.txt, the tag the app's update check polls. It builds nothing and
+# shares no job, cache or file with CI or the Release workflow.
 #
 # The deploy needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
 #
@@ -49,6 +50,12 @@ jobs:
         if: github.event_name != 'pull_request'
         working-directory: .github/deploy
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Write the latest release's tag
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName > site/latest.txt
 
       - name: Deploy to Cloudflare Pages
         if: github.event_name != 'pull_request'

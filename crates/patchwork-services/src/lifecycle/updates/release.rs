@@ -15,6 +15,8 @@ const LATEST_RELEASE: &str =
     "https://github.com/PolarisPyra/Patchwork/releases/latest/download/latest.json";
 /// The page a copy that cannot install updates sends the user to for the download.
 pub const RELEASES_URL: &str = "https://github.com/PolarisPyra/Patchwork/releases/latest";
+const LATEST_TAG: &str = "https://patchworkeditor.com/latest.txt";
+const MAX_TAG: u64 = 64;
 /// How many changes a release's notes list before they point at its page for the rest. A big
 /// release has dozens, and the Updates pane lays out every line it is given.
 const MAX_CHANGES: usize = 10;
@@ -175,26 +177,27 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+/// The latest release's tag, from a file the website serves and each release refreshes. Blocks.
+pub(super) fn latest_tag() -> Option<String> {
+    let body = agent(PROBE_TIMEOUT)
+        .get(LATEST_TAG)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(MAX_TAG)
+        .read_to_string()
+        .ok()?;
+    let tag = body.trim();
+    (!tag.is_empty() && tag.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .then(|| tag.to_string())
+}
+
 /// Asks GitHub for the latest release, and checks it is signed with the release key. Blocks.
 ///
 /// The signature covers the whole of latest.json: its version, the versions it withdraws, and
 /// each file's checksum. Without it, whoever could change that file could name an older signed
 /// build as the newest, or withdraw the running one.
-/// The tag of the latest release, read from where its page redirects, which costs one small
-/// request and changes the moment a release is published. Blocks.
-pub(super) fn latest_tag() -> Option<String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(PROBE_TIMEOUT))
-        .user_agent(format!("Patchwork/{}", crate::platform::VERSION))
-        .max_redirects(0)
-        .build()
-        .into();
-    let response = agent.head(RELEASES_URL).call().ok()?;
-    let location = response.headers().get("location")?.to_str().ok()?;
-    let (_, tag) = location.rsplit_once("/tag/")?;
-    Some(tag.to_string()).filter(|tag| !tag.is_empty())
-}
-
 pub(super) fn latest() -> Result<Release, Error> {
     let agent = agent(CHECK_TIMEOUT);
     let fetch = |url: &str| {

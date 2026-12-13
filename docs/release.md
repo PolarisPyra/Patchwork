@@ -62,7 +62,8 @@ The Release workflow (`.github/workflows/release.yml`) runs these jobs:
    version, side by side. `android` builds `Patchwork_android.apk` for `arm64-v8a` phones with
    Gradle (`apps/android`), signed with the Android release key (below).
 3. `publish` starts once all four are built. It signs every file, pushes the tag with the release
-   deploy key, publishes the release with all of them at once, publishes SLSA build provenance
+   deploy key, publishes the release with all of them at once, starts a Site deploy that writes the release's tag
+   to `latest.txt` on the website (which the app polls every minute to notice a release), publishes SLSA build provenance
    attestations (`actions/attest-build-provenance`), announces it on Discord, and commits the
    version and the notes to `main` as "Release YY.M.N". The tag is pushed with the deploy key
    because `GITHUB_TOKEN` may not tag a commit that changes a workflow file. Its message, "Made by
