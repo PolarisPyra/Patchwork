@@ -3,6 +3,98 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.48] - 2026-12-13
+
+## What's Changed
+* feat(composer): expand the writing area and quiet the controls by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/613
+* fix(editor): protect IME composition and support plain text paste by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/614
+* feat(models): surface recent models and context capacities by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/615
+* perf(composer): prepare file mentions outside the render path by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/616
+* perf(composer): stop prompt recall at the selected message by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/617
+* refactor(client): share draft submission intent across desktop and Android by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/618
+* feat(search): match project names, shortcuts and task status by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/619
+* chore(dx): support focused package checks in the development script by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/620
+* feat(chat): preview images before and after sending by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/621
+* docs(composer): map the desktop and mobile submission paths by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/622
+* feat(composer): style Markdown and continue lists on Shift+Enter by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/623
+* feat(composer): find actions by description and open access or role menus by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/624
+* feat(composer): save and reuse prompts locally by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/625
+* feat(drafts): preserve cursor, selection and undo history between chats by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/626
+* feat(composer): show whether Enter will queue or steer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/627
+* feat(voice): dictate an editable draft without sending by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/628
+* fix(composer): distinguish unknown context usage from zero by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/629
+* style(interface): use native typography for the default UI by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/630
+* fix(sidebar): retain favorites when filtering tasks needing attention by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/631
+* feat(orchestrator): prioritize blocked requests and clear completed work by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/632
+* feat(chat): quote selected transcript text into the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/633
+* feat(chat): jump between your messages from the keyboard by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/634
+* feat(chat): show the current operation in a running reply by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/635
+* feat(chat): add reply code blocks to the pane draft by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/636
+* feat(chat): inspect and save fenced code in a searchable viewer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/637
+* feat(review): remember side-by-side or unified diff layout by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/638
+* feat(review): navigate between changed files in the canvas by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/639
+* feat(review): track reviewed files in Source Control by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/640
+* feat(git): search commit history by message or author by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/641
+* feat(worktrees): preview and select folders before cleanup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/642
+* feat(terminal): add selected output to the current draft by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/643
+* feat(terminal): rename sessions from tabs or the terminal chooser by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/644
+* feat(search): jump directly to settings and shortcut editors by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/645
+* feat(search): find and open files in the active worktree by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/646
+* feat(panes): resize the focused split from keyboard actions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/647
+* feat(settings): find preferences by familiar terms and synonyms by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/648
+* feat(themes): flag low contrast in inputs, messages and links by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/649
+* feat(onboarding): offer sign-in commands for installed agents by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/650
+* fix(approvals): keep persistent rules explicit for each request by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/651
+* feat(notifications): control desktop preview privacy by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/652
+* fix(usage): distinguish unpriced tokens from zero cost by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/653
+* feat(agents): review child chats alongside their parent by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/654
+* feat(schedules): duplicate tasks into paused drafts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/655
+* feat(schedules): preview the next local run and validate timing by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/656
+* feat(schedules): inspect recent runs and open linked chats by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/657
+* feat(skills): show source folders and name conflicts in Settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/658
+* feat(mcp): search server sources and copy redacted diagnostics by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/659
+* feat(settings): add application health view and redacted diagnostics copy by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/660
+* feat(chat): classify reply errors with targeted recovery actions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/661
+* perf(cache): bound decoded logo and transcript caches with lru by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/662
+* fix(a11y): respect reduced motion in transcript and settings transitions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/663
+* feat(composer): add Prompt Studio template dialog with variable substitution by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/665
+* feat(settings): scan and open project knowledge files from Settings -> Projects by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/666
+* feat(chat): record fork lineage and add branch switcher to chat header by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/667
+* feat(chat): add task activity timeline dialog with turn jump and Markdown export by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/668
+* feat(git): add non-destructive named workspace snapshots in Source Control by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/669
+* feat(orchestrator): add Ready for review section for completed tasks with file changes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/670
+* feat(context): add files and diffs to active draft from Canvas and Source Control by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/672
+* refactor(providers): use similar for edit line diff counts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/676
+* refactor(providers): use toml_edit for Codex config serialization by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/677
+* chore(dx): add root justfile for common workspace tasks by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/680
+* refactor(composer): share chat context formatting and draft joining in patchwork-domain by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/682
+* docs(architecture): document state ownership and add contributor guides by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/683
+* feat(tabs): add tab pinning, middle-click close, and reopen closed tab menu item by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/689
+* feat(chat): add Markdown transcript copy and Command Palette export actions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/691
+* fix(android): prevent composer controls from overflowing on narrow screens by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/696
+* feat(android): preserve drafts per chat and refine composer ergonomics by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/664
+* feat(workflows): add reusable multi-step workflow templates and launcher dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/671
+* feat(orchestrator): add configurable Command Center overview sections by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/675
+* chore(services): instrument core service boundaries with tracing spans by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/678
+* refactor(composer): replace hardcoded composer radii and line heights with UI tokens by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/681
+* feat(drafts): persist chat drafts across restarts and show Draft indicator in sidebar by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/690
+* fix(approvals): guard approval and prompt actions against accidental composer keystrokes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/694
+* feat(workspace): add ToggleFocusMode action to hide and restore chrome panels by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/674
+* chore(deps): centralize Android workspace dependencies and drop unused mimalloc by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/679
+* feat(composer): add local credential detection, redaction, and paste as code block by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/686
+* feat(chat): add structured task handoff brief generator and dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/673
+* feat(composer): add width, density preferences, and long-draft word counter by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/687
+* feat(chat): add Compact tool activity setting and toggle for transcript tool groups by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/693
+* feat(composer): add searchable prompt history dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/684
+* feat(models): add searchable cross-provider model switcher dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/685
+* feat(orchestrator): add unified Attention Inbox dialog with inline approval actions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/688
+* feat(chat): add Conversation Outline dialog for jumping to prompts, changes, and errors by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/692
+* feat(git): add searchable quick Git branch switcher dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/695
+* fix(ci): reset incomplete sherpa-onnx prebuilt cache in release builds by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/697
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.47...26.12.48
+
 ## [26.12.47] - 2026-12-12
 
 ## What's Changed
