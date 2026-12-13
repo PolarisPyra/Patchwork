@@ -15,8 +15,9 @@ mod projects;
 mod settings;
 
 use std::sync::Arc;
+use patchwork_domain::provider::{AgentKind, ModelOption};
 
-use gpui::{App, BorrowAppContext as _, Global};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
 use patchwork_services::core::Core;
 use patchwork_domain::chats::Chat;
 
@@ -112,8 +113,49 @@ impl AppState {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct ModelRefresh(pub Vec<(AgentKind, Vec<ModelOption>)>);
+
+impl Global for ModelRefresh {}
+
 /// Sets up the desktop's store over `core`; call once at startup, before any window opens.
 pub fn init(core: Arc<Core>, cx: &mut App) {
     cx.set_global(AppState::new(core));
     GitModel::init(cx);
+    cx.set_global(ModelRefresh::default());
+    cx.spawn(async move |cx| {
+        let mut startup = true;
+        loop {
+            let agents = cx.update(|cx| AppState::get(cx).settings.agents.clone());
+            let probes = agents
+                .into_iter()
+                .filter(|kind| {
+                    kind.identity().cli.is_some() && (!startup || *kind == AgentKind::Claude)
+                })
+                .map(|kind| {
+                    cx.background_spawn(async move {
+                        if kind == AgentKind::Claude {
+                            core::provider::claude::cli::refresh_catalog();
+                        }
+                        (kind, core::provider::list_models(kind))
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut refreshed = Vec::new();
+            for probe in probes {
+                let (kind, models) = probe.await;
+                if models.len() > 1 {
+                    refreshed.push((kind, models));
+                }
+            }
+            if !refreshed.is_empty() {
+                cx.update(|cx| cx.update_global::<ModelRefresh, _>(|batch, _| batch.0 = refreshed));
+            }
+            startup = false;
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(15 * 60))
+                .await;
+        }
+    })
+    .detach();
 }
