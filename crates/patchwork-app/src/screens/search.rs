@@ -75,6 +75,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
         if !chat.messages.is_empty() {
             items.push(item(
                 "Actions",
+                "Prepare task handoff…".into(),
+                None,
+                Action::PrepareHandoff,
+            ));
+            items.push(item(
+                "Actions",
                 "Task activity timeline…".into(),
                 None,
                 Action::ActivityReplay,
