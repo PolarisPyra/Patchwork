@@ -31,7 +31,7 @@ const NAV_ICON: f32 = 20.;
 
 /// One search result: a page, or a setting on it, or a shortcut command.
 #[derive(Clone, Copy)]
-pub(super) struct Hit {
+pub(crate) struct Hit {
     page: &'static Page,
     /// The setting's name; None when the result is the page itself.
     setting: Option<&'static str>,
@@ -42,39 +42,52 @@ pub(super) struct Hit {
 /// What `query`, in lower case, finds: the pages whose name has it, then the settings, then the
 /// shortcut commands.
 pub(super) fn hits(query: &str) -> Vec<Hit> {
-    let has = |text: &str| text.to_lowercase().contains(query);
-    let pages = PAGES.iter().filter(move |p| has(p.label)).map(|page| Hit {
+    destinations()
+        .filter(|hit| hit.labels().0.to_lowercase().contains(query))
+        .take(MAX_HITS)
+        .collect()
+}
+
+impl std::fmt::Debug for Hit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Hit").field(&self.labels()).finish()
+    }
+}
+
+impl Hit {
+    pub(crate) fn labels(self) -> (&'static str, &'static str) {
+        match self.setting {
+            Some(setting) => (setting, self.page.label),
+            None => (self.page.label, self.page.group),
+        }
+    }
+}
+
+pub(crate) fn destinations() -> impl Iterator<Item = Hit> {
+    let pages = PAGES.iter().map(|page| Hit {
         page,
         setting: None,
         command: None,
     });
-    let settings = PAGES.iter().flat_map(move |page| {
+    let settings = PAGES.iter().flat_map(|page| {
         page.words
             .iter()
-            // A word that is the page's own name is already the page's result.
-            .filter(move |w| has(w) && !w.eq_ignore_ascii_case(page.label))
-            .map(move |w| Hit {
+            .filter(move |word| !word.eq_ignore_ascii_case(page.label))
+            .map(move |word| Hit {
                 page,
-                setting: Some(w),
+                setting: Some(word),
                 command: None,
             })
     });
-    // Commands come last: a setting named the same is more likely what is looked for.
-    let shortcuts_page = PAGES.iter().find(|p| p.id == "shortcuts");
-    let commands = shortcuts::searchable()
-        .filter(move |(_, title)| has(title))
-        .filter_map(move |(id, name)| {
-            Some(Hit {
-                page: shortcuts_page?,
-                setting: Some(name),
-                command: Some(id),
-            })
-        });
-    pages
-        .chain(settings)
-        .chain(commands)
-        .take(MAX_HITS)
-        .collect()
+    let shortcuts_page = PAGES.iter().find(|page| page.id == "shortcuts");
+    let commands = shortcuts::searchable().filter_map(move |(id, name)| {
+        Some(Hit {
+            page: shortcuts_page?,
+            setting: Some(name),
+            command: Some(id),
+        })
+    });
+    pages.chain(settings).chain(commands)
 }
 
 /// Every page's id, in the order the list shows them.
@@ -106,6 +119,15 @@ impl SettingsDialog {
         let Some(hit) = hits(&self.query(cx)).get(at).copied() else {
             return;
         };
+        self.open_destination(hit, window, cx);
+    }
+
+    pub(crate) fn open_destination(
+        &mut self,
+        hit: Hit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.clear_search(window, cx);
         self.open_section(hit.page.id, cx);
         self.focus_pages(window, cx);
@@ -233,10 +255,7 @@ impl SettingsDialog {
         let (hover, fg, muted, subtle) = (t.bg_hover, t.text, t.text_muted, t.text_subtle);
         let rows = found.into_iter().enumerate().map(|(at, hit)| {
             let current = at == self.search_at;
-            let (name, under) = match hit.setting {
-                Some(setting) => (setting, hit.page.label),
-                None => (hit.page.label, hit.page.group),
-            };
+            let (name, under) = hit.labels();
             patchwork_ui::button(SharedString::from(format!("hit-{at}")))
                 .ghost()
                 .accessibility_label(SharedString::from(format!("{name}, {under}")))
