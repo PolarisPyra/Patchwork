@@ -9,9 +9,7 @@ use std::sync::Arc;
 use gpui::{Anchor, AnyElement, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px};
 use gpui::component::menu::DropdownMenu as _;
 use patchwork_ui::{Choice, fill_menu};
-use patchwork_client::local::core::permissions::{
-    Effect, PermissionRule, PermissionScope, PermissionKind, RuleRef,
-};
+use patchwork_client::local::core::permissions::{Effect, PermissionRule, PermissionScope, RuleRef};
 use patchwork_services::platform::new_id;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, Message};
 use patchwork_ui::icons::IconName;
@@ -22,14 +20,6 @@ use patchwork_ui::text::markdown::markdown;
 use patchwork_client::local::core::Core;
 
 use crate::chat::above_composer::secret_request::secret_card;
-
-/// How the last request of a kind was allowed, which the Allow button offers first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AllowChoice {
-    Once,
-    Local,
-    Everywhere,
-}
 
 /// A reply's approvals in order, each run of the same resolved request answered the same way
 /// folded into its first one and counted.
@@ -393,14 +383,19 @@ impl Workspace {
     /// answer, so the core answers the other waiting requests they cover rather than this one.
     pub(crate) fn respond_permission(
         &mut self,
+        chat_id: &str,
         approval_id: &str,
         allow: bool,
         always: Option<PermissionScope>,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat_id) = self.chat.as_ref().map(|th| th.id.clone()) else {
+        if self.chat.as_ref().is_none_or(|chat| chat.id != chat_id)
+            || always.as_ref().is_some_and(|scope| {
+                *scope != PermissionScope::Everywhere && *scope != self.chat_scope(cx).0
+            })
+        {
             return;
-        };
+        }
         let Some(approval) = self
             .pending_permissions()
             .into_iter()
@@ -417,11 +412,12 @@ impl Workspace {
             scope,
             rule_id: Some(r.id.clone()),
         });
-        if let Err(e) =
-            self.core
-                .chats()
-                .answer(&chat_id, &approval.id, allow, HashMap::new(), rule)
+        if let Err(e) = self
+            .core
+            .chats()
+            .answer(chat_id, &approval.id, allow, HashMap::new(), rule)
         {
+            AppState::set_error(cx, Some(format!("Could not answer the request. {e}")));
             log::warn!(error:% = e; "could not answer the approval: {{error}}");
             return;
         }
@@ -438,27 +434,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Err(e) = change(&self.core) {
+            AppState::set_error(cx, Some(format!("Could not save the permission rule. {e}")));
             log::warn!(error:% = e; "could not save the rule: {{error}}");
         }
         AppState::update(cx, AppState::reload_settings);
         cx.notify();
-    }
-
-    pub(crate) fn allow(
-        &mut self,
-        approval_id: &str,
-        kind: Option<PermissionKind>,
-        choice: AllowChoice,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(kind) = kind {
-            self.allow_choices.insert(kind, choice);
-        }
-        let always = match choice {
-            AllowChoice::Once => None,
-            AllowChoice::Local => Some(self.chat_scope(cx).0),
-            AllowChoice::Everywhere => Some(PermissionScope::Everywhere),
-        };
-        self.respond_permission(approval_id, true, always, cx);
     }
 }

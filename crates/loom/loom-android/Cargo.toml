@@ -23,7 +23,7 @@ loom-core.workspace = true
 resvg = { workspace = true, default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = { workspace = true, default-features = true }
 
 [lints]
 workspace = true

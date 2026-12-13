@@ -92,6 +92,10 @@ fn run_action(root: &str, action: RepoAction) -> Result<String, Error> {
             ws::reset_to(root, &hash, hard)?;
             format!("Reset to {}", short(&hash))
         }
+        RepoAction::Snapshot { name } => {
+            let saved = ws::snapshot(root, &name)?;
+            format!("Saved {saved} (working tree unchanged)")
+        }
         RepoAction::Stash {
             message,
             untracked,

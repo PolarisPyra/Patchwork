@@ -31,6 +31,12 @@ impl SidebarHost for Host {
         self.0.upgrade()?.read(cx).worktree_marks.get(chat).copied()
     }
 
+    fn has_draft(&self, chat: &str, cx: &App) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|w| w.read(cx).has_chat_draft(chat, cx))
+    }
+
     fn changes(&self, cx: &App) -> Option<AnyView> {
         Some(self.0.upgrade()?.read(cx).changes_view.clone().into())
     }
@@ -61,6 +67,7 @@ struct Shown {
     open_chat: Option<String>,
     machine: Option<String>,
     worktree_marks: HashMap<String, WorktreeMark>,
+    drafts: Vec<String>,
 }
 
 impl Shown {
@@ -71,21 +78,37 @@ impl Shown {
             open_chat: w.chat.as_ref().map(|t| t.id.clone()),
             machine: w.machine_host(cx),
             worktree_marks: w.worktree_marks.clone(),
+            drafts: w.draft_chat_ids(cx),
         }
     }
 }
 
 impl Workspace {
-    /// Makes the sidebar, which draws again when what it shows from the workspace changes.
-    pub(crate) fn new_sidebar(window: &mut Window, cx: &mut Context<Self>) -> Entity<Sidebar> {
+    pub(crate) fn new_sidebar(
+        composer: &Entity<crate::chat::composer::Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Sidebar> {
         let workspace = cx.entity();
+        let composer = composer.clone();
         let host = Rc::new(Host(workspace.downgrade()));
-        let mut seen = None;
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None::<Shown>));
         let sidebar = cx.new(|cx| {
+            let seen_ws = std::rc::Rc::clone(&seen);
             cx.observe(&workspace, move |_, workspace, cx| {
                 let now = Some(Shown::read(&workspace, cx));
-                if now != seen {
-                    seen = now;
+                if *seen_ws.borrow() != now {
+                    *seen_ws.borrow_mut() = now;
+                    cx.notify();
+                }
+            })
+            .detach();
+            let ws_for_composer = workspace.clone();
+            cx.observe(&composer, move |_, _, cx| {
+                let now = Some(Shown::read(&ws_for_composer, cx));
+                if *seen.borrow() != now {
+                    *seen.borrow_mut() = now;
+                    ws_for_composer.read(cx).save_chat_drafts(cx);
                     cx.notify();
                 }
             })

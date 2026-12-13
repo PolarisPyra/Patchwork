@@ -163,6 +163,15 @@ pub(super) const COMMANDS: &[Command] = &[
         ToggleOutput
     ),
     cmd!(
+        "view.focusMode",
+        "Panel",
+        "Toggle focus mode",
+        Some("Hides the sidebar and bottom panel, then restores them when toggled off"),
+        Some("mod+alt+z"),
+        false,
+        ToggleFocusMode
+    ),
+    cmd!(
         "pane.splitRight",
         "Panes",
         "Split right",
@@ -352,6 +361,42 @@ pub(super) const COMMANDS: &[Command] = &[
         SwapPaneDown
     ),
     cmd!(
+        "pane.widen",
+        "Panes",
+        "Widen pane",
+        None,
+        None,
+        false,
+        WidenPane
+    ),
+    cmd!(
+        "pane.narrow",
+        "Panes",
+        "Narrow pane",
+        None,
+        None,
+        false,
+        NarrowPane
+    ),
+    cmd!(
+        "pane.heighten",
+        "Panes",
+        "Increase pane height",
+        None,
+        None,
+        false,
+        HeightenPane
+    ),
+    cmd!(
+        "pane.shorten",
+        "Panes",
+        "Decrease pane height",
+        None,
+        None,
+        false,
+        ShortenPane
+    ),
+    cmd!(
         "pane.maximize",
         "Panes",
         "Maximize pane",
@@ -408,6 +453,24 @@ pub(super) const COMMANDS: &[Command] = &[
         Some("mod+f"),
         false,
         FindInChat
+    ),
+    cmd!(
+        "chat.previousTurn",
+        "Chat",
+        "Previous message",
+        Some("Scroll the chat to your previous message"),
+        Some("alt+shift+up"),
+        false,
+        PreviousTurn
+    ),
+    cmd!(
+        "chat.nextTurn",
+        "Chat",
+        "Next message",
+        Some("Scroll the chat to your next message"),
+        Some("alt+shift+down"),
+        false,
+        NextTurn
     ),
     cmd!(
         "chat.voice",

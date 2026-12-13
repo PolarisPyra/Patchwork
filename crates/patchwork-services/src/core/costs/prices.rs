@@ -167,6 +167,11 @@ pub(super) fn reply_tally(usage: &TokenUsage, model: Option<&str>) -> Tally {
         t.output_cost = want * t.output as f64 / tokens;
     } else {
         t.unpriced = t.tokens();
+        t.unpriced_input = t.input;
+        t.unpriced_read = t.cache_read;
+        t.unpriced_write = t.cache_write;
+        t.unpriced_output = t.output;
+        t.unpriced_subagent = usage.subagent_tokens.min(t.unpriced);
     }
     t.subagent_tokens = usage.subagent_tokens.min(t.tokens());
     // The subagents' share of the cost: as reported, else by their share of the tokens.

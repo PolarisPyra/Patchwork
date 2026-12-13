@@ -56,6 +56,27 @@ impl Split {
 }
 
 impl Node {
+    pub(super) fn resize(&mut self, target: PaneId, axis: Axis, step: f32) -> Option<bool> {
+        let Self::Split(split) = self else {
+            return (self.first() == target).then_some(false);
+        };
+        for (index, part) in split.parts.iter_mut().enumerate() {
+            let Some(resized) = part.resize(target, axis, step) else {
+                continue;
+            };
+            if resized || split.axis != axis {
+                return Some(resized);
+            }
+            if index + 1 < split.sizes.len() {
+                split.nudge_line(index, step);
+            } else if index > 0 {
+                split.nudge_line(index - 1, -step);
+            }
+            return Some(true);
+        }
+        None
+    }
+
     /// The first pane, in reading order.
     pub fn first(&self) -> PaneId {
         match self {

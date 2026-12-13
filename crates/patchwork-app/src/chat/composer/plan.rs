@@ -16,7 +16,7 @@ use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
-use patchwork_ui::{Theme, fs_sm, fs_xs};
+use patchwork_ui::{Theme, fs_sm, fs_xs, line_height};
 
 use super::draft::Composer;
 
@@ -162,7 +162,7 @@ impl Composer {
                     .items_center()
                     .gap_1()
                     .text_size(px(fs_xs()))
-                    .line_height(px(16.))
+                    .line_height(px(line_height(fs_xs())))
                     .whitespace_nowrap()
                     .child(icon(IconName::ListChecks, 13.).flex_none())
                     .child(format!("{done}/{}", steps.len())),

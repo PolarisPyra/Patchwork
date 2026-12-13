@@ -66,6 +66,7 @@ impl Drop for Audio {
 pub(crate) enum Job {
     Install(Vec<super::models::Pack>),
     Test,
+    Dictate,
     Read(String),
     Typed,
     Conversation,
@@ -96,7 +97,7 @@ impl Audio {
                         worker.read_reply(&voice, &mut rx)
                     }),
                     Job::Conversation => worker.run(&mut rx, None),
-                    Job::Test => worker.test(),
+                    Job::Test | Job::Dictate => worker.transcribe(),
                 };
                 if let Err(error) = outcome {
                     log::warn!("voice failed: {error:#}");
@@ -243,7 +244,7 @@ impl Worker {
         Ok(())
     }
 
-    fn test(&self) -> Result<()> {
+    fn transcribe(&self) -> Result<()> {
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.stop, &self.tx)?;
         if let Some(text) = self.listen(&recognizer, self.microphone()?)? {
             self.tx.send(Event::Transcript(text))?;

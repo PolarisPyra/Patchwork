@@ -12,6 +12,8 @@ actions!(
         TogglePalette,
         NewChat,
         FindInChat,
+        PreviousTurn,
+        NextTurn,
         ToggleVoice,
         CloseChatTab,
         OpenSettings,
@@ -23,6 +25,7 @@ actions!(
         NewTerminal,
         TogglePanel,
         ToggleOutput,
+        ToggleFocusMode,
         OpenGitLog,
         DeleteChat,
         GoBack,
@@ -49,6 +52,10 @@ actions!(
         SwapPaneRight,
         SwapPaneUp,
         SwapPaneDown,
+        WidenPane,
+        NarrowPane,
+        HeightenPane,
+        ShortenPane,
         MaximizePane
     ]
 );
