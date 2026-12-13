@@ -8,13 +8,64 @@ use gpui::{FontWeight, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Message;
 use patchwork_ui::text::highlight::file_label;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_lg, fs_sm, radius_lg, tabular_figures};
+use patchwork_ui::{Theme, fs_lg, fs_sm, tabular_figures};
 use patchwork_ui::text::{base_name, dir_name};
 use patchwork_ui::icons::icon;
 use super::diff::Review;
 use super::open_file::{Canvas, CanvasTab};
 
 impl Canvas {
+    fn file_navigation(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let git = patchwork_client::GitModel::read(cx);
+        let files = &git.changes;
+        if files.len() < 2
+            || git.git_root.as_deref() != Some(self.root.as_str())
+            || self.message.is_some()
+            || self.since.is_some()
+            || self.revision.is_some()
+            || self.side != patchwork_client::local::core::source_control::DiffSide::All
+            || !matches!(self.tab, CanvasTab::Diff | CanvasTab::Code)
+        {
+            return None;
+        }
+        let path = self.path.as_ref()?;
+        let index = files.iter().position(|file| &file.path == path)?;
+        let button = |id: &'static str, icon, label: &'static str, target: usize| {
+            use gpui::component::Disableable as _;
+            let destination = files[target].path.clone();
+            patchwork_ui::button(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .accessibility_label(label)
+                .tooltip(format!("{label}: {destination}"))
+                .disabled(self.draft.is_some() || self.editing.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.draft.is_none() && this.editing.is_none() {
+                        this.host.open_change(&this.root, &destination, window, cx);
+                    }
+                }))
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .child(button(
+                    "previous-file",
+                    IconName::CaretLeft,
+                    "Previous changed file",
+                    (index + files.len() - 1) % files.len(),
+                ))
+                .child(button(
+                    "next-file",
+                    IconName::CaretRight,
+                    "Next changed file",
+                    (index + 1) % files.len(),
+                )),
+        )
+    }
+
     pub(super) fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let name = self
             .path
@@ -43,20 +94,7 @@ impl Canvas {
             .flex_none()
             .py_3()
             .px_5()
-            .border_b_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .size_9()
-                    .rounded(px(radius_lg()))
-                    .bg(t.bg_accent_soft)
-                    .text_color(t.accent_text)
-                    .child(icon(IconName::Code, 18.)),
-            )
+            .children(self.file_navigation(cx))
             .child(
                 div()
                     .flex_1()

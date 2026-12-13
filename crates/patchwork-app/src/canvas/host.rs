@@ -10,6 +10,8 @@ use crate::canvas::Canvas;
 
 /// What the canvas reads from the window that holds it, as it is when the canvas draws.
 pub trait CanvasHost {
+    fn open_change(&self, root: &str, path: &str, window: &mut gpui::Window, cx: &mut App);
+
     /// The open chat's message `id`, as it is now.
     fn message(&self, id: &str, cx: &App) -> Option<Arc<Message>>;
 
