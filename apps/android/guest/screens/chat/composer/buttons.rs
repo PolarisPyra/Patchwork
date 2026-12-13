@@ -122,8 +122,9 @@ pub(super) fn model_chip(cx: &App) -> Option<Element> {
     let mut chip = row()
         .with_key("model")
         .h(DISC)
-        .pad_h(12.0)
-        .gap(6.0)
+        .pad_h(10.0)
+        .gap(5.0)
+        .shrink(1.0)
         .radius(DISC / 2.0)
         .bg(t.bg_selected_muted)
         .press(t.bg_hover)
@@ -132,11 +133,18 @@ pub(super) fn model_chip(cx: &App) -> Option<Element> {
         chip = chip.with_child(mark);
     }
     Some(
-        chip.with_child(text(name).size(fs_sm()).fg(t.text).lines(1).max_w(160.0))
-            .tap(|shell, cx| {
-                haptic(Haptic::VirtualKey, cx);
-                models::open(shell, cx);
-            }),
+        chip.with_child(
+            text(name)
+                .size(fs_sm())
+                .fg(t.text)
+                .lines(1)
+                .shrink(1.0)
+                .max_w(160.0),
+        )
+        .tap(|shell, cx| {
+            haptic(Haptic::VirtualKey, cx);
+            models::open(shell, cx);
+        }),
     )
 }
 
@@ -151,8 +159,9 @@ pub(super) fn effort_chip(cx: &App) -> Option<Element> {
         row()
             .with_key("effort")
             .h(DISC)
-            .pad_h(12.0)
-            .gap(6.0)
+            .pad_h(10.0)
+            .gap(5.0)
+            .max_w(120.0)
             .radius(DISC / 2.0)
             .bg(t.bg_selected_muted)
             .press(t.bg_hover)
@@ -163,7 +172,7 @@ pub(super) fn effort_chip(cx: &App) -> Option<Element> {
                     .size(fs_sm())
                     .fg(t.text)
                     .lines(1)
-                    .max_w(120.0),
+                    .shrink(1.0),
             )
             .tap(|shell, cx| {
                 if gate(shell, "change effort", Features::EFFORT, cx) {

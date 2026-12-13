@@ -324,6 +324,9 @@ pub enum RepoAction {
         hash: String,
         hard: bool,
     },
+    Snapshot {
+        name: String,
+    },
     Stash {
         message: String,
         untracked: bool,

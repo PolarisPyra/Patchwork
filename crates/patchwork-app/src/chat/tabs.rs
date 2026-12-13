@@ -111,6 +111,7 @@ impl Workspace {
             return;
         };
         pane.tabs.remove(at);
+        pane.pinned.remove(id);
         let closed = id.to_owned();
         if pane.shown.as_deref() == Some(id) {
             pane.shown.clone_from(&next);
@@ -208,6 +209,7 @@ pub fn tab_strip(
     let (focused, alone) = (layout.focused == pane, layout.panes.len() == 1);
     let corner = layout.maximized.unwrap_or_else(|| layout.root.top_right()) == pane;
     let ids = &layout.pane(pane)?.tabs;
+    let pinned_tabs = &layout.pane(pane)?.pinned;
     let chats = Arc::clone(&AppState::get(cx).chats);
     let project = layout
         .pane(pane)
@@ -249,7 +251,8 @@ pub fn tab_strip(
             let drop_here =
                 cx.has_active_drag() && w.tab_drop_before.as_deref() == Some(chat.id.as_str());
             let on = selected == Some(i);
-            tab(chat, (on, drop_here), (i, count), &pressed, t, cx)
+            let pinned = pinned_tabs.contains(&chat.id);
+            tab(chat, (on, drop_here, pinned), (i, count), &pressed, t, cx)
         }))
         .when(broadcast || corner, |bar| {
             bar.suffix(
@@ -366,7 +369,7 @@ fn restore_button(cx: &mut Context<Workspace>) -> impl IntoElement {
 /// before it; `i` of `count` is its place.
 fn tab(
     chat: &Chat,
-    (on, drop_here): (bool, bool),
+    (on, drop_here, pinned): (bool, bool, bool),
     (i, count): (usize, usize),
     pressed: &Rc<RefCell<Option<String>>>,
     t: &Theme,
@@ -430,36 +433,55 @@ fn tab(
                 .w_0p5()
                 .when(drop_here, |l| l.bg(accent)),
         );
-    // Shown on the open tab, and on another while the pointer is over it, at one place so the
-    // tab keeps its width.
-    let close = patchwork_ui::button(SharedString::from(format!("chat-tab-close-{}", chat.id)))
-        .ghost()
-        .xsmall()
-        .icon(IconName::X)
-        .tooltip("Close tab")
-        .accessibility_label(format!("Close tab {title}"))
-        // Into the title's 12px end padding, as the mark is at its start, to leave the
-        // title more of the tab.
-        .ml(px(-8.))
-        .mr_1()
-        .when(!on, |b| {
-            b.opacity(0.)
-                .group_hover("chat-tab", |s| s.opacity(1.))
-                .focus(|s| s.opacity(1.))
-        })
-        .on_click(cx.listener(move |w, _, _, cx| {
-            cx.stop_propagation();
-            w.close_tab(&close_id, cx);
-        }));
+    let middle_close_id = chat.id.clone();
+    let suffix = if pinned {
+        patchwork_ui::button(SharedString::from(format!("chat-tab-unpin-{}", chat.id)))
+            .ghost()
+            .xsmall()
+            .icon(IconName::PushPinFill)
+            .tooltip("Unpin tab")
+            .accessibility_label(format!("Unpin tab {title}"))
+            .ml(px(-8.))
+            .mr_1()
+            .on_click(cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                w.set_tab_pinned(&close_id, false, cx);
+            }))
+    } else {
+        patchwork_ui::button(SharedString::from(format!("chat-tab-close-{}", chat.id)))
+            .ghost()
+            .xsmall()
+            .icon(IconName::X)
+            .tooltip("Close tab")
+            .accessibility_label(format!("Close tab {title}"))
+            .ml(px(-8.))
+            .mr_1()
+            .when(!on, |b| {
+                b.opacity(0.)
+                    .group_hover("chat-tab", |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
+            })
+            .on_click(cx.listener(move |w, _, _, cx| {
+                cx.stop_propagation();
+                w.close_tab(&close_id, cx);
+            }))
+    };
     Tab::new()
         .cursor_pointer()
         .label(title.clone())
         .aria_label(format!("{title}, tab {} of {count}", i + 1))
         .prefix(lead)
-        .suffix(close)
+        .suffix(suffix)
         .group("chat-tab")
-        // The strip's menu opens for the chat: the press goes on to the strip, which asks the
-        // window for the menu of the tab it finds here.
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |w, _, _, cx| {
+                if !pinned {
+                    cx.stop_propagation();
+                    w.close_tab(&middle_close_id, cx);
+                }
+            }),
+        )
         .on_mouse_down(MouseButton::Right, move |_, _, _| {
             pressed.replace(Some(menu_id.clone()));
         })

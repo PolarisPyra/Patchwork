@@ -3,40 +3,31 @@
 use crate::window::Workspace;
 use crate::chat::transcript::reply::approvals::code_block;
 use crate::chat::transcript::reply::approvals::shown_pattern;
-use crate::chat::transcript::reply::approvals::AllowChoice;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{Anchor, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use patchwork_client::local::core::permissions::PermissionScope;
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::logos::agent_label;
 use patchwork_ui::{Choice, fill_menu, font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
 
 impl Workspace {
-    /// The first request waiting, with Deny and Allow. Allow can also save a rule for the
-    /// chat's project (or chats) or for everywhere, and offers the choice made last for the
-    /// same kind of request.
     pub(crate) fn approval_banner(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         let pending = self.pending_permissions();
         let a = (*pending.first()?).clone();
         let t = *theme(cx);
         let can_save = !a.suggestions.is_empty();
-        let scope_name = self.chat_scope(cx).1;
-        let agent = self
-            .chat
-            .as_ref()
-            .map_or("Agent", |chat| agent_label(chat.agent));
+        let chat = self.chat.as_ref()?;
+        let (scope, scope_name) = self.chat_scope(cx);
+        let source = format!("{} · {scope_name}", agent_label(chat.agent));
         let always_choices = [
-            (AllowChoice::Local, format!("Always allow in {scope_name}")),
+            (scope, format!("Always allow in {scope_name}")),
             (
-                AllowChoice::Everywhere,
+                PermissionScope::Everywhere,
                 "Always allow everywhere".to_string(),
             ),
         ];
-        let saved = a
-            .kind
-            .and_then(|k| self.allow_choices.get(&k).copied())
-            .unwrap_or(AllowChoice::Once);
         let patterns = a
             .suggestions
             .iter()
@@ -44,10 +35,10 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join(", ");
         let (deny_id, allow_id) = (a.id.clone(), a.id.clone());
-        let kind = a.kind;
+        let (deny_chat, allow_chat) = (chat.id.clone(), chat.id.clone());
 
         let btn = |id: &str, label: SharedString| {
-            patchwork_ui::button(SharedString::from(id.to_string()))
+            patchwork_ui::button(SharedString::from(format!("{id}-{}-{}", chat.id, a.id)))
                 .accessibility_label(label.clone())
                 .tab_stop(false)
                 .h_7()
@@ -61,7 +52,7 @@ impl Workspace {
             .bg(t.bg_editor)
             .text_color(t.text)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.respond_permission(&deny_id, false, None, cx);
+                this.respond_permission(&deny_chat, &deny_id, false, None, cx);
             }));
         let allow = btn("approval-allow", "Allow once".into())
             .primary()
@@ -69,7 +60,7 @@ impl Workspace {
             .bg(t.accent)
             .text_color(t.text_on_accent)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.allow(&allow_id, kind, AllowChoice::Once, cx);
+                this.respond_permission(&allow_chat, &allow_id, true, None, cx);
             }));
         let more = can_save.then(|| {
             let this = cx.entity().downgrade();
@@ -77,13 +68,22 @@ impl Workspace {
             let items: Vec<Choice> = always_choices
                 .iter()
                 .map(|(choice, label)| {
-                    let (choice, label, patterns) = (*choice, label.clone(), patterns.clone());
+                    let (choice, label, patterns) =
+                        (choice.clone(), label.clone(), patterns.clone());
                     let (this, approval_id) = (this.clone(), approval_id.clone());
+                    let chat_id = chat.id.clone();
                     let shown = label.clone();
                     Choice::new(label, move |_, cx| {
-                        let _ = this.update(cx, |w, cx| w.allow(&approval_id, kind, choice, cx));
+                        let _ = this.update(cx, |w, cx| {
+                            w.respond_permission(
+                                &chat_id,
+                                &approval_id,
+                                true,
+                                Some(choice.clone()),
+                                cx,
+                            );
+                        });
                     })
-                    .radio(choice == saved)
                     .body(move |_, _| {
                         div()
                             .flex()
@@ -94,7 +94,7 @@ impl Workspace {
                             .child(
                                 div()
                                     .max_w(px(360.))
-                                    .truncate()
+                                    .whitespace_normal()
                                     .font_family(font_mono())
                                     .text_size(px(fs_xs()))
                                     .text_color(subtle)
@@ -131,16 +131,17 @@ impl Workspace {
 
         Some(
             div()
-                .id("approval-request")
+                .id(SharedString::from(format!(
+                    "approval-request-{}-{}",
+                    chat.id, a.id
+                )))
                 .role(Role::Group)
-                .aria_label("Approval request")
+                .aria_label(format!("Approval request from {source}"))
                 .mb_1p5()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .rounded(px(radius()))
-                .border_1()
-                .border_color(t.warning)
                 .bg(t.bg_panel)
                 .p_2p5()
                 .text_size(px(fs_sm()))
@@ -159,13 +160,6 @@ impl Workspace {
                                 .text_color(t.text)
                                 .child(a.title.clone()),
                         )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(fs_xs()))
-                                .text_color(t.text_muted)
-                                .child(format!("{agent} · {scope_name}")),
-                        )
                         .when(pending.len() > 1, |row| {
                             row.child(
                                 div()
@@ -176,6 +170,7 @@ impl Workspace {
                             )
                         }),
                 )
+                .child(div().text_color(t.text_muted).child(source))
                 .when(!a.detail.is_empty(), |c| {
                     c.child(
                         div()
