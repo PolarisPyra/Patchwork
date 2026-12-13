@@ -25,6 +25,7 @@ pub struct Shell {
     pub id: u32,
     attachment: u32,
     /// The shell's file name, such as "zsh".
+    pub(crate) default_name: String,
     pub name: String,
     /// The SSH host it runs on, or None for this computer.
     pub host: Option<String>,
@@ -258,6 +259,7 @@ impl Dock {
                         if let Some(shell) = this.shells.iter_mut().find(|s| s.id == id) {
                             shell.task = true;
                             if let Some(name) = name {
+                                shell.default_name.clone_from(&name);
                                 shell.name = name;
                             }
                         }
@@ -387,6 +389,7 @@ impl Dock {
         self.shells.push(Shell {
             id,
             attachment,
+            default_name: attached.info.name.clone(),
             name: attached.info.name,
             host: attached.info.host,
             cwd: attached.info.cwd,
@@ -417,7 +420,7 @@ impl Dock {
                     if code != 0 && shell.exit_code.is_none() =>
                 {
                     shell.exit_code = Some(code);
-                    let text = exit_text(&shell.name, code);
+                    let text = exit_text(&shell.default_name, code);
                     shell.process(text.as_bytes());
                 }
                 TerminalFrame::Exit { .. } => {
