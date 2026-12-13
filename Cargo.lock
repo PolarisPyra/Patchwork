@@ -5636,6 +5636,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "indexmap",
  "log",
  "mimalloc",
  "nnnoiseless",
