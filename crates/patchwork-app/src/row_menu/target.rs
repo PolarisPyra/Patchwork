@@ -40,6 +40,8 @@ pub(super) enum Act {
     OpenInNewTab,
     /// Take the chat out of the tabs.
     CloseTab,
+    PinTab(bool),
+    ReopenTab,
     /// Show the chat in a new pane at this edge of the focused one.
     Split(crate::chat::panes::Zone),
     /// Close the chat's other tabs in its pane.
