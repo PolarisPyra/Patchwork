@@ -5637,7 +5637,6 @@ dependencies = [
  "gpui-kit",
  "image",
  "log",
- "mimalloc",
  "nnnoiseless",
  "patchwork-client",
  "patchwork-domain",

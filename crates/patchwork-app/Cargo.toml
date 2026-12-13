@@ -38,8 +38,5 @@ serde = { workspace = true, default-features = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }
 vt100 = { workspace = true, default-features = true }
 zeroize = { workspace = true, default-features = true }
-# The global allocator: it is faster than the system one on the allocation-heavy paths of
-# layout and text shaping.
-mimalloc = { workspace = true, default-features = true }
 [lints]
 workspace = true
