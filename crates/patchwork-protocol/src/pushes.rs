@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::DesktopUpdate;
 use crate::chats::Chat;
 use crate::messages::{Message, Part};
 
@@ -19,6 +20,8 @@ pub enum Push {
     MessageDeleted(MessageGone),
     /// `chat.deleted`: a chat was deleted.
     ChatDeleted(ChatGone),
+    /// `update.changed`: where updating Patchwork on the computer stands changed.
+    UpdateChanged(DesktopUpdate),
 }
 
 impl Push {
@@ -31,6 +34,7 @@ impl Push {
             Self::MessageAppended(_) => "message.appended",
             Self::MessageDeleted(_) => "message.deleted",
             Self::ChatDeleted(_) => "chat.deleted",
+            Self::UpdateChanged(_) => "update.changed",
         }
     }
 
@@ -46,6 +50,7 @@ impl Push {
             Self::MessageAppended(appended) => serde_json::to_value(appended),
             Self::MessageDeleted(gone) => serde_json::to_value(gone),
             Self::ChatDeleted(gone) => serde_json::to_value(gone),
+            Self::UpdateChanged(update) => serde_json::to_value(update),
         }
     }
 
@@ -61,6 +66,7 @@ impl Push {
             Self::MessageAppended(appended) => serde_json::to_string(appended),
             Self::MessageDeleted(gone) => serde_json::to_string(gone),
             Self::ChatDeleted(gone) => serde_json::to_string(gone),
+            Self::UpdateChanged(update) => serde_json::to_string(update),
         }
     }
 
@@ -78,6 +84,7 @@ impl Push {
             "message.appended" => Self::MessageAppended(serde_json::from_str(data)?),
             "message.deleted" => Self::MessageDeleted(serde_json::from_str(data)?),
             "chat.deleted" => Self::ChatDeleted(serde_json::from_str(data)?),
+            "update.changed" => Self::UpdateChanged(serde_json::from_str(data)?),
             _ => return Ok(None),
         }))
     }

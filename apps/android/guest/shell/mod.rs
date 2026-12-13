@@ -91,6 +91,7 @@ pub struct Shell {
     resuming: bool,
     paired: bool,
     haptics: Option<HapticState>,
+    announced: Option<String>,
     dirty: bool,
     bars: String,
     back: Option<bool>,
@@ -137,6 +138,7 @@ impl Shell {
             resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
             paired: false,
             haptics: None,
+            announced: None,
             dirty: true,
             bars: String::new(),
             back: None,
@@ -170,11 +172,27 @@ impl Shell {
         }
         if paired {
             self.update_haptics(cx);
+            self.announce_update(cx);
         }
         self.screens
             .approvals
             .prune(&Session::get(cx).approvals.list);
         self.refresh();
+    }
+
+    fn announce_update(&mut self, cx: &mut Cx<'_>) {
+        let Some(version) = screens::settings::offered_update(cx) else {
+            return;
+        };
+        if self.announced.as_deref() == Some(version.as_str()) {
+            return;
+        }
+        self.toast(
+            format!("Patchwork {version} is available. Update it in Settings"),
+            None,
+            cx,
+        );
+        self.announced = Some(version);
     }
 
     fn update_haptics(&mut self, cx: &mut Cx<'_>) {

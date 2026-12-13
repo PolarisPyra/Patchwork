@@ -154,18 +154,36 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
         .with_child(row().w(20.0).h(20.0).radius(10.0).bg(knob))
 }
 
-/// A compact accent button labeled `words`, sized to sit under a row's text.
-pub(super) fn inline_button(words: &str, t: &Theme) -> Element {
+/// A row titled `title` over one line: `version`, then `detail` in `detail_ink`.
+pub(super) fn version_item(
+    title: &str,
+    version: &str,
+    detail: &str,
+    detail_ink: Hsla,
+    t: &Theme,
+) -> Element {
     row()
-        .h(TOUCH)
+        .min_h(56.0)
         .pad_h(14.0)
-        .justify("center")
+        .pad_v(10.0)
         .align("center")
-        .radius(CONTROL_RADIUS)
-        .bg(t.accent)
-        .press(t.accent_hover)
-        .label(words)
-        .with_child(text(words).size(fs_sm()).bold().fg(t.text_on_accent))
+        .label(&format!("{title}, {version}, {detail}"))
+        .with_child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .with_child(text(title).size(fs_md()).fg(t.text).lines(2))
+                .with_child(
+                    row()
+                        .with_child(
+                            text(format!("{version} \u{b7} "))
+                                .size(fs_sm())
+                                .fg(t.text_muted)
+                                .lines(1),
+                        )
+                        .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
+                ),
+        )
 }
 
 /// A button of words alone, in `ink`.

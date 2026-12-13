@@ -123,6 +123,13 @@ pub(crate) fn show(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.refresh();
 }
 
+/// The version of this app a release offers to update to, if any.
+pub(crate) fn offered_update(cx: &App) -> Option<String> {
+    status::Update::now(cx)
+        .release()
+        .map(|release| release.version.clone())
+}
+
 /// What Settings follows besides the session: how an install of this app is going.
 pub(crate) fn subscribe(cx: &mut Cx<'_>) -> Vec<gpui::Subscription> {
     vec![

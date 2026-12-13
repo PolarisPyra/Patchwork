@@ -128,7 +128,7 @@ impl Order {
             Push::MessageUpserted(message) => self.is_behind_messages(at, &message.chat_id),
             Push::MessageAppended(appended) => self.is_behind_messages(at, &appended.chat_id),
             // Something gone stays gone, whichever came first.
-            Push::ChatDeleted(_) | Push::MessageDeleted(_) => false,
+            Push::ChatDeleted(_) | Push::MessageDeleted(_) | Push::UpdateChanged(_) => false,
         }
     }
 
@@ -757,6 +757,10 @@ impl Session {
             Push::MessageDeleted(gone) => {
                 self.messages.remove(&gone.id);
                 self.approvals.forget_message(&gone.id);
+            }
+            Push::UpdateChanged(update) => {
+                self.desktop_update_error = None;
+                self.desktop_update = Some(update);
             }
         }
     }

@@ -59,6 +59,7 @@ pub fn notes(version: &str, body: &str) -> ReleaseNotes {
 /// signature before it publishes.
 const SIGNING_KEY: &str = "RWRXprrQ+eDX1VTXegp1CNjQ85EUGvB2gw6QQR/8pzPzVHjoIsayrxzc";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// The latest release, in the shape of GitHub's release API. The Release workflow publishes it.
@@ -179,6 +180,21 @@ fn agent(timeout: Duration) -> ureq::Agent {
 /// The signature covers the whole of latest.json: its version, the versions it withdraws, and
 /// each file's checksum. Without it, whoever could change that file could name an older signed
 /// build as the newest, or withdraw the running one.
+/// The tag of the latest release, read from where its page redirects, which costs one small
+/// request and changes the moment a release is published. Blocks.
+pub(super) fn latest_tag() -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(PROBE_TIMEOUT))
+        .user_agent(format!("Patchwork/{}", crate::platform::VERSION))
+        .max_redirects(0)
+        .build()
+        .into();
+    let response = agent.head(RELEASES_URL).call().ok()?;
+    let location = response.headers().get("location")?.to_str().ok()?;
+    let (_, tag) = location.rsplit_once("/tag/")?;
+    Some(tag.to_string()).filter(|tag| !tag.is_empty())
+}
+
 pub(super) fn latest() -> Result<Release, Error> {
     let agent = agent(CHECK_TIMEOUT);
     let fetch = |url: &str| {

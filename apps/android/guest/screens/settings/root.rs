@@ -8,8 +8,9 @@ use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
 use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, haptic, install};
 use patchwork_domain::themes::TextSize;
+use patchwork_protocol::app::DesktopUpdateState;
 
-use super::kit::{group, inline_button, ink, item_with_action, link, plain, switch};
+use super::kit::{group, ink, link, plain, switch, version_item};
 use super::status::{
     Tone, Update, about_detail, about_tone, desktop_action, desktop_detail, explain,
     version_copy_text,
@@ -341,7 +342,7 @@ fn haptics_row(cx: &App, t: &Theme) -> Element {
         })
 }
 
-/// Patchwork on the computer and updating it from here.
+/// Patchwork on the computer, which a tap updates when it can.
 fn desktop_row(cx: &App, t: &Theme) -> Element {
     let session = Session::get(cx);
     let version = session.server.as_ref().map(|server| server.version.clone());
@@ -349,75 +350,66 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
     let (detail, tone, action) = match &session.desktop_update {
         Some(update) => {
             let (detail, tone) = desktop_detail(&update.state, update.can_install, error);
-            (
-                detail,
-                tone,
-                desktop_action(&update.state, update.can_install),
-            )
+            let action = desktop_action(&update.state, update.can_install);
+            let detail = match (&update.state, action) {
+                (DesktopUpdateState::Available { version }, Some(_)) => {
+                    format!("Update to {version}")
+                }
+                _ => detail,
+            };
+            (detail, tone, action)
         }
         None => match error {
             Some(error) => (error.to_string(), Tone::Danger, None),
             None => ("Checking for updates".to_string(), Tone::Muted, None),
         },
     };
-    let button = action.map(|words| {
-        inline_button(words, t).tap(|_, cx| {
+    let version = version.unwrap_or_else(|| "\u{2026}".to_string());
+    let item = version_item(
+        "Patchwork on your computer",
+        &version,
+        &detail,
+        ink(tone, t),
+        t,
+    );
+    match action {
+        Some(_) => item.press(t.bg_hover).tap(|_, cx| {
             haptic(Haptic::Confirm, cx);
             Session::install_desktop_update(cx);
-        })
-    });
-    let version = version.unwrap_or_else(|| "\u{2026}".to_string());
-    item_with_action(
-        None,
-        "Patchwork on your computer",
-        version_lines(version, detail, tone, t),
-        button,
-        Vec::new(),
-        t,
-    )
+        }),
+        None => item,
+    }
 }
 
-/// This app's version and its update.
+/// This app's version, which a tap updates when a release is offered.
 fn version_row(cx: &App, t: &Theme) -> Element {
     let update = Update::now(cx);
     let progress = install::state(cx);
-    let detail = about_detail(&update, progress.as_ref());
-    let tone = about_tone(&update, progress.as_ref());
     let busy = install::busy(progress.as_ref());
-    let release = update.release().filter(|_| !busy).map(|release| {
-        let words = if matches!(progress, Some(install::Progress::Failed(_))) {
-            "Try again"
-        } else {
-            "Update"
-        };
-        let url = release.download_url.clone();
-        inline_button(words, t).tap(move |_, cx| {
-            haptic(Haptic::Confirm, cx);
-            install::start(&url, cx);
-        })
-    });
+    let failed = matches!(progress, Some(install::Progress::Failed(_)));
+    let release = update.release().filter(|_| !busy);
+    let (detail, tone) = match release {
+        Some(release) if !failed => (format!("Update to {}", release.version), Tone::Accent),
+        _ => (
+            about_detail(&update, progress.as_ref()),
+            about_tone(&update, progress.as_ref()),
+        ),
+    };
     let shown = if DEV_BUILD {
         format!("{VERSION} \u{b7} Dev build")
     } else {
         VERSION.to_string()
     };
-    item_with_action(
-        None,
-        "Patchwork for Android",
-        version_lines(shown, detail, tone, t),
-        release,
-        Vec::new(),
-        t,
-    )
-}
-
-/// `version` and `detail` on one muted line, or `detail` on its own line in `tone` when it
-/// asks for attention.
-fn version_lines(version: String, detail: String, tone: Tone, t: &Theme) -> Vec<(String, Hsla)> {
-    if tone == Tone::Muted {
-        vec![(format!("{version} \u{b7} {detail}"), t.text_muted)]
-    } else {
-        vec![(version, t.text_muted), (detail, ink(tone, t))]
+    let item = version_item("Patchwork for Android", &shown, &detail, ink(tone, t), t);
+    match release {
+        Some(release) => {
+            let url = release.download_url.clone();
+            item.press(t.bg_hover).tap(move |_, cx| {
+                haptic(Haptic::Confirm, cx);
+                install::start(&url, cx);
+            })
+        }
+        None => item,
     }
 }
 
