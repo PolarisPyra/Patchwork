@@ -163,6 +163,15 @@ pub(super) const COMMANDS: &[Command] = &[
         ToggleOutput
     ),
     cmd!(
+        "view.focusMode",
+        "Panel",
+        "Toggle focus mode",
+        Some("Hides the sidebar and bottom panel, then restores them when toggled off"),
+        Some("mod+alt+z"),
+        false,
+        ToggleFocusMode
+    ),
+    cmd!(
         "pane.splitRight",
         "Panes",
         "Split right",

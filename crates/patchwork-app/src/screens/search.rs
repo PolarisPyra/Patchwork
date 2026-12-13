@@ -66,6 +66,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        "Toggle focus mode".into(),
+        key_label(&w.core, "view.focusMode"),
+        Action::Command("view.focusMode"),
+    ));
+    items.push(item(
+        "Actions",
         "Toggle theme".into(),
         None,
         Action::ToggleTheme,

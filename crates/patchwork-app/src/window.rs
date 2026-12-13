@@ -25,6 +25,12 @@ use crate::panels::dock as place;
 
 pub use crate::sidebar::SIDEBAR_WIDTH;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FocusRestore {
+    pub(crate) view: Option<View>,
+    pub(crate) dock_tab: Option<crate::dock::DockTab>,
+}
+
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
@@ -83,6 +89,7 @@ pub struct Workspace {
     pub(crate) shown_error: Option<String>,
     /// The update the update notification shows, so it is pushed once and taken down after.
     pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
+    pub(crate) focus_restore: Option<FocusRestore>,
 }
 
 impl Workspace {
@@ -175,6 +182,7 @@ impl Workspace {
             context_menu: None,
             shown_error: None,
             shown_update: None,
+            focus_restore: None,
         };
         this.restore_layouts();
         let last = this
