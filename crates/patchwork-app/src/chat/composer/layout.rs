@@ -14,7 +14,7 @@ use gpui::{
 use gpui::component::menu::ContextMenuExt as _;
 use patchwork_ui::editor::{Paste, TextArea};
 use gpui::component::scroll::ScrollableElement as _;
-use patchwork_ui::{fs_lg, fs_xs, theme};
+use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
 
 use super::draft::{Composer, PLACEHOLDER};
@@ -30,14 +30,9 @@ use super::workspace_row::WorkspaceState;
 use patchwork_ui::chat::attachment_chip;
 use crate::chat::host::ChatEvent;
 
-/// The height of a line of the draft: the web's 15px at `leading-[1.45]`.
-const LINE: f32 = 22.;
-/// The widest the composer grows, as the web's `max-w-[760px]`.
 pub(crate) const MAX_W: f32 = 760.;
 const CHIP_ENTER: Duration = Duration::from_millis(180);
 const CHIP_RISE: f32 = 6.;
-const COMPOSER_RADIUS: f32 = 16.;
-const GOAL_RADIUS: f32 = COMPOSER_RADIUS - 1.;
 const GOAL_SEGMENTS: usize = 96;
 const GOAL_CURVE_STEPS: usize = 8;
 const GOAL_LAP: f32 = 8.;
@@ -50,7 +45,7 @@ fn goal_edge(bounds: Bounds<Pixels>, distance: f32) -> Point<Pixels> {
     let y = f32::from(bounds.origin.y) + 1.;
     let width = (f32::from(bounds.size.width) - 2.).max(0.);
     let height = (f32::from(bounds.size.height) - 2.).max(0.);
-    let radius = GOAL_RADIUS.min(width / 2.).min(height / 2.);
+    let radius = (radius_xl() - 1.).max(0.).min(width / 2.).min(height / 2.);
     let horizontal = width - 2. * radius;
     let vertical = height - 2. * radius;
     let arc = std::f32::consts::FRAC_PI_2 * radius;
@@ -466,12 +461,14 @@ impl Composer {
                 .filter(|_| empty)
                 .map(|_| self.offer_bubble(&t, cx)),
         };
+        let card_radius = radius_xl();
+        let draft_size = fs_lg();
         let card = div()
             .relative()
             .flex()
             .flex_col()
             .cursor_text()
-            .rounded(px(COMPOSER_RADIUS))
+            .rounded(px(card_radius))
             .border_1()
             .border_color(if focused {
                 t.border_strong
@@ -500,8 +497,8 @@ impl Composer {
                             .px_3()
                             .pt_2p5()
                             .pb_0p5()
-                            .text_size(px(fs_lg()))
-                            .line_height(px(LINE))
+                            .text_size(px(draft_size))
+                            .line_height(px(line_height(draft_size)))
                             // The field is only as tall as its text; a right-click on the box around it
                             // opens the field's Edit menu too.
                             .on_mouse_down(MouseButton::Right, {
@@ -525,7 +522,7 @@ impl Composer {
             .relative()
             .flex()
             .flex_col()
-            .rounded(px(20.))
+            .rounded(px(card_radius + 4.))
             .border_1()
             .border_color(t.text.opacity(0.055))
             .bg(t.bg_editor.opacity(0.82))
@@ -607,7 +604,7 @@ impl Composer {
                 .flex()
                 .min_w_0()
                 .text_size(px(fs_xs()))
-                .line_height(px(16.))
+                .line_height(px(line_height(fs_xs())))
                 .child(usage)
         });
         div()
