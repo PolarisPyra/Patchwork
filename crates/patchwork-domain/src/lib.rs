@@ -17,3 +17,4 @@ pub mod provider;
 pub mod secrets;
 pub mod terminal;
 pub mod themes;
+pub mod workflows;
