@@ -71,6 +71,7 @@ pub(super) enum Act {
     Favorite(bool),
     Pin(bool),
     Granular,
+    CopyMarkdown,
     Export,
     OpenLogs,
     WorktreeTask,

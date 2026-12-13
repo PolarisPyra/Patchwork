@@ -25,6 +25,8 @@ pub enum Action {
     RunChecks(String),
     ActivityReplay,
     ChatBackground(String),
+    ExportChatMarkdown(String),
+    CopyChatMarkdown(String),
     ToggleTheme,
     OpenSettings,
     Setting(crate::settings::Hit),
