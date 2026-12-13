@@ -9,6 +9,7 @@ pub mod capability;
 pub mod chats;
 pub mod device;
 pub mod goal;
+pub mod handoff;
 pub mod import;
 pub mod logging;
 pub mod permissions;

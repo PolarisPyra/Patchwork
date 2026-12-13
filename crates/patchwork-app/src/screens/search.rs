@@ -57,6 +57,14 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
         ));
     }
     if let Some(chat) = chat.filter(|t| t.parent.is_none()) {
+        if !chat.messages.is_empty() {
+            items.push(item(
+                "Actions",
+                "Prepare task handoff…".into(),
+                None,
+                Action::PrepareHandoff,
+            ));
+        }
         items.push(item(
             "Actions",
             "Change this chat’s background".into(),

@@ -3,6 +3,7 @@
 pub(crate) mod add_project;
 pub(crate) mod credential;
 pub(crate) mod granular;
+pub(crate) mod handoff;
 pub(crate) mod interrupted;
 
 use std::sync::Arc;
