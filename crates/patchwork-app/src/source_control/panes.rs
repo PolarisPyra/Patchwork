@@ -164,7 +164,19 @@ impl ChangesView {
                                         .gap_1()
                                         .text_size(px(fs_sm()))
                                         .child(icon(caret, 12.))
-                                        .child(title),
+                                        .child(title)
+                                        .when(
+                                            title == "Changes" && !self.reviewed.is_empty(),
+                                            |row| {
+                                                row.child(div().text_color(t.text_muted).child(
+                                                    format!(
+                                                        "{} of {} reviewed",
+                                                        self.reviewed.len(),
+                                                        self.host.changes(cx).len()
+                                                    ),
+                                                ))
+                                            },
+                                        ),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if title == "Graph" {

@@ -196,6 +196,7 @@ pub struct ChangesView {
     pub(super) pr_busy: bool,
     pub(super) pr_error: Option<String>,
     pub undo_error: Option<String>,
+    pub(super) reviewed: HashSet<String>,
     /// The reply files that no longer exist.
     pub(super) missing: HashSet<String>,
     /// The menu that is open, by its key: the repository's, or a commit's actions or undo.
@@ -298,6 +299,7 @@ impl ChangesView {
             pr_busy: false,
             pr_error: None,
             undo_error: None,
+            reviewed: HashSet::new(),
             missing: HashSet::new(),
             menu_open: None,
             list: patchwork_ui::MeasuredList::new(gpui::px(200.)),
@@ -328,6 +330,31 @@ impl ChangesView {
         !self.host.changes(cx).is_empty()
     }
 
+    pub(crate) fn invalidate_reviews(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let count = self.reviewed.len();
+        if count == 0 {
+            return;
+        }
+        if paths.is_empty() {
+            self.reviewed.clear();
+        }
+        for path in paths {
+            if path == ".git/HEAD" || path.starts_with(".git/refs/heads/") {
+                self.reviewed.clear();
+                break;
+            }
+            if path == ".git/index" {
+                for file in self.host.changes(cx).iter().filter(|file| file.staged) {
+                    self.reviewed.remove(&file.path);
+                }
+            }
+            self.reviewed.remove(path);
+        }
+        if self.reviewed.len() != count {
+            cx.notify();
+        }
+    }
+
     /// Reads git's state again for `project`, shown at `root`: the graph always, and where the
     /// branch stands (which asks `gh` over the network) when `sync` is set or the folder changed.
     pub fn refresh(
@@ -338,7 +365,17 @@ impl ChangesView {
         cx: &mut Context<Self>,
     ) {
         let switched = root != self.root;
+        if !switched && !self.reviewed.is_empty() {
+            let current: HashSet<_> = self
+                .host
+                .changes(cx)
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect();
+            self.reviewed.retain(|path| current.contains(path.as_str()));
+        }
         if switched {
+            self.reviewed.clear();
             self.pages = 1;
             self.sync = None;
             self.commits.clear();
