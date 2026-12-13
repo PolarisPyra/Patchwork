@@ -583,6 +583,34 @@ fn jump_to_latest(
         next
     };
     let tokens = cx.theme().semantic_tokens();
+    let reduced = cx.reduce_motion();
+    let button = patchwork_ui::button("transcript-jump-to-latest")
+        .secondary()
+        .icon(IconName::ArrowDown)
+        .tooltip("Jump to latest")
+        .accessibility_label("Jump to latest")
+        .rounded(cx.theme().radius_full())
+        .border_1()
+        .border_color(tokens.colors.border)
+        .bg(tokens.colors.background)
+        .text_color(tokens.colors.foreground)
+        .on_click(cx.listener(|w, _, _, cx| {
+            w.transcript.list.jump_to_end();
+            cx.notify();
+        }));
+    let content = if reduced {
+        button.into_any_element()
+    } else {
+        div()
+            .relative()
+            .child(button)
+            .with_animation(
+                ("transcript-jump-in", seq),
+                Animation::new(JUMP_ENTER).with_easing(ease_out_quint()),
+                |el, d| el.opacity(d).top(px(8. * (1. - d))),
+            )
+            .into_any_element()
+    };
     Some(
         div()
             .absolute()
@@ -591,31 +619,7 @@ fn jump_to_latest(
             .bottom_4()
             .flex()
             .justify_center()
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        patchwork_ui::button("transcript-jump-to-latest")
-                            .secondary()
-                            .icon(IconName::ArrowDown)
-                            .tooltip("Jump to latest")
-                            .accessibility_label("Jump to latest")
-                            .rounded(cx.theme().radius_full())
-                            .border_1()
-                            .border_color(tokens.colors.border)
-                            .bg(tokens.colors.background)
-                            .text_color(tokens.colors.foreground)
-                            .on_click(cx.listener(|w, _, _, cx| {
-                                w.transcript.list.jump_to_end();
-                                cx.notify();
-                            })),
-                    )
-                    .with_animation(
-                        ("transcript-jump-in", seq),
-                        Animation::new(JUMP_ENTER).with_easing(ease_out_quint()),
-                        |el, d| el.opacity(d).top(px(8. * (1. - d))),
-                    ),
-            )
+            .child(content)
             .into_any_element(),
     )
 }
@@ -765,12 +769,13 @@ fn transcript_row(
             .children(below)
             .into_any_element();
     }
-    let entered = arrival_is_recent(
-        &w.transcript.entered_messages,
-        &m.id,
-        m.role,
-        Instant::now(),
-    );
+    let entered = !cx.reduce_motion()
+        && arrival_is_recent(
+            &w.transcript.entered_messages,
+            &m.id,
+            m.role,
+            Instant::now(),
+        );
     let body = if m.role == MessageRole::User {
         let el = user_message::user_message(w, m, t, cx).into_any_element();
         if entered {

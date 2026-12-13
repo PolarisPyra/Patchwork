@@ -98,8 +98,7 @@ impl SettingsDialog {
         let title = page(self.section)
             .or_else(|| PAGES.first())
             .map_or("", |p| p.label);
-        // A found row fades over several frames; keep drawing until it is done.
-        if controls::flashing() {
+        if !cx.reduce_motion() && controls::flashing() {
             window.request_animation_frame();
         }
         // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
