@@ -55,6 +55,82 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn open_model_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composer_shown() {
+            return;
+        }
+        if self.dialogs.read(cx).model_switcher.is_some() {
+            window.close_dialog(cx);
+            self.dialogs_mut(cx, |d| d.model_switcher = None);
+            cx.notify();
+            return;
+        }
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let (rows, favorites, current_agent, current_model) =
+            self.composer.read(cx).model_catalog(cx);
+        let switcher = cx.new(|cx| {
+            crate::dialogs::model_switcher::ModelSwitcherDialog::new(
+                rows,
+                favorites,
+                current_agent,
+                current_model,
+                window,
+                cx,
+            )
+        });
+        cx.subscribe_in(
+            &switcher,
+            window,
+            |this, _, event: &crate::dialogs::model_switcher::ModelSwitcherEvent, window, cx| {
+                match event {
+                    crate::dialogs::model_switcher::ModelSwitcherEvent::Selected {
+                        kind,
+                        model,
+                    } => {
+                        let kind = *kind;
+                        let model = model.clone();
+                        this.composer
+                            .update(cx, |c, cx| c.select_model(kind, model, cx));
+                        window.close_dialog(cx);
+                        this.dialogs_mut(cx, |d| d.model_switcher = None);
+                        cx.notify();
+                    }
+                    crate::dialogs::model_switcher::ModelSwitcherEvent::ToggleFavorite(key) => {
+                        let key = key.clone();
+                        this.composer
+                            .update(cx, |c, cx| c.toggle_favorite(&key, cx));
+                    }
+                }
+            },
+        )
+        .detach();
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * 0.15;
+        let body = switcher.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let closed = workspace.clone();
+            dialog
+                .w(px(crate::dialogs::model_switcher::WIDTH))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        this.dialogs_mut(cx, |d| d.model_switcher = None);
+                        cx.notify();
+                    });
+                })
+        });
+        window.focus(&switcher.focus_handle(cx), cx);
+        self.dialogs_mut(cx, |d| d.model_switcher = Some(switcher));
+        cx.notify();
+    }
+
     /// Opens Settings → Permissions on `scope`, with `rule_id` picked out.
     pub fn open_rule(
         &mut self,
@@ -150,6 +226,7 @@ impl Workspace {
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::SwitchModel) => self.open_model_switcher(window, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
             Some(Action::OpenFolder) => self.open_folder(window, cx),

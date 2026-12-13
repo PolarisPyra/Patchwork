@@ -174,6 +174,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(
+            cx.listener(|this, _: &patchwork_ui::actions::SwitchModel, window, cx| {
+                this.open_model_switcher(window, cx);
+            }),
+        )
+        .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
                 if this.composer_shown() {
                     this.composer

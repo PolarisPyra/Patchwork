@@ -25,6 +25,7 @@ pub enum Action {
     RunChecks(String),
     ChatBackground(String),
     ToggleTheme,
+    SwitchModel,
     OpenSettings,
     OpenFolder,
     OpenChat(String),

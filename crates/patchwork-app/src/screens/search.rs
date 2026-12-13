@@ -66,6 +66,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        "Switch model".into(),
+        key_label(&w.core, "chat.switchModel"),
+        Action::SwitchModel,
+    ));
+    items.push(item(
+        "Actions",
         "Toggle theme".into(),
         None,
         Action::ToggleTheme,

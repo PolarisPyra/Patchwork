@@ -410,6 +410,15 @@ pub(super) const COMMANDS: &[Command] = &[
         FindInChat
     ),
     cmd!(
+        "chat.switchModel",
+        "Chat",
+        "Switch model",
+        Some("Search and switch the composer's agent and model"),
+        Some("mod+shift+m"),
+        false,
+        SwitchModel
+    ),
+    cmd!(
         "chat.voice",
         "Chat",
         "Voice mode",
