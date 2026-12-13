@@ -16,6 +16,6 @@ mod markdown;
 mod mouse;
 
 pub use field::{
-    Arrow, BackspaceEmpty, Changed, Edge, Paste, Submitted, SubmittedBack, Tabbed, TextArea,
-    bindings,
+    Arrow, BackspaceEmpty, Changed, Edge, EditorDraft, Paste, Submitted, SubmittedBack, Tabbed,
+    TextArea, bindings,
 };
