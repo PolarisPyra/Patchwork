@@ -173,6 +173,7 @@ pub struct Composer {
     /// The tasks button's state.
     pub(super) plan: super::plan::PlanState,
     pub(super) motion: ComposerMotion,
+    pub(super) dismissed_secret_text: Option<String>,
 }
 
 impl std::fmt::Debug for Composer {
@@ -286,6 +287,7 @@ impl Composer {
             queue_edit: None,
             plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
+            dismissed_secret_text: None,
             prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
