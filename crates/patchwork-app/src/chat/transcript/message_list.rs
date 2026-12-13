@@ -156,6 +156,7 @@ fn track_transcript_arrivals(
 /// sight.
 pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
     let notes = w.shows_notes(cx);
+    let compact = AppState::get(cx).settings.compact_tools;
     let w: &mut crate::chat::ChatUi = w;
     let Some(chat) = &w.chat else {
         return;
@@ -197,7 +198,7 @@ pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
         if live {
             streaming.push(i);
         }
-        let open = m.role != MessageRole::User && is_open(w, m);
+        let open = m.role != MessageRole::User && is_open(w, m, compact);
         let kept = cut.get(i).is_some_and(|c| {
             c.open == open
                 && c.toggles == w.transcript.work_toggles
@@ -214,7 +215,7 @@ pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
         let (pieces, plan) = if m.role == MessageRole::User {
             (vec![Piece::Whole], None)
         } else {
-            let (pieces, plan) = pieces_of(w, notes, m);
+            let (pieces, plan) = pieces_of(w, notes, compact, m);
             (pieces, Some(plan))
         };
         changed |= cut.get(i).is_none_or(|c| c.id != m.id || c.cut != pieces);

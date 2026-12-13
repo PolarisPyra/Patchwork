@@ -128,6 +128,8 @@ pub struct Settings {
     pub steer_while_working: bool,
     /// Agents' thoughts show open in the transcript instead of waiting for a click.
     pub show_thoughts: bool,
+    #[serde(default)]
+    pub compact_tools: bool,
     pub voice: VoiceSettings,
     pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
@@ -212,6 +214,7 @@ impl Default for Settings {
             confirm_answers: false,
             steer_while_working: false,
             show_thoughts: false,
+            compact_tools: false,
             voice: VoiceSettings::default(),
             keep_tasks_open: false,
             granular_chats: false,
