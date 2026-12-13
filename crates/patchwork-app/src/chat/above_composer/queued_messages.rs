@@ -164,25 +164,6 @@ impl Workspace {
         .detach();
     }
 
-    pub(crate) fn save_queued(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
-        let Some(chat) = &self.chat else {
-            return;
-        };
-        let Some(message) = chat.messages.iter().find(|m| m.queued && m.id == id) else {
-            return;
-        };
-        if text.is_empty() && message.attachments.is_empty() {
-            return;
-        }
-        if let Err(e) =
-            self.core
-                .edit_queued(&chat.id, id, text.to_string(), message.attachments.clone())
-        {
-            AppState::set_error(cx, Some(e.to_string()));
-        }
-        self.reload(cx);
-    }
-
     /// Takes a queued message back from the agent's queue.
     pub(crate) fn remove_queued(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(chat) = self.chat.as_ref() else {

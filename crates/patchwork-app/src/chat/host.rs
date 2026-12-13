@@ -118,10 +118,6 @@ pub enum ChatEvent {
     Stop,
     /// Steer the running reply with the first queued message.
     SteerFirstQueued,
-    SaveQueued {
-        id: String,
-        text: String,
-    },
     /// Steer the running reply with this queued message.
     SteerQueued(String),
     /// Take this queued message back.

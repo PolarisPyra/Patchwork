@@ -53,6 +53,8 @@ pub enum Delivery {
 pub struct Runner {
     /// Each chat's run, by chat id. A chat with nothing running has no entry.
     runs: Mutex<HashMap<String, ChatRun>>,
+    pub(in crate::core::orchestration) queue_holds:
+        Mutex<HashMap<(String, String), super::super::messages::queue::HoldState>>,
     /// The commands Patchwork's own agent runs, which outlive its turns as background jobs.
     pub(in crate::core::orchestration) jobs: crate::core::orchestration::tasks::jobs::Jobs,
     /// The turns that resume when their agent's usage limit resets, by chat. Apart from `runs`
