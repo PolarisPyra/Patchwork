@@ -69,6 +69,19 @@ Package names match the names used in code: `patchwork-domain` is `patchwork_dom
 `gpui-kit` package from crates.io (Longbridge's bundle of GPUI, gpui-base and gpui-component), so
 `use gpui::…` resolves to it.
 
+### State ownership
+
+Every piece of state belongs to one layer so desktop and phone screens do not duplicate sources of truth:
+
+| Category | Examples | Owner |
+| --- | --- | --- |
+| Persistent | Projects, chats, messages, settings, KV app state | `patchwork-services` + `patchwork-storage` |
+| Session | Active selection, connection state, cached lists, approvals | `patchwork-client` (`AppState`, `Session`) |
+| Feature | Unsent draft, picker selections, composer queue override | Feature view or client operation |
+| Presentation | Hover, focus, popover open state, scroll offsets | `patchwork-app` / `apps/android` view |
+
+Pure validation, formatting, and capability helpers shared by desktop and Android belong in `crates/patchwork-domain/src/` so neither app layer re-implements domain rules.
+
 ## Desktop app (`crates/patchwork-app/src/`)
 
 - `lib.rs` (`run`): opens the core, starts the server phones connect to, background tasks, and
