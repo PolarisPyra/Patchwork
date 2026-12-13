@@ -37,12 +37,13 @@ thread_local! {
 /// Asks the guest thread to run its [`on_wake`] callback soon. Any thread may call it, and
 /// calls that come before the callback runs fold into one.
 pub fn wake() {
+    let Some(sender) = WAKER.get() else {
+        return;
+    };
     if WAKE_QUEUED.swap(true, Ordering::AcqRel) {
         return;
     }
-    if let Some(sender) = WAKER.get()
-        && sender.send(Priority::High, Job::Wake).is_err()
-    {
+    if sender.send(Priority::High, Job::Wake).is_err() {
         WAKE_QUEUED.store(false, Ordering::Release);
     }
 }
