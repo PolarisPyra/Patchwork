@@ -5758,6 +5758,7 @@ dependencies = [
  "similar",
  "toml 1.2.0+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
+ "tracing",
  "tungstenite",
  "ureq 3.5.2",
  "url",

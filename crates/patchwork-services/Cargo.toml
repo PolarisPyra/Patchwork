@@ -25,6 +25,7 @@ globset = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 libc = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
+tracing = { workspace = true, features = ["std", "log"] }
 regex = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive", "rc"] }
 serde_json = { workspace = true, default-features = true, features = ["preserve_order"] }
