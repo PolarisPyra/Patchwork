@@ -556,7 +556,10 @@ pub fn transcript(
                 // The scrollbar sits at the transcript's edge and reads every row's measured
                 // height, so its thumb shows the chat's real length.
                 .vertical_scrollbar(&list)
-                .context_menu(text_menu),
+                .context_menu({
+                    let composer = pane.is_none().then(|| w.composer.clone());
+                    move |menu, window, cx| text_menu(menu, composer.clone(), window, cx)
+                }),
         )
         .children(jump)
         .children(rail)
@@ -622,28 +625,50 @@ fn jump_to_latest(
 
 /// The transcript's right-click menu: copy the selected text, or select the whole chat as
 /// Ctrl+A does.
-fn text_menu(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+fn text_menu(
+    menu: PopupMenu,
+    composer: Option<gpui::Entity<crate::chat::composer::Composer>>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     use gpui::base::TextSelection;
     use patchwork_ui::text::selection::SelectAllText;
     let empty = !TextSelection::has_selection(window, cx);
-    menu.item(
-        PopupMenuItem::element(|_, _| copy_item())
+    let menu = menu.item(
+        PopupMenuItem::element(|_, _| {
+            kept_item("transcript-menu-copy", "Copy", Some(IconName::Copy))
+        })
+        .disabled(empty)
+        // What gpui-kit's root copies on Ctrl+C.
+        .on_click(|_, window, cx| {
+            let text = TextSelection::selected_text(window, cx).trim().to_owned();
+            if !text.is_empty() {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
+        }),
+    );
+    let menu = match composer {
+        Some(composer) => menu.item(
+            PopupMenuItem::element(|_, _| {
+                kept_item("transcript-menu-quote", "Quote in reply", None)
+            })
             .disabled(empty)
-            // What gpui-kit's root copies on Ctrl+C.
-            .on_click(|_, window, cx| {
+            .on_click(move |_, window, cx| {
                 let text = TextSelection::selected_text(window, cx).trim().to_owned();
                 if !text.is_empty() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    composer.update(cx, |c, cx| c.quote(&text, window, cx));
                 }
             }),
-    )
-    .item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
+        ),
+        None => menu,
+    };
+    menu.item(PopupMenuItem::new("Select all").action(Box::new(SelectAllText)))
 }
 
 /// The menu's Copy row. A press anywhere else in the window drops the selection before the click
 /// runs, so the row keeps it, as gpui-kit's guide has a control that acts on the selection do.
 /// It reaches over the row's side padding, so a press anywhere on the row keeps it.
-fn copy_item() -> impl IntoElement {
+fn kept_item(id: &'static str, label: &'static str, icon: Option<IconName>) -> impl IntoElement {
     use gpui::base::ElementExt as _;
     use gpui::component::Sizable as _;
     div()
@@ -654,9 +679,9 @@ fn copy_item() -> impl IntoElement {
         .gap_x_1()
         .mx(gpui::rems(-0.5))
         .px(gpui::rems(0.5))
-        .keep_text_selection("transcript-menu-copy")
-        .child(gpui::component::Icon::new(IconName::Copy).xsmall())
-        .child("Copy")
+        .keep_text_selection(id)
+        .children(icon.map(|icon| gpui::component::Icon::new(icon).xsmall()))
+        .child(label)
 }
 
 /// The gap above a chat's first message, which keeps it clear of the controls floating over the

@@ -97,6 +97,35 @@ impl Composer {
         window.focus(&self.editor.focus_handle(cx), cx);
     }
 
+    pub fn quote(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted = text
+            .lines()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let content = self.editor.read(cx).content.clone();
+        let (range, gap) = if content.trim().is_empty() {
+            (0..content.len(), "")
+        } else if content.ends_with("\n\n") {
+            (content.len()..content.len(), "")
+        } else if content.ends_with('\n') {
+            (content.len()..content.len(), "\n")
+        } else {
+            (content.len()..content.len(), "\n\n")
+        };
+        let insert = format!("{gap}{quoted}\n\n");
+        self.editor
+            .update(cx, |e, cx| e.replace(range, &insert, window, cx));
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     /// What is written and attached, unsent.
     pub fn draft(&self, cx: &App) -> (String, Vec<Attachment>) {
         (
