@@ -42,6 +42,27 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         // Escape that nothing closed with it, such as a menu or a dialog, takes the focus off
         // whatever has it: the chat box, a field, a button. Tab brings the chat box back.
         .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+            if e.keystroke.key == "escape" && this.composer.read(cx).is_live_voice() {
+                let composer = this.composer.clone();
+                window.defer(cx, move |_, cx| {
+                    composer.update(cx, |c, cx| {
+                        c.end_voice(cx);
+                    });
+                });
+                cx.stop_propagation();
+                return;
+            }
+            if e.keystroke.key == "space"
+                && !e.keystroke.modifiers.modified()
+                && this.composer.read(cx).is_live_voice()
+            {
+                let composer = this.composer.clone();
+                window.defer(cx, move |_, cx| {
+                    composer.update(cx, crate::chat::composer::Composer::interrupt_or_send_voice);
+                });
+                cx.stop_propagation();
+                return;
+            }
             // The notice asking to resume interrupted replies leaves them.
             if e.keystroke.key == "escape" && !this.covered(cx) && this.dismiss_resume(window, cx) {
                 cx.stop_propagation();
@@ -210,8 +231,10 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
                 if this.composer_shown() {
-                    this.composer
-                        .update(cx, |c, cx| c.toggle_voice(None, window, cx));
+                    let composer = this.composer.clone();
+                    window.defer(cx, move |window, cx| {
+                        composer.update(cx, |c, cx| c.toggle_voice(None, window, cx));
+                    });
                 }
             }),
         )

@@ -36,15 +36,18 @@ use rust_embed::RustEmbed;
 phosphor_assets!(PhosphorIcons, {
     regular: [
         ArrowsOutLineVertical,
+        Headset,
         Waveform,
         PhoneDisconnect,
         SpeakerHigh,
         SpeakerSlash,
         Microphone,
+        MicrophoneSlash,
         Play,
         Stop,
         PencilSimple,
         DownloadSimple,
+        X,
     ],
     fill: [Microphone],
 });

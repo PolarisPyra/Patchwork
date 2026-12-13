@@ -402,34 +402,35 @@ pub(crate) fn chat_row(
         .children(worktree.map(|(mark, _)| div().w(px(13.)).flex_none().child(mark)))
         .children(app_mark)
         .child(name)
-        .when(has_draft && !show_actions, |row| {
-            row.child(
-                div()
-                    .flex_none()
-                    .text_size(px(patchwork_ui::fs_xs()))
-                    .text_color(t.accent_text)
-                    .child("Draft"),
-            )
-        })
         .child(
             div()
                 .relative()
-                .w_12()
+                .min_w_12()
                 .h_5()
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_end()
                 .when(!show_actions, |s| {
-                    s.child(
-                        div()
-                            .w_5()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(state),
-                    )
+                    s.gap_1p5()
+                        .when(has_draft, |s| {
+                            s.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(patchwork_ui::fs_xs()))
+                                    .text_color(t.accent_text)
+                                    .child("Draft"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_5()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(state),
+                        )
                 })
                 .child(
                     div()

@@ -51,7 +51,6 @@ pub(super) struct FooterState {
     pub can_compact: bool,
     pub compact_layout: bool,
     pub draft_words: usize,
-    pub draft_chars: usize,
 }
 
 impl Composer {
@@ -219,25 +218,8 @@ impl Composer {
                     |el, d| el.opacity(d).top(px(4. * (1. - d))),
                 )
         });
-        let (label, glyph) = if self.expanded {
-            ("Collapse composer", IconName::ArrowsInSimple)
-        } else {
-            ("Expand composer", IconName::ArrowsOutSimple)
-        };
-        let expand = patchwork_ui::button("composer-expand")
-            .accessibility_label(label)
-            .tooltip(format!("{label} (Ctrl+Shift+Enter)"))
-            .size_6()
-            .p_0()
-            .text_color(t.text_muted)
-            .child(icon(glyph, fs_md()))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.expanded = !this.expanded;
-                this.focus(window, cx);
-                cx.notify();
-            }));
         let send = self.send_controls(s, t, window, cx);
-        let draft_count = (s.draft_chars >= 200).then(|| {
+        let draft_count = (s.draft_words > 0).then(|| {
             let word_label = if s.draft_words == 1 { "word" } else { "words" };
             div()
                 .flex_none()
@@ -245,10 +227,7 @@ impl Composer {
                 .text_size(px(fs_xs()))
                 .text_color(t.text_muted)
                 .font_features(tabular_figures())
-                .child(format!(
-                    "{} {word_label} · {} chars",
-                    s.draft_words, s.draft_chars
-                ))
+                .child(format!("{} {word_label}", s.draft_words))
         });
         div()
             .id("composer-controls")
@@ -269,6 +248,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .child(attach)
+                    .children(self.dictate_button(t, cx))
                     .child(model)
                     .child(agent_role)
                     .children(account),
@@ -280,7 +260,6 @@ impl Composer {
                     .items_center()
                     .gap_0p5()
                     .children(draft_count)
-                    .child(expand)
                     .children(tasks)
                     .child(context)
                     .child(access)

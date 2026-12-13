@@ -136,21 +136,32 @@ pub fn focused_chat(
     let header = (!is_new).then(|| header(w, v, &t, window, cx));
     w.reveal_find(v, window, cx);
     let composer = w.composer.clone();
-    let chat = div()
-        .id("chat")
-        .role(Role::Main)
-        .aria_label("Chat")
-        // Timers, counts and diff columns throughout the chat change in place; equal-width
-        // digits keep them from jittering. Letters are unaffected.
-        .font_features(patchwork_ui::tabular_figures())
+    let live_voice = w.composer.read(cx).is_live_voice();
+    let live_title = w
+        .chat
+        .as_ref()
+        .map_or_else(|| "New chat".to_owned(), |c| display_title(&c.title));
+    let live_subtitle = w.chat.as_ref().and_then(|c| c.model.clone());
+    let live_overlay = live_voice
+        .then(|| {
+            crate::chat::composer::voice::orb::live_overlay(
+                &w.composer,
+                live_title,
+                live_subtitle,
+                &t,
+                cx,
+            )
+        })
+        .flatten();
+    let content = div()
         .relative()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .text_color(t.text)
         .when(is_new, gpui::Styled::justify_center)
+        .when(live_voice, |d| d.opacity(0.26))
         .child(body)
         .children(header)
         .when_some(parent, gpui::ParentElement::child)
@@ -170,6 +181,22 @@ pub fn focused_chat(
             )
             .child(drop_overlay(&t))
         });
+    let chat = div()
+        .id("chat")
+        .role(Role::Main)
+        .aria_label("Chat")
+        // Timers, counts and diff columns throughout the chat change in place; equal-width
+        // digits keep them from jittering. Letters are unaffected.
+        .font_features(patchwork_ui::tabular_figures())
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .text_color(t.text)
+        .child(content)
+        .children(live_overlay);
     let chat = match tabs::tab_strip(w, pane, &t, cx) {
         Some(strip) => div()
             .flex()
