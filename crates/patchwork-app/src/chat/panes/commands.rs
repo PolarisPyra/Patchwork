@@ -106,6 +106,7 @@ impl Workspace {
             id: new,
             shown: spare.clone(),
             tabs: spare.into_iter().collect(),
+            pinned: std::collections::HashSet::new(),
             view: None,
         });
         layout.maximized = None;
@@ -208,27 +209,73 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether chat `id`'s pane has other tabs, and whether it has tabs after `id`'s.
-    pub(crate) fn tabs_beside(&self, id: &str) -> (bool, bool) {
-        let Some(tabs) = self.pane_tabs_of(id) else {
-            return (false, false);
-        };
-        let at = tabs.iter().position(|t| t == id).unwrap_or(0);
-        (tabs.len() > 1, at + 1 < tabs.len())
+    pub(crate) fn is_tab_pinned(&self, id: &str) -> bool {
+        self.layouts
+            .values()
+            .any(|l| l.panes.iter().any(|p| p.pinned.contains(id)))
     }
 
-    /// Closes the tabs beside chat `id`'s in its pane: those after it when `right`, else all.
+    pub(crate) fn set_tab_pinned(&mut self, id: &str, pin: bool, cx: &mut Context<Self>) {
+        let Some((key, pane_id)) = self
+            .layouts
+            .iter()
+            .find_map(|(k, l)| l.pane_of(id).map(|p| (k.clone(), p)))
+        else {
+            return;
+        };
+        let Some(pane) = self.layouts.get_mut(&key).and_then(|l| l.pane_mut(pane_id)) else {
+            return;
+        };
+        if pin {
+            pane.pinned.insert(id.to_owned());
+        } else {
+            pane.pinned.remove(id);
+        }
+        if let Some(pos) = pane.tabs.iter().position(|t| t == id) {
+            let tab = pane.tabs.remove(pos);
+            let pinned_count = pane
+                .tabs
+                .iter()
+                .filter(|t| pane.pinned.contains(t.as_str()))
+                .count();
+            let dest = pinned_count.min(pane.tabs.len());
+            pane.tabs.insert(dest, tab);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn tabs_beside(&self, id: &str) -> (bool, bool) {
+        let Some(pane) = self
+            .layouts
+            .values()
+            .find_map(|l| l.pane_of(id).and_then(|p| l.pane(p)))
+        else {
+            return (false, false);
+        };
+        let at = pane.tabs.iter().position(|t| t == id).unwrap_or(0);
+        let others = pane
+            .tabs
+            .iter()
+            .enumerate()
+            .any(|(i, t)| i != at && !pane.pinned.contains(t.as_str()));
+        let right = pane
+            .tabs
+            .iter()
+            .enumerate()
+            .any(|(i, t)| i > at && !pane.pinned.contains(t.as_str()));
+        (others, right)
+    }
+
     pub(crate) fn close_tabs_beside(&mut self, id: &str, right: bool, cx: &mut Context<Self>) {
         let Some(tabs) = self.pane_tabs_of(id) else {
             return;
         };
         let at = tabs.iter().position(|t| t == id).unwrap_or(0);
-        // The chat kept shows first, so closing the others never opens one of them on the way.
         if self.chat.as_ref().is_some_and(|c| tabs.contains(&c.id)) {
             self.open_chat(id, cx);
         }
         for (i, tab) in tabs.iter().enumerate() {
-            if i != at && (!right || i > at) {
+            if i != at && (!right || i > at) && !self.is_tab_pinned(tab) {
                 self.close_tab(tab, cx);
             }
         }

@@ -9,8 +9,8 @@ use super::target::grouped;
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{ActiveTheme as _, h_flex};
 use patchwork_ui::actions::{
-    MaximizePane, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft, SwapPaneRight,
-    SwapPaneUp,
+    MaximizePane, ReopenTab, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft,
+    SwapPaneRight, SwapPaneUp,
 };
 use std::sync::Arc;
 use gpui::{Entity, SharedString, Window, prelude::*, px};
@@ -118,6 +118,15 @@ impl Workspace {
         let state = AppState::get(cx);
         let mut tabs = Vec::new();
         if self.has_tab(id) {
+            if self.is_tab_pinned(id) {
+                tabs.push(item(
+                    "Unpin tab",
+                    IconName::PushPinSlash,
+                    Act::PinTab(false),
+                ));
+            } else {
+                tabs.push(item("Pin tab", IconName::PushPin, Act::PinTab(true)));
+            }
             tabs.push(item("Close tab", IconName::X, Act::CloseTab));
             let (others, right) = self.tabs_beside(id);
             if others {
@@ -343,7 +352,18 @@ impl Workspace {
             }
             close.push(item("Close pane", IconName::X, Act::ClosePane));
         }
-        grouped([split, view, swap, close])
+        let mut reopen = Vec::new();
+        if !self.closed_tabs.is_empty() {
+            reopen.push(keyed(
+                item(
+                    "Reopen closed tab",
+                    IconName::ArrowCounterClockwise,
+                    Act::ReopenTab,
+                ),
+                Box::new(ReopenTab),
+            ));
+        }
+        grouped([reopen, split, view, swap, close])
     }
 
     /// The tab add button's menu: a new task, then each of the project's tasks with no tab.
@@ -543,6 +563,8 @@ impl Workspace {
                 return;
             }
             (Target::Chat(id), Act::CloseTab) => return self.close_tab(id, cx),
+            (Target::Chat(id), Act::PinTab(pin)) => return self.set_tab_pinned(id, *pin, cx),
+            (Target::Pane(_), Act::ReopenTab) => return self.reopen_tab(cx),
             (Target::Chat(id), Act::CloseOthers) => return self.close_tabs_beside(id, false, cx),
             (Target::Chat(id), Act::CloseRight) => return self.close_tabs_beside(id, true, cx),
             (Target::Pane(pane), Act::SplitPane(zone)) => {
