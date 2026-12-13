@@ -1,5 +1,6 @@
 //! The dialogs and menus drawn over the window: what is open, and drawing them.
 
+pub(crate) mod activity_replay;
 pub(crate) mod add_project;
 pub(crate) mod credential;
 pub(crate) mod granular;
