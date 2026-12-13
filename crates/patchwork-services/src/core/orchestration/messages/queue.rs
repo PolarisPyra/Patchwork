@@ -201,7 +201,64 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> bo
     }
 }
 
+pub(in crate::core::orchestration) enum HoldState {
+    Editing,
+    Waiting,
+    Sending,
+}
+
+#[derive(Debug)]
+pub struct QueueHold {
+    core: Arc<Core>,
+    key: (String, String),
+}
+
+impl Drop for QueueHold {
+    fn drop(&mut self) {
+        let state = self.core.runner.queue_holds.locked().remove(&self.key);
+        if matches!(state, Some(HoldState::Waiting)) {
+            self.core.send_queued_later(&self.key.0);
+        }
+    }
+}
+
 impl Core {
+    pub fn begin_queue_edit(self: &Arc<Self>, chat_id: &str, id: &str) -> Option<QueueHold> {
+        let key = (chat_id.to_owned(), id.to_owned());
+        let mut holds = self.runner.queue_holds.locked();
+        if holds.contains_key(&key)
+            || !self
+                .store
+                .chat(chat_id)?
+                .messages
+                .iter()
+                .any(|m| m.id == id && m.queued)
+        {
+            return None;
+        }
+        holds.insert(key.clone(), HoldState::Editing);
+        Some(QueueHold {
+            core: Arc::clone(self),
+            key,
+        })
+    }
+
+    fn claim_queued(self: &Arc<Self>, chat_id: &str, id: &str, resume: bool) -> Option<QueueHold> {
+        let key = (chat_id.to_owned(), id.to_owned());
+        let mut holds = self.runner.queue_holds.locked();
+        if let Some(state) = holds.get_mut(&key) {
+            if resume && matches!(state, HoldState::Editing) {
+                *state = HoldState::Waiting;
+            }
+            return None;
+        }
+        holds.insert(key.clone(), HoldState::Sending);
+        Some(QueueHold {
+            core: Arc::clone(self),
+            key,
+        })
+    }
+
     /// Takes back a message sent mid-turn that has not started yet, so it can be edited.
     ///
     /// # Errors
@@ -318,7 +375,17 @@ impl Core {
         let Some(next) = chat.messages.into_iter().find(|m| m.queued) else {
             return Err("There are no queued messages to resume".into());
         };
-        let queued = [next];
+        let Some(_hold) = self.claim_queued(chat_id, &next.id, true) else {
+            return Ok(());
+        };
+        let chat = self.chat(chat_id)?;
+        let Some(current) = chat.messages.into_iter().find(|m| m.queued) else {
+            return Ok(());
+        };
+        if current.id != next.id || self.runner.is_running(chat_id) {
+            return Ok(());
+        }
+        let queued = [current];
         let next = &queued[0];
         self.activate_queued_goal(chat_id, &next.text)?;
         // A queued `/goal` reaches the agent as the goal's brief.
@@ -364,7 +431,14 @@ impl Core {
     ///
     /// Returns an error when the chat or the message is unknown, or when the message is no longer
     /// queued or could not be sent to the running turn, or while Antigravity compacts the chat.
-    pub(crate) fn steer_queued(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
+    pub(crate) fn steer_queued(
+        self: &Arc<Self>,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), Error> {
+        let _hold = self
+            .claim_queued(chat_id, message_id, false)
+            .ok_or("Finish editing the queued message first")?;
         // A steer would stop the compaction, and the message is sent once it ends anyway.
         if self.compacting(chat_id) {
             return Err(

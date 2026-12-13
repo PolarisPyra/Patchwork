@@ -122,7 +122,6 @@ impl Workspace {
         match event {
             ChatEvent::Stop => self.stop(cx),
             ChatEvent::SteerFirstQueued => self.steer_first_queued(cx),
-            ChatEvent::SaveQueued { id, text } => self.save_queued(id, text, cx),
             ChatEvent::SteerQueued(id) => self.steer_queued(id, cx),
             ChatEvent::RemoveQueued(id) => self.remove_queued(id, cx),
             ChatEvent::SendQueued => self.resume_queued(cx),

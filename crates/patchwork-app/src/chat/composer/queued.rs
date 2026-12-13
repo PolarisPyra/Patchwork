@@ -35,6 +35,7 @@ pub(super) struct QueueEdit {
     id: String,
     field: Entity<TextareaState>,
     _enter: Subscription,
+    _hold: patchwork_client::local::core::orchestration::QueueHold,
 }
 
 impl Composer {
@@ -61,6 +62,15 @@ impl Composer {
     }
 
     fn edit_queued(&mut self, id: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.host.chat(cx) else {
+            return;
+        };
+        let Some(hold) = patchwork_client::AppState::get(cx)
+            .core()
+            .begin_queue_edit(&chat.id, id)
+        else {
+            return;
+        };
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
@@ -77,6 +87,7 @@ impl Composer {
             id: id.to_string(),
             field,
             _enter: enter,
+            _hold: hold,
         });
         cx.notify();
     }
@@ -103,11 +114,30 @@ impl Composer {
     }
 
     fn save_queued_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.queue_edit.take() else {
+        let Some(edit) = &self.queue_edit else {
             return;
         };
         let text = edit.field.read(cx).value().trim().to_string();
-        cx.emit(ChatEvent::SaveQueued { id: edit.id, text });
+        let Some(chat) = self.host.chat(cx) else {
+            return;
+        };
+        let Some(message) = chat.messages.iter().find(|m| m.queued && m.id == edit.id) else {
+            return;
+        };
+        if text.is_empty() && message.attachments.is_empty() {
+            return;
+        }
+        if let Err(error) = patchwork_client::AppState::get(cx).core().edit_queued(
+            &chat.id,
+            &edit.id,
+            text,
+            message.attachments.clone(),
+        ) {
+            patchwork_client::AppState::set_error(cx, Some(error.to_string()));
+            return;
+        }
+        self.queue_edit = None;
+        cx.emit(ChatEvent::Reload);
         self.back_to_draft(window, cx);
     }
 
@@ -137,7 +167,7 @@ fn queued_body(
             None => queued_row(m, working, t, cx),
         })
         .collect();
-    let send = (!working).then(|| {
+    let send = (!working && editing.is_none()).then(|| {
         div().flex().justify_end().child(
             patchwork_ui::button("queue-send")
                 .ghost()

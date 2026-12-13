@@ -25,7 +25,7 @@ pub use goal::{Upkeep, is_goal_continuation, is_upkeep, upkeep};
 #[doc(inline)]
 pub use messages::dispatch::{Dispatched, Route, Target};
 #[doc(inline)]
-pub use messages::queue::FollowUpInput;
+pub use messages::queue::{FollowUpInput, QueueHold};
 pub(crate) use output::log::{log_command, log_event};
 pub(crate) use output::stream::publish;
 pub(crate) use turn::instructions::{agent_instructions, system_prompt};
