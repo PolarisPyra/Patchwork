@@ -7,7 +7,7 @@ use gpui::{Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::costs::CostReport;
 
 use super::chart::swatch;
-use super::rows::{amount, dollars, grouped, series, value};
+use super::rows::{measured, grouped, series, value};
 use patchwork_ui::{Theme, fs_sm, fs_xs, fs_xxl};
 use patchwork_ui::text::format_tokens;
 
@@ -35,8 +35,12 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
     let range = &report.in_range;
     let (label, figure, under) = if by_cost {
         (
-            "Estimated cost",
-            dollars(range.cost()),
+            if range.unpriced > 0 {
+                "Priced usage"
+            } else {
+                "Estimated cost"
+            },
+            measured(range, true),
             format!("{} tokens", format_tokens(range.tokens())),
         )
     } else {
@@ -57,7 +61,7 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
             .role(Role::ListItem)
             .aria_label(SharedString::from(format!(
                 "{name}: {}, {:.0}%",
-                amount(part, by_cost),
+                measured(&p.in_range, by_cost),
                 share * 100.
             )))
             .flex()
@@ -74,7 +78,7 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
                         div()
                             .flex_none()
                             .text_color(t.text_muted)
-                            .child(amount(part, by_cost)),
+                            .child(measured(&p.in_range, by_cost)),
                     )
                     .child(
                         div()
