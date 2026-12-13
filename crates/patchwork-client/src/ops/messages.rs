@@ -1,10 +1,31 @@
 //! Loading and closing the open chat's messages.
 
-use gpui::{App, BorrowAppContext as _};
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use gpui::{App, AppContext as _, BorrowAppContext as _};
 use patchwork_protocol::chats::ChatParams;
-use patchwork_protocol::methods::ListMessages;
+use patchwork_protocol::messages::AttachmentParams;
+use patchwork_protocol::methods::{GetAttachment, ListMessages};
 
 use crate::session::{Loaded, Session};
+use crate::transport::ClientError;
+
+#[derive(Debug, Clone)]
+pub struct LoadedAttachment {
+    pub name: String,
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentLoadError {
+    Disconnected,
+    Failed(String),
+}
 
 impl Session {
     /// Loads chat `chat_id`'s messages: the open chat shows them, and another keeps them for
@@ -55,5 +76,56 @@ impl Session {
             let was = session.chats.open.take();
             session.messages.switch(was.as_deref(), None);
         });
+    }
+
+    pub fn load_attachment(
+        chat_id: String,
+        message_id: String,
+        index: usize,
+        cx: &mut App,
+        on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
+    ) -> bool {
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            return false;
+        };
+        let source = Arc::downgrade(&transport);
+        let params = AttachmentParams {
+            chat_id,
+            message_id,
+            index,
+        };
+        let task = cx.background_spawn(async move {
+            let data = transport
+                .call::<GetAttachment>(&params)
+                .map_err(|err| match err {
+                    ClientError::Closed(_) | ClientError::WebSocket(_) | ClientError::Io(_) => {
+                        AttachmentLoadError::Disconnected
+                    }
+                    other => AttachmentLoadError::Failed(other.to_string()),
+                })?;
+            let bytes = BASE64_STANDARD
+                .decode(&data.data)
+                .map_err(|err| AttachmentLoadError::Failed(err.to_string()))?;
+            Ok(LoadedAttachment {
+                name: data.name,
+                media_type: data.media_type,
+                bytes,
+                width: data.width,
+                height: data.height,
+            })
+        });
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            cx.update(|cx| {
+                let result = if Self::get(cx).connection.is_through(&source) {
+                    result
+                } else {
+                    Err(AttachmentLoadError::Disconnected)
+                };
+                on_done(result, cx);
+            });
+        })
+        .detach();
+        true
     }
 }

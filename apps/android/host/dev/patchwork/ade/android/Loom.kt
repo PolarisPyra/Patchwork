@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -40,6 +41,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
@@ -99,6 +101,8 @@ object Loom {
 
     private const val NEAR_TOP_DP = 240
     private const val AT_BOTTOM_DP = 48
+    private const val MAX_IMAGE_SIDE = 3200
+    private const val MAX_IMAGE_PIXELS = 8_000_000L
 
     private const val TAG = "Patchwork"
     private val UI = Handler(Looper.getMainLooper())
@@ -164,7 +168,7 @@ object Loom {
 
     @JvmStatic
     fun image(key: String, data: ByteArray) {
-        val bitmap: Bitmap? = BitmapFactory.decodeByteArray(data, 0, data.size)
+        val bitmap: Bitmap? = decodeBitmap(data)
         UI.post {
             if (bitmap == null) {
                 IMAGES.remove(key)
@@ -179,6 +183,31 @@ object Loom {
                 }
             }
         }
+    }
+
+    private fun decodeBitmap(data: ByteArray): Bitmap? {
+        if (data.isEmpty()) {
+            return null
+        }
+        val bounds = BitmapFactory.Options()
+        bounds.inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) {
+            return null
+        }
+        var sample = 1
+        while (
+            w / sample > MAX_IMAGE_SIDE ||
+            h / sample > MAX_IMAGE_SIDE ||
+            (w / sample).toLong() * (h / sample).toLong() > MAX_IMAGE_PIXELS
+        ) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options()
+        opts.inSampleSize = sample
+        return BitmapFactory.decodeByteArray(data, 0, data.size, opts)
     }
 
     @JvmStatic
@@ -216,6 +245,7 @@ object Loom {
         var lastTextKey: String? = null
         var src: String? = null
         var tint: Int? = null
+        var fit: String? = null
         var value: String? = null
         var valueSeq = Long.MIN_VALUE
         var focused = false
@@ -928,7 +958,10 @@ object Loom {
                 n.tint = value as? Int
                 n.dirtyImage = true
             }
-            "fit" -> n.dirtyImage = true
+            "fit" -> {
+                n.fit = value as? String
+                n.dirtyImage = true
+            }
             else -> {}
         }
     }
@@ -1057,8 +1090,22 @@ object Loom {
             view.background = if (view is EditText) null else ColorDrawable(0)
         }
         if (n.clip && n.radius > 0) {
+            val r = n.radius
+            val flatBottom = n.flatBottom
+            view.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    if (v.width > 0 && v.height > 0) {
+                        if (flatBottom) {
+                            outline.setRoundRect(0, 0, v.width, v.height + Math.round(r), r)
+                        } else {
+                            outline.setRoundRect(0, 0, v.width, v.height, r)
+                        }
+                    }
+                }
+            }
             view.clipToOutline = true
         } else {
+            view.outlineProvider = ViewOutlineProvider.BACKGROUND
             view.clipToOutline = false
         }
         val border = view.foreground
@@ -1578,6 +1625,11 @@ object Loom {
             bitmap = svg(src.substring(4), n)
         } else if (src != null && src.startsWith("data:")) {
             bitmap = IMAGES[src.substring(5)]
+        }
+        view.scaleType = when (n.fit) {
+            "cover" -> ImageView.ScaleType.CENTER_CROP
+            "fill" -> ImageView.ScaleType.FIT_XY
+            else -> ImageView.ScaleType.FIT_CENTER
         }
         view.setImageBitmap(bitmap)
         val tint = n.tint

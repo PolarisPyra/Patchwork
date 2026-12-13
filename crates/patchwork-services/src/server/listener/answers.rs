@@ -20,6 +20,7 @@ pub(super) fn is_concurrent_read(method: &str) -> bool {
     matches!(
         method,
         "messages.list"
+            | "messages.attachment"
             | "chats.list"
             | "projects.list"
             | "approvals.list"

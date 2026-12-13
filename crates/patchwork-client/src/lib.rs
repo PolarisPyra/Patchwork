@@ -27,6 +27,7 @@ pub use app_update::{AppRelease, is_newer};
 pub use cache::{Cache, CacheError, Cached};
 pub use composer::SendIntent;
 pub use diagnostics::ConnectionLog;
+pub use ops::{AttachmentLoadError, LoadedAttachment};
 pub use patchwork_protocol::devices::DeviceAbout;
 pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 pub use session::Session;

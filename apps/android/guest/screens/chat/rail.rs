@@ -85,10 +85,11 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
                         .fg(t.text_muted),
                 )
                 .with_child(text(preview).size(fs_md()).fg(t.text).lines(2))
-                .tap(move |shell, _| {
+                .tap(move |shell, cx| {
                     let state = &mut shell.screens.chat;
                     state.from = Some(row);
                     state.away = false;
+                    super::load_visible_images(shell, cx);
                     super::close_sheet(shell);
                 }),
         );

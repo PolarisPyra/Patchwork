@@ -1,13 +1,13 @@
 use gpui::{App};
-use loom_core::{Element};
+use loom_core::{Element, ElementKind};
 use patchwork_client::{Session};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
-use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_lg, theme};
+use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius, radius_lg, theme};
 use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
 use patchwork_protocol::messages::{Message, MessageStatus, Role};
 use crate::screens::chat::chips::{sent_chats, with_chips};
-use crate::screens::chat::{mention, running};
+use crate::screens::chat::{AttachmentImage, Sheet, mention, running};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -19,12 +19,31 @@ use super::blocks::{Rich, rich_blocks, formatted, tools};
 use super::approval::{ApprovalView, approval};
 use super::BUBBLE_INSET;
 
-/// The files a message was sent with: a mentioned chat by its title, which opens it, and any
-/// other file by its name.
-fn sent_files(names: &[String], cx: &App) -> Element {
+const TILE_MAX_W: f32 = 220.0;
+const TILE_MAX_H: f32 = 180.0;
+const TILE_MIN_SIDE: f32 = TOUCH;
+const TILE_DEFAULT_W: f32 = 180.0;
+const TILE_DEFAULT_H: f32 = 140.0;
+
+fn tile_size(width: Option<u32>, height: Option<u32>) -> (f32, f32) {
+    match (width, height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => {
+            #[expect(clippy::cast_precision_loss, reason = "image dimensions scaled to dp")]
+            let (wf, hf) = (w as f32, h as f32);
+            let scale = (TILE_MAX_W / wf).min(TILE_MAX_H / hf).min(1.0);
+            (
+                (wf * scale).round().clamp(TILE_MIN_SIDE, TILE_MAX_W),
+                (hf * scale).round().clamp(TILE_MIN_SIDE, TILE_MAX_H),
+            )
+        }
+        _ => (TILE_DEFAULT_W, TILE_DEFAULT_H),
+    }
+}
+
+fn sent_files(shell: &Shell, m: &Message, cx: &App) -> Element {
     let t = theme(cx);
-    let mut files = col().gap(4.0);
-    for (ix, name) in names.iter().enumerate() {
+    let mut files = col().gap(6.0);
+    for (ix, name) in m.attachments.iter().enumerate() {
         if let Some(title) = name.strip_suffix(" chat.md") {
             let name = name.clone();
             files = files.with_child(
@@ -52,19 +71,77 @@ fn sent_files(names: &[String], cx: &App) -> Element {
             );
             continue;
         }
+        if is_image_name(name) {
+            let key = (m.chat_id.clone(), m.id.clone(), ix);
+            if let Some(AttachmentImage::Ready {
+                key: preview_key,
+                width,
+                height,
+            }) = shell.screens.chat.attachment_images.get(&key)
+            {
+                let (tile_w, tile_h) = tile_size(*width, *height);
+                let preview_key = preview_key.clone();
+                let preview_name = name.clone();
+                files = files.with_child(
+                    Element::new(ElementKind::Image)
+                        .with_key(format!("file-img-{ix}"))
+                        .with_prop("src", format!("data:{preview_key}"))
+                        .with_prop("fit", "cover")
+                        .w(tile_w)
+                        .h(tile_h)
+                        .bg(t.bg_panel)
+                        .radius(radius())
+                        .clip()
+                        .press(t.bg_hover)
+                        .label(&format!("Preview {name}"))
+                        .tap(move |shell, _| {
+                            loom_android::call("keyboard_hide", "");
+                            shell.screens.chat.sheet = Some(Sheet::Image {
+                                key: preview_key.clone(),
+                                name: preview_name.clone(),
+                            });
+                            shell.refresh();
+                        }),
+                );
+                continue;
+            }
+            let chat_id = m.chat_id.clone();
+            let message_id = m.id.clone();
+            let preview_name = name.clone();
+            files = files.with_child(
+                row()
+                    .with_key(format!("file-{ix}"))
+                    .gap(8.0)
+                    .min_h(TOUCH)
+                    .radius(radius())
+                    .press(t.bg_hover)
+                    .label(&format!("Preview {name}"))
+                    .with_child(icon("image", 14.0, t.text_muted))
+                    .with_child(
+                        text(name.clone())
+                            .size(fs_sm())
+                            .fg(t.text_muted)
+                            .lines(1)
+                            .grow(1.0),
+                    )
+                    .tap(move |shell, cx| {
+                        super::super::open_attachment_image(
+                            shell,
+                            chat_id.clone(),
+                            message_id.clone(),
+                            ix,
+                            preview_name.clone(),
+                            cx,
+                        );
+                    }),
+            );
+            continue;
+        }
         files = files.with_child(
             row()
                 .with_key(format!("file-{ix}"))
                 .gap(8.0)
-                .with_child(icon(
-                    if is_image_name(name) {
-                        "image"
-                    } else {
-                        "paperclip"
-                    },
-                    14.0,
-                    t.text_muted,
-                ))
+                .with_child(icon("paperclip", 14.0, t.text_muted))
                 .with_child(
                     text(name.clone())
                         .size(fs_sm())
@@ -93,7 +170,7 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
             bubble = bubble.with_child(with_chips(words, shown, &chats, cx));
         }
         if !m.attachments.is_empty() {
-            bubble = bubble.with_child(sent_files(&m.attachments, cx));
+            bubble = bubble.with_child(sent_files(shell, m, cx));
         }
         return col().align("end").pad_left(BUBBLE_INSET).with_child(bubble);
     }
@@ -136,7 +213,7 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         blocks = blocks.with_child(element.with_key(format!("block-{ix}")));
     }
     if !m.attachments.is_empty() {
-        blocks = blocks.with_child(sent_files(&m.attachments, cx));
+        blocks = blocks.with_child(sent_files(shell, m, cx));
     }
     blocks
 }
