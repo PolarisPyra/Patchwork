@@ -455,6 +455,15 @@ pub(super) const COMMANDS: &[Command] = &[
         FindInChat
     ),
     cmd!(
+        "chat.promptHistory",
+        "Chat",
+        "Search prompt history",
+        Some("Search and reuse previously sent prompts"),
+        Some("ctrl+r"),
+        false,
+        PromptHistory
+    ),
+    cmd!(
         "chat.previousTurn",
         "Chat",
         "Previous message",

@@ -174,6 +174,7 @@ impl Workspace {
             Some(Action::CopyChatMarkdown(id)) => self.copy_chat_markdown(&id, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
+            Some(Action::PromptHistory) => self.open_prompt_history(window, cx),
             Some(Action::Setting(hit)) => {
                 self.open_settings(None, window, cx);
                 if let Some(dialog) = self.settings_dialog(cx) {
@@ -239,6 +240,52 @@ impl Workspace {
             None => {}
         }
         cx.notify();
+    }
+
+    pub(crate) fn open_prompt_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::dialogs::prompt_history::{PromptHistoryDialog, PromptHistoryEvent};
+        let current = self.chat.as_ref().map(|c| c.id.clone());
+        let dialog = cx.new(|cx| PromptHistoryDialog::new(current.as_deref(), window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, event: &PromptHistoryEvent, window, cx| {
+                window.close_dialog(cx);
+                match event {
+                    PromptHistoryEvent::Replace(text, attachments) => {
+                        this.composer.update(cx, |c, cx| {
+                            c.set_draft(text, attachments.clone(), cx);
+                            c.focus(window, cx);
+                        });
+                    }
+                    PromptHistoryEvent::Append(text) => {
+                        this.composer.update(cx, |c, cx| {
+                            let (existing, attachments) = c.draft(cx);
+                            let combined = if existing.trim().is_empty() {
+                                text.clone()
+                            } else {
+                                format!("{}\n\n{text}", existing.trim_end())
+                            };
+                            c.set_draft(&combined, attachments, cx);
+                            c.focus(window, cx);
+                        });
+                    }
+                    PromptHistoryEvent::Close => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        let body = dialog.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            d.w(px(680.))
+                .p_0()
+                .overflow_hidden()
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+        });
+        dialog.update(cx, |d, cx| d.focus_search(window, cx));
     }
 
     pub(crate) fn toggle_compact_tools(&mut self, cx: &mut Context<Self>) {

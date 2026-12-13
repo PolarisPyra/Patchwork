@@ -32,6 +32,7 @@ pub enum Action {
     CopyChatMarkdown(String),
     ToggleTheme,
     OpenSettings,
+    PromptHistory,
     Setting(crate::settings::Hit),
     OpenFolder,
     PromptTemplates,

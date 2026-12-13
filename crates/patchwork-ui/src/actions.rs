@@ -12,6 +12,7 @@ actions!(
         TogglePalette,
         NewChat,
         FindInChat,
+        PromptHistory,
         PreviousTurn,
         NextTurn,
         ToggleVoice,

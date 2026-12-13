@@ -174,6 +174,13 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }),
         )
         .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::PromptHistory, window, cx| {
+                if this.composer_shown() {
+                    this.open_prompt_history(window, cx);
+                }
+            },
+        ))
+        .on_action(cx.listener(
             |this, _: &patchwork_ui::actions::PreviousTurn, window, cx| {
                 this.step_turn(false, window, cx);
             },

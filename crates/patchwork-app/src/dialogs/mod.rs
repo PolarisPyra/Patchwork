@@ -6,6 +6,7 @@ pub(crate) mod credential;
 pub(crate) mod granular;
 pub(crate) mod handoff;
 pub(crate) mod interrupted;
+pub(crate) mod prompt_history;
 pub(crate) mod prompt_studio;
 pub(crate) mod workflows;
 
