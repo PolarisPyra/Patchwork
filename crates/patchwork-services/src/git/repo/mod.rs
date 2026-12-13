@@ -30,7 +30,8 @@ pub use changes::{
 };
 #[doc(inline)]
 pub use commits::{
-    commit, commit_detail, committed_since, git_log, stage_for_commit, staged_summary, truncated,
+    commit, commit_detail, committed_since, git_log, search_log, stage_for_commit, staged_summary,
+    truncated,
 };
 #[doc(inline)]
 pub use compare::{changes_since, diff_since};
@@ -50,6 +51,6 @@ pub use remote::{
 pub use run::{git, git_branch, own_commands, warning_message};
 pub(crate) use run::{has_head, is_untracked};
 #[doc(inline)]
-pub use stash::{git_stashes, stash, stash_apply, stash_drop};
+pub use stash::{git_stashes, snapshot, stash, stash_apply, stash_drop};
 #[doc(inline)]
 pub use sync::{fetch, pull, push, push_tags, sync};

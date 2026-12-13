@@ -1,16 +1,17 @@
-use std::fmt::Write as _;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use patchwork_client::local::core::chats::{Chat, Role};
 use patchwork_client::local::core::projects::Project;
+use patchwork_domain::composer::{
+    ChatContextHeader, ChatContextMessage, chat_context_filename, format_chat_context,
+};
 
 use super::commands::Item;
 use crate::chat::composer::Composer;
 use gpui::App;
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::Attachment;
-
-const CONTEXT_LIMIT: usize = 60_000;
 
 pub(super) fn chat_items(
     chats: &[Arc<Chat>],
@@ -47,67 +48,31 @@ fn last_active(chat: &Chat) -> u64 {
 }
 
 pub(crate) fn context_name(chat: &Chat) -> String {
-    let title = patchwork_ui::text::display_title(chat.title.trim());
-    let title = title.replace(['/', '\\'], "-");
-    format!(
-        "{} chat.md",
-        if title.is_empty() { "Untitled" } else { &title }
-    )
+    chat_context_filename(&patchwork_ui::text::display_title(chat.title.trim()))
 }
 
 pub(crate) fn context(chat: &Chat, project: Option<&str>) -> String {
     let title = patchwork_ui::text::display_title(chat.title.trim());
-    let mut head = format!(
-        "# Context from the chat \"{title}\"\n\nChat id: {}\nAgent: {}\n",
-        chat.id,
-        patchwork_ui::logos::agent_label(chat.agent)
-    );
-    if let Some(project) = project {
-        let _ = writeln!(head, "Project: {project}");
-    }
-    let blocks: Vec<String> = chat
+    let agent_label = patchwork_ui::logos::agent_label(chat.agent);
+    let messages: Vec<ChatContextMessage<'_>> = chat
         .messages
         .iter()
         .filter(|m| !m.queued && !m.text.trim().is_empty())
-        .map(|m| {
-            let from = if m.role == Role::User {
-                "Person"
-            } else {
-                "Agent"
-            };
-            let mut block = format!("\n## {from}\n\n{}\n", m.text.trim());
-            if !m.files.is_empty() {
-                let _ = writeln!(block, "\nFiles changed: {}", m.files.join(", "));
-            }
-            block
+        .map(|m| ChatContextMessage {
+            from_user: m.role == Role::User,
+            text: Cow::Borrowed(m.text.trim()),
+            files: &m.files,
         })
         .collect();
-    let mut budget = CONTEXT_LIMIT.saturating_sub(head.len());
-    let mut kept: Vec<&str> = Vec::new();
-    let first = blocks.first();
-    if let Some(first) = first {
-        budget = budget.saturating_sub(first.len());
-    }
-    let mut skipped = false;
-    for block in blocks.iter().skip(1).rev() {
-        if block.len() > budget {
-            skipped = true;
-            break;
-        }
-        budget -= block.len();
-        kept.push(block);
-    }
-    let mut out = head;
-    if let Some(first) = first {
-        out.push_str(first);
-    }
-    if skipped {
-        out.push_str("\n(Earlier messages left out.)\n");
-    }
-    for block in kept.into_iter().rev() {
-        out.push_str(block);
-    }
-    out
+    format_chat_context(
+        &ChatContextHeader {
+            id: &chat.id,
+            title: &title,
+            agent_label,
+            project,
+        },
+        Some(&messages),
+    )
 }
 
 impl Composer {

@@ -20,7 +20,7 @@ use gpui::{
 };
 use patchwork_client::local::core::costs::{Bucket, CostReport};
 
-use super::rows::{amount, series, value};
+use super::rows::{amount, measured, series, value};
 use crate::settings::SettingsDialog;
 use patchwork_ui::{Theme, fs_sm, fs_xs};
 
@@ -278,20 +278,14 @@ fn spoken(report: &CostReport, b: &Bucket, by_cost: bool) -> String {
     let mut out = format!(
         "{}: {}, {} replies",
         period(report, b),
-        amount(value(&b.tally, by_cost), by_cost),
+        measured(&b.tally, by_cost),
         b.tally.replies
     );
     if b.by_agent.len() > 1 {
         let parts: Vec<String> = b
             .by_agent
             .iter()
-            .map(|(agent, tally)| {
-                format!(
-                    "{} {}",
-                    agent_label(*agent),
-                    amount(value(tally, by_cost), by_cost)
-                )
-            })
+            .map(|(agent, tally)| format!("{} {}", agent_label(*agent), measured(tally, by_cost)))
             .collect();
         out.push_str(". ");
         out.push_str(&parts.join(", "));
@@ -351,16 +345,12 @@ fn card(
         .children(b.by_agent.iter().map(|(agent, tally)| {
             line(
                 swatch(agent_label(*agent), series(*agent, t)),
-                amount(value(tally, by_cost), by_cost),
+                measured(tally, by_cost),
             )
         }))
         .child(Separator::horizontal())
         .child(
-            line(
-                div().child("Total"),
-                amount(value(&b.tally, by_cost), by_cost),
-            )
-            .font_weight(FontWeight::MEDIUM),
+            line(div().child("Total"), measured(&b.tally, by_cost)).font_weight(FontWeight::MEDIUM),
         )
         .child(div().child(format!("{} replies", b.tally.replies)))
 }
@@ -474,15 +464,11 @@ pub(super) fn chart(
     let unit = if report.monthly { "month" } else { "day" };
     let peak = report.peak(by_cost).map_or_else(
         || "None".into(),
-        |b| {
-            format!(
-                "{} · {}",
-                period(report, b),
-                amount(value(&b.tally, by_cost), by_cost)
-            )
-        },
+        |b| format!("{} · {}", period(report, b), measured(&b.tally, by_cost)),
     );
-    let average = if by_cost {
+    let average = if by_cost && report.in_range.unpriced > 0 {
+        "Incomplete".into()
+    } else if by_cost {
         amount(report.daily_cost, true)
     } else {
         amount(report.daily_tokens as f64, false)

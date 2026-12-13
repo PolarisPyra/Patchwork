@@ -217,11 +217,25 @@ fn parse_refs(decoration: &str) -> Vec<GitRef> {
 ///
 /// Returns an error when `git log`, `git remote`, or `git rev-list` fails.
 pub fn git_log(root: &str, skip: usize, limit: usize) -> Result<Vec<GitCommit>, Error> {
+    search_log(root, skip, limit, "")
+}
+
+pub fn search_log(
+    root: &str,
+    skip: usize,
+    limit: usize,
+    query: &str,
+) -> Result<Vec<GitCommit>, Error> {
     if !has_head(root) {
         return Ok(vec![]);
     }
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
+    let filter = if let Some(author) = query.strip_prefix("author:") {
+        format!("--author={}", author.trim())
+    } else {
+        format!("--grep={query}")
+    };
     let mut args = vec![
         "-c",
         "i18n.logOutputEncoding=UTF-8",
@@ -232,8 +246,11 @@ pub fn git_log(root: &str, skip: usize, limit: usize) -> Result<Vec<GitCommit>, 
         "--format=%H%x1f%P%x1f%aN%x1f%at%x1f%D%x1f%s%x1e",
         &skip,
         &limit,
-        "HEAD",
     ];
+    if !query.is_empty() {
+        args.extend(["--fixed-strings", "--regexp-ignore-case", &filter]);
+    }
+    args.push("HEAD");
     if git_succeeds(root, &["rev-parse", "--verify", "-q", "@{u}"]) {
         args.push("@{u}");
     }

@@ -293,18 +293,14 @@ pub(super) fn edit_lines(name: &str, input: &Value) -> Option<EditLines> {
 }
 
 pub(super) fn changed_lines(old: &str, new: &str) -> EditLines {
-    let old: Vec<&str> = old.lines().collect();
-    let new: Vec<&str> = new.lines().collect();
-    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let tail = old[head..]
-        .iter()
-        .rev()
-        .zip(new[head..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let count = |n: usize| u32::try_from(n - head - tail).unwrap_or(u32::MAX);
-    EditLines {
-        added: count(new.len()),
-        removed: count(old.len()),
+    let mut added = 0u32;
+    let mut removed = 0u32;
+    for change in similar::TextDiff::from_lines(old, new).iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Insert => added = added.saturating_add(1),
+            similar::ChangeTag::Delete => removed = removed.saturating_add(1),
+            similar::ChangeTag::Equal => {}
+        }
     }
+    EditLines { added, removed }
 }

@@ -4,6 +4,18 @@ use super::super::chats::chat_state_keys;
 use super::{err, Store};
 
 impl Store {
+    pub(crate) fn saved_prompts(&self) -> Result<Vec<String>, Error> {
+        let store = self.lock();
+        let mut query = store.conn.prepare(
+            "SELECT value FROM app_state WHERE key GLOB 'prompt-library/*' ORDER BY value COLLATE NOCASE"
+        ).map_err(err)?;
+        query
+            .query_map([], |row| row.get(0))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(|error| err(error).into())
+    }
+
     /// A value from the `app_state` table, if one was stored.
     pub fn state(&self, key: &str) -> Option<String> {
         self.lock()
