@@ -19,13 +19,12 @@ use crate::ui::{Ui as _, col, color, input, row};
 
 use attach::{files};
 use dock::{frame_head};
-use buttons::{send_button, add_button, effort_chip, model_chip, voice_button};
+use buttons::{add_button, dictate_button, effort_chip, model_chip, send_button};
 pub(super) use attach::attach;
-pub(super) use send::send;
 pub(super) use buttons::agent_mark;
 
 /// What the field shows while it is empty.
-const PLACEHOLDER: &str = "What are we working on?";
+const PLACEHOLDER: &str = "Ask anything";
 /// The most bytes the files of one message may hold.
 const MOST_UPLOAD: usize = 10 * 1024 * 1024;
 /// The width and height of the send button.
@@ -85,15 +84,15 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         out = out.with_child(menu);
     }
     let busy = super::running(cx);
-    let placeholder = talk::placeholder(state).unwrap_or_else(|| {
+    let placeholder = talk::dictate_placeholder(state).unwrap_or_else(|| {
         if busy {
             "Add a follow-up"
         } else if state.files.iter().any(|file| file.preview.is_some()) {
-            "What should I look at?"
+            "Ask about image"
         } else if !state.files.is_empty() {
-            "What should I do with these files?"
+            "Ask about files"
         } else if state.chat.is_some() {
-            "What should we change next?"
+            "Ask a follow-up"
         } else {
             PLACEHOLDER
         }
@@ -102,6 +101,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("caret_color", color(t.accent))
         .with_key("draft")
         .prop("multiline", true)
+        .prop("max_lines", if pill { 1_i32 } else { 6_i32 })
         .prop("placeholder", placeholder)
         .prop("placeholder_color", color(t.text_subtle))
         .size(fs_lg())
@@ -163,11 +163,12 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if !pill && let Some(chip) = effort_chip(cx) {
         left = left.with_child(chip);
     }
-    let mut right = row().with_key("controls-right").align("center").gap(6.0);
-    if state.talk.is_some() || (state.draft.trim().is_empty() && state.files.is_empty()) {
-        right = right.with_child(voice_button(state, cx));
-    }
-    right = right.with_child(send_button(state, goal, cx));
+    let right = row()
+        .with_key("controls-right")
+        .align("center")
+        .gap(6.0)
+        .with_child(dictate_button(state, cx))
+        .with_child(send_button(state, goal, cx));
     let mut controls = row()
         .with_key("controls")
         .min_h(ROW)

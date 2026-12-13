@@ -145,8 +145,8 @@ pub(crate) struct State {
     pub(crate) from: Option<usize>,
     /// How many pages above the newest page the shown messages start.
     pub(crate) older: usize,
-    /// The draft as it was when dictation began.
     pub(crate) voice_base: Option<String>,
+    pub(crate) dictating: bool,
     pub(crate) talk: Option<talk::Talk>,
     /// Whether the composer's field has the keyboard.
     pub(crate) focused: bool,
@@ -196,6 +196,7 @@ impl State {
                 self.picked_chats.clear();
             }
             self.voice_base = None;
+            self.dictating = false;
             self.seq += 1;
         }
     }
@@ -216,8 +217,10 @@ enum Arrival {
     Words(String),
     /// A picked file; `None` when the phone could not read it whole.
     File(String, Option<Vec<u8>>),
-    /// Listening ended without words, with something to say at the bottom of the screen.
-    Ended(Option<&'static str>),
+    Ended {
+        notice: Option<&'static str>,
+        fatal: bool,
+    },
     /// The phone finished reading a reply aloud; false when it had no voice to read it.
     Spoken(bool),
 }
@@ -313,7 +316,10 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
         Speech::Error(code) => {
             device.listening = false;
             device.hearing = None;
-            device.arrived.push(Arrival::Ended(voice_notice(code)));
+            device.arrived.push(Arrival::Ended {
+                notice: voice_notice(code),
+                fatal: matches!(code, NO_RECOGNIZER | REFUSED),
+            });
         }
         Speech::Spoken(voiced) => device.arrived.push(Arrival::Spoken(voiced)),
         Speech::Level(_) => {}
@@ -341,39 +347,52 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     };
     let state = &mut shell.screens.chat;
     if let (true, Some(hearing)) = (listening, hearing) {
-        let base = state
-            .voice_base
-            .get_or_insert_with(|| state.draft.clone())
-            .clone();
-        let next = joined(&base, &hearing);
-        if next != state.draft {
-            state.draft = next;
-            state.seq += 1;
+        if state.talk.is_some() {
+            talk::partial(state, &hearing);
+        } else if state.dictating {
+            let base = state
+                .voice_base
+                .get_or_insert_with(|| state.draft.clone())
+                .clone();
+            let next = joined(&base, &hearing);
+            if next != state.draft {
+                state.draft = next;
+                state.seq += 1;
+            }
         }
     }
     for arrival in arrived {
         match arrival {
             Arrival::Words(words) => {
-                let state = &mut shell.screens.chat;
-                let base = state
-                    .voice_base
-                    .take()
-                    .unwrap_or_else(|| state.draft.clone());
-                state.draft = joined(&base, &words);
-                state.seq += 1;
-                talk::heard(shell, cx);
+                if shell.screens.chat.talk.is_some() {
+                    talk::heard(shell, &words, cx);
+                } else {
+                    let state = &mut shell.screens.chat;
+                    let base = state
+                        .voice_base
+                        .take()
+                        .unwrap_or_else(|| state.draft.clone());
+                    state.draft = joined(&base, &words);
+                    state.dictating = false;
+                    state.seq += 1;
+                }
             }
             Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
-            Arrival::Ended(notice) => {
-                talk::stopped(&mut shell.screens.chat);
-                if let Some(notice) = notice {
-                    shell.toast(notice, None, cx);
+            Arrival::Ended { notice, fatal } => {
+                if shell.screens.chat.talk.is_some() {
+                    talk::ended(shell, notice, fatal, cx);
+                } else {
+                    shell.screens.chat.dictating = false;
+                    shell.screens.chat.voice_base = None;
+                    if let Some(notice) = notice {
+                        shell.toast(notice, None, cx);
+                    }
                 }
             }
             Arrival::Spoken(voiced) => talk::spoken(shell, voiced, cx),
         }
     }
-    if !listening {
+    if !listening && !shell.screens.chat.dictating {
         shell.screens.chat.voice_base = None;
     }
     shell.refresh();
@@ -390,6 +409,7 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
         let keep = state.chat.is_none();
         if !keep {
             talk::end(state, cx);
+            talk::stop_dictation(state, cx);
         }
         state.follow(open, keep);
     }
@@ -780,7 +800,14 @@ fn header(shell: &Shell, cx: &App) -> Element {
         .pad_h(4.0)
         .gap(4.0)
         .with_child(lead)
-        .with_child(middle);
+        .with_child(middle)
+        .with_child(icon_button(
+            "waveform-bold",
+            "Live voice conversation",
+            t.text,
+            cx,
+            talk::start,
+        ));
     if rail::has_turns(&session.messages.list) {
         bar = bar.with_child(icon_button(
             "list-numbers",
@@ -957,13 +984,25 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     }
     let banner = connection_banner(cx);
     let main = col()
+        .with_key("chat-main")
         .fill_w()
         .fill_h()
+        .prop(
+            "blur",
+            if state.talk.is_some() {
+                11.0_f32
+            } else {
+                0.0_f32
+            },
+        )
         .with_child(header(shell, cx))
         .with_children(banner)
         .with_child(middle)
         .with_child(composer::bottom(shell, cx));
     let mut screen = depth().bg(t.bg_app).with_child(main);
+    if let Some(live) = talk::overlay(shell, cx) {
+        screen = screen.with_child(live);
+    }
     let closing = state.closing;
     match &state.sheet {
         Some(Sheet::Models { agent, legacy }) => {
@@ -982,8 +1021,12 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     screen
 }
 
-/// Takes the back gesture to put a sheet away. Returns whether it did.
-pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
+pub(crate) fn back(shell: &mut Shell, cx: &mut Cx<'_>) -> bool {
+    if shell.screens.chat.talk.is_some() {
+        talk::end(&mut shell.screens.chat, cx);
+        shell.refresh();
+        return true;
+    }
     if shell.screens.chat.sheet.is_some() {
         close_sheet(shell);
         return true;
@@ -991,9 +1034,8 @@ pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
     false
 }
 
-/// Whether a sheet is up, which the back gesture puts away.
 pub(crate) fn has_back(shell: &Shell) -> bool {
-    shell.screens.chat.sheet.is_some()
+    shell.screens.chat.talk.is_some() || shell.screens.chat.sheet.is_some()
 }
 
 /// The screen just came up: it follows the chat open now and starts its clock.
@@ -1005,6 +1047,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         state.closing = false;
     } else {
         talk::end(state, cx);
+        talk::stop_dictation(state, cx);
         state.follow(open, false);
     }
     load_visible_images(shell, cx);
