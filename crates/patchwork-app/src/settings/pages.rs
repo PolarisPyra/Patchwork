@@ -113,6 +113,7 @@ pub(super) const PAGES: &[Page] = &[
         label: "Notifications",
         icon: Glyph::Pool(IconName::Bell),
         words: &[
+            "Desktop previews",
             "Asks something",
             "Finished",
             "Goal met",
