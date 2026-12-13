@@ -3,16 +3,14 @@
 use crate::window::Workspace;
 use crate::chat::transcript::reply::approvals::code_block;
 use crate::chat::transcript::reply::approvals::shown_pattern;
-use patchwork_client::local::core::permissions::PermissionScope;
-use patchwork_ui::logos::agent_label;
-use gpui::{Anchor, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::scroll::ScrollableElement as _;
-use patchwork_ui::{Choice, fill_menu};
-use patchwork_ui::icons::IconName;
-use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
-use gpui::component::button::ButtonVariants as _;
-use patchwork_ui::icons::icon;
+use gpui::{Anchor, Div, FontWeight, Role, SharedString, div, prelude::*, px};
+use patchwork_client::local::core::permissions::PermissionScope;
+use patchwork_ui::icons::{IconName, icon};
+use patchwork_ui::logos::agent_label;
+use patchwork_ui::{Choice, fill_menu, font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
 
 impl Workspace {
     pub(crate) fn approval_banner(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
@@ -23,7 +21,7 @@ impl Workspace {
         let chat = self.chat.as_ref()?;
         let (scope, scope_name) = self.chat_scope(cx);
         let source = format!("{} · {scope_name}", agent_label(chat.agent));
-        let choices = [
+        let always_choices = [
             (scope, format!("Always allow in {scope_name}")),
             (
                 PermissionScope::Everywhere,
@@ -42,14 +40,13 @@ impl Workspace {
         let btn = |id: &str, label: SharedString| {
             patchwork_ui::button(SharedString::from(format!("{id}-{}-{}", chat.id, a.id)))
                 .accessibility_label(label.clone())
+                .tab_stop(false)
                 .h_7()
                 .px_3p5()
                 .rounded(px(radius_sm()))
                 .border_1()
                 .child(div().text_size(px(patchwork_ui::fs_md())).child(label))
         };
-        // The default variant is the editor's fill with the strong border, hovering in the hover
-        // fill; the primary one is the accent, hovering in its hover shade.
         let deny = btn("approval-deny", "Deny".into())
             .border_color(t.border_strong)
             .bg(t.bg_editor)
@@ -62,14 +59,13 @@ impl Workspace {
             .border_color(t.accent)
             .bg(t.accent)
             .text_color(t.text_on_accent)
-            .when(can_save, gpui::Styled::rounded_r_none)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.respond_permission(&allow_chat, &allow_id, true, None, cx);
             }));
         let more = can_save.then(|| {
             let this = cx.entity().downgrade();
             let (subtle, approval_id) = (t.text_muted, a.id.clone());
-            let items: Vec<Choice> = choices
+            let items: Vec<Choice> = always_choices
                 .iter()
                 .map(|(choice, label)| {
                     let (choice, label, patterns) =
@@ -108,24 +104,29 @@ impl Workspace {
                     })
                 })
                 .collect();
-            div().relative().child(
-                patchwork_ui::button(SharedString::from(format!("approval-more-{}", a.id)))
-                    .primary()
-                    .accessibility_label("Always allow by rule")
-                    .tooltip("Always allow by rule")
-                    .h_7()
-                    .px_1p5()
-                    .rounded(px(0.))
-                    .rounded_r(px(radius_sm()))
-                    .border_1()
-                    .border_color(t.accent)
-                    .bg(t.accent)
-                    .text_color(t.text_on_accent)
-                    .child(icon(IconName::CaretDown, 12.))
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
-                        fill_menu(m.min_w(px(200.)), &items, window, cx)
-                    }),
-            )
+            patchwork_ui::button(SharedString::from(format!("approval-more-{}", a.id)))
+                .accessibility_label("Always allow")
+                .tooltip("Save a persistent permission rule")
+                .tab_stop(false)
+                .h_7()
+                .px_3()
+                .rounded(px(radius_sm()))
+                .border_1()
+                .border_color(t.border_strong)
+                .bg(t.bg_editor)
+                .text_color(t.text)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(patchwork_ui::fs_md()))
+                        .child("Always allow")
+                        .child(icon(IconName::CaretDown, 12.)),
+                )
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
+                    fill_menu(m.min_w(px(220.)), &items, window, cx)
+                })
         });
 
         Some(
@@ -185,7 +186,8 @@ impl Workspace {
                         .justify_end()
                         .gap_2()
                         .child(deny)
-                        .child(div().flex().child(allow).children(more)),
+                        .children(more)
+                        .child(allow),
                 ),
         )
     }
