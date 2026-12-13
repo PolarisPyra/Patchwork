@@ -39,6 +39,20 @@ impl Dock {
         match self.tab {
             DockTab::Terminal => {
                 let mut tools: Vec<AnyElement> = self.find_bar(cx).into_iter().collect();
+                if self.can_reply
+                    && self
+                        .active_shell()
+                        .and_then(|shell| shell.selection)
+                        .is_some_and(|(a, b)| a != b)
+                {
+                    tools.push(
+                        tool("terminal-reply", "Add selection to reply", IconName::Quotes)
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(super::DockEvent::AddSelection)),
+                            )
+                            .into_any_element(),
+                    );
+                }
                 let current = self.active_shell().map(|s| (s.id, s.name.clone()));
                 let name = match &current {
                     Some((_, name)) => name.clone(),

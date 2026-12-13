@@ -15,6 +15,10 @@ use super::select::selected_text;
 use super::shell::Metrics;
 
 impl Dock {
+    pub(crate) fn selected_output(&mut self) -> Option<String> {
+        self.active_shell_mut().and_then(selected_text)
+    }
+
     fn type_text(&mut self, data: String) {
         if let Some(shell) = self.active_shell_mut()
             && shell.exit_code.is_none()
@@ -88,7 +92,7 @@ impl Dock {
     }
 
     pub(crate) fn copy_selection(&mut self, cx: &mut App) -> bool {
-        let Some(text) = self.active_shell_mut().and_then(selected_text) else {
+        let Some(text) = self.selected_output() else {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
