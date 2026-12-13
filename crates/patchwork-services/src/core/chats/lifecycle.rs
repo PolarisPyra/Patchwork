@@ -10,6 +10,18 @@ use crate::core::logging::CHAT_LOG;
 use crate::core::settings::{LogLevel, Settings};
 use crate::core::Core;
 
+const FORK_SOURCE_PREFIX: &str = "fork_source:";
+
+fn fork_source_key(chat_id: &str) -> String {
+    format!("{FORK_SOURCE_PREFIX}{chat_id}")
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForkLineage {
+    pub origin: Option<String>,
+    pub branches: Vec<String>,
+}
+
 /// The options for a new task or chat, as the desktop app sends them.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -207,6 +219,7 @@ impl Core {
             ..source
         };
         self.store.insert_chats(vec![chat.clone()])?;
+        let _ = self.store.set_state(&fork_source_key(&chat.id), chat_id);
         self.inherit_account(chat_id, &chat.id)?;
         if let Some((_, point)) = &branch {
             self.set_resume_point(&chat.id, Some(point))?;
@@ -222,6 +235,20 @@ impl Core {
             format!("forked from {chat_id} at message {message_id}"),
         );
         Ok(chat)
+    }
+
+    #[must_use]
+    pub fn fork_lineage(&self, chat_id: &str) -> ForkLineage {
+        let origin = self.store.state(&fork_source_key(chat_id));
+        let mut branches = Vec::new();
+        for key in self.store.state_keys(FORK_SOURCE_PREFIX) {
+            if self.store.state(&key).as_deref() == Some(chat_id)
+                && let Some(id) = key.strip_prefix(FORK_SOURCE_PREFIX)
+            {
+                branches.push(id.to_string());
+            }
+        }
+        ForkLineage { origin, branches }
     }
 
     /// Where the chat's next Claude turn picks its session up, when an undo or a fork set it.
@@ -260,6 +287,7 @@ impl Core {
         self.remove_api_session(id);
         self.forget_account(id);
         self.forget_room(id);
+        let _ = self.store.clear_state(&fork_source_key(id));
         crate::core::logging::CHAT_LOG.forget(id);
     }
 

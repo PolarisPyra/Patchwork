@@ -39,6 +39,20 @@ impl Dock {
         match self.tab {
             DockTab::Terminal => {
                 let mut tools: Vec<AnyElement> = self.find_bar(cx).into_iter().collect();
+                if self.can_reply
+                    && self
+                        .active_shell()
+                        .and_then(|shell| shell.selection)
+                        .is_some_and(|(a, b)| a != b)
+                {
+                    tools.push(
+                        tool("terminal-reply", "Add selection to reply", IconName::Quotes)
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(super::DockEvent::AddSelection)),
+                            )
+                            .into_any_element(),
+                    );
+                }
                 let current = self.active_shell().map(|s| (s.id, s.name.clone()));
                 let name = match &current {
                     Some((_, name)) => name.clone(),
@@ -232,7 +246,7 @@ impl Dock {
                             .child(label)
                             .context_menu(move |menu, _, _| {
                                 let weak = weak.clone();
-                                menu.item(
+                                menu.item(rename_item(weak.clone(), id)).item(
                                     PopupMenuItem::element(|_, cx| {
                                         div().text_color(cx.theme().danger).child("Kill terminal")
                                     })
@@ -292,6 +306,9 @@ impl Dock {
                     .checked(active == Some(id))
             })
             .collect();
+        if let Some(id) = active {
+            items.push(rename_item(this.clone(), id));
+        }
         let (find, kill) = (this.clone(), this.clone());
         items.push(PopupMenuItem::separator());
         items.push(
@@ -342,4 +359,63 @@ fn numbered(seen: &mut HashMap<String, usize>, name: &str) -> String {
     } else {
         format!("{name} {n}")
     }
+}
+
+fn rename_item(dock: WeakEntity<Dock>, id: u32) -> PopupMenuItem {
+    use gpui::component::{
+        WindowExt as _,
+        dialog::DialogButtonProps,
+        input::{Input, InputState},
+    };
+    PopupMenuItem::new("Rename terminal…").on_click(move |_, window, cx| {
+        let Some(target) = dock.upgrade() else {
+            return;
+        };
+        let Some(shell) = target.read(cx).shells.iter().find(|s| s.id == id) else {
+            return;
+        };
+        let name = shell.default_name.clone();
+        let value = shell.name.clone();
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(name)
+                .default_value(value)
+        });
+        let input = field.clone();
+        let dock = dock.clone();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let dock = dock.clone();
+            let input = input.clone();
+            dialog
+                .title("Rename terminal")
+                .child(
+                    Input::new(&input)
+                        .cleanable(true)
+                        .aria_label("Terminal name"),
+                )
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text("Rename")
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, _, cx| {
+                    let value = input.read(cx).value().trim().to_owned();
+                    let _ = dock.update(cx, |dock, cx| {
+                        if let Some(shell) = dock.shells.iter_mut().find(|s| s.id == id) {
+                            shell.name = if value.is_empty() {
+                                shell.default_name.clone()
+                            } else {
+                                value
+                            };
+                            cx.notify();
+                        }
+                    });
+                    true
+                })
+        });
+        field.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
+    })
 }

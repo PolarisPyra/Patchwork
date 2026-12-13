@@ -36,6 +36,7 @@ mod updates;
 mod worktrees;
 mod layout;
 
+pub(crate) use nav::{Hit, destinations};
 pub use dialog::{SettingsDialog, SettingsEvent};
 pub use general::show_app_icon;
 pub use permissions::{kind_label, scope_name};

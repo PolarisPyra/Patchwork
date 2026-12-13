@@ -22,7 +22,7 @@ type Draft = (String, Vec<Attachment>);
 pub struct ChatDrafts {
     /// The chat the composer's draft belongs to: `None` is a chat not started yet.
     shown: Option<String>,
-    kept: HashMap<Option<String>, Draft>,
+    kept: HashMap<Option<String>, (patchwork_ui::editor::EditorDraft, Vec<Attachment>)>,
 }
 
 impl Workspace {
@@ -66,13 +66,12 @@ impl Workspace {
                 if this.chat_drafts.shown == now {
                     return;
                 }
-                let left = this.composer_draft(cx);
-                let was = std::mem::replace(&mut this.chat_drafts.shown, now.clone());
-                if !left.0.trim().is_empty() || !left.1.is_empty() {
+                let next = this.chat_drafts.kept.remove(&now).unwrap_or_default();
+                let left = this.composer.update(cx, |c, cx| c.swap_draft(next, cx));
+                let was = std::mem::replace(&mut this.chat_drafts.shown, now);
+                if !left.0.is_empty() || !left.1.is_empty() {
                     this.chat_drafts.kept.insert(was, left);
                 }
-                let draft = this.chat_drafts.kept.remove(&now).unwrap_or_default();
-                this.set_composer_draft(draft, cx);
                 cx.notify();
             });
         })
