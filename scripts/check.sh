@@ -2,13 +2,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+usage="usage: scripts/check.sh [--no-android | --package NAME | --help]"
 android=1
-for arg in "$@"; do
-  case "$arg" in
-    --no-android) android=0 ;;
-    *) echo "usage: scripts/check.sh [--no-android]" >&2; exit 2 ;;
-  esac
-done
+case "${1:-}" in
+  --package)
+    if [ "$#" -ne 2 ]; then echo "$usage" >&2; exit 2; fi
+    exec cargo check -p "$2"
+    ;;
+  --help|-h)
+    echo "$usage"
+    echo "Run workspace checks, skip the Android cross-check, or check one package."
+    exit 0
+    ;;
+  --no-android) android=0 ;;
+  "") ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then echo "$usage" >&2; exit 2; fi
 
 step() { printf '\n== %s\n' "$1"; }
 

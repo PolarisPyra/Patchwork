@@ -1,21 +1,35 @@
 //! Settings → Projects: the projects Patchwork knows, whether checks run after every task in each,
 //! and the conversations other agents saved that can be imported.
 
-use gpui::component::button::ButtonVariants as _;
-use patchwork_ui::switch;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use patchwork_ui::logos::{agent_label, agent_logo};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write as _;
+use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::component::Disableable as _;
+use gpui::component::Sizable as _;
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::{Anchor, AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::import::{ImportScan, ImportSource};
+use patchwork_ui::logos::{agent_label, agent_logo};
+use patchwork_ui::switch;
 
 use crate::settings::controls::{Section, alert, empty, token_row};
 use super::themes::project_look;
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_sm, theme};
+
+const KNOWLEDGE_FILES: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "README.md",
+    "docs/architecture.md",
+    ".github/copilot-instructions.md",
+];
 
 #[derive(Default)]
 pub struct ProjectsState {
@@ -26,6 +40,7 @@ pub struct ProjectsState {
     /// The source being imported.
     busy: Option<ImportSource>,
     import_error: Option<String>,
+    knowledge: HashMap<String, Vec<String>>,
 }
 
 /// The name a source shows (`SOURCE_LABELS`): its agent's, but OpenCode's files are plain "OpenCode".
@@ -93,6 +108,82 @@ impl SettingsDialog {
             cx,
         );
     }
+
+    fn scan_knowledge(&mut self, projects: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.run(
+            move || {
+                projects
+                    .into_iter()
+                    .map(|(id, path)| {
+                        let root = Path::new(&path);
+                        let found = KNOWLEDGE_FILES
+                            .iter()
+                            .filter(|rel| root.join(rel).is_file())
+                            .map(|rel| (*rel).to_string())
+                            .collect();
+                        (id, found)
+                    })
+                    .collect::<HashMap<_, _>>()
+            },
+            |d, map, _| {
+                d.projects.knowledge = map;
+            },
+            cx,
+        );
+    }
+
+    fn open_project_knowledge(&mut self, root: String, rel: String, cx: &mut Context<Self>) {
+        self.projects.error = None;
+        self.run(
+            move || {
+                patchwork_services::platform::open_in_editor(&root, &rel, None)
+                    .map_err(|e| e.to_string())
+            },
+            |d, out, _| {
+                if let Err(e) = out {
+                    d.projects.error = Some(e);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn create_project_agents_md(
+        &mut self,
+        project_id: String,
+        root: String,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.projects.error = None;
+        self.run(
+            move || {
+                let target = Path::new(&root).join("AGENTS.md");
+                if !target.exists() {
+                    let mut file = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&target)
+                        .map_err(|e| e.to_string())?;
+                    writeln!(file, "# {name}\n\n## Conventions\n\n## Commands")
+                        .map_err(|e| e.to_string())?;
+                }
+                patchwork_services::platform::open_in_editor(&root, "AGENTS.md", None)
+                    .map_err(|e| e.to_string())?;
+                Ok::<String, String>(project_id)
+            },
+            |d, out, _| match out {
+                Ok(id) => {
+                    let files = d.projects.knowledge.entry(id).or_default();
+                    if !files.iter().any(|f| f == "AGENTS.md") {
+                        files.insert(0, "AGENTS.md".to_string());
+                    }
+                }
+                Err(e) => d.projects.error = Some(e),
+            },
+            cx,
+        );
+    }
 }
 
 pub fn render(
@@ -104,6 +195,16 @@ pub fn render(
     let sources = ImportSource::offered(&d.settings.agents);
     if !std::mem::replace(&mut d.projects.asked, true) {
         d.scan_imports(sources.clone(), cx);
+        let local_projects: Vec<(String, String)> = d
+            .settings
+            .projects
+            .iter()
+            .filter(|p| p.host().is_none())
+            .map(|p| (p.id.clone(), p.path.clone()))
+            .collect();
+        if !local_projects.is_empty() {
+            d.scan_knowledge(local_projects, cx);
+        }
     }
     let checks = d.settings.checks.clone();
     let after_every_task = checks.after_every_task;
@@ -133,10 +234,63 @@ pub fn render(
         .iter()
         .map(|(id, name)| Some(project_look(d, id, name, window, cx)))
         .collect();
+    let dialog = cx.entity();
     let projects = d.settings.projects.iter().zip(&mut looks).map(|(p, look)| {
         let own = checks.projects.get(&p.id).copied();
         let on = own.unwrap_or(after_every_task);
         let (follow, toggle, remove) = (p.id.clone(), p.id.clone(), p.id.clone());
+        let knowledge_btn = p.host().is_none().then(|| {
+            let files = d.projects.knowledge.get(&p.id).cloned().unwrap_or_default();
+            let count = files.len();
+            let tip = if count == 0 {
+                format!("Knowledge files in {}", p.name)
+            } else {
+                format!("Knowledge files in {} ({count})", p.name)
+            };
+            let dialog = dialog.clone();
+            let project_id = p.id.clone();
+            let project_root = p.path.clone();
+            let project_name = p.name.clone();
+            patchwork_ui::button(SharedString::from(format!("project-knowledge-{}", p.id)))
+                .ghost()
+                .small()
+                .icon(IconName::FileText)
+                .accessibility_label(tip.clone())
+                .tooltip(tip)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                    for rel in &files {
+                        let dialog = dialog.clone();
+                        let root = project_root.clone();
+                        let rel_copy = rel.clone();
+                        menu = menu.item(PopupMenuItem::new(format!("Open {rel}")).on_click(
+                            move |_, _, cx| {
+                                let root = root.clone();
+                                let rel = rel_copy.clone();
+                                dialog.update(cx, |d, cx| {
+                                    d.open_project_knowledge(root, rel, cx);
+                                });
+                            },
+                        ));
+                    }
+                    if !files.iter().any(|f| f == "AGENTS.md") {
+                        let dialog = dialog.clone();
+                        let id = project_id.clone();
+                        let root = project_root.clone();
+                        let name = project_name.clone();
+                        menu = menu.item(PopupMenuItem::new("Create AGENTS.md").on_click(
+                            move |_, _, cx| {
+                                let id = id.clone();
+                                let root = root.clone();
+                                let name = name.clone();
+                                dialog.update(cx, |d, cx| {
+                                    d.create_project_agents_md(id, root, name, cx);
+                                });
+                            },
+                        ));
+                    }
+                    menu.min_w(px(200.))
+                })
+        });
         div()
             .id(SharedString::from(format!("project-{}", p.id)))
             .role(gpui::Role::Group)
@@ -181,6 +335,7 @@ pub fn render(
                         })),
                 )
             })
+            .children(knowledge_btn)
             .children(look.take().into_iter().flatten())
             .child(
                 div()

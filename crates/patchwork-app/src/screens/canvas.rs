@@ -14,6 +14,15 @@ use crate::window::Workspace;
 struct Host(WeakEntity<Workspace>);
 
 impl CanvasHost for Host {
+    fn open_change(&self, root: &str, path: &str, window: &mut Window, cx: &mut App) {
+        let git = GitModel::read(cx);
+        if git.git_root.as_deref() == Some(root) && git.changes.iter().any(|c| c.path == path) {
+            let _ = self
+                .0
+                .update(cx, |workspace, cx| workspace.open_change(path, window, cx));
+        }
+    }
+
     fn message(&self, id: &str, cx: &App) -> Option<Arc<Message>> {
         let workspace = self.0.upgrade()?;
         let chat = workspace.read(cx).chat.as_ref()?;
@@ -158,8 +167,32 @@ impl Workspace {
     fn on_canvas(&mut self, _: gpui::Entity<Canvas>, event: &CanvasEvent, cx: &mut Context<Self>) {
         match event {
             CanvasEvent::Close => self.close_canvas(cx),
+            CanvasEvent::LayoutChanged => {
+                let mode = cx.default_global::<crate::canvas::Layout>().0;
+                let value = if mode == gpui::component::diff::DiffMode::Split {
+                    "split"
+                } else {
+                    "unified"
+                };
+                if let Err(error) = self.core.set_state(crate::canvas::LAYOUT_KEY, value) {
+                    patchwork_client::AppState::set_error(
+                        cx,
+                        Some(format!("Couldn't save diff layout. {error}")),
+                    );
+                }
+            }
             CanvasEvent::GitChanged => self.load_git(cx),
             CanvasEvent::Review { project, text } => self.send_review(project, text.clone(), cx),
+            CanvasEvent::AttachFile(path) => {
+                let path = path.clone();
+                self.composer
+                    .update(cx, |c, cx| c.attach_paths(&[path], cx));
+            }
+            CanvasEvent::AddSnippet(snippet) => {
+                let snippet = snippet.clone();
+                self.composer
+                    .update(cx, |c, cx| c.put_back(&snippet, Vec::new(), cx));
+            }
         }
     }
 

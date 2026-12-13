@@ -67,10 +67,49 @@ fn turns(messages: &[Arc<Message>]) -> impl Iterator<Item = (bool, String, &str)
 fn chat_markdown(chat: &Chat) -> String {
     let agent = agent_label(chat.agent);
     let mut out = vec![format!("# {}", display_title(&chat.title))];
-    for (user, body, error) in turns(&chat.messages) {
+    let meta = match chat
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        Some(model) => format!("Agent: {agent} · Model: `{model}`"),
+        None => format!("Agent: {agent}"),
+    };
+    out.push(meta);
+    for msg in &chat.messages {
+        let user = msg.role == Role::User;
+        let body = if user {
+            msg.text.trim().to_string()
+        } else {
+            reply_markdown(msg)
+        };
+        let error = msg.error.as_deref().map_or("", str::trim);
+        if body.is_empty() && error.is_empty() && msg.attachments.is_empty() && msg.files.is_empty()
+        {
+            continue;
+        }
         out.push(format!("## {}", if user { "You" } else { agent }));
+        if !msg.attachments.is_empty() {
+            let list = msg
+                .attachments
+                .iter()
+                .map(|a| format!("- `{}`", a.name))
+                .collect::<Vec<_>>()
+                .join("\n");
+            out.push(format!("Attachments:\n\n{list}"));
+        }
         if !body.is_empty() {
             out.push(body);
+        }
+        if !msg.files.is_empty() {
+            let files = msg
+                .files
+                .iter()
+                .map(|f| format!("- `{f}`"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            out.push(format!("Modified files:\n\n{files}"));
         }
         if !error.is_empty() {
             out.push(format!("> {}", error.replace('\n', "\n> ")));
@@ -102,7 +141,20 @@ fn transcript_text(title: &str, agent: &str, messages: &[Arc<Message>]) -> Strin
 }
 
 impl Workspace {
-    pub(super) fn export_chat(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn copy_chat_markdown(&mut self, id: &str, cx: &mut Context<Self>) {
+        let chat = match self.core.chat(id) {
+            Ok(chat) => chat,
+            Err(e) => {
+                log::warn!(error:% = e; "could not read the chat to copy it: {{error}}");
+                AppState::set_error(cx, Some(format!("Couldn't copy the chat. {e}")));
+                cx.notify();
+                return;
+            }
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(chat_markdown(&chat)));
+    }
+
+    pub(crate) fn export_chat(&mut self, id: &str, cx: &mut Context<Self>) {
         let chat = match self.core.chat(id) {
             Ok(chat) => chat,
             Err(e) => {

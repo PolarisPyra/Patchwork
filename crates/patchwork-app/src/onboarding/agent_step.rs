@@ -5,7 +5,6 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;
-use gpui::component::tag::Tag;
 use patchwork_ui::logos::{agent_label, agent_logo};
 use std::sync::Arc;
 
@@ -154,32 +153,36 @@ impl Onboarding {
     }
 }
 
-/// Every badge is as wide as the longest usual one, so they line up from row to row.
-fn status_badge(probe: Option<&Probe>, t: &Theme) -> AnyElement {
-    let wide = |b: Tag| b.min_w(px(112.)).justify_center().gap_1();
-    let Some(probe) = probe.filter(|p| !p.checking) else {
-        return wide(Tag::secondary().child(""))
-            .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
-            .child("Checking…")
-            .into_any_element();
+fn sign_in_command(kind: AgentKind) -> Option<&'static str> {
+    match kind {
+        AgentKind::Claude => Some("claude"),
+        AgentKind::Codex => Some("codex login"),
+        AgentKind::Antigravity => Some("agy acp --login"),
+        AgentKind::OpenCode => Some("opencode auth login"),
+        AgentKind::Api | AgentKind::Kimi | AgentKind::Auggie | AgentKind::Qwen => None,
+    }
+}
+
+fn agent_status(kind: AgentKind, probe: Option<&Probe>, t: &Theme) -> AnyElement {
+    let label = match probe {
+        None | Some(Probe { checking: true, .. }) => "Checking…".to_owned(),
+        Some(probe) => match &probe.status {
+            None => "Check failed".to_owned(),
+            Some(s) if !s.installed => "Not installed".to_owned(),
+            Some(s) if !s.signed_in => "Not signed in".to_owned(),
+            Some(s) => s
+                .version
+                .as_ref()
+                .map_or_else(|| "Ready".to_owned(), |v| format!("Ready · {v}")),
+        },
     };
-    let b = match &probe.status {
-        None => wide(Tag::secondary().child("Check failed")),
-        Some(s) if !s.installed => wide(Tag::secondary().child("Not installed")),
-        Some(s) if !s.signed_in => wide(Tag::secondary().child("Not signed in"))
-            .bg(t.danger_soft)
-            .text_color(t.danger),
-        Some(s) => wide(
-            Tag::secondary().child(
-                s.version
-                    .as_ref()
-                    .map_or_else(|| "Ready".to_string(), |v| format!("Ready · {v}")),
-            ),
-        )
-        .bg(t.success_soft())
-        .text_color(t.success),
-    };
-    b.into_any_element()
+    div()
+        .id(key_id("setup-status", kind))
+        .role(Role::Status)
+        .text_color(t.text_muted)
+        .text_size(px(fs_sm()))
+        .child(label)
+        .into_any_element()
 }
 
 pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> AnyElement {
@@ -214,7 +217,7 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
         let probe = this.probes.get(&kind);
         let ready = probe.is_some_and(Probe::ready);
         let checked = selected.contains(&kind);
-        let detail = probe
+        let mut detail = probe
             .and_then(|p| p.status.as_ref())
             .map(|s| s.detail.clone())
             .unwrap_or_default();
@@ -222,13 +225,31 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
             .filter(|p| !p.checking)
             .and_then(|p| p.status.as_ref())
             .is_some_and(|s| !s.installed);
-        // The badges stay in one column from row to row: the download button goes before the
-        // badge, and every row ends with its box, dimmed while the agent can't be picked.
         let mut end = Vec::new();
         if missing {
             end.push(download_button(this, kind, t, cx));
+        } else if probe.is_some_and(|p| {
+            !p.checking
+                && p.status
+                    .as_ref()
+                    .is_some_and(|s| s.installed && !s.signed_in)
+        }) && let Some(command) = sign_in_command(kind)
+        {
+            let detail_hint = detail;
+            detail = format!("Run `{command}` in a terminal, sign in, then select Check again.");
+            end.push(
+                patchwork_ui::action_button(key_id("setup-copy-login", kind))
+                    .ghost()
+                    .label("Copy command")
+                    .tooltip(detail_hint)
+                    .accessibility_label(format!("Copy {} sign-in command", agent_label(kind)))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_owned()));
+                    })
+                    .into_any_element(),
+            );
         }
-        end.push(status_badge(probe, t));
+        end.push(agent_status(kind, probe, t));
         let row = choice_row(
             key_id("setup-agent", kind),
             agent_label(kind),
