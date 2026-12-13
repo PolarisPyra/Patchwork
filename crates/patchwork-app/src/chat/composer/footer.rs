@@ -380,16 +380,22 @@ impl Composer {
             .custom(look)
             .accessibility_label(label)
             .disabled(blocked)
-            .tooltip(label)
+            .tooltip(if split && self.host.has_queued(cx) {
+                "Ctrl+Enter steers with the first queued message"
+            } else if split && s.queue_next {
+                "Enter queues this message. Ctrl+Enter steers now"
+            } else if split {
+                "Enter steers now. Ctrl+Enter queues this message"
+            } else {
+                label
+            })
             .h(px(DISC))
-            .w(px(DISC))
-            .px_0()
             .rounded(px(0.))
             .map(|b| {
                 if split {
-                    b.rounded_l_full()
+                    b.pl_2().pr_1().rounded_l_full()
                 } else {
-                    b.rounded_full()
+                    b.w(px(DISC)).px_0().rounded_full()
                 }
             })
             .map(|b| {
@@ -400,12 +406,16 @@ impl Composer {
                 }
             })
             .on_click(cx.listener(|this, _, window, cx| this.send(false, window, cx)))
-            .child(glyph_el);
+            .map(|button| {
+                if split {
+                    button.label(if s.queue_next { "Queue" } else { "Steer" })
+                } else {
+                    button.child(glyph_el)
+                }
+            });
         let mode = show_mode.then(|| {
             let hover = fill.opacity(0.9);
-            // The border's colour is also the variant's, so hovering keeps it.
             let look = ButtonCustomVariant::new(cx)
-                .color(glyph.opacity(0.2))
                 .foreground(glyph)
                 .hover(hover)
                 .active(hover);
@@ -419,8 +429,6 @@ impl Composer {
                 .flex_none()
                 .rounded(px(0.))
                 .rounded_r_full()
-                .border_l_1()
-                .border_color(glyph.opacity(0.2))
                 .bg(fill)
                 .text_color(glyph)
                 .child(icon(IconName::CaretDown, 12.));
