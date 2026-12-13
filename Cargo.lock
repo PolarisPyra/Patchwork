@@ -5639,7 +5639,6 @@ dependencies = [
  "indexmap",
  "log",
  "lru",
- "mimalloc",
  "nnnoiseless",
  "patchwork-client",
  "patchwork-domain",

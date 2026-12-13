@@ -44,6 +44,7 @@ patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
 patchwork-ui = { path = "crates/patchwork-ui" }
 
+android_logger = { version = "0.15", default-features = false }
 anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
@@ -64,6 +65,7 @@ gpui-kit-phosphor = { version = "0.2", default-features = false }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 indexmap = "2.14"
+jni = { version = "0.21", default-features = false }
 keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
@@ -84,6 +86,7 @@ regex = { version = "1", default-features = false }
 resvg = { version = "0.46", default-features = false }
 region = { version = "3", default-features = false }
 rodio = { version = "0.22", default-features = false }
+rqrr = { version = "0.11", default-features = false }
 rusqlite = { version = "0.41", default-features = false }
 rust-embed = { version = "8", default-features = false }
 serde = { version = "1.0", default-features = false }
