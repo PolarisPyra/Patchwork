@@ -119,10 +119,12 @@ impl Orchestrator {
         let host = Rc::new(PageHost(cx.weak_entity()));
         let composer = cx.new(|cx| Composer::new(host, window, cx));
         let subscriptions = [
-            cx.subscribe(&composer, |_, _, event: &ChatEvent, cx| {
-                if let ChatEvent::OpenSettings(page) = event {
+            cx.subscribe(&composer, |_, _, event: &ChatEvent, cx| match event {
+                ChatEvent::OpenSettings(page) => {
                     cx.emit(OrchestratorEvent::OpenSettings(page));
                 }
+                ChatEvent::VoiceChanged => cx.notify(),
+                _ => {}
             }),
             // A chat's title and what it asks are read from the app's state.
             cx.observe_global::<AppState>(|this, cx| {

@@ -622,6 +622,18 @@ impl Orchestrator {
                 .children(review_inbox)
                 .children(sections)
                 .children(cards);
+        let live_voice = self.composer.read(cx).is_live_voice();
+        let live_overlay = live_voice
+            .then(|| {
+                crate::chat::composer::voice::orb::live_overlay(
+                    &self.composer,
+                    "Orchestrator".to_owned(),
+                    None,
+                    theme(cx),
+                    cx,
+                )
+            })
+            .flatten();
         div()
             .id("orchestrator")
             .role(Role::Main)
@@ -637,6 +649,7 @@ impl Orchestrator {
                     .inset_0()
                     .flex()
                     .flex_col()
+                    .when(live_voice, |d| d.opacity(0.26))
                     .child(
                         div()
                             .id("orchestrator-scroll")
@@ -664,6 +677,7 @@ impl Orchestrator {
                             .child(self.composer.clone()),
                     ),
             )
+            .children(live_overlay)
     }
 }
 

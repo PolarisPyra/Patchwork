@@ -13,6 +13,7 @@ impl Phase {
             Self::Downloading => "Downloading",
             Self::Preparing => "Preparing voice models",
             Self::Listening => "Listening",
+            Self::Muted => "Paused",
             Self::Waiting => "Thinking",
             Self::Synthesizing => "Preparing audio",
             Self::Speaking => "Speaking",
@@ -21,17 +22,35 @@ impl Phase {
 }
 
 impl Composer {
-    fn last_reply<'a>(&self, cx: &'a gpui::App) -> Option<&'a str> {
-        self.host
-            .chat(cx)?
-            .messages
-            .iter()
-            .rfind(|m| {
-                m.role == patchwork_domain::chats::Role::Assistant
-                    && m.status == patchwork_domain::chats::MessageStatus::Complete
-                    && !m.text.trim().is_empty()
-            })
-            .map(|m| m.text.as_str())
+    pub(in crate::chat::composer) fn dictate_button(
+        &self,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.voice.is_some() || self.voice_offer.is_some() {
+            return None;
+        }
+        Some(
+            patchwork_ui::button("composer-dictate")
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(t.text)
+                        .hover(t.bg_hover)
+                        .active(t.bg_hover),
+                )
+                .size_6()
+                .px_0()
+                .flex_none()
+                .rounded_full()
+                .text_color(t.text_muted)
+                .icon(PhosphorIcon::Microphone)
+                .accessibility_label("Dictate a draft")
+                .tooltip("Dictate a draft to review before sending")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.start_voice_job(super::Job::Dictate, None, window, cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     pub(in crate::chat::composer) fn voice_button(
@@ -44,27 +63,6 @@ impl Composer {
             .as_ref()
             .is_some_and(|v| v.read_only && v.then.is_none());
         let installing = self.voice.as_ref().is_some_and(|v| v.then.is_some());
-        let has_reply = self.voice.is_none() && self.last_reply(cx).is_some();
-        let speaker = has_reply.then(|| {
-            patchwork_ui::button("read-aloud")
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .foreground(t.text)
-                        .hover(t.bg_hover)
-                        .active(t.bg_hover),
-                )
-                .size_7()
-                .p_0()
-                .rounded_full()
-                .icon(PhosphorIcon::SpeakerHigh)
-                .tooltip("Read last reply aloud")
-                .accessibility_label("Read last reply aloud")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(text) = this.last_reply(cx).map(str::to_owned) {
-                        this.toggle_voice(Some(text), window, cx);
-                    }
-                }))
-        });
         let (label, glyph) = if installing {
             ("Cancel download", PhosphorIcon::X)
         } else if reading {
@@ -72,53 +70,24 @@ impl Composer {
         } else if self.voice.is_some() {
             ("End voice mode", PhosphorIcon::PhoneDisconnect)
         } else {
-            (
-                "Voice conversation (sends automatically)",
-                PhosphorIcon::Waveform,
-            )
+            ("Live voice conversation", PhosphorIcon::Headset)
         };
-        div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .children(speaker)
-            .when(
-                self.voice.is_none() && self.voice_offer.is_none(),
-                |controls| {
-                    controls.child(
-                        patchwork_ui::button("composer-dictate")
-                            .ghost()
-                            .size_7()
-                            .p_0()
-                            .icon(PhosphorIcon::Microphone)
-                            .accessibility_label("Dictate a draft")
-                            .tooltip("Dictate a draft to review before sending")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_voice_job(super::Job::Dictate, window, cx);
-                            })),
-                    )
-                },
+        patchwork_ui::button("composer-voice")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(t.bg_editor)
+                    .hover(t.text.opacity(0.9))
+                    .active(t.text.opacity(0.9)),
             )
-            .child(
-                patchwork_ui::button("composer-voice")
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .foreground(t.bg_editor)
-                            .hover(t.text.opacity(0.9))
-                            .active(t.text.opacity(0.9)),
-                    )
-                    .size_7()
-                    .p_0()
-                    .rounded_full()
-                    .bg(t.text)
-                    .text_color(t.bg_editor)
-                    .accessibility_label(label)
-                    .tooltip_with_action(label, &patchwork_ui::actions::ToggleVoice, None)
-                    .icon(glyph)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.toggle_voice(None, window, cx)),
-                    ),
-            )
+            .size_7()
+            .p_0()
+            .rounded_full()
+            .bg(t.text)
+            .text_color(t.bg_editor)
+            .accessibility_label(label)
+            .tooltip_with_action(label, &patchwork_ui::actions::ToggleVoice, None)
+            .icon(glyph)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_voice(None, window, cx)))
             .into_any_element()
     }
 }
@@ -175,8 +144,7 @@ impl Composer {
                             .small()
                             .label("Not now")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.voice_offer = None;
-                                cx.notify();
+                                this.dismiss_voice_offer(cx);
                             })),
                     )
                     .child(

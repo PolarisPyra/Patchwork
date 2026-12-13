@@ -3,7 +3,7 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::{
     Arc,
     mpsc::{self, Receiver, Sender},
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use std::time::{Duration, Instant};
 use std::thread;
@@ -36,6 +36,7 @@ pub(crate) enum Phase {
     Downloading,
     Preparing,
     Listening,
+    Muted,
     Waiting,
     Synthesizing,
     Speaking,
@@ -54,6 +55,8 @@ pub(crate) struct Audio {
     pub events: Receiver<Event>,
     pub replies: Sender<Option<String>>,
     pub skip: Arc<AtomicBool>,
+    pub muted: Arc<AtomicBool>,
+    pub live_level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
 }
 
@@ -78,11 +81,15 @@ impl Audio {
         let (replies, mut rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let skip = Arc::new(AtomicBool::new(false));
+        let muted = Arc::new(AtomicBool::new(false));
+        let live_level = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let worker = Worker {
             settings,
             tx,
             stop: Arc::clone(&stop),
             skip: Arc::clone(&skip),
+            muted: Arc::clone(&muted),
+            live_level: Arc::clone(&live_level),
         };
         thread::Builder::new()
             .name("patchwork-voice".into())
@@ -108,6 +115,8 @@ impl Audio {
             events,
             replies,
             skip,
+            muted,
+            live_level,
             stop,
         })
     }
@@ -118,6 +127,15 @@ struct Worker {
     tx: Sender<Event>,
     stop: Arc<AtomicBool>,
     skip: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
+    live_level: Arc<AtomicU32>,
+}
+
+impl Worker {
+    fn publish_level(&self, value: f32) {
+        self.live_level
+            .store(value.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
 }
 
 fn level(samples: &[f32]) -> f32 {
@@ -299,11 +317,16 @@ impl Worker {
             });
         gain.set_floor(Some(0.005));
         let mut mic = gain.limit(LimitSettings::default());
-        let stream = recognizer.create_stream();
+        let mut stream = recognizer.create_stream();
         let mut denoiser = nnnoiseless::DenoiseState::new();
         let mut input = [0.; nnnoiseless::DenoiseState::FRAME_SIZE];
         let mut samples = [0.; nnnoiseless::DenoiseState::FRAME_SIZE * 5];
-        self.tx.send(Event::Status(Phase::Listening))?;
+        let mut was_muted = self.muted.load(Ordering::Relaxed);
+        self.tx.send(Event::Status(if was_muted {
+            Phase::Muted
+        } else {
+            Phase::Listening
+        }))?;
         let mut previous = String::new();
         while !self.stop.load(Ordering::Relaxed) {
             for block in samples.chunks_exact_mut(input.len()) {
@@ -316,12 +339,35 @@ impl Worker {
                     block.copy_from_slice(&input);
                 }
             }
+            let is_muted = self.muted.load(Ordering::Relaxed);
+            if is_muted {
+                if !was_muted {
+                    was_muted = true;
+                    previous.clear();
+                    stream = recognizer.create_stream();
+                    self.publish_level(0.);
+                    self.tx.send(Event::Status(Phase::Muted))?;
+                }
+                continue;
+            }
+            if was_muted {
+                was_muted = false;
+                previous.clear();
+                stream = recognizer.create_stream();
+                self.tx.send(Event::Status(Phase::Listening))?;
+            }
             for sample in &mut samples {
                 *sample /= 32768.;
             }
-            self.tx.send(Event::Level(level(&samples)))?;
+            let rms = level(&samples);
+            self.publish_level(rms);
+            self.tx.send(Event::Level(rms))?;
             stream.accept_waveform(RATE as i32, &samples);
             if !recognizer.is_ready(&stream) {
+                if self.skip.swap(false, Ordering::Relaxed) && !previous.is_empty() {
+                    self.publish_level(0.);
+                    return Ok(Some(previous));
+                }
                 continue;
             }
             while recognizer.is_ready(&stream) {
@@ -331,14 +377,25 @@ impl Worker {
                 .get_result(&stream)
                 .context("Speech recognition failed")?;
             let text = result.text.trim().to_lowercase();
+            if self.skip.swap(false, Ordering::Relaxed) && !text.is_empty() {
+                self.publish_level(0.);
+                return Ok(Some(text));
+            }
             if recognizer.is_endpoint(&stream) {
-                return Ok((!text.is_empty()).then_some(text));
+                if text.is_empty() {
+                    stream = recognizer.create_stream();
+                    previous.clear();
+                    continue;
+                }
+                self.publish_level(0.);
+                return Ok(Some(text));
             }
             if text != previous {
                 self.tx.send(Event::Caption(text.clone()))?;
                 previous = text;
             }
         }
+        self.publish_level(0.);
         Ok(None)
     }
 
@@ -383,6 +440,7 @@ impl Worker {
         loop {
             if self.interrupted() {
                 player.stop();
+                self.publish_level(0.);
                 self.tx.send(Event::Status(Phase::Waiting))?;
                 for _ in playback {}
                 break;
@@ -391,6 +449,7 @@ impl Worker {
             while cues.len() > remaining {
                 cues.pop_front();
                 if cues.is_empty() && !finished {
+                    self.publish_level(0.);
                     self.tx.send(Event::Status(Phase::Synthesizing))?;
                 }
             }
@@ -404,10 +463,11 @@ impl Worker {
                     "Speaker stopped responding"
                 );
                 let index = player.get_pos().as_millis() / FRAME.as_millis();
-                self.tx.send(Event::Level(
-                    cue.levels.get(index as usize).copied().unwrap_or_default(),
-                ))?;
+                let rms = cue.levels.get(index as usize).copied().unwrap_or_default();
+                self.publish_level(rms);
+                self.tx.send(Event::Level(rms))?;
             } else if finished {
+                self.publish_level(0.);
                 break;
             }
             if finished || cues.len() == 2 {

@@ -170,7 +170,6 @@ impl Composer {
         let queued = self.queued_list(&queued, working, &t, cx);
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
-        let draft_chars = editor.content.chars().count();
         let draft_words = editor.content.split_whitespace().count();
         let (composer_wide, composer_compact) = {
             let settings = &AppState::get(cx).settings;
@@ -236,7 +235,6 @@ impl Composer {
             can_compact,
             compact_layout: composer_compact,
             draft_words,
-            draft_chars,
         };
         let tasks = host
             .chat(cx)
@@ -313,13 +311,17 @@ impl Composer {
         } else {
             None
         };
-        let voice = match self.voice.as_ref().filter(|_| empty) {
-            Some(v) => Some(v.bubble(&t, cx)),
-            None => self
-                .voice_offer
-                .as_ref()
-                .filter(|_| empty)
-                .map(|_| self.offer_bubble(&t, cx)),
+        let voice = if self.is_live_voice() {
+            None
+        } else {
+            match self.voice.as_ref().filter(|_| empty) {
+                Some(v) => Some(v.bubble(&t, cx)),
+                None => self
+                    .voice_offer
+                    .as_ref()
+                    .filter(|_| empty)
+                    .map(|_| self.offer_bubble(&t, cx)),
+            }
         };
         let card_radius = radius_xl();
         let draft_size = fs_lg();
@@ -405,6 +407,8 @@ impl Composer {
             .flex()
             .flex_col()
             .rounded(px(card_radius + 4.))
+            .border_1()
+            .border_color(t.border_tint())
             .bg(t.bg_editor.opacity(0.82))
             .px_1()
             .pb_1()
@@ -423,8 +427,7 @@ impl Composer {
                     return cx.stop_propagation();
                 }
                 if keys.key == "escape" {
-                    if this.voice.take().is_some() | this.voice_offer.take().is_some() {
-                        cx.notify();
+                    if this.end_voice(cx) {
                         return cx.stop_propagation();
                     }
                     if this.sigil_escape(window, cx) {

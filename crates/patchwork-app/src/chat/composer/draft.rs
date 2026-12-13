@@ -130,6 +130,7 @@ impl ComposerMotion {
 pub struct Composer {
     pub(super) voice: Option<super::voice::Session>,
     pub(super) voice_offer: Option<super::voice::engine::Job>,
+    pub(super) voice_read_id: Option<String>,
     /// The editor's events, held for as long as the composer lives.
     _subscriptions: Vec<Subscription>,
     pub(super) host: Rc<dyn ChatHost>,
@@ -293,6 +294,7 @@ impl Composer {
             _subscriptions: subscriptions,
             voice: None,
             voice_offer: None,
+            voice_read_id: None,
         }
     }
 
