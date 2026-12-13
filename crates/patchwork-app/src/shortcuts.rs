@@ -55,6 +55,105 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn toggle_branch_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialogs.read(cx).branch_switcher.is_some() {
+            window.close_dialog(cx);
+            self.dialogs_mut(cx, |d| d.branch_switcher = None);
+            cx.notify();
+            return;
+        }
+        let Some(project) = self.project(cx).cloned() else {
+            return;
+        };
+        let chat_id = self.chat.as_ref().map(|t| t.id.clone());
+        let root = match self.core.source_root(&project.id, chat_id.as_deref()) {
+            Ok(root) => root,
+            Err(e) => {
+                AppState::set_error(cx, Some(format!("Couldn't open branch switcher. {e}")));
+                cx.notify();
+                return;
+            }
+        };
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let project_id = project.id.clone();
+        let dialog_view = cx.new(|cx| {
+            crate::dialogs::branch_switcher::BranchSwitcherDialog::new(
+                project.name.clone(),
+                root,
+                window,
+                cx,
+            )
+        });
+        cx.subscribe_in(
+            &dialog_view,
+            window,
+            move |this, _, event: &crate::dialogs::branch_switcher::BranchEvent, window, cx| {
+                window.close_dialog(cx);
+                this.dialogs_mut(cx, |d| d.branch_switcher = None);
+                if let crate::dialogs::branch_switcher::BranchEvent::Checkout(name) = event {
+                    this.checkout_branch(project_id.clone(), chat_id.clone(), name.clone(), cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * 0.14;
+        let body = dialog_view.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let closed = workspace.clone();
+            dialog
+                .w(px(crate::dialogs::branch_switcher::WIDTH))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .close_button(false)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        this.dialogs_mut(cx, |d| d.branch_switcher = None);
+                    });
+                })
+        });
+        dialog_view.update(cx, |d, cx| d.focus_search(window, cx));
+        self.dialogs_mut(cx, |d| d.branch_switcher = Some(dialog_view));
+        cx.notify();
+    }
+
+    fn checkout_branch(
+        &mut self,
+        project_id: String,
+        chat_id: Option<String>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let core = Arc::clone(&self.core);
+        let task = cx.background_spawn(async move {
+            core.repo_action(
+                &project_id,
+                chat_id.as_deref(),
+                patchwork_services::core::source_control::RepoAction::Checkout {
+                    name,
+                    detached: false,
+                },
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = result {
+                    AppState::set_error(cx, Some(format!("Couldn't switch branch. {e}")));
+                }
+                this.load_git(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Opens Settings → Permissions on `scope`, with `rule_id` picked out.
     pub fn open_rule(
         &mut self,
@@ -150,6 +249,7 @@ impl Workspace {
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
             Some(Action::ChatBackground(id)) => self.open_background_dialog(&id, window, cx),
+            Some(Action::SwitchBranch) => self.toggle_branch_switcher(window, cx),
             Some(Action::ToggleTheme) => self.toggle_theme(window, cx),
             Some(Action::OpenSettings) => self.open_settings(None, window, cx),
             Some(Action::OpenFolder) => self.open_folder(window, cx),

@@ -39,6 +39,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
             None,
             Action::NewWorktreeTask(project.id.clone()),
         ));
+        items.push(item(
+            "Actions",
+            "Switch Git branch".into(),
+            key_label(&w.core, "git.switchBranch"),
+            Action::SwitchBranch,
+        ));
     }
     let chat = w.chat.as_ref();
     // The reply the checks are for: the last one the open task got.

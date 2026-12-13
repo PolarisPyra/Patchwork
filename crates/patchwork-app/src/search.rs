@@ -24,6 +24,7 @@ pub enum Action {
     /// Runs the checks for the reply, by its id.
     RunChecks(String),
     ChatBackground(String),
+    SwitchBranch,
     ToggleTheme,
     OpenSettings,
     OpenFolder,

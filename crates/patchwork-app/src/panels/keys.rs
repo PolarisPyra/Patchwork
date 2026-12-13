@@ -363,6 +363,13 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     .update(cx, |dock, cx| dock.pick_channel("git.log".into(), cx));
             }),
         )
+        .on_action(cx.listener(
+            |this, _: &patchwork_ui::actions::SwitchBranch, window, cx| {
+                if !this.covered(cx) || this.dialogs.read(cx).branch_switcher.is_some() {
+                    this.toggle_branch_switcher(window, cx);
+                }
+            },
+        ))
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::DeleteChat, window, cx| {
                 if !this.covered(cx) {

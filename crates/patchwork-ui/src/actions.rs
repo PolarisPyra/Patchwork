@@ -24,6 +24,7 @@ actions!(
         TogglePanel,
         ToggleOutput,
         OpenGitLog,
+        SwitchBranch,
         DeleteChat,
         GoBack,
         GoForward,
