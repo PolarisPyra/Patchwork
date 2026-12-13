@@ -179,6 +179,11 @@ fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> g
         .gap_1()
         .text_size(px(fs_xs()))
         .text_color(t.text_subtle)
+        .child(super::inspector::expand(
+            code.clone(),
+            code_label(block.lang().as_deref()),
+            hash_of(&code),
+        ))
         .child(code_label(block.lang().as_deref()))
         .when_some(reply, |row, handler| {
             let handler = Arc::clone(handler);
