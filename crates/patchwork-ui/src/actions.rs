@@ -28,6 +28,7 @@ actions!(
         GoBack,
         GoForward,
         NextAttentionChat,
+        AttentionInbox,
         SplitPaneRight,
         SplitPaneDown,
         FocusPaneLeft,

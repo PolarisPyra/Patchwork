@@ -66,6 +66,12 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
     }
     items.push(item(
         "Actions",
+        "Needs attention".into(),
+        key_label(&w.core, "chat.attentionInbox"),
+        Action::AttentionInbox,
+    ));
+    items.push(item(
+        "Actions",
         "Toggle theme".into(),
         None,
         Action::ToggleTheme,

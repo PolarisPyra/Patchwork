@@ -1,6 +1,7 @@
 //! The dialogs and menus drawn over the window: what is open, and drawing them.
 
 pub(crate) mod add_project;
+pub(crate) mod attention_inbox;
 pub(crate) mod credential;
 pub(crate) mod granular;
 pub(crate) mod interrupted;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use gpui::component::WindowExt as _;
 use gpui::{App, Entity, StyleRefinement, Window, deferred, div, prelude::*};
 use crate::dialogs::add_project::AddProject;
+use crate::dialogs::attention_inbox::AttentionInboxDialog;
 use crate::background::BackgroundDialog;
 use crate::dialogs::credential::CredentialDialog;
 use crate::dialogs::granular::GranularDialog;
@@ -25,6 +27,7 @@ use crate::screens::background::Owner;
 pub(crate) struct Dialogs {
     /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
+    pub(crate) attention_inbox: Option<Entity<AttentionInboxDialog>>,
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
     /// A chat's background picker, with whose background it picks.
@@ -43,6 +46,7 @@ impl Dialogs {
     pub(crate) fn new(credentials: Entity<CredentialDialog>) -> Self {
         Self {
             palette: None,
+            attention_inbox: None,
             settings: None,
             add_project: None,
             background: None,
@@ -56,6 +60,7 @@ impl Dialogs {
     /// Whether a dialog or a menu is over the window. It keeps the keys to itself.
     pub(crate) fn covered(&self, cx: &App) -> bool {
         self.palette.is_some()
+            || self.attention_inbox.is_some()
             || self.settings.is_some()
             || self.background.is_some()
             || self.granular.is_some()

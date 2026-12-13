@@ -454,6 +454,15 @@ pub(super) const COMMANDS: &[Command] = &[
         false,
         NextAttentionChat
     ),
+    cmd!(
+        "chat.attentionInbox",
+        "Chat",
+        "Needs attention",
+        Some("Opens the unified inbox of approvals, questions, failures, and unread chats"),
+        Some("mod+shift+i"),
+        false,
+        AttentionInbox
+    ),
     fixed_cmd!(
         "sidebar.selectAll",
         "Sidebar",
