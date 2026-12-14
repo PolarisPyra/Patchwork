@@ -2,7 +2,7 @@
 //! that picks the sidebar's view, and the status bar.
 
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::status_bar::StatusBar;
 use gpui::component::toolbar::Toolbar;
 use patchwork_ui::icons::Spinner;
@@ -12,7 +12,7 @@ use gpui::{App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
-use patchwork_ui::actions::{OpenSettings, ShowArchived, ShowChanges, ShowOrchestrator, ShowTasks};
+use patchwork_ui::actions::{ShowArchived, ShowChanges, ShowOrchestrator, ShowTasks};
 
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -243,14 +243,21 @@ impl Workspace {
                                     .gap_1()
                                     .children(self.update_button(cx))
                                     .child(
-                                        title_button("title-bar-inbox", "Inbox")
-                                            .icon(IconName::Bell)
-                                            .on_click(cx.listener(|this, _, window, cx| {
+                                        title_button(
+                                            "title-bar-inbox",
+                                            "Inbox",
+                                            self.dialogs.read(cx).attention_inbox.is_some(),
+                                            cx,
+                                        )
+                                        .icon(IconName::Bell)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
                                                 this.open_attention_inbox(window, cx);
-                                            })),
+                                            }),
+                                        ),
                                     )
                                     .child(
-                                        title_button("title-bar-help", "Help")
+                                        title_button("title-bar-help", "Help", false, cx)
                                             .icon(IconName::Question)
                                             .on_click(|_, _, cx| cx.open_url(HELP_URL)),
                                     ),
@@ -294,7 +301,7 @@ impl Workspace {
         };
         let t = *theme(cx);
         Some(
-            title_button("title-bar-update", label)
+            title_button("title-bar-update", label, false, cx)
                 .icon(IconName::DownloadSimple)
                 .text_color(t.success)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -404,7 +411,10 @@ impl Workspace {
             ))
             .child(entry(View::Archived, "Archived", IconName::Archive, cx))
             .child(
-                activity_button("Settings", "Settings".into(), &OpenSettings, &t, false)
+                bare_button("Settings", self.dialogs.read(cx).settings.is_some(), cx)
+                    .accessibility_label("Settings")
+                    .size_7()
+                    .p_0()
                     .mt_auto()
                     .child(icon(IconName::GearSix, 20.))
                     .on_click(
@@ -506,14 +516,17 @@ impl Workspace {
     }
 }
 
-/// A button of the title bar's right end, named by its tooltip.
-fn title_button(id: &'static str, label: &'static str) -> gpui::component::button::Button {
-    patchwork_ui::button(id)
-        .ghost()
+/// A button of the title bar's right end, named by its accessibility label.
+fn title_button(
+    id: &'static str,
+    label: &'static str,
+    open: bool,
+    cx: &App,
+) -> gpui::component::button::Button {
+    bare_button(id, open, cx)
         .cursor_pointer()
         .with_size(gpui::component::Size::Size(px(28.)))
         .accessibility_label(label)
-        .tooltip(label)
 }
 
 /// A machine's row in the machine menu, this computer named as such.
@@ -523,4 +536,16 @@ fn machine_label(name: &str, local: bool) -> String {
     } else {
         name.to_string()
     }
+}
+
+fn bare_button(id: &'static str, open: bool, cx: &App) -> gpui::component::button::Button {
+    let t = *theme(cx);
+    let rest = if open { t.text } else { t.text_muted };
+    patchwork_ui::button(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(rest)
+                .hover_foreground(t.text),
+        )
+        .active(move |s| s.text_color(t.text))
 }
