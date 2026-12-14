@@ -7,7 +7,7 @@ use gpui::component::theme::{Theme as KitTheme, ThemeMode};
 use gpui::{App, Hsla, Pixels, px};
 
 use crate::palette::{Theme, border_focus};
-use crate::sizes::{STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
+use crate::sizes::{RADIUS_LG, STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
 
 /// Copies `theme` into gpui-component's global theme, with the caret blinking when `blink` is on.
 /// Does nothing before `gpui::init`.
@@ -31,6 +31,7 @@ pub(crate) fn mirror(theme: &Theme, blink: bool, cx: &mut App) {
         kit.font_size = px(fs(16.));
         kit.radius = px(radius());
         kit.radius_lg = px(radius_lg());
+        kit.window_radius = px(RADIUS_LG);
         // Code is coloured by the kit's own syntax theme, its light or dark one by the window's.
         kit.highlight_theme = if t.is_dark() {
             HighlightTheme::default_dark()

@@ -41,6 +41,7 @@ impl Workspace {
         self.queue_update_notice(window, cx);
         self.remember_place(cx);
         let t = *theme(cx);
+        let radii = gpui::component::window_corner_radii(window, cx);
         let orchestrating = self.page == Page::Orchestrator;
         let chats = self.page == Page::Chats;
         // The sidebar shares the room beside the activity bar with the page. The kit's group
@@ -73,6 +74,10 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(t.bg_app)
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .font_family(font_ui())
             .text_size(px(fs_md()))
             .line_height(relative(1.5))

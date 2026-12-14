@@ -22,6 +22,7 @@ mod row_menu;
 mod search;
 mod settings;
 mod sidebar;
+mod title_bar;
 mod source_control;
 mod updates;
 mod usage;
