@@ -6,7 +6,7 @@ use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{GitCommit, RepoAction};
 
-use super::header_menu::{Ask, Danger as _, item};
+use super::header_menu::{Ask, item};
 use super::git_status::ChangesView;
 use gpui::component::menu::PopupMenuItem;
 use patchwork_ui::icons::IconName;

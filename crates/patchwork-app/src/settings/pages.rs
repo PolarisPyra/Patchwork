@@ -1,19 +1,17 @@
 //! The pages of Settings, in the order the list shows them, with the words the search finds on
 //! each and where the ids of the old panes land.
 
-use patchwork_ui::icons::{IconName, Phosphor, PhosphorIcon};
+use patchwork_ui::icons::IconName;
 
 #[derive(Clone, Copy)]
 pub(super) enum Glyph {
     Pool(IconName),
-    Phosphor(Phosphor),
 }
 
 impl From<Glyph> for gpui::component::Icon {
     fn from(glyph: Glyph) -> Self {
         match glyph {
             Glyph::Pool(name) => name.into(),
-            Glyph::Phosphor(icon) => icon.into(),
         }
     }
 }
@@ -131,7 +129,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "voice",
         group: "App",
         label: "Voice",
-        icon: Glyph::Phosphor(PhosphorIcon::Microphone.regular()),
+        icon: Glyph::Pool(IconName::Microphone),
         words: &[
             "Reply voice",
             "Voice",

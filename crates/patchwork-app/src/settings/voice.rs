@@ -2,7 +2,7 @@ use gpui::component::Disableable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::{AnyElement, SharedString, Task, Window, div, prelude::*, px};
 use patchwork_client::local::core::settings::{ReplyVoice, VoiceSettings};
-use patchwork_ui::icons::PhosphorIcon;
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, button, fs_sm, theme};
 
 use super::SettingsDialog;
@@ -333,9 +333,9 @@ impl SettingsDialog {
         button(SharedString::from(format!("preview-{key}")))
             .ghost()
             .icon(if playing {
-                PhosphorIcon::Stop
+                IconName::Stop
             } else {
-                PhosphorIcon::Play
+                IconName::Play
             })
             .tooltip(label.clone())
             .accessibility_label(label)
@@ -585,7 +585,7 @@ impl SettingsDialog {
             Some(
                 button("download-voice-packs")
                     .primary()
-                    .icon(PhosphorIcon::DownloadSimple)
+                    .icon(IconName::DownloadSimple)
                     .label("Download voice packs")
                     .disabled(busy)
                     .on_click(cx.listener(|d, _, _, cx| d.download_packs(cx)))

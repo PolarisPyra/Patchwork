@@ -13,7 +13,7 @@ use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use patchwork_ui::chat::chat_drag::{ChatDrag, ChatGhost};
-use patchwork_ui::icons::{IconName, PhosphorIcon};
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, theme};
 
 use crate::sidebar::chats_section::chats_section;
@@ -126,7 +126,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .ghost()
                 .size_6()
                 .p_0()
-                .icon(PhosphorIcon::ArrowsOutLineVertical)
+                .icon(gpui::component::Icon::from(IconName::ArrowsOutLineVertical).xsmall())
                 .accessibility_label("Collapse projects")
                 .tooltip("Collapse projects")
                 .on_click(cx.listener(move |this, _, _, cx| {

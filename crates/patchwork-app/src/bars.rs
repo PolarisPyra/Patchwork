@@ -16,7 +16,7 @@ use patchwork_ui::actions::{OpenSettings, ShowArchived, ShowChanges, ShowOrchest
 
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use patchwork_ui::icons::{IconName, PhosphorIcon};
+use patchwork_ui::icons::IconName;
 use patchwork_services::core::updates::{RELEASES_URL, UpdateState};
 use patchwork_ui::{
     ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_xs, radius, STATUSBAR_H, TOOLBAR_H,
@@ -251,7 +251,7 @@ impl Workspace {
                                     )
                                     .child(
                                         title_button("title-bar-help", "Help")
-                                            .icon(PhosphorIcon::Question)
+                                            .icon(IconName::Question)
                                             .on_click(|_, _, cx| cx.open_url(HELP_URL)),
                                     ),
                             ),
@@ -295,7 +295,7 @@ impl Workspace {
         let t = *theme(cx);
         Some(
             title_button("title-bar-update", label)
-                .icon(PhosphorIcon::DownloadSimple)
+                .icon(IconName::DownloadSimple)
                 .text_color(t.success)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if ready {

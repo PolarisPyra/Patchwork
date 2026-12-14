@@ -10,7 +10,6 @@ use patchwork_client::local::core::source_control::{CommitOptions, RepoAction};
 
 use super::git_status::{ChangesView, GitAction};
 use super::ref_pickers::{Pending, Pick, Picker, StashPick, load_pickers, picker};
-use gpui::component::ActiveTheme as _;
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_ui::icons::IconName;
@@ -292,42 +291,6 @@ pub(super) fn item(
     PopupMenuItem::new(label.into()).on_click(move |_, window, cx| {
         let _ = view.update(cx, |this, cx| run(this, window, cx));
     })
-}
-
-/// A menu row whose label is drawn in the theme's danger colour, for an action that loses work.
-pub(super) trait Danger {
-    #[must_use]
-    fn danger(self) -> Self;
-}
-
-impl Danger for PopupMenuItem {
-    fn danger(self) -> Self {
-        let PopupMenuItem::Item {
-            icon,
-            label,
-            disabled,
-            checked,
-            action,
-            handler,
-            ..
-        } = self
-        else {
-            return self;
-        };
-        PopupMenuItem::ElementItem {
-            icon,
-            disabled,
-            checked,
-            action,
-            render: Box::new(move |_, cx| {
-                div()
-                    .text_color(cx.theme().danger)
-                    .child(label.clone())
-                    .into_any_element()
-            }),
-            handler,
-        }
-    }
 }
 
 impl ChangesView {

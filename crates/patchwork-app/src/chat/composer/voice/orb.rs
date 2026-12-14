@@ -10,7 +10,7 @@ use gpui::{
     MouseButton, Pixels, RenderImage, Role, Window, canvas, div, ease_out_quint, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
-use patchwork_ui::icons::PhosphorIcon;
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm};
 
 use super::Composer;
@@ -380,12 +380,10 @@ pub(crate) fn live_overlay(
             .into_any_element()
     } else {
         let (primary_icon, primary_label, muted_style) = match phase {
-            Phase::Speaking | Phase::Synthesizing => {
-                (PhosphorIcon::SpeakerSlash, "Interrupt", false)
-            }
-            Phase::Waiting => (PhosphorIcon::Stop, "Stop response", false),
-            Phase::Muted => (PhosphorIcon::Microphone, "Unmute microphone", true),
-            _ => (PhosphorIcon::MicrophoneSlash, "Mute microphone", false),
+            Phase::Speaking | Phase::Synthesizing => (IconName::SpeakerSlash, "Interrupt", false),
+            Phase::Waiting => (IconName::Stop, "Stop response", false),
+            Phase::Muted => (IconName::Microphone, "Unmute microphone", true),
+            _ => (IconName::MicrophoneSlash, "Mute microphone", false),
         };
         let primary_c = composer.clone();
         let end_c = composer.clone();
@@ -428,7 +426,7 @@ pub(crate) fn live_overlay(
             .text_color(t.bg_editor)
             .accessibility_label("End live voice")
             .tooltip("End live voice (Esc)")
-            .icon(PhosphorIcon::X)
+            .icon(IconName::X)
             .on_click(move |_, _, cx| {
                 end_c.update(cx, |c, cx| {
                     c.end_voice(cx);

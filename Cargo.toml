@@ -56,12 +56,11 @@ dirs = { version = "6", default-features = false }
 embed-resource = { version = "3", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
-# GPUI through Longbridge's gpui-kit: GPUI itself (`gpui-pre`) plus its base and component layers.
+# GPUI through Longbridge's gpui-kit: GPUI itself (the official `gpui` crates) plus its base and component layers.
 # `use gpui::...` resolves to gpui-kit, which re-exports GPUI.
 # `syntect` turns on the kit's own syntax highlighting: diffs, code blocks and code editors are
 # coloured by its grammars, in its syntax theme.
-gpui = { package = "gpui-kit", version = "0.11", default-features = false, features = ["syntect"] }
-gpui-kit-phosphor = { version = "0.2", default-features = false }
+gpui = { package = "gpui-kit", version = "1.0", default-features = false, features = ["syntect"] }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 indexmap = "2.14"
