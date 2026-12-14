@@ -252,8 +252,10 @@ pub fn run() -> i32 {
                     window_bounds: Some(bounds),
                     titlebar: Some(TitlebarOptions {
                         title: Some(APP_TITLE.into()),
-                        ..Default::default()
+                        ..gpui::component::TitleBar::title_bar_options()
                     }),
+                    window_decorations: Some(gpui::WindowDecorations::Client),
+                    app_owns_titlebar_drag: true,
                     // The launcher entry's name, which a Wayland desktop finds the window's icon by.
                     app_id: Some("dev.patchwork.ade".into()),
                     ..Default::default()
