@@ -29,7 +29,7 @@ impl Workspace {
             .map(Arc::as_ref)
     }
 
-    pub(super) fn items(&self, target: &Target, cx: &gpui::App) -> Vec<Item> {
+    pub(super) fn items(&self, target: &Target, from_tab: bool, cx: &gpui::App) -> Vec<Item> {
         let item = Item::new;
         let delete = || item("Delete permanently", IconName::Trash, Act::Remove).danger();
         let restore = || item("Restore", IconName::ArrowCounterClockwise, Act::Restore);
@@ -60,7 +60,7 @@ impl Workspace {
             {
                 grouped([vec![restore()], vec![delete()]])
             }
-            Target::Chat(id) => self.chat_items(id, cx),
+            Target::Chat(id) => self.chat_items(id, from_tab, cx),
             Target::Project(id) => {
                 // A project on an SSH host has no folder here to show.
                 let remote =
@@ -113,10 +113,12 @@ impl Workspace {
     }
 
     /// A chat's menu: its tabs and panes, how it is listed, what else it does, and archiving it.
-    fn chat_items(&self, id: &str, cx: &gpui::App) -> Vec<Item> {
+    fn chat_items(&self, id: &str, from_tab: bool, cx: &gpui::App) -> Vec<Item> {
         let item = Item::new;
         let state = AppState::get(cx);
         let mut tabs = Vec::new();
+        let mut close = Vec::new();
+        let mut bulk = Vec::new();
         if self.has_tab(id) {
             if self.is_tab_pinned(id) {
                 tabs.push(item(
@@ -127,24 +129,36 @@ impl Workspace {
             } else {
                 tabs.push(item("Pin tab", IconName::PushPin, Act::PinTab(true)));
             }
-            tabs.push(item("Close tab", IconName::X, Act::CloseTab));
-            let (others, right) = self.tabs_beside(id);
-            if others {
-                tabs.push(item(
-                    "Close other tabs",
+            close.push(item("Close tab", IconName::X, Act::CloseTab));
+            let (left, right) = self.tabs_beside(id);
+            if left || right {
+                bulk.push(item(
+                    if from_tab && left && right {
+                        "All other tabs"
+                    } else {
+                        "Close other tabs"
+                    },
                     IconName::XCircle,
                     Act::CloseOthers,
                 ));
             }
-            if right {
-                tabs.push(item(
-                    "Close tabs to the right",
+            if right && (left || !from_tab) {
+                bulk.push(item(
+                    if from_tab {
+                        "Tabs to the right"
+                    } else {
+                        "Close tabs to the right"
+                    },
                     IconName::XCircle,
                     Act::CloseRight,
                 ));
             }
         } else {
             tabs.push(item("Open in new tab", IconName::Plus, Act::OpenInNewTab));
+        }
+        if !from_tab {
+            tabs.append(&mut close);
+            tabs.append(&mut bulk);
         }
         if self.can_split(id, cx) {
             tabs.push(Item::submenu(
@@ -164,7 +178,8 @@ impl Workspace {
                 ],
             ));
         }
-        let mut listed = vec![item("Rename", IconName::PencilSimple, Act::Rename)];
+        let rename = item("Rename", IconName::PencilSimple, Act::Rename);
+        let mut listed = Vec::new();
         if let Some(chat) = self.chat_by_id(id, cx) {
             listed.push(if chat.favorite {
                 item(
@@ -176,9 +191,21 @@ impl Workspace {
                 item("Add to favorites", IconName::Star, Act::Favorite(true))
             });
             listed.push(if chat.pinned {
-                item("Unpin", IconName::PushPinSlash, Act::Pin(false))
+                item(
+                    if from_tab {
+                        "Unpin from sidebar"
+                    } else {
+                        "Unpin"
+                    },
+                    IconName::PushPinSlash,
+                    Act::Pin(false),
+                )
             } else {
-                item("Pin", IconName::PushPin, Act::Pin(true))
+                item(
+                    if from_tab { "Pin in sidebar" } else { "Pin" },
+                    IconName::PushPin,
+                    Act::Pin(true),
+                )
             });
         }
         let mut more = Vec::new();
@@ -186,13 +213,35 @@ impl Workspace {
             more.push(item("Granular settings…", IconName::Gauge, Act::Granular));
         }
         more.extend(self.chat_app_items(id, cx));
-        more.push(item("Copy as Markdown", IconName::Copy, Act::CopyMarkdown));
-        more.push(item("Export to…", IconName::Export, Act::Export));
-        if state.settings.logging.chat_menu {
-            more.push(item("Open logs", IconName::FileText, Act::OpenLogs));
-        }
+        let export = vec![
+            item("Copy as Markdown", IconName::Copy, Act::CopyMarkdown),
+            item("Export to…", IconName::Export, Act::Export),
+        ];
+        let logs = state
+            .settings
+            .logging
+            .chat_menu
+            .then(|| item("Open logs", IconName::FileText, Act::OpenLogs));
         let archive = item("Archive", IconName::Archive, Act::Remove);
-        grouped([tabs, listed, more, vec![archive]])
+        if !from_tab {
+            listed.insert(0, rename);
+            more.extend(export);
+            more.extend(logs);
+            return grouped([tabs, listed, more, vec![archive]]);
+        }
+        tabs.insert(0, rename);
+        listed.extend(more);
+        listed.extend(logs);
+        listed.push(archive);
+        tabs.push(Item::submenu("Chat", IconName::ChatCircle, listed));
+        tabs.push(Item::submenu("Copy or export", IconName::Export, export));
+        if bulk.len() > 1 {
+            tabs.push(Item::submenu("Close other tabs", IconName::XCircle, bulk));
+        } else {
+            tabs.extend(bulk);
+        }
+        tabs.extend(close);
+        tabs
     }
 
     /// The items that stop a chat app's conversation talking to the chat `id`.
@@ -475,11 +524,12 @@ impl Workspace {
     pub(crate) fn fill_menu(
         this: &Entity<Self>,
         target: Target,
+        from_tab: bool,
         menu: PopupMenu,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let items = this.read(cx).items(&target, cx);
+        let items = this.read(cx).items(&target, from_tab, cx);
         let menu = Self::menu_items(
             menu.min_w(px(180.)),
             items,

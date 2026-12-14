@@ -53,7 +53,9 @@ impl SidebarHost for Host {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         match self.0.upgrade() {
-            Some(workspace) => Workspace::fill_menu(&workspace, row.into(), menu, window, cx),
+            Some(workspace) => {
+                Workspace::fill_menu(&workspace, row.into(), false, menu, window, cx)
+            }
             None => menu,
         }
     }
