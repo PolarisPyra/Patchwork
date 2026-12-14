@@ -57,7 +57,7 @@ concurrency:
   cancel-in-progress: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')) }}
 
 env:
-  RUST_TOOLCHAIN: "1.99.0"
+  RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
   # The release notes, and the Cargo.toml, Cargo.lock and CHANGELOG.md the builds use: the tag's
