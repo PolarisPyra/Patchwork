@@ -50,6 +50,9 @@ phosphor_assets!(PhosphorIcons, {
         PencilSimple,
         DownloadSimple,
         X,
+        MagnifyingGlassPlus,
+        MagnifyingGlassMinus,
+        ArrowSquareOut,
     ],
     fill: [Microphone],
 });

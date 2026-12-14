@@ -1,14 +1,18 @@
 //! The chip a dropped file, folder or picture is shown as, in a message and before it is sent.
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::component::{Sizable as _, WindowExt as _, button::ButtonVariants as _};
 use gpui::component::attachment::{
     Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
-use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*};
-use crate::icons::{IconName, icon};
-use crate::Theme;
+use gpui::component::dialog::DialogEntrance;
+use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*, px};
+use crate::icons::{IconName, PhosphorIcon, icon};
+use crate::{Theme, Toast, push_toast, radius, theme};
 use patchwork_domain::chats::{Attachment, AttachmentKind};
 
 fn kind_name(kind: AttachmentKind) -> IconName {
@@ -66,40 +70,182 @@ pub fn preview_image(
     a: &Attachment,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + use<> {
     let path = PathBuf::from(&a.path);
-    let title = a.name.clone();
+    let name = a.name.clone();
     move |_, window, cx| {
         cx.stop_propagation();
         let path = path.clone();
-        let title = title.clone();
-        window.open_dialog(cx, move |dialog, window, _| {
+        let name = name.clone();
+        let zoomed = Rc::new(Cell::new(false));
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let t = *theme(cx);
             let viewport = window.viewport_size();
+            let zoom = zoomed.get();
+            let image = img(path.clone())
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || {
+                    div()
+                        .text_color(t.text_muted)
+                        .child("Image unavailable")
+                        .into_any_element()
+                });
+            let stage = if zoom {
+                div()
+                    .id("image-preview-zoomed")
+                    .size_full()
+                    .overflow_scroll()
+                    .child(image.w(viewport.width * 2.).h(viewport.height * 2.))
+            } else {
+                div()
+                    .id("image-preview-fit")
+                    .size_full()
+                    .child(image.size_full())
+            };
             dialog
                 .close_button(false)
-                .title(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().min_w_0().truncate().child(title.clone()))
-                        .child(
-                            crate::button("close-image-preview")
-                                .ghost()
-                                .small()
-                                .icon(IconName::X)
-                                .accessibility_label("Close")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ),
-                )
-                .w(viewport.width * 0.8)
+                .centered()
+                .entrance(DialogEntrance::Fade)
+                .w(viewport.width)
+                .h(viewport.height)
+                .p_0()
+                .bg(gpui::transparent_black())
+                .border_0()
+                .rounded_none()
                 .child(
-                    img(path.clone())
-                        .w_full()
-                        .h(viewport.height * 0.65)
-                        .object_fit(ObjectFit::Contain)
-                        .with_fallback(|| div().child("Image unavailable").into_any_element()),
+                    div().relative().size_full().child(stage).child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .p_1()
+                                    .rounded(px(radius()))
+                                    .bg(t.bg_elevated)
+                                    .child(
+                                        tool_button(
+                                            "image-preview-zoom",
+                                            if zoom {
+                                                PhosphorIcon::MagnifyingGlassMinus
+                                            } else {
+                                                PhosphorIcon::MagnifyingGlassPlus
+                                            },
+                                            if zoom { "Zoom out" } else { "Zoom in" },
+                                        )
+                                        .on_click({
+                                            let zoomed = Rc::clone(&zoomed);
+                                            move |_, window, _| {
+                                                zoomed.set(!zoomed.get());
+                                                window.refresh();
+                                            }
+                                        }),
+                                    )
+                                    .child(
+                                        tool_button(
+                                            "image-preview-save",
+                                            PhosphorIcon::DownloadSimple,
+                                            "Save",
+                                        )
+                                        .on_click({
+                                            let path = path.clone();
+                                            let name = name.clone();
+                                            move |_, window, cx| {
+                                                save_image(path.clone(), &name, window, cx);
+                                            }
+                                        }),
+                                    )
+                                    .child(
+                                        tool_button(
+                                            "image-preview-open",
+                                            PhosphorIcon::ArrowSquareOut,
+                                            "Open in browser",
+                                        )
+                                        .on_click({
+                                            let path = path.clone();
+                                            move |_, _, cx| cx.open_url(&file_url(&path))
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                div().p_1().rounded(px(radius())).bg(t.bg_elevated).child(
+                                    tool_button("close-image-preview", PhosphorIcon::X, "Close")
+                                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                                ),
+                            ),
+                    ),
                 )
         });
     }
+}
+
+fn tool_button(
+    id: &'static str,
+    glyph: PhosphorIcon,
+    label: &'static str,
+) -> gpui::component::button::Button {
+    crate::button(id)
+        .ghost()
+        .small()
+        .icon(glyph)
+        .accessibility_label(label)
+        .tooltip(label)
+}
+
+fn file_url(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut url = String::from("file://");
+    if !text.starts_with('/') {
+        url.push('/');
+    }
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' | b':' => {
+                url.push(char::from(byte));
+            }
+            _ => {
+                let _ = write!(url, "%{byte:02X}");
+            }
+        }
+    }
+    url
+}
+
+fn save_image(source: PathBuf, name: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
+    let downloads = std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .filter(|dir| dir.is_dir());
+    let Some(dir) = downloads.or_else(|| source.parent().map(Path::to_path_buf)) else {
+        push_toast(
+            Toast::error("Couldn't find a folder to save to"),
+            window,
+            cx,
+        );
+        return;
+    };
+    let picked = cx.prompt_for_new_path(&dir, Some(name));
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let error = match picked.await {
+            Ok(Ok(Some(dest))) => cx
+                .background_spawn(async move { std::fs::copy(&source, dest).map(|_| ()) })
+                .await
+                .err(),
+            Ok(Ok(None)) | Err(_) => return,
+            Ok(Err(error)) => Some(std::io::Error::other(error)),
+        };
+        if let Some(error) = error {
+            let _ = handle.update(cx, |_, window, cx| {
+                push_toast(
+                    Toast::error(format!("Couldn't save the image. {error}")),
+                    window,
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
 }
