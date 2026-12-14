@@ -4,7 +4,6 @@
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::status_bar::StatusBar;
-use gpui::component::TitleBar;
 use gpui::component::toolbar::Toolbar;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
@@ -260,12 +259,10 @@ impl Workspace {
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
             );
         div().id("toolbar").role(Role::Banner).flex_none().child(
-            TitleBar::new()
+            crate::title_bar::TitleBar::new()
                 .h(px(TOOLBAR_H))
                 .bg(t.bg_app)
                 .border_color(t.border)
-                .cursor_pointer()
-                .when(!cfg!(target_os = "macos"), Styled::pl_0)
                 .child(controls),
         )
     }
@@ -417,12 +414,13 @@ impl Workspace {
     }
 
     /// The status bar: the project and its branch at the left, and uncommitted changes at the right.
-    pub(crate) fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_status_bar(cx)
+    pub(crate) fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_status_bar(window, cx)
     }
 
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_status_bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = *theme(cx);
+        let radii = gpui::component::window_corner_radii(window, cx);
         let project = self.project(cx);
         let place = project.map_or_else(|| "No project".into(), |p| p.name.clone());
         // A segment: its mark, then its words, cut short past 280px.
@@ -466,6 +464,8 @@ impl Workspace {
             .gap_3()
             .border_color(t.border)
             .bg(t.bg_app)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .text_size(px(fs_xs()))
             .line_height(px(16.))
             .text_color(t.text_muted)
