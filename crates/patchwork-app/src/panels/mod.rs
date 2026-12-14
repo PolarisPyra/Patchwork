@@ -38,7 +38,6 @@ impl Workspace {
         }
         self.follow_project_look(window, cx);
         self.sync_title(window);
-        self.queue_update_notice(window, cx);
         self.remember_place(cx);
         let t = *theme(cx);
         let orchestrating = self.page == Page::Orchestrator;
