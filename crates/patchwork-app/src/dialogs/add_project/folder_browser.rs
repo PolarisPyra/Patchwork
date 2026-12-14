@@ -326,6 +326,53 @@ impl AddProject {
         cx.notify();
     }
 
+    /// The name typed after the folder shown, when no folder there has it yet.
+    pub(super) fn new_folder_name(&self, cx: &gpui::App) -> Option<String> {
+        let listing = self.listing.as_ref()?;
+        let draft = self.draft(cx);
+        let Typed::Filter(name) = read_typed(&draft, &with_sep(&listing.path)) else {
+            return None;
+        };
+        let name = name.trim();
+        let taken = listing
+            .entries
+            .iter()
+            .any(|e| e.name.eq_ignore_ascii_case(name));
+        (!name.is_empty() && name != "." && name != ".." && !taken).then(|| name.to_string())
+    }
+
+    /// Makes the folder named in the field inside the folder shown, and adds it as a project.
+    pub(super) fn create(&mut self, cx: &mut Context<Self>) {
+        let (Some(name), Some(parent)) = (
+            self.new_folder_name(cx),
+            self.listing.as_ref().map(|l| match &self.host {
+                Some(host) => ssh::root(host, &l.path),
+                None => l.path.clone(),
+            }),
+        ) else {
+            return;
+        };
+        if self.loading || self.adding {
+            return;
+        }
+        self.adding = true;
+        self.error = None;
+        let core = Arc::clone(&self.core);
+        patchwork_ui::tasks::off_thread(
+            cx,
+            move || core.create_project(&parent, &name),
+            move |this, created, cx| match created {
+                Ok(project) => cx.emit(Closed(Some(project))),
+                Err(e) => {
+                    this.error = Some(e.to_string());
+                    this.adding = false;
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
     /// Text typed after the folder shown, with no separator in it, which filters its folders.
     pub(super) fn query(&self, cx: &gpui::App) -> Option<String> {
         let base = with_sep(&self.listing.as_ref()?.path);
