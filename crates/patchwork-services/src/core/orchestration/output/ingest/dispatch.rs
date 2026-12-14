@@ -11,13 +11,14 @@ use super::compaction::After;
 use super::idle::{can_idle, stays_up};
 use super::read::{Commands, Reading, close_steered_segment};
 use super::unprompted::Unprompted;
-use crate::core::chats::{Attachment, TokenUsage};
+use crate::core::chats::{Attachment, MessageStatus, TokenUsage};
 use crate::core::events::ChatEvent;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::output::usage::{
     TURN_OUTPUT, clear_context, message_usage, record_request,
 };
 use crate::core::orchestration::turn::chat_run::HookDecision;
+use crate::core::orchestration::turn::end::record_turn;
 use crate::core::orchestration::turn::process::{terminate, with_remedy, write_line, write_to};
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::provider::{self, Parsed, Steer, TaskEvent};
@@ -472,12 +473,35 @@ impl Reading {
             self.stream_error = None;
             self.idle(true, None);
         } else if self.caps.exits_on_stdin_close {
+            self.end_stopped_replies();
             self.turn.stdin.locked().take();
         } else {
+            self.end_stopped_replies();
             // What it left running toward a goal or in the background stops too.
             terminate(self.pid, Arc::clone(&self.turn.exited));
         }
         self.compaction.stopped(&self.turn);
+    }
+
+    fn end_stopped_replies(&mut self) {
+        self.turn.save_text(&mut self.unsaved);
+        let replies = &self.segments[self.completed..];
+        record_turn(&self.turn, replies);
+        if let Some((last, earlier)) = replies.split_last() {
+            for id in earlier {
+                self.turn.publish(ChatEvent::TurnCompleted {
+                    message_id: id.clone(),
+                    status: MessageStatus::Complete,
+                    error: None,
+                });
+            }
+            self.turn.publish(ChatEvent::TurnCompleted {
+                message_id: last.clone(),
+                status: self.turn.core.runner.stopped_status(),
+                error: None,
+            });
+        }
+        self.completed = self.segments.len();
     }
 
     /// Whether the finished reply makes way for the steering messages sent during it.
