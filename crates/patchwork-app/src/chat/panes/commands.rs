@@ -253,17 +253,17 @@ impl Workspace {
             return (false, false);
         };
         let at = pane.tabs.iter().position(|t| t == id).unwrap_or(0);
-        let others = pane
+        let left = pane
             .tabs
             .iter()
             .enumerate()
-            .any(|(i, t)| i != at && !pane.pinned.contains(t.as_str()));
+            .any(|(i, t)| i < at && !pane.pinned.contains(t.as_str()));
         let right = pane
             .tabs
             .iter()
             .enumerate()
             .any(|(i, t)| i > at && !pane.pinned.contains(t.as_str()));
-        (others, right)
+        (left, right)
     }
 
     pub(crate) fn close_tabs_beside(&mut self, id: &str, right: bool, cx: &mut Context<Self>) {

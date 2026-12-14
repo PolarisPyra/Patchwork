@@ -429,7 +429,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<gpui::component::menu::PopupMenu>,
     ) -> gpui::component::menu::PopupMenu {
-        Workspace::fill_menu(this, target.into(), menu, window, cx)
+        Workspace::fill_menu(this, target.into(), true, menu, window, cx)
     }
 
     pub(crate) fn open_file(
