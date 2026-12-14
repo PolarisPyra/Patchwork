@@ -93,25 +93,39 @@ fn agents_config(spec: &TurnSpec) -> Option<Value> {
 /// Request id of `chat/start` / `chat/resume`; its response carries the chat id.
 pub(super) const CHAT_REQUEST: u64 = 2;
 
-fn access_settings(mode: AccessMode) -> (&'static str, &'static str, &'static str, &'static str) {
+fn access_settings(
+    mode: AccessMode,
+) -> (
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+) {
     match mode {
-        AccessMode::Supervised => ("untrusted", "user", "read-only", "readOnly"),
-        AccessMode::AutoAcceptEdits => ("on-request", "user", "workspace-write", "workspaceWrite"),
-        AccessMode::Auto => (
+        AccessMode::Supervised => ("untrusted", Some("user"), "read-only", "readOnly"),
+        AccessMode::AutoAcceptEdits => (
             "on-request",
-            "auto_review",
+            Some("user"),
             "workspace-write",
             "workspaceWrite",
         ),
-        AccessMode::FullAccess => ("never", "user", "danger-full-access", "dangerFullAccess"),
+        AccessMode::Auto => (
+            "on-request",
+            Some("auto_review"),
+            "workspace-write",
+            "workspaceWrite",
+        ),
+        AccessMode::FullAccess => ("never", None, "danger-full-access", "dangerFullAccess"),
     }
 }
 
 /// Parameters of `chat/start`, or of `chat/resume` when `resume` names the chat.
 pub(super) fn chat_params(spec: &TurnSpec, resume: Option<&str>) -> Value {
     let (policy, reviewer, sandbox, _) = access_settings(spec.mode);
-    let mut chat = json!({"cwd": spec.root, "approvalPolicy": policy,
-        "approvalsReviewer": reviewer, "sandbox": sandbox});
+    let mut chat = json!({"cwd": spec.root, "approvalPolicy": policy, "sandbox": sandbox});
+    if let Some(reviewer) = reviewer {
+        chat["approvalsReviewer"] = json!(reviewer);
+    }
     if let Some(m) = spec.model {
         chat["model"] = json!(m);
     }
@@ -126,6 +140,20 @@ pub(super) fn chat_params(spec: &TurnSpec, resume: Option<&str>) -> Value {
         chat["excludeTurns"] = json!(true);
     }
     chat
+}
+
+pub(super) const BARE_CHAT_REQUEST: u64 = 20;
+
+pub(super) fn bare_chat_request(spec: &TurnSpec, resume: Option<&str>) -> String {
+    let mut chat = chat_params(spec, resume);
+    if let Some(params) = chat.as_object_mut() {
+        params.remove("approvalsReviewer");
+    }
+    let method = match resume {
+        Some(_) => "thread/resume",
+        None => "thread/start",
+    };
+    json!({"id": BARE_CHAT_REQUEST, "method": method, "params": chat}).to_string()
 }
 
 /// Handshake, then start or resume the chat. `turn/start` follows once the chat id is known.
@@ -208,13 +236,12 @@ pub(super) fn begin(spec: &TurnSpec, chat_id: &str, resolved_model: Option<&str>
 
 /// The approval policy, reviewer, and sandbox for each access mode.
 fn turn_start(spec: &TurnSpec, chat_id: &str, text: &str, resolved_model: Option<&str>) -> String {
-    let (policy, reviewer, _, sandbox) = access_settings(spec.mode);
+    let (policy, _, _, sandbox) = access_settings(spec.mode);
     let mut params = json!({
         "threadId": chat_id,
         "cwd": spec.root,
         "input": if text.is_empty() { vec![] } else { input_items(text, spec.attachments, spec.skills_dir) },
         "approvalPolicy": policy,
-        "approvalsReviewer": reviewer,
         "sandboxPolicy": {"type": sandbox},
     });
     if let Some(m) = spec.model {
