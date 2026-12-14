@@ -26,7 +26,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let usage = &Session::get(cx).usage;
     let now = now_ms();
-    let body: Vec<Element> = if !usage.loaded {
+    let body: Vec<Element> = if !usage.loaded && usage.error.is_none() {
         vec![empty_state("Loading usage", t)]
     } else if usage.agents.is_empty() {
         empty(usage, t)
@@ -310,5 +310,14 @@ pub(crate) fn has_back(_shell: &Shell) -> bool {
 
 /// The screen just came up: it asks the computer for the latest numbers.
 pub(crate) fn shown(_shell: &mut Shell, cx: &mut Cx<'_>) {
+    let usage = &Session::get(cx).usage;
+    if !usage.agents.is_empty()
+        && usage.error.is_none()
+        && usage
+            .loaded_at
+            .is_some_and(|at| at.elapsed().as_secs() < 60)
+    {
+        return;
+    }
     Session::load_usage(false, None, cx);
 }

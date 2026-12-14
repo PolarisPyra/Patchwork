@@ -19,6 +19,7 @@ pub struct UsageStore {
     pub api_usable: bool,
     /// Whether an initial snapshot has arrived at least once.
     pub loaded: bool,
+    pub loaded_at: Option<std::time::Instant>,
     /// Whether a full usage load is currently in flight.
     pub loading: bool,
     /// Wire IDs of agents whose individual refresh is currently in flight.
@@ -62,6 +63,7 @@ impl UsageStore {
             return false;
         }
         self.loading = false;
+        self.loaded_at = Some(std::time::Instant::now());
         self.loaded = true;
         self.agents = snapshot.agents;
         false
