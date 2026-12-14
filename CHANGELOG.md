@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.58] - 2026-12-14
+
+## What's Changed
+* fix(codex): respect a workspace that requires auto-review of approvals by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/728
+* fix(desktop): bare title bar and Settings icons, white while open by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/729
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.57...26.12.58
+
 ## [26.12.57] - 2026-12-14
 
 ## What's Changed
