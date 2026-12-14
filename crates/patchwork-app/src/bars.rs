@@ -4,6 +4,7 @@
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::status_bar::StatusBar;
+use gpui::component::TitleBar;
 use gpui::component::toolbar::Toolbar;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
@@ -16,7 +17,8 @@ use patchwork_ui::actions::{OpenSettings, ShowArchived, ShowChanges, ShowOrchest
 
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use patchwork_ui::icons::IconName;
+use patchwork_ui::icons::{IconName, PhosphorIcon};
+use patchwork_services::core::updates::{RELEASES_URL, UpdateState};
 use patchwork_ui::{
     ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_xs, radius, STATUSBAR_H, TOOLBAR_H,
     theme,
@@ -24,6 +26,9 @@ use patchwork_ui::{
 use patchwork_ui::icons::icon;
 
 use crate::machines::kind_icon;
+
+/// Where the title bar's help button leads.
+const HELP_URL: &str = "https://github.com/PolarisPyra/Patchwork";
 
 /// The machine button's size, the same as the activity bar's buttons.
 const MACHINE_BUTTON: f32 = 28.;
@@ -141,69 +146,90 @@ impl Workspace {
         let items_of = cx.entity().downgrade();
         let open_of = items_of.clone();
         // The banner holds gpui-kit's toolbar, whose arrow keys move between its controls.
-        let controls = Toolbar::new("toolbar-controls")
+        let controls = div()
             .size_full()
-            .p_0()
+            .cursor_default()
+            .flex()
+            .items_center()
             .gap_1p5()
             .pr_2()
             .pl(px(TOOLBAR_PL))
-            .content(
-                patchwork_ui::button("machine")
-                    .ghost()
-                    .accessibility_label(format!("Machine: {name}"))
-                    .h(px(MACHINE_BUTTON))
-                    .min_w(px(MACHINE_BUTTON))
-                    .rounded(px(radius()))
-                    .pl(px((MACHINE_BUTTON - 20.) / 2.))
-                    .pr_1p5()
-                    .text_color(t.text_muted)
-                    .aria_expanded(menu_open)
+            .child(
+                div().flex_1().flex_basis(px(0.)).min_w_0().flex().child(
+                    patchwork_ui::button("machine")
+                        .ghost()
+                        .accessibility_label(format!("Machine: {name}"))
+                        .h(px(MACHINE_BUTTON))
+                        .min_w(px(MACHINE_BUTTON))
+                        .rounded(px(radius()))
+                        .pl(px((MACHINE_BUTTON - 20.) / 2.))
+                        .pr_1p5()
+                        .text_color(t.text_muted)
+                        .aria_expanded(menu_open)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_size(px(fs_md()))
+                                .child(
+                                    div()
+                                        .size_5()
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(mark),
+                                )
+                                .child(
+                                    div()
+                                        .max_w(px(180.))
+                                        .truncate()
+                                        .text_color(fg)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(name),
+                                )
+                                .child(icon(IconName::CaretDown, 14.)),
+                        )
+                        .dropdown_menu(move |menu, _, cx| {
+                            let items = items_of
+                                .upgrade()
+                                .map(|w| w.read(cx).machine_items(&items_of, cx))
+                                .unwrap_or_default();
+                            items
+                                .into_iter()
+                                .fold(menu.min_w(px(180.)), PopupMenu::item)
+                        })
+                        .on_open_change(move |open, _, cx| {
+                            let open = *open;
+                            let _ = open_of.update(cx, |w, cx| {
+                                w.dialogs_mut(cx, |d| d.machine_menu_open = open);
+                            });
+                        }),
+                ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .max_w_1_2()
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
+                            .truncate()
                             .text_size(px(fs_md()))
-                            .child(
-                                div()
-                                    .size_5()
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(mark),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(180.))
-                                    .truncate()
-                                    .text_color(fg)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(name),
-                            )
-                            .child(icon(IconName::CaretDown, 14.)),
-                    )
-                    .dropdown_menu(move |menu, _, cx| {
-                        let items = items_of
-                            .upgrade()
-                            .map(|w| w.read(cx).machine_items(&items_of, cx))
-                            .unwrap_or_default();
-                        items
-                            .into_iter()
-                            .fold(menu.min_w(px(180.)), PopupMenu::item)
-                    })
-                    .on_open_change(move |open, _, cx| {
-                        let open = *open;
-                        let _ = open_of.update(cx, |w, cx| {
-                            w.dialogs_mut(cx, |d| d.machine_menu_open = open);
-                        });
-                    }),
+                            .text_color(t.text)
+                            .child(self.title_bar_label()),
+                    ),
             )
-            .content(
+            .child(
                 div()
-                    .ml_auto()
-                    .flex_none()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w_0()
                     .flex()
+                    .justify_end()
                     .items_center()
                     .gap_1()
                     .child(
@@ -213,19 +239,82 @@ impl Workspace {
                             .line_height(px(16.))
                             .text_color(t.text_subtle)
                             .child(patchwork_services::platform::VERSION),
+                    )
+                    .child(
+                        Toolbar::new("title-bar-actions")
+                            .flex_none()
+                            .p_0()
+                            .gap_1()
+                            .content(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .children(self.update_button(cx))
+                                    .child(
+                                        title_button("title-bar-inbox", "Inbox")
+                                            .icon(PhosphorIcon::Tray)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_attention_inbox(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        title_button("title-bar-help", "Help")
+                                            .icon(PhosphorIcon::Question)
+                                            .on_click(|_, _, cx| cx.open_url(HELP_URL)),
+                                    ),
+                            ),
                     ),
             );
-        div()
-            .id("toolbar")
-            .role(Role::Banner)
-            .h(px(TOOLBAR_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(t.border)
-            .bg(t.bg_app)
-            .child(controls)
+        div().id("toolbar").role(Role::Banner).flex_none().child(
+            TitleBar::new()
+                .h(px(TOOLBAR_H))
+                .bg(t.bg_app)
+                .border_color(t.border)
+                .cursor_pointer()
+                .when(!cfg!(target_os = "macos"), Styled::pl_0)
+                .child(controls),
+        )
+    }
+
+    /// The title bar's middle: what fills the window, without the app's name before it.
+    fn title_bar_label(&self) -> String {
+        let prefix = format!("{} - ", patchwork_ui::actions::APP_TITLE);
+        self.title
+            .strip_prefix(&prefix)
+            .map_or_else(|| self.title.clone(), String::from)
+    }
+
+    /// The title bar's update button, while a newer version is ready to restart into or out to
+    /// download.
+    fn update_button(&self, cx: &mut Context<Self>) -> Option<gpui::component::button::Button> {
+        let ready = match self.core.update_status().state {
+            UpdateState::Ready { .. } => true,
+            UpdateState::Available { .. } => false,
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::UpToDate
+            | UpdateState::Downloading { .. }
+            | UpdateState::Failed { .. } => return None,
+        };
+        let label = if ready {
+            "Restart to update"
+        } else {
+            "Download update"
+        };
+        let t = *theme(cx);
+        Some(
+            title_button("title-bar-update", label)
+                .icon(PhosphorIcon::DownloadSimple)
+                .text_color(t.success)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if ready {
+                        crate::updates::restart_to_update(&this.core, window, cx);
+                    } else {
+                        cx.open_url(RELEASES_URL);
+                    }
+                })),
+        )
     }
 
     /// Shows the orchestrator page. On the page, opens or closes its task list, as a view's icon
@@ -422,6 +511,16 @@ impl Workspace {
             .child(bar)
             .into_any_element()
     }
+}
+
+/// A button of the title bar's right end, named by its tooltip.
+fn title_button(id: &'static str, label: &'static str) -> gpui::component::button::Button {
+    patchwork_ui::button(id)
+        .ghost()
+        .cursor_pointer()
+        .with_size(gpui::component::Size::Size(px(28.)))
+        .accessibility_label(label)
+        .tooltip(label)
 }
 
 /// A machine's row in the machine menu, this computer named as such.
