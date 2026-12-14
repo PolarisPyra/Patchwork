@@ -233,14 +233,6 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .child(
-                        div()
-                            .px_1p5()
-                            .text_size(px(fs_xs()))
-                            .line_height(px(16.))
-                            .text_color(t.text_subtle)
-                            .child(patchwork_services::platform::VERSION),
-                    )
-                    .child(
                         Toolbar::new("title-bar-actions")
                             .flex_none()
                             .p_0()
@@ -253,7 +245,7 @@ impl Workspace {
                                     .children(self.update_button(cx))
                                     .child(
                                         title_button("title-bar-inbox", "Inbox")
-                                            .icon(PhosphorIcon::Tray)
+                                            .icon(IconName::Bell)
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_attention_inbox(window, cx);
                                             })),
@@ -264,7 +256,8 @@ impl Workspace {
                                             .on_click(|_, _, cx| cx.open_url(HELP_URL)),
                                     ),
                             ),
-                    ),
+                    )
+                    .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
             );
         div().id("toolbar").role(Role::Banner).flex_none().child(
             TitleBar::new()
