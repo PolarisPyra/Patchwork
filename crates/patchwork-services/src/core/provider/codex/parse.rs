@@ -26,6 +26,7 @@ use super::{
     begin, GOAL_CLEAR_REQUEST, GOAL_PRE_CLEAR_REQUEST, GOAL_PRE_GET_REQUEST,
     GOAL_PRE_PAUSE_REQUEST, GOAL_CONTROL_REQUEST, GOAL_QUESTION_PAUSE_REQUEST, GOAL_START_REQUEST,
     INTERRUPT_REQUEST, SKILLS_REQUEST, STEER_REQUEST, TURN_REQUEST, chat_params, CHAT_REQUEST,
+    BARE_CHAT_REQUEST, bare_chat_request,
 };
 
 /// Maps `item/started` / `item/completed`.
@@ -397,19 +398,24 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                     Some(message) => Parsed::SteerRejected(message.into()),
                     None => Parsed::Steered,
                 });
-            } else if id == CHAT_REQUEST
+            } else if (id == CHAT_REQUEST || id == BARE_CHAT_REQUEST)
                 && spec.session_id.is_some()
                 && error.is_some_and(|m| m.starts_with("no rollout found"))
             {
                 // Codex saves a chat with its first turn, so one whose first turn failed cannot
                 // be resumed. It holds nothing, so a new chat takes its place.
-                out.push(Parsed::Send(
+                out.push(Parsed::Send(if id == BARE_CHAT_REQUEST {
+                    bare_chat_request(spec, None)
+                } else {
                     json!({"id": CHAT_REQUEST, "method": "thread/start", "params": chat_params(spec, None)})
-                        .to_string(),
-                ));
+                        .to_string()
+                }));
+            } else if id == CHAT_REQUEST && error.is_some_and(|m| m.contains("approvals_reviewer"))
+            {
+                out.push(Parsed::Send(bare_chat_request(spec, spec.session_id)));
             } else if let Some(message) = error {
                 out.extend([Parsed::Error(message.into()), Parsed::Finished]);
-            } else if id == CHAT_REQUEST
+            } else if (id == CHAT_REQUEST || id == BARE_CHAT_REQUEST)
                 && let Some(chat_id) = v["result"]["thread"]["id"].as_str()
             {
                 out.push(Parsed::SessionId(chat_id.into()));
