@@ -77,8 +77,6 @@ pub struct Workspace {
     pub usage: Entity<crate::usage::Usage>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
-    /// The version whose update notification the user closed.
-    pub(crate) update_dismissed: Option<String>,
     /// First-run setup, shown instead of everything else until the settings say it is done.
     pub(crate) onboarding: Option<Entity<crate::onboarding::Onboarding>>,
     /// The open right-click menu of a row, a tab or a pane, while the kit shows it.
@@ -87,8 +85,6 @@ pub struct Workspace {
     pub(crate) title: String,
     /// The error the error notification shows, so it is pushed once and taken down when cleared.
     pub(crate) shown_error: Option<String>,
-    /// The update the update notification shows, so it is pushed once and taken down after.
-    pub(crate) shown_update: Option<crate::updates::UpdateNotice>,
     pub(crate) fork_lineage_chat: Option<String>,
     pub(crate) fork_lineage: patchwork_services::core::chats::ForkLineage,
     pub(crate) focus_restore: Option<FocusRestore>,
@@ -97,7 +93,6 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(core: Arc<Core>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = AppState::get(cx).settings.shared();
-        let update_dismissed = core.dismissed_update();
         let workspace = cx.entity().downgrade();
         let composer = Self::new_composer(workspace.clone(), window, cx);
         let changes_view = Self::new_changes_view(window, cx);
@@ -178,12 +173,10 @@ impl Workspace {
             themed_project,
             usage,
             dialogs,
-            update_dismissed,
             onboarding: None,
             title: patchwork_ui::actions::APP_TITLE.into(),
             context_menu: None,
             shown_error: None,
-            shown_update: None,
             fork_lineage_chat: None,
             fork_lineage: patchwork_services::core::chats::ForkLineage::default(),
             focus_restore: None,
