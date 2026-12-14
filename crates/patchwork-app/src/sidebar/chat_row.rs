@@ -12,6 +12,8 @@ use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_ui::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::shimmer::ShimmerText;
+use std::time::Duration;
 use patchwork_ui::text::{display_title, format_relative};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_sm, radius_sm, tabular_figures, theme};
@@ -197,12 +199,30 @@ impl RowStatus {
     }
 }
 
-pub(crate) fn working_title(title: String, t: &Theme) -> Div {
-    div()
+pub(crate) fn working_shimmer(
+    id: SharedString,
+    title: String,
+    base_color: gpui::Hsla,
+    bold: bool,
+    t: &Theme,
+    cx: &gpui::App,
+) -> ShimmerText {
+    let color = if cx.reduce_motion() {
+        t.accent_text
+    } else if base_color == t.text {
+        base_color.opacity(0.5)
+    } else {
+        base_color
+    };
+    ShimmerText::new(title)
+        .id(id)
+        .duration(Duration::from_millis(2500))
+        .highlight_color(t.text)
+        .spread(px(60.))
         .min_w_0()
         .truncate()
-        .text_color(t.accent_text)
-        .child(title)
+        .text_color(color)
+        .when(bold, |s| s.font_weight(FontWeight::BOLD))
 }
 
 /// A chat or task with its time, or what it is waiting on, and its agent's mark.
@@ -279,7 +299,20 @@ pub(crate) fn chat_row(
         title: title.clone().into(),
     });
     let name = renaming.unwrap_or_else(|| match status {
-        RowStatus::Working => working_title(title.clone(), &t).flex_1().into_any_element(),
+        RowStatus::Working => working_shimmer(
+            SharedString::from(format!("sidebar-working:{}", th.id)),
+            title.clone(),
+            if picked || hovered {
+                t.text
+            } else {
+                t.text_muted
+            },
+            false,
+            &t,
+            cx,
+        )
+        .flex_1()
+        .into_any_element(),
         RowStatus::Waiting => div()
             .flex_1()
             .min_w_0()

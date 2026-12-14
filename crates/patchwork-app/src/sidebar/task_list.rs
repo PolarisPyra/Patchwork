@@ -19,7 +19,7 @@ use patchwork_ui::{fs_md, theme};
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
     RowStatus, TREE_GUTTER, TREE_ROW_H, chat_row, needs_attention, plus_button, plain_tree_row,
-    reveal_button, tree_row, working_title,
+    reveal_button, tree_row, working_shimmer,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::sidebar::reorder::ProjectDrag;
@@ -274,11 +274,17 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let renaming = w.rename_field(&target, cx);
         let is_renaming = renaming.is_some();
         let name = renaming.unwrap_or_else(|| match collapsed_status {
-            RowStatus::Working => working_title(p.name.clone(), &t)
-                .font_weight(FontWeight::BOLD)
-                .flex_shrink_1()
-                .text_size(px(fs_md()))
-                .into_any_element(),
+            RowStatus::Working => working_shimmer(
+                SharedString::from(format!("sidebar-project-working:{}", p.id)),
+                p.name.clone(),
+                t.text_muted,
+                true,
+                &t,
+                cx,
+            )
+            .flex_shrink_1()
+            .text_size(px(fs_md()))
+            .into_any_element(),
             RowStatus::Waiting => div()
                 .flex_shrink_1()
                 .min_w_0()
@@ -483,12 +489,19 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 let name = w
                     .rename_field(&target, cx)
                     .unwrap_or_else(|| match collapsed_status {
-                        RowStatus::Working => working_title(f.name.clone(), &t)
-                            .flex_1()
-                            .relative()
-                            .top(px(1.))
-                            .text_size(px(fs_md()))
-                            .into_any_element(),
+                        RowStatus::Working => working_shimmer(
+                            SharedString::from(format!("sidebar-folder-working:{}", f.id)),
+                            f.name.clone(),
+                            t.text_muted,
+                            false,
+                            &t,
+                            cx,
+                        )
+                        .flex_1()
+                        .relative()
+                        .top(px(1.))
+                        .text_size(px(fs_md()))
+                        .into_any_element(),
                         RowStatus::Waiting => div()
                             .flex_1()
                             .min_w_0()
