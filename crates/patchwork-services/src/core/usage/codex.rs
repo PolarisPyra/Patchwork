@@ -3,8 +3,10 @@
 
 use crate::core::Error;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 
 use crate::core::provider;
@@ -18,17 +20,25 @@ const RECENT_FILES: usize = 30;
 /// Bytes read per step back from the end of a rollout; rollouts can be hundreds of MB.
 const TAIL_CHUNK: u64 = 256 * 1024;
 
-pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
+pub fn usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
     let sessions = provider::codex::home()
         .map(|h| h.join("sessions"))
         .ok_or("Codex home not found")?;
+    let since = since.max(signed_in_at());
     let mut files = provider::codex::rollout_files(&sessions);
     files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    let (at, limits) = files
+    let Some((at, limits)) = files
         .iter()
         .take(RECENT_FILES)
-        .find_map(|(_, path)| latest_limits(path))
-        .ok_or("No usage reported yet — send a Codex message first")?;
+        .find_map(|(_, path)| latest_limits(path).filter(|(at, _)| since.is_none_or(|s| *at >= s)))
+    else {
+        out.plan = claims().and_then(|c| {
+            c["https://api.openai.com/auth"]["chatgpt_plan_type"]
+                .as_str()
+                .map(String::from)
+        });
+        return Ok(out);
+    };
     out.plan = limits["plan_type"].as_str().map(String::from);
     out.windows = ["primary", "secondary"]
         .iter()
@@ -36,6 +46,41 @@ pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
         .collect();
     out.updated_at = Some(at);
     Ok(out)
+}
+
+/// The account Codex is signed in to, from its `auth.json`.
+pub(super) fn account() -> Option<String> {
+    auth()?["tokens"]["account_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// When the account Codex is signed in to logged in, in ms, from its ID token's `auth_time`.
+fn signed_in_at() -> Option<u64> {
+    claims()?["auth_time"].as_u64().map(|s| s * 1000)
+}
+
+/// What Codex's ID token says of the account signed in.
+fn claims() -> Option<Value> {
+    let auth = auth()?;
+    let payload = auth["tokens"]["id_token"].as_str()?.split('.').nth(1)?;
+    let claims = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&claims).ok()
+}
+
+fn auth() -> Option<Value> {
+    let text = std::fs::read_to_string(auth_file()?).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The file Codex keeps its sign-in in.
+pub(super) fn account_files() -> Vec<PathBuf> {
+    auth_file().into_iter().collect()
+}
+
+fn auth_file() -> Option<PathBuf> {
+    provider::codex::home().map(|h| h.join("auth.json"))
 }
 
 /// The last `rate_limits` with a primary window in one rollout file, with its timestamp.

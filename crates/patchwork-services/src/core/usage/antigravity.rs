@@ -73,6 +73,37 @@ pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
     Ok(out)
 }
 
+/// agy keeps its sign-in in the system keyring and writes this file each time it signs in.
+fn auth_state() -> Option<std::path::PathBuf> {
+    crate::core::provider::antigravity::home().map(|h| {
+        h.join("antigravity-cli")
+            .join("cache")
+            .join("acp-auth-state.json")
+    })
+}
+
+/// When agy last signed in, and how, which changes with each sign-in.
+pub(super) fn account() -> Option<String> {
+    let path = auth_state()?;
+    let written = std::fs::metadata(&path).ok()?.modified().ok()?;
+    let at = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let method = std::fs::read_to_string(&path).unwrap_or_default();
+    Some(format!("{at}:{}", method.trim()))
+}
+
+/// The file agy writes when it signs in.
+pub(super) fn account_files() -> Vec<std::path::PathBuf> {
+    auth_state().into_iter().collect()
+}
+
+/// Drops what agy last said about its sign-in, so its status and plan are asked again.
+pub(super) fn forget_sign_in() {
+    crate::providers::antigravity::probe::invalidate_probe_cache();
+}
+
 /// What agy calls a window, by the token it sends: "weekly" and "5h".
 fn window_label(window: &str) -> String {
     match window.trim() {
