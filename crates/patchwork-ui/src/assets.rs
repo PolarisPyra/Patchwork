@@ -36,7 +36,6 @@ use rust_embed::RustEmbed;
 phosphor_assets!(PhosphorIcons, {
     regular: [
         ArrowsOutLineVertical,
-        Tray,
         Question,
         Headset,
         Waveform,
