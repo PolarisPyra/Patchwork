@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::core::provider::claude::{credentials, refresh_sign_in};
+use crate::core::provider::claude::{credentials, home, refresh_sign_in, settings_file};
 use crate::core::system::time::parse_rfc3339_ms;
 use crate::core::system::now_ms;
 use crate::core::usage::{UsageWindow, ProviderUsage};
@@ -132,6 +132,28 @@ fn live_plan(profile: &Value) -> Option<String> {
         Some(m) => format!("{plan} {m}"),
         None => plan.to_string(),
     })
+}
+
+/// The account Claude Code is signed in to, as it names it. Reads no token.
+pub(super) fn account() -> Option<String> {
+    let text = std::fs::read_to_string(settings_file()).ok()?;
+    let config: Value = serde_json::from_str(&text).ok()?;
+    config["oauthAccount"]["accountUuid"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+/// The files Claude Code keeps its sign-in in.
+pub(super) fn account_files() -> Vec<std::path::PathBuf> {
+    let mut files = vec![settings_file()];
+    files.extend(home().map(|h| h.join(".credentials.json")));
+    files
+}
+
+/// Drops the live plan, so the next usage read asks for the account signed in now.
+pub(super) fn forget_plan() {
+    *LIVE_PLAN.locked() = None;
 }
 
 /// The plan Claude Code stored at sign-in.

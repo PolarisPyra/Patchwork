@@ -60,10 +60,10 @@ fn empty(kind: AgentKind) -> ProviderUsage {
     }
 }
 
-fn fetch(kind: AgentKind) -> Result<ProviderUsage, Failure> {
+fn fetch(kind: AgentKind, since: Option<u64>) -> Result<ProviderUsage, Failure> {
     match kind {
         AgentKind::Claude => claude::usage(empty(kind)),
-        AgentKind::Codex => codex::usage(empty(kind)).map_err(Failure::from),
+        AgentKind::Codex => codex::usage(empty(kind), since).map_err(Failure::from),
         AgentKind::Antigravity => antigravity::usage(empty(kind)).map_err(Failure::from),
         // OpenCode bills through the providers it is signed in to, and API providers per token:
         // neither has plan limits, which is not a failure to read them.
@@ -86,12 +86,23 @@ struct Entry {
     blocked_until: Option<Instant>,
 }
 
+/// The account an agent was last seen signed in to, and when it changed to it.
+#[derive(Debug)]
+struct Account {
+    id: Option<String>,
+    since: Option<u64>,
+}
+
+/// The agents whose CLI sign-in is followed, so another account's usage is never shown.
+const FOLLOWED: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity];
+
 #[derive(Debug, Default)]
 pub struct UsageCache {
     entries: Mutex<HashMap<AgentKind, Entry>>,
     /// The agents being fetched now. A second caller meanwhile gets the cached numbers, so a
     /// rate-limited endpoint is never asked twice at once. Locked inside `entries`.
     in_flight: Mutex<HashSet<AgentKind>>,
+    accounts: Mutex<HashMap<AgentKind, Account>>,
 }
 
 impl UsageCache {
@@ -109,7 +120,57 @@ impl UsageCache {
 
     /// Usage for `kind`. `refresh` asks for new numbers, still subject to throttling.
     pub fn get(&self, kind: AgentKind, refresh: bool) -> ProviderUsage {
-        self.get_with(kind, refresh, Instant::now(), || fetch(kind))
+        self.follow_sign_in(kind);
+        let since = self.accounts.locked().get(&kind).and_then(|a| a.since);
+        self.get_with(kind, refresh, Instant::now(), || fetch(kind, since))
+    }
+
+    /// The agents whose CLI is now signed in to another account, or signed out, since it was
+    /// last looked at. Their cached usage is dropped.
+    pub fn follow_sign_ins(&self) -> Vec<AgentKind> {
+        FOLLOWED
+            .into_iter()
+            .filter(|&kind| self.follow_sign_in(kind))
+            .collect()
+    }
+
+    /// The files an agent's sign-in is kept in, each by its full path.
+    #[must_use]
+    pub fn sign_in_files() -> Vec<String> {
+        [
+            claude::account_files(),
+            codex::account_files(),
+            antigravity::account_files(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+    }
+
+    fn follow_sign_in(&self, kind: AgentKind) -> bool {
+        let id = match kind {
+            AgentKind::Claude => claude::account(),
+            AgentKind::Codex => codex::account(),
+            AgentKind::Antigravity => antigravity::account(),
+            _ => return false,
+        };
+        let mut accounts = self.accounts.locked();
+        let changed = accounts.get(&kind).is_some_and(|known| known.id != id);
+        if changed || !accounts.contains_key(&kind) {
+            let since = changed.then(now_ms);
+            accounts.insert(kind, Account { id, since });
+        }
+        drop(accounts);
+        if changed {
+            self.invalidate(kind);
+            match kind {
+                AgentKind::Claude => claude::forget_plan(),
+                AgentKind::Antigravity => antigravity::forget_sign_in(),
+                _ => {}
+            }
+        }
+        changed
     }
 
     fn get_with(
@@ -129,7 +190,7 @@ impl UsageCache {
             // that rate-limited the last check holds it back. Opening the popup does not ask
             // while what is known is still fresh.
             let keep = if e.complete {
-                !refresh && age < FRESH_FOR
+                !refresh && age < FRESH_FOR && !e.usage.windows.is_empty()
             } else {
                 // Known only from a turn's reports so far: ask once, without waiting for a
                 // refresh, for the limits the reports leave out.

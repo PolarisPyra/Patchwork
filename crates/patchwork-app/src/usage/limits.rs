@@ -4,11 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use gpui::{EventEmitter, Hsla, prelude::*};
 use patchwork_services::platform::now_ms;
 use patchwork_client::AppState;
 use patchwork_client::local::core::provider::{AgentKind, AgentStatus, detect_agent};
-use patchwork_client::local::core::usage::ProviderUsage;
+use patchwork_client::local::core::usage::{ProviderUsage, UsageCache};
+use patchwork_services::core::projects::watch::FilesWatcher;
 use patchwork_ui::Theme;
 
 /// Every agent the popover can show: the ones with plan limits (Claude, Codex, Antigravity), then
@@ -48,6 +50,7 @@ pub struct Usage {
     pub(super) api_usable: bool,
     /// Whether a redraw in a second is already asked for, for a rate limit's wait.
     pub(super) ticking: bool,
+    _sign_ins: Option<FilesWatcher>,
 }
 
 impl std::fmt::Debug for Usage {
@@ -72,10 +75,43 @@ impl Usage {
             up_to_date: None,
             api_usable: false,
             ticking: false,
+            _sign_ins: Self::follow_sign_ins(cx),
         };
         let shown = usage.shown_agents(cx);
         usage.load(false, &shown, cx);
         usage
+    }
+
+    /// Reads an agent's usage again once its CLI signs in to another account or signs out.
+    fn follow_sign_ins(cx: &mut Context<Self>) -> Option<FilesWatcher> {
+        let (sender, mut received) = futures::channel::mpsc::unbounded::<Vec<AgentKind>>();
+        let core = Arc::clone(AppState::get(cx).core());
+        let watcher = FilesWatcher::start(&UsageCache::sign_in_files(), move |_| {
+            let changed = core.usage.follow_sign_ins();
+            if !changed.is_empty() {
+                let _ = sender.unbounded_send(changed);
+            }
+        })
+        .inspect_err(|e| log::warn!("couldn't watch CLI sign-ins: {e}"))
+        .ok()?;
+        cx.spawn(async move |this, cx| {
+            while let Some(changed) = received.next().await {
+                let reloaded = this.update(cx, |this, cx| {
+                    let shown = this.shown_agents(cx);
+                    let kinds: Vec<AgentKind> =
+                        changed.into_iter().filter(|k| shown.contains(k)).collect();
+                    for kind in &kinds {
+                        this.entries.remove(kind);
+                    }
+                    this.load(false, &kinds, cx);
+                });
+                if reloaded.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Some(watcher)
     }
 }
 
