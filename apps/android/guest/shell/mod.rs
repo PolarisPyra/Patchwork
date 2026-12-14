@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use gpui::{App, Subscription, WindowAppearance};
 use loom_android::{FrameTimes, HostEvent, Surface};
 use loom_core::Element;
-use patchwork_client::{Pairing, Session};
+use patchwork_client::{Features, Pairing, Session};
 use patchwork_ui::theme;
 use crate::shared::prefs::MobilePrefs;
 use crate::shared::{Haptic, haptic};
@@ -173,6 +173,16 @@ impl Shell {
         if paired {
             self.update_haptics(cx);
             self.announce_update(cx);
+            let session = Session::get(cx);
+            if matches!(session.connection.pairing, Pairing::Connected(_))
+                && !session.usage.loaded
+                && !session.usage.loading
+                && session.usage.error.is_none()
+                && session.server.is_some()
+                && crate::shared::compat::check("check usage limits", Features::USAGE, cx).is_none()
+            {
+                Session::load_usage(false, None, cx);
+            }
         }
         self.screens
             .approvals
