@@ -53,6 +53,7 @@ phosphor_assets!(PhosphorIcons, {
         MagnifyingGlassPlus,
         MagnifyingGlassMinus,
         ArrowSquareOut,
+        ArrowCounterClockwise,
     ],
     fill: [Microphone],
 });
