@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.57] - 2026-12-14
+
+## What's Changed
+* fix(android): load usage on pairing and skip reloads within a minute by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/723
+* feat(projects): initialize a new folder from the Add a project dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/722
+* feat(usage): follow CLI account switches without a restart by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/721
+* chore(deps): move to gpui-kit 1.0 and drop gpui-kit-phosphor by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/720
+* ci: build with Rust 1.100.1 to match rust-toolchain.toml by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/727
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.56...26.12.57
+
 ## [26.12.56] - 2026-12-14
 
 ## What's Changed
