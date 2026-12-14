@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.56] - 2026-12-14
+
+## What's Changed
+* fix(updates): drop the update toast now that the title bar has an update button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/718
+* fix(desktop): round the window corners, close button included by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/717
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.55...26.12.56
+
 ## [26.12.55] - 2026-12-14
 
 ## What's Changed
