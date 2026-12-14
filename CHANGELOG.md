@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.54] - 2026-12-14
+
+## What's Changed
+* fix(chat): end a stopped turn as soon as the agent finishes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/710
+* fix(sidebar): shimmer working task titles again by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/713
+* feat(desktop): draw our own title bar with inbox, help and update buttons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/712
+* feat(ui): full-window image preview with zoom, save and open by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/711
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.53...26.12.54
+
 ## [26.12.53] - 2026-12-13
 
 ## What's Changed
