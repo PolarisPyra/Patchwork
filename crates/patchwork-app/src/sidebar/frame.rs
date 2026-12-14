@@ -3,7 +3,6 @@
 use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
 use gpui::component::Colorize as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::Sizable as _;
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use patchwork_ui::icons::{IconName, icon};
@@ -106,32 +105,7 @@ pub(crate) fn render(
                                 }
                                 cx.emit(SidebarEvent::Search);
                             })),
-                    )
-                    .when(view == View::Tasks, |row| {
-                        row.child(
-                            patchwork_ui::button("needs-attention")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Bell)
-                                .accessibility_label(if w.attention_only {
-                                    "Show all chats"
-                                } else {
-                                    "Show chats needing attention only"
-                                })
-                                .tooltip(if w.attention_only {
-                                    "Show all chats"
-                                } else {
-                                    "Needs attention"
-                                })
-                                .size_8()
-                                .mr(px(-patchwork_ui::roomy(2.)))
-                                .when(w.attention_only, |b| b.text_color(t.warning))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.attention_only = !this.attention_only;
-                                    cx.notify();
-                                })),
-                        )
-                    }),
+                    ),
             )
         })
         .child(body)
