@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.59] - 2026-12-14
+
+## What's Changed
+* fix(site): link preview card shows the current hero by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/730
+* fix: remove Persistent from Codex effort choices by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/731
+* feat: simplify the chat tab context menu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/732
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.58...26.12.59
+
 ## [26.12.58] - 2026-12-14
 
 ## What's Changed
