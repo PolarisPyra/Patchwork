@@ -403,7 +403,7 @@ impl Composer {
         Picks {
             agent,
             model,
-            effort,
+            effort: effort.filter(|level| agent.allows_effort(level)),
             access,
             compact,
             fallback_window: AppState::get(cx).settings.tokens.compact_window(agent),

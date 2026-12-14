@@ -86,7 +86,9 @@ pub fn parse_models(text: &str) -> Vec<CodexModel> {
                 .map(|levels| {
                     levels
                         .iter()
-                        .filter_map(|level| level.get("effort")?.as_str().map(str::to_string))
+                        .filter_map(|level| level.get("effort")?.as_str())
+                        .filter(|level| AgentKind::Codex.allows_effort(level))
+                        .map(str::to_string)
                         .collect()
                 })
                 .unwrap_or_default();
