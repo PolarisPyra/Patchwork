@@ -75,30 +75,104 @@ pub fn preview_image(
         cx.stop_propagation();
         let path = path.clone();
         let name = name.clone();
-        let zoomed = Rc::new(Cell::new(false));
+        let view = Rc::new(Cell::new(View::FIT));
         window.open_dialog(cx, move |dialog, window, cx| {
             let t = *theme(cx);
             let viewport = window.viewport_size();
-            let zoom = zoomed.get();
+            let (vw, vh) = (viewport.width.as_f32(), viewport.height.as_f32());
+            let cur = view.get();
+            let (w, h) = (vw * cur.scale, vh * cur.scale);
             let image = img(path.clone())
                 .object_fit(ObjectFit::Contain)
+                .absolute()
+                .left(px((vw - w) / 2. + cur.x))
+                .top(px((vh - h) / 2. + cur.y))
+                .w(px(w))
+                .h(px(h))
                 .with_fallback(move || {
                     div()
                         .text_color(t.text_muted)
                         .child("Image unavailable")
                         .into_any_element()
                 });
-            let stage = if zoom {
-                div()
-                    .id("image-preview-zoomed")
-                    .size_full()
-                    .overflow_scroll()
-                    .child(image.w(viewport.width * 2.).h(viewport.height * 2.))
-            } else {
-                div()
-                    .id("image-preview-fit")
-                    .size_full()
-                    .child(image.size_full())
+            let stage = div()
+                .id("image-preview-stage")
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .cursor(if cur.drag.is_some() {
+                    gpui::CursorStyle::ClosedHand
+                } else {
+                    gpui::CursorStyle::OpenHand
+                })
+                .on_mouse_down(gpui::MouseButton::Left, {
+                    let view = Rc::clone(&view);
+                    move |e, window, _| {
+                        let mut cur = view.get();
+                        cur.drag = Some((e.position.x.as_f32(), e.position.y.as_f32()));
+                        view.set(cur);
+                        window.refresh();
+                    }
+                })
+                .on_mouse_move({
+                    let view = Rc::clone(&view);
+                    move |e, window, _| {
+                        let mut cur = view.get();
+                        let Some((sx, sy)) = cur.drag else { return };
+                        if e.pressed_button == Some(gpui::MouseButton::Left) {
+                            let (px_, py_) = (e.position.x.as_f32(), e.position.y.as_f32());
+                            cur.x += px_ - sx;
+                            cur.y += py_ - sy;
+                            cur.drag = Some((px_, py_));
+                        } else {
+                            cur.drag = None;
+                        }
+                        view.set(cur);
+                        window.refresh();
+                    }
+                })
+                .on_mouse_up(gpui::MouseButton::Left, {
+                    let view = Rc::clone(&view);
+                    move |_, window, _| {
+                        let mut cur = view.get();
+                        cur.drag = None;
+                        view.set(cur);
+                        window.refresh();
+                    }
+                })
+                .on_scroll({
+                    let view = Rc::clone(&view);
+                    move |e, window, _| {
+                        let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
+                        let cur = view.get();
+                        let scale = (cur.scale * (dy * 0.0025).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
+                        let cx_ = e.position.x.as_f32() - vw / 2.;
+                        let cy_ = e.position.y.as_f32() - vh / 2.;
+                        let ratio = scale / cur.scale;
+                        view.set(View {
+                            scale,
+                            x: cx_ - (cx_ - cur.x) * ratio,
+                            y: cy_ - (cy_ - cur.y) * ratio,
+                            drag: cur.drag,
+                        });
+                        window.refresh();
+                    }
+                })
+                .child(image);
+            let step = |id: &'static str, glyph: PhosphorIcon, label: &'static str, by: f32| {
+                let view = Rc::clone(&view);
+                tool_button(id, glyph, label).on_click(move |_, window, _| {
+                    let cur = view.get();
+                    let scale = (cur.scale * by).clamp(MIN_ZOOM, MAX_ZOOM);
+                    let ratio = scale / cur.scale;
+                    view.set(View {
+                        scale,
+                        x: cur.x * ratio,
+                        y: cur.y * ratio,
+                        drag: None,
+                    });
+                    window.refresh();
+                })
             };
             dialog
                 .close_button(false)
@@ -126,20 +200,28 @@ pub fn preview_image(
                                     .p_1()
                                     .rounded(px(radius()))
                                     .bg(t.bg_elevated)
+                                    .child(step(
+                                        "image-preview-zoom-in",
+                                        PhosphorIcon::MagnifyingGlassPlus,
+                                        "Zoom in",
+                                        ZOOM_STEP,
+                                    ))
+                                    .child(step(
+                                        "image-preview-zoom-out",
+                                        PhosphorIcon::MagnifyingGlassMinus,
+                                        "Zoom out",
+                                        1. / ZOOM_STEP,
+                                    ))
                                     .child(
                                         tool_button(
-                                            "image-preview-zoom",
-                                            if zoom {
-                                                PhosphorIcon::MagnifyingGlassMinus
-                                            } else {
-                                                PhosphorIcon::MagnifyingGlassPlus
-                                            },
-                                            if zoom { "Zoom out" } else { "Zoom in" },
+                                            "image-preview-reset",
+                                            PhosphorIcon::ArrowCounterClockwise,
+                                            "Reset zoom",
                                         )
                                         .on_click({
-                                            let zoomed = Rc::clone(&zoomed);
+                                            let view = Rc::clone(&view);
                                             move |_, window, _| {
-                                                zoomed.set(!zoomed.get());
+                                                view.set(View::FIT);
                                                 window.refresh();
                                             }
                                         }),
@@ -182,6 +264,27 @@ pub fn preview_image(
     }
 }
 
+const ZOOM_STEP: f32 = 1.25;
+const MIN_ZOOM: f32 = 0.25;
+const MAX_ZOOM: f32 = 8.;
+
+#[derive(Clone, Copy)]
+struct View {
+    scale: f32,
+    x: f32,
+    y: f32,
+    drag: Option<(f32, f32)>,
+}
+
+impl View {
+    const FIT: Self = Self {
+        scale: 1.,
+        x: 0.,
+        y: 0.,
+        drag: None,
+    };
+}
+
 fn tool_button(
     id: &'static str,
     glyph: PhosphorIcon,
@@ -192,7 +295,6 @@ fn tool_button(
         .small()
         .icon(glyph)
         .accessibility_label(label)
-        .tooltip(label)
 }
 
 fn file_url(path: &Path) -> String {
