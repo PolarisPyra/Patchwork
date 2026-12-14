@@ -15,6 +15,7 @@ site/
   _headers                Cloudflare Pages headers (CSP, cache lifetimes)
   robots.txt
   sitemap.xml             every page, for search engines
+  img/og.png              link preview card (1200x630), a capture of the home page hero
   fonts/                  Allo Latin variable webfont (weights 400 to 700) and its SIL Open Font License, self hosted
 ```
 
