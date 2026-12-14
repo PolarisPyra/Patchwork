@@ -129,6 +129,7 @@ impl Render for AddProject {
                 .collect();
             let parent = self.listing.as_ref().and_then(|l| l.parent.clone());
             let disabled = self.listing.is_none() || self.loading || self.adding;
+            let creatable = !disabled && self.new_folder_name(cx).is_some();
             div()
                 .flex()
                 .flex_col()
@@ -230,7 +231,7 @@ impl Render for AddProject {
                     div()
                         .flex()
                         .flex_none()
-                        .h_12()
+                        .pt_4()
                         .items_center()
                         .gap_4()
                         .px_5()
@@ -242,16 +243,31 @@ impl Render for AddProject {
                         .child("↵ open")
                         .child("⌫ up")
                         .child(
-                            patchwork_ui::action_button("add-project")
-                                .primary()
-                                .disabled(disabled)
-                                .accessibility_label("Add project")
+                            h_flex()
                                 .ml_auto()
-                                .loading(self.adding)
-                                .label("Add project")
-                                .when(!disabled, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.add(cx)))
-                                }),
+                                .gap_2()
+                                .child(
+                                    patchwork_ui::action_button("create-project")
+                                        .disabled(!creatable)
+                                        .accessibility_label("Initialize folder")
+                                        .label("Initialize")
+                                        .when(creatable, |b| {
+                                            b.on_click(
+                                                cx.listener(|this, _, _, cx| this.create(cx)),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    patchwork_ui::action_button("add-project")
+                                        .primary()
+                                        .disabled(disabled)
+                                        .accessibility_label("Create project")
+                                        .loading(self.adding)
+                                        .label("Create")
+                                        .when(!disabled, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| this.add(cx)))
+                                        }),
+                                ),
                         ),
                 )
                 .into_any_element()
