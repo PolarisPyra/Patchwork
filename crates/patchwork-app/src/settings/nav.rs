@@ -289,14 +289,9 @@ impl SettingsDialog {
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .child(
-                            div().text_color(subtle).child(match hit.page.icon {
-                                Glyph::Pool(name) => icon(name, 15.).into_any_element(),
-                                Glyph::Phosphor(glyph) => gpui::component::Icon::from(glyph)
-                                    .size(px(15.))
-                                    .into_any_element(),
-                            }),
-                        )
+                        .child(div().text_color(subtle).child(match hit.page.icon {
+                            Glyph::Pool(name) => icon(name, 15.).into_any_element(),
+                        }))
                         .child(
                             div()
                                 .flex()

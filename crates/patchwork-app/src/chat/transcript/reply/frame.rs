@@ -13,7 +13,7 @@ use patchwork_ui::Clipboard;
 use gpui::component::shimmer::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
-use patchwork_ui::icons::{IconName, PhosphorIcon};
+use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs, radius_sm};
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
@@ -152,9 +152,9 @@ pub(super) fn foot(
                     .text_size(px(fs_xs()))
                     .child(
                         Icon::new(if reading {
-                            PhosphorIcon::SpeakerSlash
+                            IconName::SpeakerSlash
                         } else {
-                            PhosphorIcon::SpeakerHigh
+                            IconName::SpeakerHigh
                         })
                         .size(px(13.)),
                     )

@@ -248,7 +248,8 @@ pub fn run() -> i32 {
                 WindowBounds::Windowed(Bounds::centered(None, size(px(1600.), px(960.)), cx));
             let applied = core.applied_theme();
             patchwork_client::init_local(Arc::clone(&core), cx);
-            let opened = cx.open_window(
+            let building = Arc::clone(&core);
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     titlebar: Some(TitlebarOptions {
@@ -261,91 +262,96 @@ pub fn run() -> i32 {
                     app_id: Some("dev.patchwork.ade".into()),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     theme::apply(applied, window.appearance(), cx);
                     // gpui-kit's root hosts its dialogs, notifications, sheets and tooltips.
-                    let workspace = cx.new(|cx| Workspace::new(Arc::clone(&core), window, cx));
+                    let workspace = cx.new(|cx| Workspace::new(building, window, cx));
                     cx.new(|cx| Root::new(workspace, window, cx))
                 },
             );
-            let window = match opened {
-                Ok(window) => window,
-                Err(e) => {
-                    log::error!(error:% = e; "could not open the window: {{error}}");
-                    cx.quit();
-                    return;
-                }
-            };
-            // A click on a file a reply links opens it in the file panel. The click lands while the
-            // window is being handled, so the panel opens just after.
-            patchwork_ui::text::links::on_file_link(cx, move |path, _, cx| {
-                cx.defer(move |cx| {
-                    let _ = with_workspace(window, cx, |workspace, window, cx| {
-                        workspace.open_linked_file(&path, window, cx);
-                    });
-                });
-            });
-            patchwork_ui::text::links::on_chat_link(cx, move |id, _, cx| {
-                cx.defer(move |cx| {
-                    let _ = with_workspace(window, cx, |workspace, _, cx| {
-                        workspace.open_chat(&id, cx);
-                    });
-                });
-            });
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            // Turns the last session's closing cut off carry on, now there is a window to show them.
-            // Resumed, or with Settings set to ask, counted for the card that asks.
-            let resuming = Arc::clone(&core);
-            let waiting = cx.background_spawn(async move { resuming.resume_at_launch() });
             cx.spawn(async move |cx| {
-                let waiting = waiting.await;
-                if waiting > 0 {
-                    let _ = with_workspace(window, cx, |workspace, window, cx| {
-                        workspace.ask_to_resume(waiting, window, cx);
+                let window = match opening.await {
+                    Ok(window) => window,
+                    Err(e) => {
+                        log::error!(error:% = e; "could not open the window: {{error}}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                cx.update(|cx| {
+                    // A click on a file a reply links opens it in the file panel. The click lands while the
+                    // window is being handled, so the panel opens just after.
+                    patchwork_ui::text::links::on_file_link(cx, move |path, _, cx| {
+                        cx.defer(move |cx| {
+                            let _ = with_workspace(window, cx, |workspace, window, cx| {
+                                workspace.open_linked_file(&path, window, cx);
+                            });
+                        });
                     });
-                }
+                    patchwork_ui::text::links::on_chat_link(cx, move |id, _, cx| {
+                        cx.defer(move |cx| {
+                            let _ = with_workspace(window, cx, |workspace, _, cx| {
+                                workspace.open_chat(&id, cx);
+                            });
+                        });
+                    });
+                    cx.on_window_closed(|cx, _| {
+                        if cx.windows().is_empty() {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                    // Turns the last session's closing cut off carry on, now there is a window to show them.
+                    // Resumed, or with Settings set to ask, counted for the card that asks.
+                    let resuming = Arc::clone(&core);
+                    let waiting = cx.background_spawn(async move { resuming.resume_at_launch() });
+                    cx.spawn(async move |cx| {
+                        let waiting = waiting.await;
+                        if waiting > 0 {
+                            let _ = with_workspace(window, cx, |workspace, window, cx| {
+                                workspace.ask_to_resume(waiting, window, cx);
+                            });
+                        }
+                    })
+                    .detach();
+                    // Patchwork notifies while its window is out of focus, and a click on a notification
+                    // opens its chat.
+                    let _ = window.update(cx, |_, window, cx| {
+                        let focused = Arc::clone(&core);
+                        focused.set_window_focused(window.is_window_active());
+                        focused.note_activity();
+                        cx.observe_window_activation(window, move |_, window, _| {
+                            focused.set_window_focused(window.is_window_active());
+                            focused.note_activity();
+                        })
+                        .detach();
+                    });
+                    // A vault that locks when Patchwork is left alone counts from the last key.
+                    let typed = Arc::clone(&core);
+                    cx.intercept_keystrokes(move |_, _, _| typed.note_activity())
+                        .detach();
+                    cx.on_system_notification_response(move |response, cx| {
+                        let chat_id = response
+                            .tag
+                            .split_once('|')
+                            .map_or(response.tag.as_ref(), |(id, _)| id)
+                            .to_string();
+                        let _ = with_workspace(window, cx, |workspace, window, cx| {
+                            cx.activate(true);
+                            window.activate_window();
+                            if chat_id == updates::CLI_UPDATE_TAG {
+                                workspace.open_settings(Some("providers"), window, cx);
+                            } else {
+                                workspace.open_chat(&chat_id, cx);
+                            }
+                        });
+                    });
+                    // What the core sends arrives on the core's threads and is applied here, in order.
+                    forward(window, received, cx, Workspace::on_core);
+                    cx.activate(true);
+                });
             })
             .detach();
-            // Patchwork notifies while its window is out of focus, and a click on a notification
-            // opens its chat.
-            let _ = window.update(cx, |_, window, cx| {
-                let focused = Arc::clone(&core);
-                focused.set_window_focused(window.is_window_active());
-                focused.note_activity();
-                cx.observe_window_activation(window, move |_, window, _| {
-                    focused.set_window_focused(window.is_window_active());
-                    focused.note_activity();
-                })
-                .detach();
-            });
-            // A vault that locks when Patchwork is left alone counts from the last key.
-            let typed = Arc::clone(&core);
-            cx.intercept_keystrokes(move |_, _, _| typed.note_activity())
-                .detach();
-            cx.on_system_notification_response(move |response, cx| {
-                let chat_id = response
-                    .tag
-                    .split_once('|')
-                    .map_or(response.tag.as_ref(), |(id, _)| id)
-                    .to_string();
-                let _ = with_workspace(window, cx, |workspace, window, cx| {
-                    cx.activate(true);
-                    window.activate_window();
-                    if chat_id == updates::CLI_UPDATE_TAG {
-                        workspace.open_settings(Some("providers"), window, cx);
-                    } else {
-                        workspace.open_chat(&chat_id, cx);
-                    }
-                });
-            });
-            // What the core sends arrives on the core's threads and is applied here, in order.
-            forward(window, received, cx, Workspace::on_core);
-            cx.activate(true);
         });
     0
 }

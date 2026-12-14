@@ -17,7 +17,7 @@ doctest = false
 [dependencies]
 anyhow = { workspace = true, default-features = true }
 futures = { workspace = true, default-features = true }
-gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
+gpui = { version = "=0.3.0", default-features = false }
 log = { workspace = true, default-features = true }
 loom-core.workspace = true
 resvg = { workspace = true, default-features = false }

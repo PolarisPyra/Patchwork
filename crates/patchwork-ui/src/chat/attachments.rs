@@ -11,7 +11,7 @@ use gpui::component::attachment::{
 };
 use gpui::component::dialog::DialogEntrance;
 use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*, px};
-use crate::icons::{IconName, PhosphorIcon, icon};
+use crate::icons::{IconName, icon};
 use crate::{Theme, Toast, push_toast, radius, theme};
 use patchwork_domain::chats::{Attachment, AttachmentKind};
 
@@ -159,7 +159,7 @@ pub fn preview_image(
                     }
                 })
                 .child(image);
-            let step = |id: &'static str, glyph: PhosphorIcon, label: &'static str, by: f32| {
+            let step = |id: &'static str, glyph: IconName, label: &'static str, by: f32| {
                 let view = Rc::clone(&view);
                 tool_button(id, glyph, label).on_click(move |_, window, _| {
                     let cur = view.get();
@@ -202,20 +202,20 @@ pub fn preview_image(
                                     .bg(t.bg_elevated)
                                     .child(step(
                                         "image-preview-zoom-in",
-                                        PhosphorIcon::MagnifyingGlassPlus,
+                                        IconName::MagnifyingGlassPlus,
                                         "Zoom in",
                                         ZOOM_STEP,
                                     ))
                                     .child(step(
                                         "image-preview-zoom-out",
-                                        PhosphorIcon::MagnifyingGlassMinus,
+                                        IconName::MagnifyingGlassMinus,
                                         "Zoom out",
                                         1. / ZOOM_STEP,
                                     ))
                                     .child(
                                         tool_button(
                                             "image-preview-reset",
-                                            PhosphorIcon::ArrowCounterClockwise,
+                                            IconName::ArrowCounterClockwise,
                                             "Reset zoom",
                                         )
                                         .on_click({
@@ -229,7 +229,7 @@ pub fn preview_image(
                                     .child(
                                         tool_button(
                                             "image-preview-save",
-                                            PhosphorIcon::DownloadSimple,
+                                            IconName::DownloadSimple,
                                             "Save",
                                         )
                                         .on_click({
@@ -243,7 +243,7 @@ pub fn preview_image(
                                     .child(
                                         tool_button(
                                             "image-preview-open",
-                                            PhosphorIcon::ArrowSquareOut,
+                                            IconName::ArrowSquareOut,
                                             "Open in browser",
                                         )
                                         .on_click({
@@ -254,7 +254,7 @@ pub fn preview_image(
                             )
                             .child(
                                 div().p_1().rounded(px(radius())).bg(t.bg_elevated).child(
-                                    tool_button("close-image-preview", PhosphorIcon::X, "Close")
+                                    tool_button("close-image-preview", IconName::X, "Close")
                                         .on_click(|_, window, cx| window.close_dialog(cx)),
                                 ),
                             ),
@@ -287,7 +287,7 @@ impl View {
 
 fn tool_button(
     id: &'static str,
-    glyph: PhosphorIcon,
+    glyph: IconName,
     label: &'static str,
 ) -> gpui::component::button::Button {
     crate::button(id)

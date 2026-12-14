@@ -19,7 +19,6 @@ use patchwork_client::local::core::source_control::GitCommit;
 use super::commit_details::commit_items;
 use super::git_status::ChangesView;
 use crate::source_control::host::SourceControlEvent;
-use super::header_menu::Danger as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::{IconName, Spinner};

@@ -17,7 +17,7 @@ use gpui::component::menu::{ContextMenuExt as _, PopupMenu};
 use patchwork_ui::icons::icon;
 use crate::source_control::host::SourceControlEvent;
 use super::git_status::ChangesView;
-use super::header_menu::{Danger as _, item};
+use super::header_menu::item;
 
 /// The status letter, its name, and its colour.
 fn status_of(status: &str, t: &Theme) -> (&'static str, &'static str, gpui::Hsla) {

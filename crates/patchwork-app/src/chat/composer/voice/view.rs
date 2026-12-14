@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 use gpui::{AnyElement, div, prelude::*, px, relative};
 use gpui::component::Sizable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
-use patchwork_ui::{Theme, fs_md, radius_lg, radius_sm, icons::PhosphorIcon};
+use patchwork_ui::{Theme, fs_md, radius_lg, radius_sm, icons::IconName};
 use super::{Composer, Session, Phase};
 use gpui::{Animation, AnimationExt as _, ease_out_quint};
 
@@ -43,7 +43,7 @@ impl Composer {
                 .flex_none()
                 .rounded_full()
                 .text_color(t.text_muted)
-                .icon(PhosphorIcon::Microphone)
+                .icon(IconName::Microphone)
                 .accessibility_label("Dictate a draft")
                 .tooltip("Dictate a draft to review before sending")
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -64,13 +64,13 @@ impl Composer {
             .is_some_and(|v| v.read_only && v.then.is_none());
         let installing = self.voice.as_ref().is_some_and(|v| v.then.is_some());
         let (label, glyph) = if installing {
-            ("Cancel download", PhosphorIcon::X)
+            ("Cancel download", IconName::X)
         } else if reading {
-            ("Stop reading", PhosphorIcon::SpeakerSlash)
+            ("Stop reading", IconName::SpeakerSlash)
         } else if self.voice.is_some() {
-            ("End voice mode", PhosphorIcon::PhoneDisconnect)
+            ("End voice mode", IconName::PhoneDisconnect)
         } else {
-            ("Live voice conversation", PhosphorIcon::Headset)
+            ("Live voice conversation", IconName::Headset)
         };
         patchwork_ui::button("composer-voice")
             .custom(
@@ -242,7 +242,7 @@ impl Session {
                             .size_7()
                             .p_0()
                             .rounded_full()
-                            .icon(PhosphorIcon::SpeakerSlash)
+                            .icon(IconName::SpeakerSlash)
                             .tooltip("Skip to listening")
                             .accessibility_label("Skip to listening")
                             .on_click(cx.listener(|this, _, _, _| {
