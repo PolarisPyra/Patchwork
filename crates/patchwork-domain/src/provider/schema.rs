@@ -69,6 +69,14 @@ impl AgentKind {
         }
     }
 
+    #[must_use]
+    pub fn allows_effort(self, effort: &str) -> bool {
+        !matches!(self, Self::Codex | Self::Api)
+            || !["persistent", "persistent-live"]
+                .iter()
+                .any(|level| level.eq_ignore_ascii_case(effort.trim()))
+    }
+
     /// The thinking levels `model` takes: its own, as `models` lists them, else the agent's.
     #[must_use]
     pub fn model_efforts(self, model: Option<&str>, models: Option<&[ModelOption]>) -> Vec<String> {

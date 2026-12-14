@@ -145,7 +145,7 @@ impl Runner {
                 chat.session_id,
                 chat.model,
                 chat.access_mode,
-                chat.effort,
+                chat.effort.filter(|level| chat.agent.allows_effort(level)),
                 chat.compact_window
                     .unwrap_or_else(|| settings.tokens.compact_window(chat.agent)),
                 context,
