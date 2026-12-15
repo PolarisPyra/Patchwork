@@ -10,34 +10,6 @@ Run all Git commands from the repository root.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
 - **After PRs merge:** Follow [docs/git-sync.md](docs/git-sync.md) to sync local `main`.
 
-## Code
-
-- **Stay strictly within scope.** Never modify, refactor, rename, or reformat code outside the requested task.
-- **Prefer existing dependencies.** Add a dependency only when necessary.
-- **No code comments.** Do not add inline comments, doc-comment filler, or explanatory notes unless explicitly asked.
-- **No `.unwrap()` or `.expect()`.** Handle errors explicitly or propagate them.
-- **Don't loop on failed edits or errors.** Re-read the relevant context and change approach when attempts fail.
-- **Preserve compatibility** when changing SQLite schema/migrations or public APIs across crates.
-
-## Running things
-
-Run nothing the user already has running.
-
-- **Don't launch Patchwork.** The user runs the dev build (`target/debug/patchwork`) themselves. Launching a second copy opens the wrong instance.
-- **Know which app you are looking at.** The installed release (`~/AppImages/patchwork.appimage`) may run beside the dev build. Each keeps its own database:
-  - Release: `~/.local/share/patchwork/patchwork.db`
-  - Dev build: `~/.local/share/patchwork-dev/patchwork.db`
-- **Clean up what you start.** Stop any process you launched before finishing.
-
-## Verification
-
-- **Never write tests.** No test functions, `#[cfg(test)]` modules, `tests/` directories, fixtures, test scripts, test ids, or test-only dependencies.
-- **While iterating:** Use `cargo check -p <crate>` for fast feedback.
-- **Before finishing:**
-  1. `cargo fmt --all -- --check`
-  2. `cargo clippy --workspace --all-targets -- -D warnings`
-  3. Hand off to the user to inspect the change in their running dev build (do not launch the app yourself).
-
 ## UI
 
 Strip out generic AI-generated clutter and decorative chrome. Every element must earn its place.
@@ -54,10 +26,44 @@ Strip out generic AI-generated clutter and decorative chrome. Every element must
 
 - **One primary indicator per state.** Never stack multiple active/selected cues on the same element (e.g., do not combine a tinted background, a vertical left accent bar, and a filled checkmark/radio on one row). If a row already has a radio, checkbox, or checkmark, use at most a subtle surface tint; never add a decorative left accent bar.
 - **No gratuitous borders or nested chrome.** Use spacing and surface contrast instead of wrapping sections in `1px` borders or card-in-card containers.
-- **No dividers.** Separate elements with whitespace and alignment rather than horizontal or vertical divider lines.
+- **Dividers only between structural regions.** Keep the 1px `t.border` lines the app already draws: the activity bar and Settings nav edges, the title and tab bar bottom edge, panel edges, dialog headers and footers, and the resizable `patchwork_ui::divider()` handles. Don't add new divider lines inside content (lists, sections, cards, menus); separate those with whitespace and alignment.
 - **No pills.** Do not add pill badges or chips for plain metadata; use muted text instead.
 - **No micro text below UI components.** If a label is self-explanatory, do not add helper text or subtitles underneath it.
 - **Motion explains, never decorates.** Animate only to show what changed or where something went: screens, sheets and menus sliding in and out, rows collapsing when removed or archived, selection checks appearing. Keep it short and use the platform's easing. No looping, pulsing, glowing or attention-seeking motion.
-- **No complex line art.** Do not add complex line-art illustrations.
-- **Don't wrap primitives in custom decoration.** Use native component states and theme tokens instead of floating accent strips, glowing pills, or extra container boxes.
-- **Consistent icons.** Every icon must have a repeatable semantic role. Do not add decorative icons to headings or labels to fill space.
+
+### Building blocks
+
+Match what the app already draws. Reuse these before writing anything new, and copy the nearest existing screen when unsure.
+
+- **Colors come from `theme(cx)`** (`patchwork_ui::Theme`), never `hsla(...)` or hex in app code.
+  - Surfaces: `bg_app` for the window and its bars, `bg_panel` for sidebars and panels, `bg_editor` for content, `bg_elevated` for popups and dialogs, `bg_input` for fields.
+  - Rows: `bg_hover` under the pointer and `bg_selected_muted` when picked; task rows use `tree_hover` and `tree_selected`.
+  - Text: `text` for primary text, `text_muted` for secondary text (the default for labels, metadata and resting controls), `text_subtle` for the faintest.
+  - Accent: `accent`, `accent_text` and `bg_accent_soft`, used sparingly. `success`, `warning` and `danger` (with their `_soft` fills) only for those states.
+  - Pages drawn over a backdrop, such as the Board, use `glass(alpha)` and `ink(alpha)` (`glass_over` / `ink_over`) instead of panel colors.
+- **Text sizes come from `fs_xs()` (11), `fs_sm()` (12), `fs_md()` (13, body), `fs_lg()` (15), `fs_xl()` (20) and `fs_xxl()` (28).** They follow the text size in Settings, so never write a raw `px(13.)` for text. Most UI is `fs_sm` and `fs_xs`; `fs_lg` and up are for page titles only. Counts and timers that change in place use `tabular_figures()`.
+- **Fonts:** `font_ui()` for interface text and `font_mono()` only for code, paths and terminals.
+- **Corners:** `radius()` for buttons and fields, `radius_sm()` for small things, `radius_lg()` for cards and dialogs, `radius_xl()` for large surfaces. They follow the scheme's corner setting, so never hardcode a radius.
+- **Spacing:** gpui's scale only (`gap_1`, `gap_1p5`, `gap_2`, `gap_3`, `px_2`, `px_3`, `py_1p5`, `py_2`...). Rows usually use `gap_1p5` or `gap_2`, sections `gap_3` or `gap_4`.
+- **Icons:** `patchwork_ui::icons::icon(IconName::…, size)` from `assets/icons/` (Phosphor). 12 to 14 inline with text, 16 in toolbar buttons, 20 in the activity bar. They take the text color around them; don't color them separately.
+- **Components:**
+  - Buttons: `patchwork_ui::button`, or `action_button` for dialog actions.
+  - Sidebar icons: `activity_button`.
+  - Fields and controls: `select_box`, `switch`, and `segmented` for two to five choices.
+  - Overlays and feedback: `popover_card` / `place_popover` for popovers, `modal_sheet` and `scrim` for sheets, `push_toast` / `undo_toast` for feedback, `text_tooltip` for tooltips.
+  - Settings pages: the controls in `settings/controls` (`token_row`, `switch_row`, `section_heading`, `empty`, `alert`).
+- **Fixed chrome sizes:** `TOOLBAR_H`, `STATUSBAR_H` and `ACTIVITY_BAR_W`; don't change them.
+- **Light and dark:** every change must read correctly in both. Use tokens that already switch with the scheme instead of picking a color for one of them.
+
+### Interaction states
+
+- **Hover changes text, not surfaces.** Buttons, dropdowns, segmented switches and sidebar icons keep their resting background on hover and press; only the text or icon goes to full white (`ink(1.)` / `t.text`). No darkening, and no accent or blue fill when clicked or selected.
+- **Selected is shown by text color alone.** Active items use full text color; inactive ones use muted text. No selected fill on top.
+- **Rounded rectangles, not pills,** for dropdown triggers and buttons, matching the button radius.
+- **Cards and list rows may tint on hover** (`glass(0.85)` to `glass(1.)`); controls may not.
+- **Inputs:** a field's hover and focus fill must read as intentional, never lighter than the surface around it.
+
+### Motion
+
+- **Scrollbars appear only while the user scrolls,** never because content arrived or the view followed new output.
+- **Navigation icons animate individually on click,** as in Settings (`settings/nav_motion.rs`): only the clicked icon moves, for about 0.9s, and never with Reduce motion on.
