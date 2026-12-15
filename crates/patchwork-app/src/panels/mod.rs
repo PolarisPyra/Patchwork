@@ -87,7 +87,7 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.activity_bar(cx))
+                    .child(self.activity_bar(window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -118,7 +118,7 @@ impl Workspace {
     fn sync_title(&mut self, window: &mut Window) {
         let title = match &self.chat {
             _ if self.page == Page::Orchestrator => {
-                format!("{} - Orchestrator mode", patchwork_ui::actions::APP_TITLE)
+                format!("{} - Board", patchwork_ui::actions::APP_TITLE)
             }
             Some(chat) => {
                 format!(

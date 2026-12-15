@@ -94,7 +94,7 @@ pub(super) const COMMANDS: &[Command] = &[
         "orchestrator.show",
         "Sidebar",
         "Show orchestrator",
-        Some("Opens the Orchestrator page"),
+        Some("Opens the Board page"),
         Some("mod+1"),
         false,
         ShowOrchestrator

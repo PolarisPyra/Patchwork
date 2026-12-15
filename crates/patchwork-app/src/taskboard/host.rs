@@ -1,14 +1,13 @@
-//! What the orchestrator asks of the window that holds it, and the page's view for the chat box
-//! it writes requests in.
+//! What the orchestrator asks of the window that holds it.
 
 use gpui::{App, EventEmitter, FocusHandle, WeakEntity, Window, div, prelude::*};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_ui::Theme;
-use crate::chat::{ChatHost, Mention, Outgoing, WorktreeParts};
+use crate::chat::{ChatHost, Outgoing, WorktreeParts};
 
-use crate::orchestrator::Orchestrator;
+use crate::taskboard::Orchestrator;
 
 /// What the orchestrator asks of the window that holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,12 +18,16 @@ pub enum OrchestratorEvent {
     PeekChat(String),
     /// Open Settings at a page.
     OpenSettings(&'static str),
+    StartTask {
+        project: String,
+        task: String,
+        pick: patchwork_client::local::core::chats::AgentPick,
+        text: String,
+    },
 }
 
 impl EventEmitter<OrchestratorEvent> for Orchestrator {}
 
-/// The page as the chat box sees it: no chat is open, the project is the one the page picked, a
-/// message is a request, and `@` names the chat or project it goes to.
 pub(super) struct PageHost(pub(super) WeakEntity<Orchestrator>);
 
 impl ChatHost for PageHost {
@@ -49,49 +52,28 @@ impl ChatHost for PageHost {
         false
     }
 
-    fn answering(&self, cx: &App) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|page| page.read(cx).answering_question())
+    fn answering(&self, _: &App) -> bool {
+        false
     }
 
     fn focus(&self, _: &App) -> Option<FocusHandle> {
         None
     }
 
-    fn worktree(&self, t: &Theme, cx: &mut App) -> WorktreeParts {
-        let pinned = self
-            .0
-            .update(cx, |page, cx| page.pinned_chip(t, cx))
-            .ok()
-            .flatten();
+    fn worktree(&self, _: &Theme, _: &mut App) -> WorktreeParts {
         WorktreeParts {
             strip: None,
             files: None,
-            pick: pinned.unwrap_or_else(|| div().into_any_element()),
+            pick: div().into_any_element(),
             told: None,
         }
     }
 
-    fn answer(&self, answer: String, cx: &mut App) {
-        let _ = self
-            .0
-            .update(cx, |page, cx| page.respond(true, Some(answer), cx));
-    }
+    fn answer(&self, _: String, _: &mut App) {}
 
-    fn send(&self, message: Outgoing, _: &mut Window, cx: &mut App) {
-        let _ = self.0.update(cx, |page, cx| page.submit(message, cx));
-    }
+    fn send(&self, _: Outgoing, _: &mut Window, _: &mut App) {}
 
     fn picks_project(&self, _: &App) -> bool {
         false
-    }
-
-    fn mentions(&self, cx: &App) -> Option<Vec<Mention>> {
-        Some(self.0.upgrade()?.read(cx).mentions(cx))
-    }
-
-    fn mention(&self, id: &str, cx: &mut App) {
-        let _ = self.0.update(cx, |page, cx| page.pin(id, cx));
     }
 }

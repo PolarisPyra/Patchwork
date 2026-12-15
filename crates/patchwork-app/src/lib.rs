@@ -15,7 +15,7 @@ mod dock;
 mod machines;
 mod nav;
 mod onboarding;
-mod orchestrator;
+mod taskboard;
 mod panels;
 mod shortcuts;
 mod row_menu;

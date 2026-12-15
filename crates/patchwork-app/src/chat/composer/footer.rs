@@ -89,36 +89,14 @@ impl Composer {
             self.chip_with_menu(Menu::Attach, plus, picks, s.can_compact, t, window, cx)
         };
         let model = {
-            let mut aria = format!("Choose model: {}", s.model_label);
-            if let Some(effort) = &s.effort {
-                aria = format!("{aria}, effort {effort}");
-            }
-            // The model and the agent role give way first when the row runs short, as the
-            // send button does when a draft is typed while a reply runs; their names cut short.
-            let row = div()
-                .child(div().flex_none().child(agent_logo(
-                    picks.agent,
-                    picks.model.as_deref(),
-                    14.,
-                )))
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(180.))
-                        .truncate()
-                        .child(s.model_label.clone()),
-                )
-                .children(
-                    s.effort
-                        .clone()
-                        .map(|effort| div().flex_none().text_color(t.text_muted).child(effort)),
-                )
-                .child(
-                    icon(IconName::CaretDown, 12.)
-                        .flex_none()
-                        .text_color(t.text_muted),
-                );
-            let button = trigger("model", aria, row, t, cx).flex_shrink(1.);
+            let button = model_trigger(
+                picks.agent,
+                picks.model.as_deref(),
+                &s.model_label,
+                s.effort.as_deref(),
+                t,
+                cx,
+            );
             self.chip_with_menu(Menu::Model, button, picks, s.can_compact, t, window, cx)
         };
         // The agent role the chat runs as: Rust's own, kept beside the model.
@@ -477,4 +455,38 @@ impl Composer {
             Some(group.into_any_element())
         }
     }
+}
+
+pub(super) fn model_trigger(
+    agent: patchwork_domain::provider::AgentKind,
+    model: Option<&str>,
+    label: &str,
+    effort: Option<&str>,
+    t: &Theme,
+    cx: &gpui::App,
+) -> gpui::component::button::Button {
+    let mut aria = format!("Choose model: {label}");
+    if let Some(effort) = effort {
+        aria = format!("{aria}, effort {effort}");
+    }
+    let row = div()
+        .child(div().flex_none().child(agent_logo(agent, model, 14.)))
+        .child(
+            div()
+                .min_w_0()
+                .max_w(px(180.))
+                .truncate()
+                .child(label.to_owned()),
+        )
+        .children(
+            effort
+                .map(str::to_owned)
+                .map(|effort| div().flex_none().text_color(t.text_muted).child(effort)),
+        )
+        .child(
+            icon(IconName::CaretDown, 12.)
+                .flex_none()
+                .text_color(t.text_muted),
+        );
+    trigger("model", aria, row, t, cx).flex_shrink(1.)
 }

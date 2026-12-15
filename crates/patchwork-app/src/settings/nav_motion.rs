@@ -1,7 +1,7 @@
 use gpui::{Transformation, point, px, radians, size};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
-pub(super) type Part = (&'static str, Transformation);
+pub(crate) type Part = (&'static str, Transformation);
 
 struct Grid(f32);
 
@@ -71,11 +71,11 @@ fn pop(g: &Grid, at: (f32, f32), x: f32, spin: f32) -> Transformation {
         .with_alpha((x * 3.).min(1.))
 }
 
-pub(super) fn parts(id: &str, p: f32, side: f32) -> Vec<Part> {
+pub(crate) fn parts(id: &str, p: f32, side: f32) -> Vec<Part> {
     let g = Grid(side);
     let still = Transformation::default();
     match id {
-        "general" => vec![(
+        "general" | "bar-settings" => vec![(
             "icons/nav-general-gear.svg",
             g.turn((128., 128.), land(span(p, 0., 0.75)) * PI / 3.),
         )],
@@ -275,7 +275,7 @@ pub(super) fn parts(id: &str, p: f32, side: f32) -> Vec<Part> {
                 ("icons/nav-ssh-light2.svg", lower.with_alpha(blink(0.62))),
             ]
         }
-        "chat-apps" => vec![
+        "chat-apps" | "bar-tasks" => vec![
             (
                 "icons/nav-chat-apps-front.svg",
                 pop(&g, (32., 180.), span(p, 0., 0.4), 0.),
@@ -334,6 +334,40 @@ pub(super) fn parts(id: &str, p: f32, side: f32) -> Vec<Part> {
             vec![
                 ("icons/nav-about-circle.svg", still),
                 ("icons/nav-about-arrow.svg", arrow),
+            ]
+        }
+        "bar-board" => {
+            let line = |i: f32| {
+                let w = land(span(p, 0.1 + 0.15 * i, 0.55 + 0.15 * i)).max(0.);
+                g.about((120., 64. + 64. * i), 0., (w, 1.), (0., 0.))
+            };
+            vec![
+                ("icons/bar-board-check1.svg", still),
+                ("icons/bar-board-check2.svg", still),
+                ("icons/bar-board-check3.svg", still),
+                ("icons/bar-board-line1.svg", line(0.)),
+                ("icons/bar-board-line2.svg", line(1.)),
+                ("icons/bar-board-line3.svg", line(2.)),
+            ]
+        }
+        "bar-changes" => vec![
+            (
+                "icons/bar-changes-left.svg",
+                g.shift(0., 20. * there_and_back(span(p, 0., 0.5))),
+            ),
+            (
+                "icons/bar-changes-right.svg",
+                g.shift(0., -20. * there_and_back(span(p, 0.2, 0.7))),
+            ),
+        ],
+        "bar-archived" => {
+            let lift = there_and_back(span(p, 0., 0.7));
+            vec![
+                ("icons/bar-archived-box.svg", still),
+                (
+                    "icons/bar-archived-lid.svg",
+                    g.about((240., 104.), 0.3 * lift, (1., 1.), (0., -20. * lift)),
+                ),
             ]
         }
         _ => Vec::new(),

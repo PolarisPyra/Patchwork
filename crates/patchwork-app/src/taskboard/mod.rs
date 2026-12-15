@@ -1,7 +1,8 @@
 mod cards;
 mod host;
+mod tickets;
+mod timeline;
 mod layout;
-mod pill;
 mod requests;
 
 pub use host::OrchestratorEvent;

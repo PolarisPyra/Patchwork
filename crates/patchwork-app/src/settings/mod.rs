@@ -9,7 +9,7 @@ mod dialog;
 mod history;
 mod keyboard;
 mod nav;
-mod nav_motion;
+pub(crate) mod nav_motion;
 mod pages;
 mod chat;
 mod voice;

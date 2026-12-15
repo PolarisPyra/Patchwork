@@ -229,10 +229,9 @@ pub(super) fn subagent_footer(
             .small()
             .icon(IconName::ArrowLeft)
             .accessibility_label("Back to the orchestrator")
-            .tooltip("Back to the orchestrator")
             .flex_none()
             .on_click(cx.listener(|w, _, _, cx| w.back_to_orchestrator(cx)));
-        let link = bar_link("peek-orchestrator", "Orchestrator".into(), true, t, cx)
+        let link = bar_link("peek-orchestrator", "Board".into(), true, t, cx)
             .on_click(cx.listener(|w, _, _, cx| w.back_to_orchestrator(cx)));
         return Some(read_only_bar(t, Some(back), "Opened from", link));
     }
@@ -258,7 +257,6 @@ pub(super) fn subagent_footer(
             .small()
             .icon(IconName::ArrowLeft)
             .accessibility_label("Go back")
-            .tooltip("Go back")
             .flex_none()
             .on_click(cx.listener(move |w, _, _, cx| {
                 if w.can_go_back() {

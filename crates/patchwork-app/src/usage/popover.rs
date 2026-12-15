@@ -3,9 +3,8 @@
 //! Every connected agent is listed at once, each limit a slim bar with how much is used and when
 //! it starts over, so one glance answers "how close am I" for all of them without switching tabs.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
 use gpui::component::popover::Popover;
 use gpui::component::progress::Progress;
@@ -76,13 +75,21 @@ fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
                 .trigger_style(StyleRefinement::default().w_full())
                 .trigger(
                     patchwork_ui::button("usage")
-                        .ghost()
+                        .custom({
+                            let clear = gpui::transparent_black();
+                            let rest = if open { t.text } else { t.text_muted };
+                            ButtonCustomVariant::new(cx)
+                                .color(clear)
+                                .hover(clear)
+                                .active(clear)
+                                .foreground(rest)
+                                .hover_foreground(t.text)
+                        })
                         .accessibility_label("Usage")
                         .w_full()
                         .h(px(ROW_H))
                         .px_2()
                         .rounded(px(radius_sm()))
-                        .text_color(if open { t.text } else { t.text_muted })
                         .child(
                             div()
                                 .w_full()
@@ -233,7 +240,6 @@ fn agent_section(
         patchwork_ui::button(SharedString::from(format!("usage-refresh-{name}")))
             .ghost()
             .accessibility_label(refresh_label.clone())
-            .tooltip(refresh_label.clone())
             .size_6()
             .p_0()
             // Pulled into the padding, so the icon sits near the right edge.
@@ -344,11 +350,7 @@ fn agent_section(
                 .id(SharedString::from(format!("usage-note-{name}")))
                 .text_size(px(fs_xs()))
                 .text_color(t.text_muted)
-                // The reason, such as how to install or sign in, shows in full on hover.
-                .when_some(why, |row, why| {
-                    let tip = format!("{note}: {why}");
-                    row.aria_label(tip.clone()).tooltip(text_tooltip(tip))
-                })
+                .when_some(why, |row, why| row.aria_label(format!("{note}: {why}")))
                 .child(note)
         }))
         // Not read yet: a limit's shape stands in for it.
@@ -387,7 +389,7 @@ fn capitalized(plan: &str) -> String {
 }
 
 /// What stands below an agent's name instead of or beside its limits: why the agent
-/// cannot be asked, or that its last check failed, with the reason it gave to show on hover.
+/// cannot be asked, or that its last check failed, with the reason it gave.
 fn note(entry: Option<&Entry>) -> Option<(String, Option<String>)> {
     let usage = entry.and_then(|e| e.usage.as_ref());
     let status = entry.and_then(|e| e.status.as_ref());
