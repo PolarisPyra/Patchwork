@@ -48,17 +48,18 @@ jobs:
       # copy they cached. Every page's preview image is there and is named for what it holds.
       - name: Check the link preview images
         run: |
-          for page in $(find site -name index.html); do
-            for url in $(grep -oE '(og|twitter):image" content="[^"]*' "$page" | sed 's/.*content="//'); do
-              path=${url#https://patchworkeditor.com/}
-              [ "$path" != "$url" ] && [ -f "site/$path" ] \
-                || { echo "::error file=$page::$url is not a file in site/"; exit 1; }
-              name=$(basename "$path" .png)
-              hash=$(sha256sum "site/$path" | cut -c1-8)
-              [ "$name" = "og-$hash" ] \
-                || { echo "::error file=$page::$path holds a different image than its name says; rename it og-$hash.png"; exit 1; }
-            done
-          done
+          while IFS=: read -r page url; do
+            path=${url#https://patchworkeditor.com/}
+            if [ "$path" = "$url" ] || [ ! -f "site/$path" ]; then
+              echo "::error file=$page::$url is not a file in site/"
+              exit 1
+            fi
+            hash=$(sha256sum "site/$path" | cut -c1-8)
+            if [ "$(basename "$path")" != "og-$hash.png" ]; then
+              echo "::error file=$page::$path holds a different image than its name says; rename it og-$hash.png"
+              exit 1
+            fi
+          done < <(grep -roE --include=index.html '(og|twitter):image" content="[^"]*' site | sed -E 's/:(og|twitter):image" content="/:/')
 
       # Installed before the deploy token is in any step's environment, from the lockfile in
       # .github/deploy: npm ci takes only the packages it records, each checked against the hash
