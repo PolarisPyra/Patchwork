@@ -3,6 +3,22 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.60] - 2026-12-15
+
+## What's Changed
+* fix(site): link preview matches the new hero by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/733
+* fix(site): give each link preview image its own address by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/734
+* fix(storage): stop rewriting whole chats to disk as they grow by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/735
+* feat(claude): let Claude Code run its own goals by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/736
+* fix(ui): show scrollbars only while scrolling and keep them off content by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/737
+* fix(ui): remove tooltips outside the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/738
+* fix(settings): stop offering AGENTS.md and CLAUDE.md in project files by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/739
+* docs: add the app's design rules to AGENTS.md by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/740
+* feat(board): plan, group and run tasks on a Board page by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/741
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.59...26.12.60
+
 ## [26.12.59] - 2026-12-14
 
 ## What's Changed
