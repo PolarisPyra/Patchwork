@@ -2,8 +2,6 @@
 //! and the conversations other agents saved that can be imported.
 
 use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -23,8 +21,6 @@ use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_sm, theme};
 
 const KNOWLEDGE_FILES: &[&str] = &[
-    "AGENTS.md",
-    "CLAUDE.md",
     "GEMINI.md",
     "README.md",
     "docs/architecture.md",
@@ -147,43 +143,6 @@ impl SettingsDialog {
             cx,
         );
     }
-
-    fn create_project_agents_md(
-        &mut self,
-        project_id: String,
-        root: String,
-        name: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.projects.error = None;
-        self.run(
-            move || {
-                let target = Path::new(&root).join("AGENTS.md");
-                if !target.exists() {
-                    let mut file = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&target)
-                        .map_err(|e| e.to_string())?;
-                    writeln!(file, "# {name}\n\n## Conventions\n\n## Commands")
-                        .map_err(|e| e.to_string())?;
-                }
-                patchwork_services::platform::open_in_editor(&root, "AGENTS.md", None)
-                    .map_err(|e| e.to_string())?;
-                Ok::<String, String>(project_id)
-            },
-            |d, out, _| match out {
-                Ok(id) => {
-                    let files = d.projects.knowledge.entry(id).or_default();
-                    if !files.iter().any(|f| f == "AGENTS.md") {
-                        files.insert(0, "AGENTS.md".to_string());
-                    }
-                }
-                Err(e) => d.projects.error = Some(e),
-            },
-            cx,
-        );
-    }
 }
 
 pub fn render(
@@ -248,15 +207,12 @@ pub fn render(
                 format!("Knowledge files in {} ({count})", p.name)
             };
             let dialog = dialog.clone();
-            let project_id = p.id.clone();
             let project_root = p.path.clone();
-            let project_name = p.name.clone();
             patchwork_ui::button(SharedString::from(format!("project-knowledge-{}", p.id)))
                 .ghost()
                 .small()
                 .icon(IconName::FileText)
                 .accessibility_label(tip.clone())
-                .tooltip(tip)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                     for rel in &files {
                         let dialog = dialog.clone();
@@ -268,22 +224,6 @@ pub fn render(
                                 let rel = rel_copy.clone();
                                 dialog.update(cx, |d, cx| {
                                     d.open_project_knowledge(root, rel, cx);
-                                });
-                            },
-                        ));
-                    }
-                    if !files.iter().any(|f| f == "AGENTS.md") {
-                        let dialog = dialog.clone();
-                        let id = project_id.clone();
-                        let root = project_root.clone();
-                        let name = project_name.clone();
-                        menu = menu.item(PopupMenuItem::new("Create AGENTS.md").on_click(
-                            move |_, _, cx| {
-                                let id = id.clone();
-                                let root = root.clone();
-                                let name = name.clone();
-                                dialog.update(cx, |d, cx| {
-                                    d.create_project_agents_md(id, root, name, cx);
                                 });
                             },
                         ));
@@ -366,7 +306,6 @@ pub fn render(
                     .small()
                     .icon(IconName::Trash)
                     .accessibility_label(format!("Remove {}", p.name))
-                    .tooltip(format!("Remove {}", p.name))
                     .on_click(cx.listener(move |d, _, _, cx| d.remove_project(remove.clone(), cx))),
             )
     });
