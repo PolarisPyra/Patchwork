@@ -111,7 +111,6 @@ impl Render for Onboarding {
                             .small()
                             .icon(if light { IconName::Sun } else { IconName::Moon })
                             .accessibility_label("Dark theme")
-                            .tooltip("Dark theme")
                             .toggled(!light)
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::ToggleTheme)),

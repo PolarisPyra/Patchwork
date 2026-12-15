@@ -96,7 +96,6 @@ impl Canvas {
                                 .icon(IconName::X)
                                 .ghost()
                                 .xsmall()
-                                .tooltip("Dismiss")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.action_error = None;
                                     cx.notify();

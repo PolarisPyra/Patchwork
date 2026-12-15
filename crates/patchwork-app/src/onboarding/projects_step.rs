@@ -1,7 +1,6 @@
 //! Setup's third step: open a folder as a project, or make a new one, and
 //! pick the one to start in.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::button::Button;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -291,11 +290,8 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
                             .child(p.name.clone()),
                     )
                     .child({
-                        // The path is cut to fit; the whole of it shows on hover.
-                        let full = p.path.clone();
                         div()
                             .id(SharedString::from(format!("setup-project-path-{}", p.id)))
-                            .tooltip(text_tooltip(full))
                             .flex_1()
                             .min_w_0()
                             .truncate()

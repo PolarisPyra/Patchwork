@@ -449,7 +449,6 @@ impl ChangesView {
                     patchwork_ui::button("repository-ask-cancel")
                         .ghost()
                         .accessibility_label("Cancel")
-                        .tooltip("Cancel")
                         .size_5()
                         .p_0()
                         .rounded(px(radius_sm()))

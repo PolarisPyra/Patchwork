@@ -32,7 +32,6 @@ impl Dock {
                 .ghost()
                 .small()
                 .icon(name)
-                .tooltip(label)
                 .accessibility_label(label)
                 .size(px(TOOL))
         };
@@ -92,7 +91,6 @@ impl Dock {
                         .small()
                         .icon(IconName::Plus)
                         .accessibility_label("New terminal")
-                        .tooltip("New terminal")
                         .size(px(TOOL))
                         .on_click(cx.listener(|this, _, _, cx| this.start(true, None, cx))),
                 );
@@ -220,7 +218,6 @@ impl Dock {
                     .xsmall()
                     .icon(IconName::X)
                     .accessibility_label(format!("Close {label}"))
-                    .tooltip(format!("Close {label}"))
                     .mr_0p5()
                     .when(!on, |b| {
                         b.opacity(0.)

@@ -194,7 +194,6 @@ fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> g
                     .icon(crate::icons::IconName::Quotes)
                     .ghost()
                     .xsmall()
-                    .tooltip("Add to reply")
                     .on_click(move |_, window, cx| handler(&source, lang.as_deref(), window, cx)),
             )
         })

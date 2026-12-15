@@ -564,7 +564,6 @@ pub fn lineage_card(
                                     .active(hover),
                             )
                             .accessibility_label("Lineage actions")
-                            .tooltip("Lineage actions")
                             .size_6()
                             .px_0()
                             .rounded(px(radius()))

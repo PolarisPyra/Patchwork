@@ -149,7 +149,6 @@ impl Canvas {
                         .small()
                         .icon(IconName::CaretUp)
                         .accessibility_label("Previous conflict")
-                        .tooltip("Previous conflict")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_conflict(-1, cx))),
                 )
                 .child(
@@ -158,7 +157,6 @@ impl Canvas {
                         .small()
                         .icon(IconName::CaretDown)
                         .accessibility_label("Next conflict")
-                        .tooltip("Next conflict")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_conflict(1, cx))),
                 )
                 .into_any_element(),

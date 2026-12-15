@@ -1,6 +1,5 @@
 //! The dialog drawn: the path field over the list of folders.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -118,7 +117,6 @@ impl Render for AddProject {
                                         .min_w_0()
                                         .flex_1()
                                         .truncate()
-                                        .tooltip(text_tooltip(entry.path.clone()))
                                         .child(entry.name.clone()),
                                 ),
                         )
@@ -152,7 +150,6 @@ impl Render for AddProject {
                                     .small()
                                     .icon(IconName::CaretLeft)
                                     .accessibility_label("Back to machines")
-                                    .tooltip("Back to machines")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.show_machines(false, cx)),
                                     ),
@@ -164,7 +161,6 @@ impl Render for AddProject {
                                 .small()
                                 .icon(IconName::ArrowUp)
                                 .accessibility_label("Parent folder")
-                                .tooltip("Parent folder")
                                 .disabled(parent.is_none())
                                 .when_some(parent, |b, parent| {
                                     b.on_click(cx.listener(move |this, _, _, cx| {
@@ -179,7 +175,6 @@ impl Render for AddProject {
                                 .flex_none()
                                 .max_w_40()
                                 .truncate()
-                                .tooltip(text_tooltip(host.clone()))
                                 .font_family(font_mono())
                                 .text_size(px(fs_md()))
                                 .text_color(t.text_muted)
@@ -319,7 +314,6 @@ impl Render for AddProject {
                                                 .min_w_0()
                                                 .flex_1()
                                                 .truncate()
-                                                .tooltip(text_tooltip(local_name.clone()))
                                                 .child(local_name),
                                         )
                                         .child(
@@ -375,7 +369,6 @@ impl Render for AddProject {
                                                 .min_w_0()
                                                 .flex_1()
                                                 .truncate()
-                                                .tooltip(text_tooltip(name.clone()))
                                                 .child(name.clone()),
                                         )
                                         .children(hostname.clone().map(|h| {
@@ -383,7 +376,6 @@ impl Render for AddProject {
                                                 .id(SharedString::from(format!(
                                                     "machine-host-{name}"
                                                 )))
-                                                .tooltip(text_tooltip(h.clone()))
                                                 .flex_none()
                                                 .max_w(px(220.))
                                                 .truncate()

@@ -1,7 +1,6 @@
 //! The Graph pane: the commit history of the checked-out branch and its upstream, drawn as lanes. A
 //! commit not pushed yet is a hollow dot, and the lines down from it are dashed.
 
-use patchwork_ui::text_tooltip;
 use patchwork_ui::logos::agent_logo;
 use std::sync::Arc;
 use std::collections::HashMap;
@@ -469,7 +468,6 @@ pub fn section(
                 patchwork_ui::button(SharedString::from(format!("from:{}", commit.hash)))
                     .ghost()
                     .accessibility_label(label.clone())
-                    .tooltip(label.clone())
                     .size_4()
                     .p_0()
                     .flex_none()
@@ -488,7 +486,6 @@ pub fn section(
                     .id(SharedString::from(format!("from:{}", commit.hash)))
                     .role(Role::Image)
                     .aria_label(label.clone())
-                    .tooltip(text_tooltip(label))
                     .flex()
                     .flex_none()
                     .child(logo)
@@ -502,7 +499,6 @@ pub fn section(
             patchwork_ui::button(SharedString::from(format!("undo:{hash}")))
                 .ghost()
                 .accessibility_label("Undo a reply")
-                .tooltip("Undo a reply")
                 .size_4()
                 .p_0()
                 .flex_none()
@@ -549,7 +545,6 @@ pub fn section(
             patchwork_ui::button(SharedString::from(format!("more:{}", commit.hash)))
                 .ghost()
                 .accessibility_label("Commit actions")
-                .tooltip("Commit actions")
                 .size_4()
                 .p_0()
                 .flex_none()
@@ -572,10 +567,9 @@ pub fn section(
                 Some(h) => h.name.clone().into(),
                 None => remotes.join(", ").into(),
             };
-            // Capped to keep the subject in view; the whole name shows on hover.
+            // Capped to keep the subject in view.
             div()
                 .id(SharedString::from(format!("refs-{}", commit.hash)))
-                .tooltip(text_tooltip(ref_names.clone()))
                 .max_w(px(120.))
                 .flex_none()
                 .truncate()

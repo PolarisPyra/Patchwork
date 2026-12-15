@@ -248,7 +248,6 @@ fn sign_in_tally(
             button
                 .primary()
                 .accessibility_label(format!("Sign {} in to {name}", client.label()))
-                .tooltip("Opens the server's sign-in page in your browser")
                 .child("Sign in")
                 .on_click(cx.listener(move |d, _, _, cx| {
                     // The row under it opens the server's page; this only signs in.
@@ -280,14 +279,9 @@ fn sign_in_tally(
         )
 }
 
-/// A failed server's tally: Error, and Retry, whose tooltip says what went wrong.
+/// A failed server's tally: Error, and Retry.
 fn error_tally(card: &Card, t: &Theme, cx: &mut Context<SettingsDialog>) -> gpui::Div {
     let failed = card.uses.iter().find(|u| u.status == "error");
-    let reason = failed
-        .and_then(|u| u.error.as_deref())
-        .and_then(|e| e.lines().next())
-        .unwrap_or("It could not start")
-        .to_string();
     // Patchwork starts its own again; a CLI's is listed again.
     let own = failed.and_then(|u| u.own.as_ref()).map(|o| o.name.clone());
     let cli = failed
@@ -305,7 +299,6 @@ fn error_tally(card: &Card, t: &Theme, cx: &mut Context<SettingsDialog>) -> gpui
                     .small()
                     .icon(IconName::ArrowClockwise)
                     .accessibility_label(format!("Retry {}", card.name))
-                    .tooltip(format!("Retry: {reason}"))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         cx.stop_propagation();
                         let (own, cli, projects) =

@@ -159,7 +159,6 @@ impl GranularDialog {
         .small()
         .icon(IconName::ArrowCounterClockwise)
         .accessibility_label(format!("Reset {}", main.name().to_lowercase()))
-        .tooltip(format!("Reset {}", main.name().to_lowercase()))
         .on_click(cx.listener(move |this, _, _, cx| this.reset(main, cx)));
         div()
             .id(SharedString::from(format!("granular-{}", main.name())))

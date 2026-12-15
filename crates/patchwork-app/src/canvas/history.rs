@@ -1,7 +1,6 @@
 //! The open file's past: who last changed each line, beside the code, and the list of commits
 //! that changed the file, each opening what it changed.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -160,8 +159,6 @@ impl Canvas {
             path: self.path.clone().unwrap_or_default(),
         };
         let (fg, last) = (t.text, range.start + range.lines);
-        // The cell is cut to its column; the commit reads in full on hover.
-        let tip: SharedString = format!("{} · {}, {date}", range.subject, range.author).into();
         Some(
             cell.role(Role::Button)
                 .cursor_pointer()
@@ -172,7 +169,6 @@ impl Canvas {
                     range.author
                 ))
                 .tab_index(0)
-                .tooltip(text_tooltip(tip))
                 .hover(move |s| s.text_color(fg))
                 .focus(move |s| s.text_color(fg))
                 .child(format!("{} · {day}", range.author))
@@ -218,7 +214,6 @@ impl Canvas {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .tooltip(text_tooltip(subject.clone()))
                         .child(subject)
                 })
                 .child(
@@ -227,7 +222,6 @@ impl Canvas {
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Show uncommitted changes")
-                        .tooltip("Show uncommitted changes")
                         .on_click(cx.listener(|this, _, _, cx| this.clear_revision(cx))),
                 )
                 .into_any_element(),
@@ -317,8 +311,6 @@ impl Canvas {
                         )))
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        // The subject is cut to the pane; it reads in full on hover.
-                        .tooltip(text_tooltip(subject.clone()))
                         .child(subject)
                 })
                 .child({
@@ -333,7 +325,6 @@ impl Canvas {
                         .truncate()
                         .text_size(px(fs_sm()))
                         .text_color(t.text_muted)
-                        .tooltip(text_tooltip(byline.clone()))
                         .child(byline)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {

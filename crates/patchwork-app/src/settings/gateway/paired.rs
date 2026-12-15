@@ -119,7 +119,6 @@ pub(super) fn paired(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> An
                     .small()
                     .icon(IconName::X)
                     .accessibility_label(format!("Remove {name}"))
-                    .tooltip(format!("Remove {name}"))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         d.remove_paired(platform, id.clone(), cx);
                     })),

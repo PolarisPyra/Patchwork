@@ -1,6 +1,5 @@
 //! The canvas's body: the diff, the code, or the plan, and its footer.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::Colorize as _;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
@@ -507,7 +506,6 @@ pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
                             .font_family(font_mono())
                             .text_size(px(fs_sm()))
                             .truncate()
-                            .tooltip(text_tooltip(file.clone()))
                             .child(file.clone())
                     })),
             )

@@ -218,7 +218,6 @@ pub fn render(
                         .small()
                         .icon(IconName::X)
                         .accessibility_label("Cancel")
-                        .tooltip("Cancel")
                         .on_click(cx.listener(|d, _, _, cx| {
                             d.cancel_draft(cx);
                         })),

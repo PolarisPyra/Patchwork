@@ -337,7 +337,6 @@ impl SettingsDialog {
             } else {
                 IconName::Play
             })
-            .tooltip(label.clone())
             .accessibility_label(label)
             .disabled(installing)
             .on_click(cx.listener(move |d, _, _, cx| {

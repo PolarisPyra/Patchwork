@@ -198,7 +198,6 @@ impl SettingsDialog {
                 .xsmall()
                 .icon(IconName::X)
                 .accessibility_label("Clear the search")
-                .tooltip("Clear the search")
                 .on_click(cx.listener(|d, _, window, cx| {
                     d.clear_search(window, cx);
                     if let Some(search) = &d.search {

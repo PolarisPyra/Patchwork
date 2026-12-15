@@ -28,7 +28,6 @@ pub(crate) fn chats_section(
         .size_6()
         .p_0()
         .icon(IconName::Plus)
-        .tooltip("New chat")
         .accessibility_label("New chat")
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();

@@ -69,7 +69,6 @@ pub(super) fn rule_row(
         .small()
         .icon(IconName::DotsThree)
         .accessibility_label(format!("Move {}", rule.pattern))
-        .tooltip(format!("Move {}", rule.pattern))
         .text_color(t.text_muted)
         .dropdown_menu(move |menu, _, _| {
             targets.iter().fold(menu, |menu, (to, name)| {
@@ -89,7 +88,6 @@ pub(super) fn rule_row(
         .small()
         .icon(IconName::X)
         .accessibility_label(format!("Delete {}", rule.pattern))
-        .tooltip(format!("Delete {}", rule.pattern))
         .on_click(cx.listener(move |d, _, _, cx| {
             d.change_scope(&scope, |s| s.rules.retain(|r| r.id != id), cx);
         }));

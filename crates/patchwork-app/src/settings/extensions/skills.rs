@@ -175,12 +175,6 @@ fn definitions(skill: &Skill, cx: &Context<SettingsDialog>) -> AnyElement {
     patchwork_ui::button(SharedString::from(format!("skill-source-{}", skill.path)))
         .ghost()
         .accessibility_label(format!("{} definitions, {label}", skill.name))
-        .tooltip(
-            skill
-                .description
-                .clone()
-                .unwrap_or_else(|| skill.path.clone()),
-        )
         .child(label)
         .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, window, cx| {
             fill_menu(menu, &items, window, cx)

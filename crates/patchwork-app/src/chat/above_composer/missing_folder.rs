@@ -2,7 +2,6 @@
 //! says so and offers to point the project elsewhere, and nothing is sent until it is.
 
 use crate::window::Workspace;
-use patchwork_ui::text_tooltip;
 use patchwork_client::AppState;
 use std::sync::Arc;
 
@@ -155,7 +154,6 @@ pub fn missing_folder(w: &mut Workspace, t: &Theme, cx: &mut Context<Workspace>)
                             .truncate()
                             .text_size(px(fs_xs()))
                             .text_color(t.text_muted)
-                            .tooltip(text_tooltip(path.clone()))
                             .child(path),
                     )
                     .child(

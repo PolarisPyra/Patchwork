@@ -2,7 +2,6 @@
 //! or settings, its models and the environment variables it starts with, one tab at a time. It
 //! takes the pane while it is open.
 
-use patchwork_ui::text_tooltip;
 use std::ops::Range;
 
 use gpui::component::scroll::ScrollableElement as _;
@@ -317,7 +316,6 @@ pub fn render(
                     .font_family(font_mono())
                     .text_size(px(fs_sm()))
                     .text_color(t.text_subtle)
-                    .tooltip(text_tooltip(path.clone()))
                     .child(path),
             )
     } else {

@@ -591,7 +591,6 @@ fn jump_to_latest(
     let button = patchwork_ui::button("transcript-jump-to-latest")
         .secondary()
         .icon(IconName::ArrowDown)
-        .tooltip("Jump to latest")
         .accessibility_label("Jump to latest")
         .rounded(cx.theme().radius_full())
         .border_1()

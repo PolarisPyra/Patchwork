@@ -1,6 +1,5 @@
 //! A commit in the graph: what its menu offers, and its message and files under its row.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, WeakEntity, div, prelude::*, px};
@@ -185,7 +184,6 @@ impl ChangesView {
                                 ))
                                 .flex()
                                 .gap_1p5()
-                                .tooltip(text_tooltip(file.path.clone()))
                                 .child(div().flex_1().min_w_0().truncate().child(file.path.clone()))
                                 .child(
                                     div()

@@ -1,5 +1,4 @@
 use crate::window::Workspace;
-use patchwork_ui::text_tooltip;
 use gpui::component::button::ButtonCustomVariant;
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
@@ -155,7 +154,6 @@ pub fn worktree_strip(
         .small()
         .icon(IconName::DotsThree)
         .accessibility_label("Worktree actions")
-        .tooltip("Worktree actions")
         .flex_none()
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |m, window, cx| {
             fill_menu(m.min_w(px(200.)), &items, window, cx)
@@ -168,7 +166,6 @@ pub fn worktree_strip(
             .aria_label(shown.clone())
             .flex()
             .min_w_0()
-            .tooltip(text_tooltip(shown.clone()))
             .child(status_tag(shown, failed))
             .into_any_element()
     });
@@ -193,7 +190,6 @@ pub fn worktree_strip(
         .when(can_queue && off_branch.is_none(), |d| {
             d.content(
                 strip_action("worktree-bar-queue", "Queue merge", t)
-                    .tooltip("Merges it in its turn, once the project's checks pass on it")
                     .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(true, cx))),
             )
         })
@@ -314,7 +310,6 @@ pub fn worktree_strip(
             })
             .child(
                 strip_action("worktree-queue", "Queue merge", t)
-                    .tooltip("Merges it in its turn, once the project's checks pass on it")
                     .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(true, cx))),
             )
             .when(idle, |d| {

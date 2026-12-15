@@ -368,7 +368,6 @@ fn produced_file(
                     .small()
                     .icon(IconName::ArrowSquareOut)
                     .accessibility_label(format!("Open {name} in its app"))
-                    .tooltip("Open in its app")
                     .rounded(px(radius_sm()))
                     .text_color(t.text_muted)
                     .on_click(move |_, _, cx| {
@@ -470,7 +469,9 @@ fn change_summary(m: &Message, files: &ReplyFiles, t: &Theme, cx: &Context<Works
                 .child(div().flex_1())
                 .child(
                     patchwork_ui::button(SharedString::from(format!("show-changes-{}", m.id)))
+                        .text()
                         .small()
+                        .text_color(t.text_muted)
                         .label("Show changes")
                         .on_click(cx.listener(move |w, _, _, cx| w.show_changes(&id, cx))),
                 ),

@@ -172,7 +172,6 @@ fn use_row(
                     .small()
                     .icon(IconName::ArrowClockwise)
                     .accessibility_label(format!("Restart {name} for {client}"))
-                    .tooltip(format!("Restart {name} for {client}"))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         let name = restart.clone();
                         d.mcp_run(
@@ -252,7 +251,6 @@ fn use_row(
             row.child(
                 button
                     .accessibility_label(format!("Sign {client} in to {}", u.name))
-                    .tooltip("Opens the server's sign-in page in your browser")
                     .child("Sign in")
                     .on_click(cx.listener(move |d, _, _, cx| {
                         d.mcp_sign_in(who, key.clone(), server.clone(), cx);
@@ -268,7 +266,6 @@ fn use_row(
                     .small()
                     .icon(IconName::ArrowsClockwise)
                     .accessibility_label("List tools again")
-                    .tooltip("List tools again")
                     .on_click(cx.listener(move |d, _, _, cx| {
                         let (key, projects) = (key.clone(), d.settings.projects.clone());
                         d.mcp_run(
@@ -373,7 +370,6 @@ pub fn render(
                 .small()
                 .icon(IconName::CaretLeft)
                 .accessibility_label("Back")
-                .tooltip("Back")
                 // The same step as the mouse's back button, so Forward comes back here.
                 .on_click(cx.listener(|d, _, _, cx| d.go_back(cx))),
         )
@@ -404,7 +400,6 @@ pub fn render(
                 .small()
                 .icon(IconName::Copy)
                 .accessibility_label("Copy server diagnostics")
-                .tooltip("Copy redacted server diagnostics")
                 .on_click(cx.listener(move |d, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(diagnostics.clone()));
                     d.mcp.notice = Some("Copied server diagnostics".into());
