@@ -182,10 +182,13 @@ impl Runner {
         // Claude restores a goal of its own on resume, which Patchwork's would run beside. Each
         // session is checked once.
         let checked = format!("claude-goal-checked:{chat_id}");
+        let own_goal = crate::core::orchestration::goal::own(&core.store, &chat_id);
         if agent.capabilities().restores_own_goal
             && let Some(session) = &session_id
             && !crate::core::system::ssh::is_remote(&root)
-            && core.store.state(&checked).as_deref() != Some(session.as_str())
+            && own_goal != Some(true)
+            && (own_goal.is_some()
+                || core.store.state(&checked).as_deref() != Some(session.as_str()))
         {
             agent
                 .provider()
@@ -207,8 +210,27 @@ impl Runner {
         } else {
             crate::core::extensions::skills::enabled(&settings)
         };
+        if own_goal == Some(false) {
+            crate::core::orchestration::goal::forget_own(&core.store, &chat_id);
+        }
+        let hands_goal = agent == AgentKind::Claude
+            && matches!(
+                provider::goal_command(&text),
+                Some(provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)
+            );
+        let own_goal = hands_goal
+            && !dispatcher
+            && !sends_context
+            && !crate::core::system::ssh::is_remote(&root)
+            && provider::claude::launch::runs_goals();
+        if own_goal {
+            crate::core::orchestration::goal::hand_to_own(&core.store, &chat_id);
+        } else if hands_goal {
+            crate::core::orchestration::goal::forget_own(&core.store, &chat_id);
+        }
         // A /goal that sets or resumes the goal reaches the agent as the goal's brief.
         let text = crate::core::orchestration::goal::agent_text(&core.store, &chat_id, text);
+        let own_text = own_goal.then(|| text.clone());
         let native_goal_objective = if agent.capabilities().native_goals {
             match provider::goal_command(&text) {
                 Some(provider::GoalCommand::Set(objective)) => Some(objective.to_owned()),
@@ -267,6 +289,17 @@ impl Runner {
         let text = match context {
             Some(context) => format!("{context}{text}"),
             None => text,
+        };
+        let text = match own_text {
+            Some(own) if !text.starts_with(own.as_str()) => {
+                crate::core::orchestration::goal::forget_own(&core.store, &chat_id);
+                text.replacen(
+                    own.as_str(),
+                    &crate::core::orchestration::goal::briefed(&own),
+                    1,
+                )
+            }
+            _ => text,
         };
         // What the spec carries; an agent that takes its instructions at launch carries none.
         let instructions = if dispatcher {

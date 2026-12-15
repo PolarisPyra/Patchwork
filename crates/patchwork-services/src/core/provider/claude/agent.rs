@@ -234,6 +234,16 @@ impl AgentProvider for Claude {
         Some(super::interrupt())
     }
 
+    fn goal_line(
+        &self,
+        _chat_id: &str,
+        request: crate::core::provider::GoalRequest<'_>,
+    ) -> Option<String> {
+        use crate::core::provider::GoalRequest;
+        matches!(request, GoalRequest::Pause | GoalRequest::Clear)
+            .then(|| super::user_message("/goal clear", &[]))
+    }
+
     fn approval_reply(
         &self,
         reply: &Value,

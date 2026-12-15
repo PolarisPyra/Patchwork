@@ -90,6 +90,46 @@ pub(crate) fn new_goal(current: Option<&Goal>, objective: &str) -> Goal {
     }
 }
 
+fn own_key(chat_id: &str) -> String {
+    format!("claude-own-goal:{chat_id}")
+}
+
+pub(crate) fn own(store: &Store, chat_id: &str) -> Option<bool> {
+    let mark = store.state(&own_key(chat_id)).filter(|m| !m.is_empty())?;
+    Some(
+        store
+            .chat(chat_id)
+            .and_then(|chat| chat.goal)
+            .is_some_and(|goal| goal.status == GoalStatus::Active && signature(&goal) == mark),
+    )
+}
+
+pub(crate) fn hand_to_own(store: &Store, chat_id: &str) {
+    let Some(goal) = store.chat(chat_id).and_then(|chat| chat.goal) else {
+        return;
+    };
+    if let Err(e) = store.set_state(&own_key(chat_id), &signature(&goal)) {
+        log::warn!(error:% = e; "failed to note a goal handed to Claude: {{error}}");
+    }
+}
+
+pub(crate) fn forget_own(store: &Store, chat_id: &str) {
+    if store
+        .state(&own_key(chat_id))
+        .is_some_and(|m| !m.is_empty())
+        && let Err(e) = store.set_state(&own_key(chat_id), "")
+    {
+        log::warn!(error:% = e; "failed to forget a goal handed to Claude: {{error}}");
+    }
+}
+
+pub(crate) fn briefed(text: &str) -> String {
+    match goal_command(text) {
+        Some(GoalCommand::Set(objective)) => brief(objective),
+        _ => text.to_string(),
+    }
+}
+
 fn stall_key(chat_id: &str) -> String {
     format!("stalled-goal:{chat_id}")
 }
@@ -234,7 +274,8 @@ fn carry_on(goal: &Goal) -> String {
 pub(crate) fn agent_text(store: &Store, chat_id: &str, text: String) -> String {
     let native = store
         .chat(chat_id)
-        .is_some_and(|t| t.agent.capabilities().native_goals);
+        .is_some_and(|t| t.agent.capabilities().native_goals)
+        || own(store, chat_id) == Some(true);
     match goal_command(&text) {
         Some(GoalCommand::Set(_)) if native => text,
         Some(GoalCommand::Set(objective)) => brief(objective),
@@ -565,6 +606,9 @@ pub(in crate::core::orchestration) fn carry_on_later(core: &Arc<Core>, chat_id: 
 impl Core {
     pub(crate) fn send_goal(&self, chat_id: &str, request: GoalRequest<'_>) -> Option<bool> {
         let chat = self.store.chat(chat_id)?;
+        if !chat.agent.capabilities().native_goals && own(&self.store, chat_id).is_none() {
+            return None;
+        }
         let line = goal_line(chat.agent, chat.session_id.as_deref()?, request)?;
         self.runner
             .with_turn(chat_id, |run| write_line(&run.stdin, &line))

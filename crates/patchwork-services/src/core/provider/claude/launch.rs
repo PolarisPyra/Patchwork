@@ -9,6 +9,7 @@ use crate::core::extensions::hooks::AgentHook;
 use crate::core::provider::AgentKind;
 use crate::core::settings::Settings;
 use crate::core::chats::ResumePoint;
+use crate::core::system::Locked;
 
 /// Builds the arguments that configure Claude's system prompt, skills, and hooks.
 ///
@@ -324,27 +325,67 @@ pub fn clear_own_goal(
 
 /// Whether the session's transcript ends with a goal of Claude's own still being pursued.
 fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
+    goal_status(session_id, account)
+        .is_some_and(|status| status["met"] == false && status["failed"].as_bool() != Some(true))
+}
+
+fn goal_status(session_id: &str, account: Option<&ClaudeAccount>) -> Option<serde_json::Value> {
     let file = format!("{session_id}.jsonl");
     let home = account.map_or_else(super::home, |account| Some(account.config_dir.clone()));
-    let Some(projects) = home.map(|h| h.join("projects")) else {
-        return false;
-    };
-    let Some(text) = std::fs::read_dir(projects)
+    let projects = home.map(|h| h.join("projects"))?;
+    let text = std::fs::read_dir(projects)
         .into_iter()
         .flatten()
         .flatten()
-        .find_map(|dir| std::fs::read_to_string(dir.path().join(&file)).ok())
-    else {
-        return false;
-    };
+        .find_map(|dir| std::fs::read_to_string(dir.path().join(&file)).ok())?;
     text.lines()
         .rev()
         .filter(|line| line.contains("\"goal_status\""))
         .find_map(|line| {
-            let v: serde_json::Value = serde_json::from_str(line).ok()?;
-            let status = &v["attachment"];
-            (status["type"] == "goal_status")
-                .then(|| status["met"] == false && status["failed"].as_bool() != Some(true))
+            let mut v: serde_json::Value = serde_json::from_str(line).ok()?;
+            let status = v["attachment"].take();
+            (status["type"] == "goal_status").then_some(status)
         })
-        .unwrap_or(false)
+}
+
+const OWN_GOAL_SINCE: &str = "2.1.274";
+
+#[must_use]
+pub fn runs_goals() -> bool {
+    type Known = (PathBuf, Option<std::time::SystemTime>, bool);
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let Some(binary) = super::cli::binary() else {
+        return false;
+    };
+    let path = std::fs::canonicalize(&binary).unwrap_or(binary);
+    let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut known = KNOWN.locked();
+    if let Some((seen, at, runs)) = known.as_ref()
+        && *seen == path
+        && *at == changed
+    {
+        return *runs;
+    }
+    let runs = crate::core::provider::cli_version(AgentKind::Claude).is_some_and(|version| {
+        crate::providers::core::version_parts(&version).is_some()
+            && !crate::providers::core::is_older(&version, OWN_GOAL_SINCE)
+    });
+    *known = Some((path, changed, runs));
+    runs
+}
+
+#[derive(Debug)]
+pub enum OwnGoal {
+    Met(Option<String>),
+    Unmet(Option<String>),
+}
+
+#[must_use]
+pub fn own_goal(session_id: &str, account: Option<&ClaudeAccount>) -> Option<OwnGoal> {
+    let status = goal_status(session_id, account)?;
+    let reason = status["reason"].as_str().map(String::from);
+    if status["met"] == true {
+        return (status["sentinel"] != true).then_some(OwnGoal::Met(reason));
+    }
+    (status["failed"].as_bool() != Some(true)).then_some(OwnGoal::Unmet(reason))
 }
