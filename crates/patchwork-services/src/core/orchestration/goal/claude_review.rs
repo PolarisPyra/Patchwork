@@ -6,13 +6,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::core::chats::{Chat, Goal, GoalStatus, TokenUsage};
-use crate::core::orchestration::goal::{has_pending_question, last_user_message};
+use crate::core::chats::{Chat, Goal, GoalStatus, Role, TokenUsage};
+use crate::core::orchestration::goal::{forget_own, has_pending_question, last_user_message, own};
+use crate::core::provider::claude::launch::OwnGoal;
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::provider::{self, AgentKind};
 
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
 const STALE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+const REVIEW_MODEL: &str = "haiku";
+const OWN_UNMET: &str = "Claude's goal checks kept finding the goal unmet.";
+const REVIEW_SCOPE: &str = " Judge only the work the goal asks for: messages the user sent after \
+     setting it that ask for something else are separate requests and do not count against it. A \
+     check that only the user can make, such as trying the change in an app the agent was told not \
+     to run, is not work the agent can do: when everything else is verified and only such checks \
+     remain, answer blocked and name them.";
 const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
 
 pub(super) type Review = (Goal, Option<String>, GoalStatus, Option<String>);
@@ -22,7 +30,7 @@ pub(super) type Ready = (Chat, Goal, Option<String>);
 fn args(session: &str, objective: &str) -> Vec<String> {
     [
         "-p".to_string(),
-        crate::providers::core::goal_review_prompt(objective),
+        crate::providers::core::goal_review_prompt(objective) + REVIEW_SCOPE,
         "--resume".into(),
         session.into(),
         "--fork-session".into(),
@@ -31,7 +39,7 @@ fn args(session: &str, objective: &str) -> Vec<String> {
         "--json-schema".into(),
         REVIEW_SCHEMA.into(),
         "--model".into(),
-        "haiku".into(),
+        REVIEW_MODEL.into(),
         "--tools".into(),
         String::new(),
         "--disable-slash-commands".into(),
@@ -63,14 +71,15 @@ fn usage(text: &str) -> Option<TokenUsage> {
     let output: Value = serde_json::from_str(text).ok()?;
     let usage = output.get("usage")?.as_object()?;
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    Some(TokenUsage {
+    let mut usage = TokenUsage {
         input: count("input_tokens"),
         output: count("output_tokens"),
         cache_read: count("cache_read_input_tokens"),
         cache_write: count("cache_creation_input_tokens"),
-        cost_micros: crate::core::costs::reported(&output["total_cost_usd"]),
         ..TokenUsage::default()
-    })
+    };
+    usage.cost_micros = crate::core::costs::priced(Some(REVIEW_MODEL), &usage);
+    Some(usage)
 }
 
 fn invoke(
@@ -122,11 +131,35 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
         return None;
     }
     let session = turn.session_id.as_deref()?;
-    let (_, goal, last_user) = match precheck(turn, live_children)? {
+    let (chat, goal, last_user) = match precheck(turn, live_children)? {
         Ok(ready) => ready,
         Err(outcome) => return Some(outcome),
     };
     let remote = crate::core::system::ssh::is_remote(&turn.root);
+    if !remote && own(&turn.core.store, &turn.chat_id) == Some(true) {
+        let account = turn.core.chat_account(&turn.chat_id).ok().flatten();
+        match provider::claude::launch::own_goal(session, account.as_ref()) {
+            Some(OwnGoal::Met(reason)) => {
+                return Some(((goal, last_user, GoalStatus::Complete, reason), None));
+            }
+            Some(OwnGoal::Unmet(reason)) => {
+                let worked = chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .take_while(|message| message.role != Role::User)
+                    .any(|message| !message.tools.is_empty());
+                let status = if worked {
+                    GoalStatus::Active
+                } else {
+                    GoalStatus::Paused
+                };
+                let reason = reason.or_else(|| Some(OWN_UNMET.into()));
+                return Some(((goal, last_user, status, reason), None));
+            }
+            None => forget_own(&turn.core.store, &turn.chat_id),
+        }
+    }
     let result = (|| {
         let account = turn.core.chat_account(&turn.chat_id).ok()?;
         let mut command = if remote {

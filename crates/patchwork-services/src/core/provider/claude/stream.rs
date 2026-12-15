@@ -276,7 +276,9 @@ pub fn parse(v: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
             // Command output may echo the attachment list it was sent with; the message already
             // shows them.
             let shown = without_attachments(&text);
-            if !shown.is_empty() {
+            let goal_set =
+                v["local_command_run"]["command"] == "goal" && shown.starts_with("Goal set: ");
+            if !shown.is_empty() && !goal_set {
                 out.push(text_delta(message_id, shown));
             }
         }
