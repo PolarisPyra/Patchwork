@@ -235,7 +235,6 @@ pub fn tab_strip(
         .ghost()
         .xsmall()
         .icon(IconName::Plus)
-        .tooltip("Add a tab")
         .accessibility_label("Add a tab")
         .dropdown_menu(menu_of(Target::Tabs(project), cx));
     // The tab right-clicked this frame, which the strip's menu is for; none for the strip itself.
@@ -311,7 +310,6 @@ fn layouts_button(cx: &mut Context<Workspace>) -> impl IntoElement {
         .ghost()
         .xsmall()
         .icon(IconName::SquareGridFour)
-        .tooltip("Layouts")
         .accessibility_label("Layouts")
         .dropdown_menu(menu_of(Target::Layouts, cx))
 }
@@ -353,7 +351,6 @@ fn restore_button(cx: &mut Context<Workspace>) -> impl IntoElement {
         .ghost()
         .xsmall()
         .icon(IconName::ArrowsInSimple)
-        .tooltip_with_action("Show all panes", &patchwork_ui::actions::MaximizePane, None)
         .accessibility_label("Show all panes")
         .flex_none()
         .on_click(cx.listener(|w, _, _, cx| w.toggle_maximized(cx)))
@@ -439,7 +436,6 @@ fn tab(
             .ghost()
             .xsmall()
             .icon(IconName::PushPinFill)
-            .tooltip("Unpin tab")
             .accessibility_label(format!("Unpin tab {title}"))
             .ml(px(-8.))
             .mr_1()
@@ -452,7 +448,6 @@ fn tab(
             .ghost()
             .xsmall()
             .icon(IconName::X)
-            .tooltip("Close tab")
             .accessibility_label(format!("Close tab {title}"))
             .ml(px(-8.))
             .mr_1()

@@ -134,7 +134,6 @@ pub fn detail_header(
                 .small()
                 .icon(IconName::CaretLeft)
                 .accessibility_label("Back")
-                .tooltip("Back")
                 .on_click(cx.listener(move |d, _, _, cx| back(d, cx))),
         )
         .child(logo)
@@ -519,7 +518,6 @@ pub fn minutes_stepper(
             .xsmall()
             .icon(glyph)
             .accessibility_label(name)
-            .tooltip(name)
             .size_6()
             .rounded_none()
             .disabled(to.is_none())

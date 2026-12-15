@@ -56,7 +56,6 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
                     .small()
                     .icon(IconName::ArrowsInLineVertical)
                     .accessibility_label("Collapse all")
-                    .tooltip("Collapse all")
                     .text_color(muted)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let projects = AppState::get(cx)
@@ -310,7 +309,6 @@ fn archived_row(
             patchwork_ui::button(SharedString::from(format!("restore:{}", th.id)))
                 .ghost()
                 .accessibility_label(format!("Restore {title}"))
-                .tooltip("Restore")
                 .size_5()
                 .p_0()
                 .rounded(px(radius_sm()))

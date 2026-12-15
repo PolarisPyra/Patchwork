@@ -354,7 +354,6 @@ fn small_button(
         .custom(look)
         .accessibility_label(label)
         .disabled(!enabled)
-        .tooltip(label)
         .when(!enabled, |b| b.opacity(0.4))
         .size_5()
         .px_0()
@@ -375,15 +374,6 @@ pub fn find_field(v: &ChatView, t: &Theme, cx: &mut Context<Workspace>) -> State
             "Find in chat"
         })
         .aria_expanded(open)
-        .tooltip_with_action(
-            if open {
-                "Focus find field"
-            } else {
-                "Find in chat"
-            },
-            &patchwork_ui::actions::FindInChat,
-            None,
-        )
         .h_full()
         .w(px(26.))
         .px_0()

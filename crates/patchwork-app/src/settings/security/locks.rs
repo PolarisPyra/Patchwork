@@ -84,8 +84,7 @@ pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
         } else {
             IconName::Eye
         })
-        .accessibility_label(label.clone())
-        .tooltip(label)
+        .accessibility_label(label)
         .size(px(22.))
         .flex_none()
         .toggled(shown)

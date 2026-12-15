@@ -335,7 +335,6 @@ fn small_button(id: &'static str, label: &'static str, name: IconName, t: &Theme
     patchwork_ui::button(id)
         .ghost()
         .accessibility_label(label)
-        .tooltip(label)
         .size_5()
         .p_0()
         .rounded(px(radius_sm()))

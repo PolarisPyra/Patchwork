@@ -106,7 +106,6 @@ impl Workspace {
                 .collect();
             patchwork_ui::button(SharedString::from(format!("approval-more-{}", a.id)))
                 .accessibility_label("Always allow")
-                .tooltip("Save a persistent permission rule")
                 .tab_stop(false)
                 .h_7()
                 .px_3()

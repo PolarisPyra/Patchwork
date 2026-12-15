@@ -347,7 +347,6 @@ pub(super) fn section(
                     .small()
                     .icon(IconName::X)
                     .accessibility_label(format!("Delete {name}"))
-                    .tooltip(format!("Delete {name}"))
                     .on_click(cx.listener(move |d, _, _, cx| d.delete_agent_var(kind, &name, cx)))
             });
             div()

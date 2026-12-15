@@ -360,7 +360,6 @@ impl Render for SettingsDialog {
                                                     .small()
                                                     .icon(IconName::X)
                                                     .accessibility_label("Close")
-                                                    .tooltip("Close")
                                                     .on_click(cx.listener(|_, _, _, cx| {
                                                         cx.emit(SettingsEvent::Closed);
                                                     })),

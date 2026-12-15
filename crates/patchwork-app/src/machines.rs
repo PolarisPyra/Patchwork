@@ -110,7 +110,6 @@ impl Render for DevicesView {
                     .small()
                     .icon(IconName::ArrowsClockwise)
                     .accessibility_label("Refresh devices")
-                    .tooltip("Refresh devices")
                     .on_click(cx.listener(|this, _, _, cx| this.load(true, cx))),
             );
         let rows = self

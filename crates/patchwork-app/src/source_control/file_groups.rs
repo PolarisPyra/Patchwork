@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use patchwork_ui::text_tooltip;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAction};
 
@@ -107,7 +106,6 @@ pub(super) fn row_action(
     patchwork_ui::button(gpui::ElementId::Name(id.into()))
         .ghost()
         .accessibility_label(label.to_string())
-        .tooltip(label.to_string())
         .size_5()
         .p_0()
         .rounded(px(radius_sm()))
@@ -471,7 +469,6 @@ impl ChangesView {
                     .id("status")
                     .role(Role::Image)
                     .aria_label(label.clone())
-                    .tooltip(text_tooltip(label))
                     .w_3()
                     .flex_none()
                     .flex()

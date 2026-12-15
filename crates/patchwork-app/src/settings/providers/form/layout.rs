@@ -325,7 +325,6 @@ pub fn render(
                                         IconName::Eye
                                     })
                                     .accessibility_label("Show key")
-                                    .tooltip("Show key")
                                     .toggled(show_key)
                                     .on_click(cx.listener(|d, _, _, cx| d.toggle_show_key(cx))),
                             )
@@ -338,7 +337,6 @@ pub fn render(
                                             .small()
                                             .icon(IconName::X)
                                             .accessibility_label("Remove saved key")
-                                            .tooltip("Remove saved key")
                                             .toggled(clear_key)
                                             .when(clear_key, |b| b.bg(hover).text_color(t.danger))
                                             .on_click(cx.listener(|d, _, _, cx| {

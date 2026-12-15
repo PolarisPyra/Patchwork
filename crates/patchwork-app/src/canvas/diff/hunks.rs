@@ -344,7 +344,6 @@ impl Canvas {
             patchwork_ui::button(SharedString::from(id))
                 .ghost()
                 .xsmall()
-                .tooltip(label.clone())
                 .accessibility_label(label)
                 .size_5()
                 .px_0()
@@ -482,7 +481,6 @@ fn hunk_menu(
     patchwork_ui::button(SharedString::from(format!("hunk-menu-{hunk}")))
         .ghost()
         .xsmall()
-        .tooltip(label.clone())
         .accessibility_label(label)
         .icon(IconName::DotsThree)
         .dropdown_menu(move |menu, _, _| {

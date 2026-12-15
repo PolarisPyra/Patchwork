@@ -41,7 +41,6 @@ impl Canvas {
                 .small()
                 .icon(icon)
                 .accessibility_label(label)
-                .tooltip(format!("{label}: {destination}"))
                 .disabled(self.draft.is_some() || self.editing.is_some())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.draft.is_none() && this.editing.is_none() {
@@ -157,7 +156,6 @@ impl Canvas {
                                     patchwork_ui::button("canvas-add-to-draft")
                                         .small()
                                         .accessibility_label("Add file to draft")
-                                        .tooltip("Add file to active draft")
                                         .child(icon(IconName::Plus, 14.))
                                         .child("Add to draft")
                                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -170,7 +168,6 @@ impl Canvas {
                                     patchwork_ui::button("canvas-add-diff-to-draft")
                                         .small()
                                         .accessibility_label("Add diff to draft")
-                                        .tooltip("Insert diff into active draft")
                                         .child(icon(IconName::ChatText, 14.))
                                         .child("Add diff")
                                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -208,7 +205,6 @@ impl Canvas {
                             .small()
                             .icon(IconName::X)
                             .accessibility_label("Close canvas")
-                            .tooltip("Close canvas")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ),
             )

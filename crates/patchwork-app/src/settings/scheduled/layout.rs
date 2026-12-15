@@ -188,7 +188,6 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .icon(IconName::Copy)
                         .disabled(d.scheduled.editing.is_some())
                         .accessibility_label(format!("Duplicate {} as a paused task", task.name))
-                        .tooltip("Duplicate as a paused task")
                         .on_click(cx.listener(move |d, _, _, cx| {
                             if let Some(task) = d
                                 .scheduled
@@ -223,7 +222,6 @@ fn task_card(task: &Task, d: &SettingsDialog, cx: &mut Context<SettingsDialog>) 
                         .small()
                         .icon(IconName::Trash)
                         .accessibility_label(format!("Delete {}", task.name))
-                        .tooltip(format!("Delete {}", task.name))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             let (core, id) = (Arc::clone(&d.core), remove.clone());
                             if d.scheduled.editing.as_ref().is_some_and(|e| e.id == id) {

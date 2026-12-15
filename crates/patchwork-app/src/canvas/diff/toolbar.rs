@@ -57,14 +57,12 @@ impl Canvas {
             .child(
                 patchwork_ui::button("previous-change")
                     .icon(IconName::ArrowUp)
-                    .accessibility_label("Previous change")
-                    .tooltip("Previous change"),
+                    .accessibility_label("Previous change"),
             )
             .child(
                 patchwork_ui::button("next-change")
                     .icon(IconName::ArrowDown)
-                    .accessibility_label("Next change")
-                    .tooltip("Next change"),
+                    .accessibility_label("Next change"),
             )
             .on_click(cx.listener(|this, picked: &Vec<usize>, _, cx| {
                 this.jump_to_change(if picked.contains(&0) { -1 } else { 1 }, cx);

@@ -232,7 +232,6 @@ fn choice_panel(
                     button("choices-dismiss")
                         .ghost()
                         .accessibility_label("Dismiss")
-                        .tooltip("Dismiss (Esc)")
                         .size(px(24.))
                         .p_0()
                         .rounded(px(6.))

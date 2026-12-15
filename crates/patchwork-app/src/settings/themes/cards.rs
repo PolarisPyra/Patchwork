@@ -180,7 +180,6 @@ impl Tool {
             .small()
             .icon(self.icon)
             .accessibility_label(self.label.clone())
-            .tooltip(self.label.clone())
             .flex_none()
             .on_click(cx.listener(move |d, _, _, cx| {
                 cx.stop_propagation();

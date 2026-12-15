@@ -123,7 +123,6 @@ fn env_editor(
                         .small()
                         .icon(IconName::X)
                         .accessibility_label(format!("Delete {name}"))
-                        .tooltip(format!("Delete {name}"))
                         .on_click(cx.listener(move |d, _, _, cx| {
                             let name = delete.clone();
                             d.set_terminal(

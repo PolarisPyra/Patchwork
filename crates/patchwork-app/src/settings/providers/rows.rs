@@ -122,7 +122,6 @@ fn more_menu(
             .ghost()
             .small()
             .icon(IconName::DotsThree)
-            .tooltip(label.clone())
             .accessibility_label(label)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for entry in &entries {

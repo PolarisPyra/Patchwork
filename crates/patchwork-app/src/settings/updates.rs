@@ -2,7 +2,6 @@
 //! stands and the action that moves it on, how often to look for a new version, and the notes of
 //! the newest releases.
 
-use patchwork_ui::text_tooltip;
 use gpui::component::accordion::Accordion;
 use patchwork_ui::Clipboard;
 use gpui::component::description_list::DescriptionList;
@@ -441,13 +440,10 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                     .items_center()
                     .gap_2()
                     .child({
-                        // The path is cut to fit; the whole of it shows on hover.
-                        let full = data.clone();
                         div()
                             .id("about-data-path")
                             .min_w_0()
                             .flex_1()
-                            .tooltip(text_tooltip(full))
                             .child(mono(data))
                     })
                     .child(

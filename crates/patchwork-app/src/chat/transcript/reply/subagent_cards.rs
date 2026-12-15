@@ -205,7 +205,6 @@ fn card(
                         .active(hover),
                 )
                 .accessibility_label(format!("Open {title} in a new tab"))
-                .tooltip("Open in new tab")
                 .w_full()
                 .min_w_0()
                 .h_auto()

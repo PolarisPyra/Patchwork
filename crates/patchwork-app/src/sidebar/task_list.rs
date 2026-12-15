@@ -128,7 +128,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .p_0()
                 .icon(gpui::component::Icon::from(IconName::ArrowsOutLineVertical).xsmall())
                 .accessibility_label("Collapse projects")
-                .tooltip("Collapse projects")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.collapsed.extend(project_ids.iter().cloned());
@@ -143,7 +142,6 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .p_0()
                 .icon(IconName::FolderPlus)
                 .accessibility_label("Open folder")
-                .tooltip("Open folder")
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_folder(cx);

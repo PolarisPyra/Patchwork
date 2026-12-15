@@ -235,13 +235,11 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
                     .is_some_and(|s| s.installed && !s.signed_in)
         }) && let Some(command) = sign_in_command(kind)
         {
-            let detail_hint = detail;
             detail = format!("Run `{command}` in a terminal, sign in, then select Check again.");
             end.push(
                 patchwork_ui::action_button(key_id("setup-copy-login", kind))
                     .ghost()
                     .label("Copy command")
-                    .tooltip(detail_hint)
                     .accessibility_label(format!("Copy {} sign-in command", agent_label(kind)))
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_owned()));

@@ -1,6 +1,5 @@
 //! The rows of the sidebar's tree: a chat's row and its indent guides.
 
-use patchwork_ui::text_tooltip;
 use gpui::{
     AnyElement, ClickEvent, DragMoveEvent, Div, FontWeight, Role, SharedString, Stateful, div,
     prelude::*, px,
@@ -96,7 +95,6 @@ pub(crate) fn plus_button(id: &str, label: String) -> Button {
         .size_6()
         .p_0()
         .icon(IconName::Plus)
-        .tooltip(label.clone())
         .accessibility_label(label)
         .flex_none()
         .tab_stop(false)
@@ -106,7 +104,6 @@ pub(crate) fn plus_button(id: &str, label: String) -> Button {
 pub(crate) fn reveal_button(id: &str, label: String, name: IconName, t: &Theme) -> Button {
     patchwork_ui::button(SharedString::from(format!("reveal:{id}")))
         .ghost()
-        .tooltip(label.clone())
         .accessibility_label(label)
         .size_6()
         .p_0()
@@ -129,7 +126,6 @@ fn worktree_mark(mark: WorktreeMark, t: &Theme) -> Option<(AnyElement, &'static 
         .id("worktree-mark")
         .role(Role::Image)
         .aria_label(label)
-        .tooltip(text_tooltip(label))
         .flex_none()
         .flex()
         .items_center()
@@ -486,7 +482,6 @@ pub(crate) fn chat_row(
                             patchwork_ui::button(SharedString::from(format!("archive:{}", th.id)))
                                 .ghost()
                                 .accessibility_label(format!("Archive {title}"))
-                                .tooltip("Archive")
                                 .flex_none()
                                 .size_5()
                                 .p_0()
@@ -581,8 +576,7 @@ pub(crate) fn phone_mark(
     div()
         .id(id)
         .role(Role::Image)
-        .aria_label(label.clone())
-        .tooltip(text_tooltip(label))
+        .aria_label(label)
         .size_4()
         .flex_none()
         .flex()

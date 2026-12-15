@@ -15,7 +15,6 @@ pub(super) fn expand(code: SharedString, language: SharedString, id: usize) -> i
         .ghost()
         .xsmall()
         .icon(IconName::ArrowsOutSimple)
-        .tooltip("Expand code")
         .on_click(move |_, window, cx| open(code.clone(), language.clone(), window, cx))
 }
 

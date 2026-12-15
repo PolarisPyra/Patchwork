@@ -349,7 +349,6 @@ impl SettingsDialog {
                             .small()
                             .icon(IconName::X)
                             .accessibility_label(format!("Remove header {label}"))
-                            .tooltip(format!("Remove header {label}"))
                             .on_click(cx.listener(move |d, _, _, cx| {
                                 if let Some(f) = d.form_mut()
                                     && i < f.draft.headers.len()

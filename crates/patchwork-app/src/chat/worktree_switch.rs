@@ -227,7 +227,6 @@ pub fn worktree_told_line(
                     .small()
                     .icon(IconName::X)
                     .accessibility_label("Dismiss")
-                    .tooltip("Dismiss")
                     .flex_none()
                     .on_click(cx.listener(move |w, _, _, cx| {
                         w.dismiss_worktree_told(id_done.clone(), false, cx);

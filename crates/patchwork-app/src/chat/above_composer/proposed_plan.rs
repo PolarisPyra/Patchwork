@@ -119,7 +119,6 @@ pub fn proposed_plan(
         patchwork_ui::button(SharedString::from(format!("plan-actions-{key}")))
             .custom(look)
             .accessibility_label("Plan actions")
-            .tooltip("Plan actions")
             .size_6()
             .px_0()
             .rounded(px(radius_sm()))

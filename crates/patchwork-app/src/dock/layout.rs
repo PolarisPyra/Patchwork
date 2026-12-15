@@ -72,7 +72,6 @@ impl Dock {
                     .xsmall()
                     .icon(IconName::X)
                     .accessibility_label("Dismiss")
-                    .tooltip("Dismiss")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.error = None;
                         cx.notify();
