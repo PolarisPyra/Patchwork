@@ -3,12 +3,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, BorrowAppContext as _};
 use patchwork_protocol::app::ProjectInfo;
 use patchwork_protocol::chats::Chat;
-use patchwork_protocol::messages::Message;
+use patchwork_protocol::messages::{Message, MessageStatus};
 
 use crate::cache::{Cache, Cached, KEPT_MESSAGES};
 use crate::session::{Session, now_ms};
@@ -17,6 +17,10 @@ use crate::stores::Pairing;
 /// How long after a change the cache is written, so a streaming reply writes once a second at
 /// most.
 const WRITE_AFTER: Duration = Duration::from_secs(1);
+
+/// How long between writes of the open chat's messages while a reply streams. They are written
+/// whole, so a long reply written every second would wear the disk out. Its end is written at once.
+const WRITE_STREAMING_AFTER: Duration = Duration::from_secs(30);
 
 /// A change for the cache's thread to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +38,7 @@ struct Written {
     chats: Option<Vec<Chat>>,
     projects: Option<Vec<ProjectInfo>>,
     messages: Option<(String, u64)>,
+    messages_at: Option<Instant>,
 }
 
 impl Written {
@@ -71,11 +76,18 @@ impl Written {
         if let Some(open) = session.chats.open.as_deref()
             && !session.messages.list.is_empty()
         {
+            let list = &session.messages.list;
             let key = (open.to_string(), session.messages.generation);
-            if self.messages.as_ref() != Some(&key) {
-                let list = &session.messages.list;
+            let same_chat = self.messages.as_ref().is_some_and(|(chat, _)| chat == open);
+            let wait = same_chat
+                && list.iter().any(|m| m.status == MessageStatus::Streaming)
+                && self
+                    .messages_at
+                    .is_some_and(|at| at.elapsed() < WRITE_STREAMING_AFTER);
+            if !wait && self.messages.as_ref() != Some(&key) {
                 let newest = &list[list.len().saturating_sub(KEPT_MESSAGES)..];
                 self.messages = Some(key);
+                self.messages_at = Some(Instant::now());
                 writes.push(Write::Messages(pairing, open.to_string(), newest.to_vec()));
             }
         }

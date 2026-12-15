@@ -5,7 +5,8 @@
 //! starts it as the turn's process: the first stdin line is the turn (with the key, which so
 //! stays out of the arguments and environment), later lines answer approvals and questions or
 //! steer the turn, and stdout carries `api.*` events as JSON lines. Each session's
-//! conversation is a JSON file in the sessions folder.
+//! conversation is a file in the sessions folder: one JSON object with all of it, then one for the
+//! messages each later save added.
 
 mod calls;
 mod context;

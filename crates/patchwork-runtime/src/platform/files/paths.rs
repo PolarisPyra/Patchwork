@@ -226,6 +226,26 @@ pub fn write_private(path: &Path, text: &str) -> Result<(), Error> {
     Err(format!("Could not write {}: {error}", path.display()).into())
 }
 
+/// Adds `text` to the end of the file at `path` and waits for it to reach the disk.
+///
+/// Costs only what is added, where `write_private` writes the whole file again. A crash can leave
+/// `text` cut short at the end, so the reader must tell a cut-off end from the rest.
+///
+/// # Errors
+///
+/// Returns an error when the file does not exist or cannot be written.
+pub fn append_private(path: &Path, text: &str) -> Result<(), Error> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_data()
+        })
+        .map_err(|e| format!("Could not write {}: {e}", path.display()).into())
+}
+
 /// Writes `text` to `path` and waits for it to reach the disk. A new file is the user's alone.
 fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;

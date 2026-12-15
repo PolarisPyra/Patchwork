@@ -173,36 +173,48 @@ impl Store {
         let chat = &mut inner.chats[index];
         f(chat);
         let conn = &mut inner.conn;
-        let written = (|| {
+        let written: rusqlite::Result<_> = (|| {
             let tx = conn.transaction()?;
             save_chat_row(&tx, chat)?;
             let message = message_id
                 .and_then(|mid| chat.messages.iter().enumerate().find(|(_, m)| m.id == mid));
+            let mut size = None;
             if let Some((i, m)) = message {
-                save_message(&tx, &chat.id, i, m)?;
+                let row = MessageRow::new(m);
+                write_message(&tx, &chat.id, i, &row)?;
+                size = Some((row.size(), m.finished_at.is_some()));
             }
-            tx.commit()
+            tx.commit()?;
+            Ok(size)
         })();
-        if let Err(e) = written {
-            // The chat goes back to what is stored, so memory never runs ahead of the disk.
-            // Read back rather than copied first: this runs for every piece of a streamed reply.
-            let stored = load_chats(conn)
-                .ok()
-                .and_then(|chats| chats.into_iter().find(|t| t.id == id));
-            if let Some(stored) = stored {
-                *chat = Held::stripped(stored);
+        let size = match written {
+            Ok(size) => size,
+            Err(e) => {
+                // The chat goes back to what is stored, so memory never runs ahead of the disk.
+                // Read back rather than copied first: this runs for every piece of a streamed reply.
+                let stored = load_chats(conn)
+                    .ok()
+                    .and_then(|chats| chats.into_iter().find(|t| t.id == id));
+                if let Some(stored) = stored {
+                    *chat = Held::stripped(stored);
+                }
+                return Err(err(e).into());
             }
-            return Err(err(e).into());
-        }
+        };
         if let Some(mid) = message_id {
-            inner.unwritten.remove(&(id.to_owned(), mid.to_owned()));
+            let key = (id.to_owned(), mid.to_owned());
+            inner.unwritten.remove(&key);
+            if let Some((size, finished)) = size {
+                inner.note_write(key, size, finished);
+            }
         }
         Ok(())
     }
 
     /// Changes one message in memory like `update_message`, and writes it later: at most once
-    /// every `WRITE_DELAY`, and with the message turned into text outside the lock, so a
-    /// reply with many calls neither rewrites itself on each one nor holds the store meanwhile.
+    /// every `WRITE_DELAY`, less often the longer it is, and with the message turned into text
+    /// outside the lock, so a reply with many calls neither rewrites itself on each one nor holds
+    /// the store meanwhile.
     pub(crate) fn update_message_later(
         &self,
         id: &str,
@@ -226,13 +238,23 @@ impl Store {
                 .iter()
                 .find(|m| m.id == message_id)
                 .is_none_or(|m| m.finished_at.is_some());
-            let since = *inner
-                .unwritten
-                .entry((id.to_owned(), message_id.to_owned()))
-                .or_insert_with(Instant::now);
-            finished || since.elapsed() >= WRITE_DELAY.max(inner.write_cost * 4)
+            let key = (id.to_owned(), message_id.to_owned());
+            let may_rewrite = inner.may_rewrite(&key);
+            let since = *inner.unwritten.entry(key).or_insert_with(Instant::now);
+            finished || (may_rewrite && since.elapsed() >= WRITE_DELAY.max(inner.write_cost * 4))
         };
         if due {
+            self.write_message_now(id, message_id);
+        }
+    }
+
+    /// Writes the message `message_id` of the chat `id` if it changed in memory only, unless it is
+    /// so long that writing it again has to wait. A later change or the reply's end writes it then.
+    pub(crate) fn write_message_soon(&self, id: &str, message_id: &str) {
+        let may_rewrite = self
+            .lock()
+            .may_rewrite(&(id.to_owned(), message_id.to_owned()));
+        if may_rewrite {
             self.write_message_now(id, message_id);
         }
     }
@@ -260,7 +282,6 @@ impl Store {
         let row = MessageRow::new(&message);
         let mut guard = self.lock();
         let inner = &mut *guard;
-        inner.write_cost = started.elapsed();
         let Some(chat) = inner.chats.iter().find(|t| t.id == id) else {
             return;
         };
@@ -275,7 +296,10 @@ impl Store {
         if let Err(e) = written {
             log::warn!(chat:% = id, error:% = e; "could not save a message of {{chat}}: {{error}}");
             inner.unwritten.entry(key).or_insert(since);
+            return;
         }
+        inner.write_cost = started.elapsed();
+        inner.note_write(key, row.size(), message.finished_at.is_some());
     }
 
     /// Writes every message of the chat `id` that changed in memory only.

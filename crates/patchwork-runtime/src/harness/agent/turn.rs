@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::harness::hooks::AgentHook;
+use crate::platform::files::paths::{append_private, write_private};
 use patchwork_domain::provider::AgentKind;
 use patchwork_domain::chats::AccessMode;
 
@@ -206,6 +207,9 @@ pub(super) struct Agent {
     pub(super) session_id: String,
     pub(super) session_file: PathBuf,
     pub(super) messages: Vec<Value>,
+    /// How many of `messages` the session's file already holds, so a save adds only the rest.
+    /// None makes the next save write the file whole, as after changing a message in it.
+    pub(super) on_disk: Option<usize>,
     /// Tokens of the last request and its reply, which the next request starts from; saved with
     /// the conversation, so a turn knows where the last one left off.
     pub(super) context: u64,
@@ -254,10 +258,14 @@ impl Agent {
             None => (uuid::Uuid::new_v4().to_string(), false),
         };
         let session_file = Path::new(&request.sessions_dir).join(format!("{session_id}.json"));
-        let (messages, context) = if existing {
+        let Saved {
+            messages,
+            context,
+            on_disk,
+        } = if existing {
             load(&session_file).unwrap_or_default()
         } else {
-            (Vec::new(), 0)
+            Saved::default()
         };
         let http = ureq::Agent::config_builder()
             // Generous for a remote endpoint; a slower connect means it is unreachable.
@@ -285,6 +293,7 @@ impl Agent {
             session_id,
             session_file,
             messages,
+            on_disk,
             context,
             quiet: false,
             model_window: None,
@@ -558,33 +567,87 @@ impl Agent {
         Path::new(&self.request.sessions_dir).join(&self.session_id)
     }
 
-    pub(super) fn save(&self) -> Result<(), Error> {
+    /// Saves the conversation, adding to its file only what is new since the last save.
+    ///
+    /// A long conversation is tens of megabytes and is saved after every call, so writing it whole
+    /// each time would wear the disk out. That happens only when messages already saved changed.
+    pub(super) fn save(&mut self) -> Result<(), Error> {
+        if let Some(new) = self.on_disk.and_then(|saved| self.messages.get(saved..)) {
+            let record = json!({"messages": new, "context": self.context});
+            if append_private(&self.session_file, &format!("\n{record}")).is_ok() {
+                self.on_disk = Some(self.messages.len());
+                return Ok(());
+            }
+        }
+        // Also after a failed append, which may have left part of a record at the end.
+        self.on_disk = None;
         let text = serde_json::to_string(&json!({
             "model": self.request.model,
             "messages": self.messages,
             "context": self.context,
         }))
         .map_err(|e| e.to_string())?;
-        crate::platform::files::paths::write_private(&self.session_file, &text)
+        write_private(&self.session_file, &text)?;
+        self.on_disk = Some(self.messages.len());
+        Ok(())
     }
 }
 
-/// A saved conversation and its context; 0 for one saved before the context was.
-fn load(path: &Path) -> Option<(Vec<Value>, u64)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    let mut messages = v["messages"].as_array().cloned()?;
+/// A conversation read back from its file.
+#[derive(Default)]
+struct Saved {
+    messages: Vec<Value>,
+    /// 0 for one saved before the context was.
+    context: u64,
+    /// How many of `messages` the file holds just as they are here; None when the file has to be
+    /// written whole.
+    on_disk: Option<usize>,
+}
+
+/// Reads a saved conversation: the whole of it as it last was written, then a record of the
+/// messages each later save added.
+fn load(path: &Path) -> Option<Saved> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut records = serde_json::Deserializer::from_slice(&bytes).into_iter::<Value>();
+    let mut first = records.next()?.ok()?;
+    let Value::Array(mut messages) = first["messages"].take() else {
+        return None;
+    };
+    let mut context = first["context"].as_u64().unwrap_or(0);
+    let mut intact = true;
+    for record in records {
+        // A crash can cut the last record short: what came before it still counts.
+        let Ok(mut record) = record else {
+            intact = false;
+            break;
+        };
+        if let Value::Array(added) = record["messages"].take() {
+            messages.extend(added);
+        }
+        context = record["context"].as_u64().unwrap_or(context);
+    }
     // Repairs a conversation saved with a cut-off call, which every request would be refused for.
     for call in messages
         .iter_mut()
-        .filter_map(|m| m["tool_calls"].as_array_mut())
+        .filter_map(|m| m.get_mut("tool_calls")?.as_array_mut())
         .flatten()
     {
         if let Some(arguments) = call["function"]["arguments"].as_str() {
-            call["function"]["arguments"] = json!(history_arguments(arguments));
+            let kept = history_arguments(arguments);
+            if kept != arguments {
+                call["function"]["arguments"] = json!(kept);
+                intact = false;
+            }
         }
     }
-    Some((close_calls(messages), v["context"].as_u64().unwrap_or(0)))
+    let saved = messages.len();
+    let messages = close_calls(messages);
+    intact &= messages.len() == saved;
+    Some(Saved {
+        on_disk: intact.then_some(saved),
+        messages,
+        context,
+    })
 }
 
 /// A token count as the user reads it: "800,000" below a million, "5.2 million" from there.
