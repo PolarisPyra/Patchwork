@@ -271,6 +271,7 @@ impl Agent {
             summary.push_str("\n\nThe latest messages follow as they were.");
         }
         self.messages = with_summary(&summary, tail);
+        self.on_disk = None;
         self.context = 0;
         Ok(())
     }
@@ -392,6 +393,9 @@ impl Agent {
                 cut = true;
             }
         }
+        if cut {
+            self.on_disk = None;
+        }
         cut
     }
 
@@ -408,6 +412,7 @@ impl Agent {
             .or_else(|| (half..len).find(|&i| self.messages[i]["role"] != "tool"))
             .unwrap_or(len - 1);
         self.messages.drain(..start);
+        self.on_disk = None;
         if self.messages.first().is_some_and(|m| m["role"] != "user") {
             self.messages
                 .insert(0, json!({"role": "user", "content": LEFT_OUT}));
@@ -422,6 +427,9 @@ impl Agent {
         let provider = &self.request.provider;
         for m in &mut self.messages {
             dropped |= strip_images(m, provider) > 0;
+        }
+        if dropped {
+            self.on_disk = None;
         }
         dropped
     }

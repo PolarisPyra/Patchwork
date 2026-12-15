@@ -9,6 +9,9 @@ use super::{dec, enc, from_json, json};
 use crate::core::projects::Folder;
 use crate::core::chats::{Message, Chat, ToolCall};
 
+/// What tool calls returned, by message id and then call id.
+pub(super) type Outputs = HashMap<String, HashMap<String, String>>;
+
 pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO chats
@@ -168,17 +171,25 @@ pub(super) struct MessageRow {
     review: Option<String>,
     via: Option<String>,
     background: Option<String>,
+    /// Each tool call's id and output, which have rows of their own.
+    outputs: Vec<(String, Option<String>)>,
 }
 
 impl MessageRow {
     pub(super) fn new(m: &Message) -> Self {
+        let mut tools = m.tools.clone();
+        let outputs = tools
+            .iter_mut()
+            .map(|tool| (tool.id.clone(), tool.output.take()))
+            .collect();
         Self {
+            outputs,
             id: m.id.clone(),
             role: enc(&m.role),
             text: m.text.clone(),
             created_at: m.created_at,
             status: enc(&m.status),
-            tools: json(&m.tools),
+            tools: json(&tools),
             plan: json(&m.plan),
             files: json(&m.files),
             error: m.error.clone(),
@@ -198,6 +209,25 @@ impl MessageRow {
             via: m.via.as_ref().map(json),
             background: (!m.background.is_empty()).then(|| json(&m.background)),
         }
+    }
+
+    /// About how many bytes every write of the row costs. The outputs are left out, as one
+    /// already saved is not written again.
+    pub(super) fn size(&self) -> usize {
+        [
+            &self.text,
+            &self.tools,
+            &self.plan,
+            &self.files,
+            &self.approvals,
+            &self.attachments,
+            &self.parts,
+        ]
+        .into_iter()
+        .chain(&self.background)
+        .chain(&self.turn)
+        .map(String::len)
+        .sum()
     }
 }
 
@@ -251,6 +281,24 @@ pub(super) fn write_message(
             m.background
         ],
     )?;
+    save_outputs(tx, m)
+}
+
+/// Saves the tool outputs of `m`, writing only those that changed.
+fn save_outputs(tx: &Transaction, m: &MessageRow) -> rusqlite::Result<()> {
+    let mut keep = tx.prepare(
+        "INSERT INTO tool_outputs (message_id, tool_id, output) VALUES (?1, ?2, ?3)
+         ON CONFLICT (message_id, tool_id) DO UPDATE SET output = excluded.output
+         WHERE tool_outputs.output <> excluded.output",
+    )?;
+    let mut forget =
+        tx.prepare("DELETE FROM tool_outputs WHERE message_id = ?1 AND tool_id = ?2")?;
+    for (tool_id, output) in &m.outputs {
+        match output {
+            Some(output) => keep.execute(params![m.id, tool_id, output])?,
+            None => forget.execute(params![m.id, tool_id])?,
+        };
+    }
     Ok(())
 }
 
@@ -412,35 +460,47 @@ pub(super) fn load_outputs(conn: &Connection, chat: &mut Chat) -> rusqlite::Resu
     Ok(())
 }
 
-/// The saved tool calls of the chat `chat_id` that have an output, by message.
-pub(super) fn read_outputs(
-    conn: &Connection,
-    chat_id: &str,
-) -> rusqlite::Result<HashMap<String, Vec<ToolCall>>> {
+/// The saved tool outputs of the chat `chat_id`.
+pub(super) fn read_outputs(conn: &Connection, chat_id: &str) -> rusqlite::Result<Outputs> {
+    // A message not saved since outputs got rows of their own still has them in its calls.
     let mut stmt = conn.prepare(
         "SELECT id, tools FROM messages WHERE chat_id = ?1 AND instr(tools, '\"output\"') > 0",
     )?;
-    stmt.query_map([chat_id], |r| Ok((r.get(0)?, from_json(r.get(1)?))))?
-        .collect()
+    let mut outputs: Outputs = stmt
+        .query_map([chat_id], |r| {
+            let tools: Vec<ToolCall> = from_json(r.get(1)?);
+            let outputs = tools
+                .into_iter()
+                .filter_map(|tool| Some((tool.id, tool.output?)))
+                .collect();
+            Ok((r.get(0)?, outputs))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT o.message_id, o.tool_id, o.output FROM tool_outputs o
+         JOIN messages m ON m.id = o.message_id WHERE m.chat_id = ?1",
+    )?;
+    let mut rows = stmt.query([chat_id])?;
+    while let Some(row) = rows.next()? {
+        let of_message: &mut HashMap<String, String> = outputs.entry(row.get(0)?).or_default();
+        of_message.insert(row.get(1)?, row.get(2)?);
+    }
+    Ok(outputs)
 }
 
 /// Gives the calls in `chat` still without an output theirs from `saved`.
-pub(super) fn fill_outputs(chat: &mut Chat, mut saved: HashMap<String, Vec<ToolCall>>) {
+pub(super) fn fill_outputs(chat: &mut Chat, mut saved: Outputs) {
     for message in &mut chat.messages {
-        let Some(tools) = saved.get_mut(&message.id) else {
+        let Some(outputs) = saved.get_mut(&message.id) else {
             continue;
         };
         if !message.tools.iter().any(|t| t.output.is_none()) {
             continue;
         }
         for tool in &mut Arc::make_mut(message).tools {
-            if tool.output.is_some() {
-                continue;
+            if tool.output.is_none() {
+                tool.output = outputs.remove(&tool.id);
             }
-            tool.output = tools
-                .iter_mut()
-                .find(|s| s.id == tool.id && s.output.is_some())
-                .and_then(|s| s.output.take());
         }
     }
 }

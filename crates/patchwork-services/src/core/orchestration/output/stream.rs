@@ -70,7 +70,7 @@ impl Turn {
         }
         let store = &self.core.store;
         store.update_message_later(&self.chat_id, &self.message_id, |_| {});
-        store.write_message_now(&self.chat_id, &self.message_id);
+        store.write_message_soon(&self.chat_id, &self.message_id);
     }
 
     /// Saves the reasoning block that streamed and marks it ended.
@@ -89,7 +89,7 @@ impl Turn {
                 end_thinking(msg);
             }
         });
-        store.write_message_now(&self.chat_id, &self.message_id);
+        store.write_message_soon(&self.chat_id, &self.message_id);
     }
 }
 
@@ -166,10 +166,12 @@ pub(in crate::core::orchestration) fn save_event(
     if let ChatEvent::MessageRemoved { .. } = event {
         return core.store.update_chat(chat_id, |t| apply(t, event));
     }
-    // Calls and the files they touch come many to a reply, so they are written in batches.
+    // These come many to a reply, so they are written in batches.
     if let ChatEvent::ToolStarted { message_id, .. }
     | ChatEvent::ToolFinished { message_id, .. }
-    | ChatEvent::FileTouched { message_id, .. } = event
+    | ChatEvent::FileTouched { message_id, .. }
+    | ChatEvent::PlanUpdated { message_id, .. }
+    | ChatEvent::Usage { message_id, .. } = event
     {
         core.store
             .update_message_later(chat_id, message_id, |t| apply(t, event));

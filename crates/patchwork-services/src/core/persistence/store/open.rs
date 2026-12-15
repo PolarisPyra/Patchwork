@@ -79,6 +79,7 @@ impl Store {
                 folders,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
+                rewrites: HashMap::new(),
             }),
             owner,
             goals_cut_off,

@@ -290,6 +290,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "chats_without_agents",
         sql: include_str!("0051_chats_without_agents.sql"),
     },
+    Migration {
+        id: 52,
+        name: "tool_outputs",
+        sql: include_str!("0052_tool_outputs.sql"),
+    },
 ];
 
 fn fail(m: &Migration, e: impl std::fmt::Display) -> Error {

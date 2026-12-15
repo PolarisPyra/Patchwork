@@ -46,10 +46,16 @@ pub(super) struct Inner {
     unwritten: HashMap<(String, String), Instant>,
     /// How long the last deferred write took, so a long message is written less often.
     write_cost: Duration,
+    /// When each unfinished message was last written, by chat and message id, and its row's size.
+    rewrites: HashMap<(String, String), (Instant, usize)>,
 }
 
 /// The shortest wait before a message changed in memory is written.
 const WRITE_DELAY: Duration = Duration::from_millis(500);
+
+/// The most bytes a second spent on writing a growing message again. Without a limit, a reply of
+/// an hour writes gigabytes to keep a few megabytes.
+const REWRITE_RATE: u64 = 64 << 10;
 
 /// A chat in memory beside its entry in the chat list, which is made once and dropped
 /// whenever the chat is borrowed to be changed.
@@ -82,6 +88,22 @@ impl Held {
 }
 
 impl Inner {
+    /// Whether the message at `key` can be written again without passing `REWRITE_RATE`.
+    fn may_rewrite(&self, key: &(String, String)) -> bool {
+        self.rewrites.get(key).is_none_or(|(at, size)| {
+            at.elapsed() >= Duration::from_millis(*size as u64 * 1000 / REWRITE_RATE)
+        })
+    }
+
+    /// Notes that the message at `key` was written as a row of `size` bytes.
+    fn note_write(&mut self, key: (String, String), size: usize, finished: bool) {
+        if finished {
+            self.rewrites.remove(&key);
+        } else {
+            self.rewrites.insert(key, (Instant::now(), size));
+        }
+    }
+
     /// Reads the tool outputs of the chat at `index` into memory, once.
     ///
     /// Done before a chat is handed out whole or changed, so no save writes it without them.
