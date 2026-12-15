@@ -6,7 +6,7 @@ mod canvas;
 mod chat;
 mod granular;
 mod onboarding;
-mod orchestrator;
+mod taskboard;
 pub(crate) mod outside;
 mod projects;
 pub(crate) mod search;

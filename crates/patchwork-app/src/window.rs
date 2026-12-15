@@ -17,7 +17,7 @@ use patchwork_services::core::vault::{Method, Status};
 use patchwork_services::core::projects::ProjectChanged;
 use crate::canvas::Canvas;
 use crate::chat::{ChatUi, ChatView};
-use crate::orchestrator::{Orchestrator, OrchestratorBackdrop};
+use crate::taskboard::{Orchestrator, OrchestratorBackdrop};
 use crate::source_control::ChangesView;
 use crate::row_menu::OpenMenu;
 use crate::nav::{Page, Place, View};
@@ -36,9 +36,7 @@ pub struct Workspace {
     pub ui: ChatUi,
     pub view: Option<View>,
     pub page: Page,
-    /// Whether the orchestrator page has the task list beside it. Its own, so opening or closing
-    /// it leaves the chats' sidebar as it was.
-    pub(crate) orchestrator_tasks: bool,
+    pub(crate) bar_motion: Option<(&'static str, std::time::Instant)>,
     pub(crate) orchestrator: Entity<Orchestrator>,
     /// The orchestrator page's backdrop, drawn under it as a view of its own.
     pub(crate) orchestrator_backdrop: Entity<OrchestratorBackdrop>,
@@ -155,7 +153,7 @@ impl Workspace {
             ui,
             view: Some(View::Tasks),
             page: Page::Orchestrator,
-            orchestrator_tasks: true,
+            bar_motion: None,
             orchestrator,
             orchestrator_backdrop,
             saved_place: None,
@@ -302,12 +300,12 @@ impl Workspace {
         .detach();
     }
 
-    /// What the sidebar shows, if it is open: the chats' view, or beside the orchestrator page
-    /// the task list that page opens and closes for itself.
+    /// What the sidebar shows, if it is open: the chats' view. The orchestrator page never has
+    /// one.
     pub(crate) fn sidebar_view(&self) -> Option<View> {
         match self.page {
             Page::Chats => self.view.filter(|_| !self.peeking),
-            Page::Orchestrator => self.orchestrator_tasks.then_some(View::Tasks),
+            Page::Orchestrator => None,
         }
     }
 }

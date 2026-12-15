@@ -87,23 +87,8 @@ impl Composer {
             .and_then(|chat| chat.goal.as_ref())
             .is_some_and(|goal| goal_runs(goal.status));
         let agent = picks.agent;
-        let runs_on = self.runs_on(agent, picks.model.as_deref());
-        let model_label = self
-            .models_of(agent)
-            .and_then(|list| list.iter().find(|m| m.id.as_deref() == runs_on))
-            .map(|m| m.label.clone())
-            .or_else(|| picks.model.clone())
-            .unwrap_or_else(|| "Default".into());
-        let levels = agent.model_efforts(picks.model.as_deref(), self.models_of(agent));
-        // A model that takes no level has none to show beside its name.
-        let effort = (!levels.is_empty()).then(|| {
-            effort_name(
-                picks
-                    .effort
-                    .as_deref()
-                    .filter(|e| levels.iter().any(|l| l == e)),
-            )
-        });
+        let (model_label, effort) =
+            self.model_caption(agent, picks.model.as_deref(), picks.effort.as_deref());
         let effective = picks.compact.unwrap_or(picks.fallback_window);
         let full = self
             .models_of(agent)
@@ -531,4 +516,26 @@ impl Composer {
 /// stalled or blocked goal keeps only its frozen timer.
 fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
     status == patchwork_client::local::core::chats::GoalStatus::Active
+}
+
+impl Composer {
+    pub(super) fn model_caption(
+        &self,
+        agent: patchwork_domain::provider::AgentKind,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> (String, Option<String>) {
+        let runs_on = self.runs_on(agent, model);
+        let model_label = self
+            .models_of(agent)
+            .and_then(|list| list.iter().find(|m| m.id.as_deref() == runs_on))
+            .map(|m| m.label.clone())
+            .or_else(|| model.map(str::to_owned))
+            .unwrap_or_else(|| "Default".into());
+        let levels = agent.model_efforts(model, self.models_of(agent));
+        let effort = (!levels.is_empty())
+            .then(|| effort_name(effort.filter(|e| levels.iter().any(|l| l == e))));
+
+        (model_label, effort)
+    }
 }

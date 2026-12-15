@@ -12,7 +12,6 @@ use gpui::{App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
-use patchwork_ui::actions::{ShowArchived, ShowChanges, ShowOrchestrator, ShowTasks};
 
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -27,6 +26,9 @@ use patchwork_ui::icons::icon;
 use crate::machines::kind_icon;
 
 /// Where the title bar's help button leads.
+const BAR_MOTION: std::time::Duration = std::time::Duration::from_millis(900);
+const BAR_ICON: f32 = 20.;
+
 const HELP_URL: &str = "https://github.com/PolarisPyra/Patchwork";
 
 /// The machine button's size, the same as the activity bar's buttons.
@@ -140,7 +142,6 @@ impl Workspace {
                 .color(t.text_muted)
                 .into_any_element(),
         };
-        let fg = t.text;
         let menu_open = self.dialogs.read(cx).machine_menu_open;
         let items_of = cx.entity().downgrade();
         let open_of = items_of.clone();
@@ -155,15 +156,13 @@ impl Workspace {
             .pl(px(TOOLBAR_PL))
             .child(
                 div().flex_1().flex_basis(px(0.)).min_w_0().flex().child(
-                    patchwork_ui::button("machine")
-                        .ghost()
+                    bare_button("machine", menu_open, cx)
                         .accessibility_label(format!("Machine: {name}"))
                         .h(px(MACHINE_BUTTON))
                         .min_w(px(MACHINE_BUTTON))
                         .rounded(px(radius()))
                         .pl(px((MACHINE_BUTTON - 20.) / 2.))
                         .pr_1p5()
-                        .text_color(t.text_muted)
                         .aria_expanded(menu_open)
                         .child(
                             div()
@@ -184,7 +183,6 @@ impl Workspace {
                                     div()
                                         .max_w(px(180.))
                                         .truncate()
-                                        .text_color(fg)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(name),
                                 )
@@ -314,20 +312,63 @@ impl Workspace {
         )
     }
 
-    /// Shows the orchestrator page. On the page, opens or closes its task list, as a view's icon
-    /// does for the chats. The focus stays on the icon, so Space does the same again.
-    fn toggle_orchestrator(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::Orchestrator {
-            self.orchestrator_tasks = !self.orchestrator_tasks;
-        } else {
-            self.page = Page::Orchestrator;
-        }
+    /// Shows the orchestrator page, which never has the sidebar beside it.
+    fn show_orchestrator(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Orchestrator;
         cx.notify();
     }
 
-    pub(crate) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bar_icon(&self, id: &'static str, name: IconName, cx: &App) -> gpui::AnyElement {
+        let p = (!cx.reduce_motion())
+            .then_some(self.bar_motion)
+            .flatten()
+            .filter(|(moved, _)| *moved == id)
+            .map(|(_, start)| start.elapsed().as_secs_f32() / BAR_MOTION.as_secs_f32())
+            .filter(|p| *p < 1.);
+        let parts = p
+            .map(|p| crate::settings::nav_motion::parts(id, p, BAR_ICON))
+            .unwrap_or_default();
+        if parts.is_empty() {
+            return icon(name, BAR_ICON).into_any_element();
+        }
+        div()
+            .relative()
+            .flex_none()
+            .size(px(BAR_ICON))
+            .children(parts.into_iter().map(|(path, moved)| {
+                gpui::component::Icon::empty()
+                    .path(path)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(BAR_ICON))
+                    .transform(moved)
+            }))
+            .into_any_element()
+    }
+
+    fn play_bar_motion(&mut self, id: &'static str) {
+        self.bar_motion = Some((id, std::time::Instant::now()));
+    }
+
+    pub(crate) fn activity_bar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = *theme(cx);
-        let entry = |view: View, label: &'static str, name: IconName, cx: &mut Context<Self>| {
+        if self
+            .bar_motion
+            .is_some_and(|(_, start)| start.elapsed() < BAR_MOTION)
+            && !cx.reduce_motion()
+        {
+            window.request_animation_frame();
+        }
+        let entry = |view: View,
+                     label: &'static str,
+                     name: IconName,
+                     motion: &'static str,
+                     cx: &mut Context<Self>| {
             let active = self.page == Page::Chats && self.sidebar_view() == Some(view);
             let count = GitModel::read(cx).changes.len();
             let shown = if view == View::Changes { count } else { 0 };
@@ -336,15 +377,11 @@ impl Workspace {
             } else {
                 label.to_string()
             };
-            let action: &dyn gpui::Action = match view {
-                View::Tasks => &ShowTasks,
-                View::Changes => &ShowChanges,
-                View::Archived => &ShowArchived,
-            };
-            let button = activity_button(label, aria, action, &t, active)
+            let button = activity_button(label, aria, &t, active, cx)
                 .toggled(active)
-                .child(icon(name, 20.))
+                .child(self.bar_icon(motion, name, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.play_bar_motion(motion);
                     // From the orchestrator page, a view's icon goes to that view.
                     this.view = if this.page == Page::Chats && this.sidebar_view() == Some(view) {
                         None
@@ -366,9 +403,8 @@ impl Workspace {
                 .child(button)
                 .when(shown > 0, |cell| cell.child(activity_count(shown, &t)))
         };
-        // Lit while its page shows, with the task list open or closed. Toggled follows the list.
+        // Lit while its page shows.
         let on_page = self.page == Page::Orchestrator;
-        let orchestrating = on_page && self.orchestrator_tasks;
         div()
             .id("activity-bar")
             .role(Role::Navigation)
@@ -384,42 +420,51 @@ impl Workspace {
             .bg(t.bg_app)
             .py_1p5()
             .child(
-                activity_button(
-                    "Orchestrator",
-                    "Orchestrator".into(),
-                    &ShowOrchestrator,
-                    &t,
-                    on_page,
-                )
-                .toggled(orchestrating)
-                .child(icon(IconName::Butterfly, 20.))
-                .on_click(cx.listener(|this, e, window, cx| {
-                    // A click leaves the focus on nothing, so typing goes to the pill and
-                    // Space still opens and closes the list. A key press keeps it here.
-                    if matches!(e, gpui::ClickEvent::Mouse(_)) {
-                        window.focus(&this.focus, cx);
-                    }
-                    this.toggle_orchestrator(cx);
-                })),
+                activity_button("Board", "Board".into(), &t, on_page, cx)
+                    .toggled(on_page)
+                    .child(self.bar_icon("bar-board", IconName::ListChecks, cx))
+                    .on_click(cx.listener(|this, e, window, cx| {
+                        this.play_bar_motion("bar-board");
+                        // A click leaves the focus on nothing, so typing goes to the pill. A
+                        // key press keeps it here.
+                        if matches!(e, gpui::ClickEvent::Mouse(_)) {
+                            window.focus(&this.focus, cx);
+                        }
+                        this.show_orchestrator(cx);
+                    })),
             )
-            .child(entry(View::Tasks, "Tasks", IconName::Chats, cx))
+            .child(entry(
+                View::Tasks,
+                "Tasks",
+                IconName::Chats,
+                "bar-tasks",
+                cx,
+            ))
             .child(entry(
                 View::Changes,
                 "Source control",
                 IconName::GitDiff,
+                "bar-changes",
                 cx,
             ))
-            .child(entry(View::Archived, "Archived", IconName::Archive, cx))
+            .child(entry(
+                View::Archived,
+                "Archived",
+                IconName::Archive,
+                "bar-archived",
+                cx,
+            ))
             .child(
                 bare_button("Settings", self.dialogs.read(cx).settings.is_some(), cx)
                     .accessibility_label("Settings")
                     .size_7()
                     .p_0()
                     .mt_auto()
-                    .child(icon(IconName::GearSix, 20.))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.open_settings(None, window, cx)),
-                    ),
+                    .child(self.bar_icon("bar-settings", IconName::GearSix, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.play_bar_motion("bar-settings");
+                        this.open_settings(None, window, cx);
+                    })),
             )
     }
 
@@ -443,7 +488,9 @@ impl Workspace {
                 .child(div().flex_none().child(icon(mark, 12.)))
                 .child(div().max_w(px(280.)).truncate().child(text))
         };
-        let changes = GitModel::read(cx).changes.len();
+        let git = (self.page != Page::Orchestrator).then(|| GitModel::read(cx));
+        let branch = git.as_ref().and_then(|model| model.branch.clone());
+        let changes = git.map_or(0, |model| model.changes.len());
         let changes = (changes > 0).then(|| {
             let label = if changes == 1 {
                 "1 change".to_string()
@@ -491,7 +538,7 @@ impl Workspace {
                         segment(IconName::Desktop, place)
                             .when(project.is_none(), |s| s.text_color(t.text_subtle)),
                     )
-                    .when_some(GitModel::read(cx).branch.clone(), |row, branch| {
+                    .when_some(branch, |row, branch| {
                         row.child(segment(IconName::GitBranch, branch).text_color(t.text_muted))
                     }),
             )

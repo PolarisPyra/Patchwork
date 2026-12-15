@@ -292,7 +292,6 @@ pub(super) fn generator(
         .small()
         .icon(IconName::FolderOpen)
         .accessibility_label(format!("Open the {noun} folder"))
-        .tooltip(format!("Open the {noun} folder"))
         .on_click(cx.listener(move |_, _, _, cx| {
             SettingsDialog::open_themed_folder(folder.clone(), cx);
         }));
@@ -350,7 +349,7 @@ pub(super) enum Shelf {
 
 const SHELVES: [(Shelf, &str); 3] = [
     (Shelf::Palette, "Palette"),
-    (Shelf::Orchestrator, "Orchestrator"),
+    (Shelf::Orchestrator, "Board"),
     (Shelf::Chat, "Chat"),
 ];
 
@@ -370,7 +369,7 @@ impl Shelf {
     fn found_as(self) -> &'static str {
         match self {
             Self::Palette => "Palette",
-            Self::Orchestrator => "Orchestrator theme",
+            Self::Orchestrator => "Board theme",
             Self::Chat => "Chat theme",
         }
     }

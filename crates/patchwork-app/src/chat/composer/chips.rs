@@ -88,7 +88,7 @@ impl Composer {
             Menu::Model => {
                 let agents = offered(picks.agent, cx);
                 let current = (picks.agent, picks.model.as_deref(), picks.effort.as_deref());
-                self.model_items(&agents, current, cx)
+                self.model_items(&agents, current, None, cx)
             }
             Menu::Agent => self.agent_items(picks.role.as_deref(), cx),
             Menu::Access => self.access_items(picks.access, cx),
@@ -463,5 +463,105 @@ impl Composer {
             none.separated()
         });
         rows
+    }
+}
+
+use patchwork_client::local::core::chats::AgentPick;
+impl Composer {
+    pub(crate) fn board_picker(
+        entity: &gpui::Entity<Self>,
+        current: AgentPick,
+        inherit: Option<bool>,
+        save: impl Fn(Option<AgentPick>, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        use gpui::component::menu::DropdownMenu as _;
+        use std::rc::Rc;
+        let c = entity.read(cx);
+        let agent = current.agent;
+        let model = current.model.as_deref();
+        let (label, effort) = c.model_caption(agent, model, current.effort.as_deref());
+        let button = super::footer::model_trigger(
+            agent,
+            model,
+            &label,
+            effort.as_deref(),
+            patchwork_ui::theme(cx),
+            cx,
+        );
+        let entity = entity.clone();
+        let save = Rc::new(save);
+        button
+            .tooltip(if inherit.is_some() {
+                "Task model and effort"
+            } else {
+                "Board default model and effort"
+            })
+            .dropdown_menu(move |menu, window, cx| {
+                let mut items = entity.update(cx, |c, cx| {
+                    let agents = offered(agent, cx);
+                    c.reload_bare_models(&picker_agents(&agents, agent), cx);
+                    let save = Rc::clone(&save);
+                    let previous = current.clone();
+                    let entity_for_pick = cx.entity();
+                    let select: super::model_picker::layout::Selection =
+                        Rc::new(move |choice: Pick, cx: &mut App| {
+                            let next = match choice {
+                                Pick::Model(agent, model) => {
+                                    let composer = entity_for_pick.read(cx);
+                                    let levels = agent
+                                        .model_efforts(model.as_deref(), composer.models_of(agent));
+                                    let effort = previous
+                                        .effort
+                                        .clone()
+                                        .filter(|level| levels.contains(level))
+                                        .or_else(|| {
+                                            AppState::get(cx)
+                                                .settings
+                                                .tokens
+                                                .default_effort(
+                                                    agent,
+                                                    composer.runs_on(agent, model.as_deref()),
+                                                )
+                                                .filter(|e| levels.iter().any(|l| l == e))
+                                                .map(str::to_owned)
+                                        });
+                                    AgentPick {
+                                        agent,
+                                        model,
+                                        effort,
+                                    }
+                                }
+                                Pick::Effort(effort) => AgentPick {
+                                    effort,
+                                    ..previous.clone()
+                                },
+                                _ => return,
+                            };
+                            save(Some(next), cx);
+                        });
+                    c.model_items(
+                        &agents,
+                        (agent, current.model.as_deref(), current.effort.as_deref()),
+                        Some(&select),
+                        cx,
+                    )
+                });
+                if let Some(inherited) = inherit {
+                    let save = Rc::clone(&save);
+                    items.push(
+                        Choice::new("Use board default", move |_, cx| save(None, cx))
+                            .radio(inherited)
+                            .separated(),
+                    );
+                }
+                fill_menu(
+                    menu.min_w(px(200.)).max_h(px(420.)).scrollable(true),
+                    &items,
+                    window,
+                    cx,
+                )
+            })
+            .into_any_element()
     }
 }

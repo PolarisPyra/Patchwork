@@ -29,9 +29,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::FocusNext, window, cx| {
                 let composer_shown = this.composer_shown();
-                if this.page == Page::Orchestrator && this.focus.is_focused(window) {
-                    this.orchestrator.update(cx, |o, cx| o.focus(window, cx));
-                } else if composer_shown && this.focus.is_focused(window) {
+                if composer_shown && this.focus.is_focused(window) {
                     let editor = this.composer.read(cx).editor.clone();
                     window.focus(&gpui::Focusable::focus_handle(editor.read(cx), cx), cx);
                 } else {
@@ -75,37 +73,20 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             }
         }))
         // With nothing in particular focused, such as after a click on the chat, Space opens
-        // and closes the sidebar. On the orchestrator page any other character starts a
-        // request in the pill.
+        // and closes the chats' sidebar.
         .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
             if !this.focus.is_focused(window) || this.covered(cx) {
                 return;
             }
             let keys = &e.keystroke;
             let held = keys.modifiers;
-            if keys.key == "space" && !held.modified() {
-                match this.page {
-                    Page::Orchestrator => {
-                        this.orchestrator_tasks = !this.orchestrator_tasks;
-                    }
-                    Page::Chats => {
-                        let open = this.sidebar_view().is_some();
-                        // Looking in on a chat from the orchestrator ends here.
-                        this.peeking = false;
-                        this.view = if open { None } else { Some(View::Tasks) };
-                    }
-                }
+            if keys.key == "space" && !held.modified() && this.page == Page::Chats {
+                let open = this.sidebar_view().is_some();
+                // Looking in on a chat from the orchestrator ends here.
+                this.peeking = false;
+                this.view = if open { None } else { Some(View::Tasks) };
                 cx.stop_propagation();
                 cx.notify();
-            } else if this.page == Page::Orchestrator
-                && let Some(typed) = keys.key_char.as_deref()
-                && !(held.control || held.alt || held.platform || held.function)
-                && !typed.is_empty()
-                && !typed.chars().any(char::is_control)
-            {
-                this.orchestrator
-                    .update(cx, |o, cx| o.type_text(typed, window, cx));
-                cx.stop_propagation();
             }
         }))
         .on_action(|_: &patchwork_ui::actions::FocusPrev, window, cx| window.focus_prev(cx))

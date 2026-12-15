@@ -1,33 +1,31 @@
 use gpui::component::Selectable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::tag::Tag;
 use gpui::{FontWeight, prelude::*, px};
 
 use crate::{Theme, radius, tabular_figures};
 
-/// An activity bar button named `id`, whose tooltip shows the keys of `action`, which does the
-/// same.
+/// An activity bar button named `id`.
 pub fn activity_button(
     id: &'static str,
     label: String,
-    action: &dyn gpui::Action,
     t: &Theme,
     active: bool,
+    cx: &gpui::App,
 ) -> Button {
-    let base = crate::button(id)
-        .ghost()
-        .tooltip_with_action(id, action, None)
+    let rest = if active { t.text } else { t.text_muted };
+    crate::button(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(rest)
+                .hover_foreground(t.text),
+        )
         .accessibility_label(label)
         .selected(active)
         .relative()
         .size_7()
         .p_0()
-        .rounded(px(radius()));
-    if active {
-        base.bg(t.bg_selected).text_color(t.text)
-    } else {
-        base.text_color(t.text_muted)
-    }
+        .rounded(px(radius()))
 }
 
 /// The count pinned to an activity bar cell's bottom-right corner, in at most four characters.

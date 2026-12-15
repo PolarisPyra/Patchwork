@@ -138,6 +138,16 @@ impl Workspace {
         ids
     }
 
+    pub(crate) fn keep_chat_draft(&mut self, chat_id: &str, text: &str) {
+        self.chat_drafts.kept.insert(
+            Some(chat_id.to_owned()),
+            (
+                patchwork_ui::editor::EditorDraft::from_text(text.to_owned()),
+                Vec::new(),
+            ),
+        );
+    }
+
     pub(crate) fn sync_chat_draft(&mut self, cx: &mut Context<Self>) {
         let open = |w: &Self| w.chat.as_ref().map(|t| t.id.clone());
         if self.chat_drafts.shown == open(self) {

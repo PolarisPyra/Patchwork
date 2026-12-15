@@ -278,7 +278,7 @@ pub(crate) fn orchestrator_background_pane(
         .children(windows)
         .child(grid(
             "backdrops",
-            "Orchestrator theme",
+            "Board theme",
             backdrop_cards(d, cx),
             Some(add_picture),
         ))

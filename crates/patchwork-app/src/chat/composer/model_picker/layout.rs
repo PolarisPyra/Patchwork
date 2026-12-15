@@ -16,19 +16,26 @@ use super::rows::{ModelRow, picker_agents, provider_of, row_key};
 use crate::chat::composer::Composer;
 use crate::chat::composer::menus::Pick;
 
+pub(in crate::chat::composer) type Selection = std::rc::Rc<dyn Fn(Pick, &mut App)>;
 impl Composer {
     /// The model menu's rows for `agents`, with `current`'s agent, model and effort checked.
     pub(in crate::chat::composer) fn model_items(
         &self,
         agents: &[AgentKind],
         current: (AgentKind, Option<&str>, Option<&str>),
+        selection: Option<&Selection>,
         cx: &Context<Self>,
     ) -> Vec<Choice> {
         let (agent, model, effort) = current;
         let agents = picker_agents(agents, agent);
         let pick = |pick: Pick| {
+            let selection = selection.cloned();
             let composer = cx.entity().downgrade();
             move |_: &mut Window, cx: &mut App| {
+                if let Some(select) = &selection {
+                    select(pick.clone(), cx);
+                    return;
+                }
                 let _ = composer.update(cx, |c, cx| {
                     c.commit(pick.clone(), cx);
                     cx.notify();

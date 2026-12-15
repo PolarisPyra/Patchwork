@@ -1,7 +1,6 @@
 //! The sidebar drawn: its sections and their labels.
 
 use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
-use gpui::component::Colorize as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
@@ -58,13 +57,14 @@ pub(crate) fn render(
             }))
         })
         .when(matches!(view, View::Tasks | View::Archived), |s| {
-            // Drawn as a field, so it answers as one: hover and press lift the fill a step and
-            // firm up the edge, with no accent fill and no ring left behind by a click.
+            // Drawn as a field, so it answers as one: hover brightens the text and keeps the
+            // fill, with no accent fill and no ring left behind by a click.
             let field = ButtonCustomVariant::new(cx)
                 .color(t.border_strong)
                 .foreground(t.text_muted)
-                .hover(t.bg_hover.mix_oklab(t.bg_input, 0.35))
-                .active(t.bg_hover.mix_oklab(t.bg_input, 0.6));
+                .hover_foreground(t.text)
+                .hover(t.bg_input)
+                .active(t.bg_input);
             s.child(
                 div()
                     .mx_2()
