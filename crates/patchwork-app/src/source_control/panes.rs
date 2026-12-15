@@ -346,11 +346,13 @@ impl Render for ChangesView {
             .flex_1()
             .min_h_0()
             .child(
-                list(self.list.state().clone(), {
-                    let entry = std::rc::Rc::clone(&entry);
-                    move |ix, window, cx| entry(ix, window, cx)
-                })
-                .size_full(),
+                div().size_full().pr_2().child(
+                    list(self.list.state().clone(), {
+                        let entry = std::rc::Rc::clone(&entry);
+                        move |ix, window, cx| entry(ix, window, cx)
+                    })
+                    .size_full(),
+                ),
             )
             // The entries out of view are measured a few each frame, so the scrollbar shows
             // the list's real length without laying every entry out at once.
@@ -446,7 +448,6 @@ impl Render for ChangesView {
                                 patchwork_ui::button("refresh-changes")
                                     .ghost()
                                     .accessibility_label("Refresh")
-                                    .tooltip("Refresh")
                                     .size_7()
                                     .p_0()
                                     .rounded(px(radius_sm()))
@@ -459,7 +460,6 @@ impl Render for ChangesView {
                                     patchwork_ui::button("repository-actions")
                                         .ghost()
                                         .accessibility_label("Repository actions")
-                                        .tooltip("Repository actions")
                                         .size_7()
                                         .p_0()
                                         .rounded(px(radius_sm()))

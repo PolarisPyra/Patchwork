@@ -1,6 +1,6 @@
 //! A list of rows of any height whose scrollbar shows its real length.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -10,6 +10,9 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, FollowMode, ListAlignment, ListOffset, ListState,
     Pixels, Point, Size, Window, point, px, size,
 };
+
+/// Where the scrollbar last showed the list: its offset, and how far the list could scroll.
+type Shown = (Point<Pixels>, Pixels);
 
 /// Draws row `ix` of a [`MeasuredList`], as its list does.
 pub type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
@@ -29,6 +32,9 @@ pub struct MeasuredList {
     heights: Rc<RefCell<Heights>>,
     /// Whether the list follows rows added at its end, as a log does.
     tail: bool,
+    moved: Rc<Cell<bool>>,
+    shown: Rc<Cell<Option<Shown>>>,
+    held: Rc<Cell<bool>>,
 }
 
 impl std::fmt::Debug for MeasuredList {
@@ -37,6 +43,9 @@ impl std::fmt::Debug for MeasuredList {
             .field("rows", &self.state.item_count())
             .field("unmeasured", &self.heights.borrow().pending)
             .field("tail", &self.tail)
+            .field("moved", &self.moved.get())
+            .field("shown", &self.shown.get())
+            .field("held", &self.held.get())
             .finish()
     }
 }
@@ -45,11 +54,7 @@ impl MeasuredList {
     /// No rows, starting at the top, with rows laid out `overdraw` past the view.
     #[must_use]
     pub fn new(overdraw: Pixels) -> Self {
-        Self {
-            state: ListState::new(0, ListAlignment::Top, overdraw),
-            heights: Rc::default(),
-            tail: false,
-        }
+        Self::with_state(ListState::new(0, ListAlignment::Top, overdraw), false)
     }
 
     /// No rows, following rows added at the end, with rows laid out `overdraw` past the view.
@@ -57,10 +62,22 @@ impl MeasuredList {
     pub fn following_tail(overdraw: Pixels) -> Self {
         let state = ListState::new(0, ListAlignment::Top, overdraw);
         state.set_follow_mode(FollowMode::Tail);
+        Self::with_state(state, true)
+    }
+
+    fn with_state(state: ListState, tail: bool) -> Self {
+        let moved = Rc::new(Cell::new(false));
+        state.set_scroll_handler({
+            let moved = Rc::clone(&moved);
+            move |_, _, _| moved.set(true)
+        });
         Self {
             state,
             heights: Rc::default(),
-            tail: true,
+            tail,
+            moved,
+            shown: Rc::default(),
+            held: Rc::default(),
         }
     }
 
@@ -72,11 +89,13 @@ impl MeasuredList {
 
     /// Follows new rows from the end of the list again.
     pub fn follow_tail(&self) {
+        self.moved.set(true);
         self.state.set_follow_mode(FollowMode::Tail);
     }
 
     /// Follows new rows again and scrolls to the end.
     pub fn jump_to_end(&self) {
+        self.moved.set(true);
         self.state.set_follow_mode(FollowMode::Tail);
         self.state.scroll_to_end();
     }
@@ -95,6 +114,7 @@ impl MeasuredList {
 
     /// Starts over with `count` rows: at the end if the list follows it, else at the top.
     pub fn reset(&self, count: usize) {
+        self.shown.set(None);
         self.state.reset(count);
         if self.tail {
             self.state.set_follow_mode(FollowMode::Tail);
@@ -128,11 +148,13 @@ impl MeasuredList {
 
     /// Scrolls so that `offset` is at the top of the view.
     pub fn scroll_to(&self, offset: ListOffset) {
+        self.moved.set(true);
         self.state.scroll_to(offset);
     }
 
     /// Scrolls by `delta`, down when positive.
     pub fn scroll_by(&self, delta: Pixels) {
+        self.moved.set(true);
         self.state.scroll_by(delta);
     }
 
@@ -232,10 +254,22 @@ impl ScrollbarHandle for MeasuredList {
             let top = self.state.logical_scroll_top();
             (self.heights.borrow().above(top.item_ix) + top.offset_in_item).min(max)
         };
-        point(px(0.), -scrolled)
+        let offset = point(px(0.), -scrolled);
+        let moved = self.moved.replace(false);
+        let held = !moved && !self.state.is_scrollbar_dragging();
+        self.held.set(held);
+        if held {
+            return self
+                .shown
+                .get()
+                .map_or_else(Point::default, |(shown, _)| shown);
+        }
+        self.shown.set(Some((offset, max)));
+        offset
     }
 
     fn set_offset(&self, offset: Point<Pixels>) {
+        self.moved.set(true);
         let scrolled = -offset.y;
         // At the bottom the list takes up following new output again.
         if scrolled >= self.max_offset() {
@@ -251,7 +285,12 @@ impl ScrollbarHandle for MeasuredList {
 
     fn content_size(&self) -> Size<Pixels> {
         let view = self.state.viewport_bounds().size;
-        size(view.width, view.height + self.max_offset())
+        let max = match self.shown.get() {
+            None if self.held.get() => px(0.),
+            Some((_, max)) if self.held.get() && self.state.is_following_tail() => max,
+            _ => self.max_offset(),
+        };
+        size(view.width, view.height + max)
     }
 
     fn start_drag(&self) {
