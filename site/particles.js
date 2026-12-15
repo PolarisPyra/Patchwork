@@ -15,44 +15,6 @@
       const det = ax * by - ay * bx;
       return { ax, ay, bx, by, ux: by / det, uy: -bx / det, vx: -ay / det, vy: ax / det };
     });
-    const icons = ctx.canvas.closest(".hero") ? [...document.querySelectorAll(".workflow-copy .ph")] : [];
-    const trail = icons.length === 3 ? document.createElement("canvas").getContext("2d") : null;
-    const outlines = icons.map(icon => {
-      const path = icon.querySelector("path");
-      const length = path.getTotalLength();
-      return Array.from({ length: 384 }, (_, i) => path.getPointAtLength(length * i / 384));
-    });
-    if (trail) {
-      trail.canvas.hidden = true;
-      trail.canvas.className = "face-flight";
-      trail.canvas.setAttribute("aria-hidden", "true");
-      document.body.append(trail.canvas);
-    }
-    function flight() {
-      if (!trail) return;
-      const box = ctx.canvas.getBoundingClientRect();
-      const progress = motion.matches || innerWidth <= 860 ? 0 : clamp(-box.top / box.width);
-      trail.canvas.hidden = !progress || progress === 1;
-      if (trail.canvas.hidden) return;
-      if (trail.canvas.width !== innerWidth || trail.canvas.height !== innerHeight) {
-        trail.canvas.width = innerWidth;
-        trail.canvas.height = innerHeight;
-      }
-      trail.clearRect(0, 0, innerWidth, innerHeight);
-      return icons.map((icon, face) => {
-        const target = icon.getBoundingClientRect();
-        const t = clamp((progress - face * .055) / .88);
-        const mix = t * t * (3 - 2 * t);
-        const scale = box.width / 100;
-        const [ax, ay] = axes[face], [bx, by] = axes[(face + 1) % 3];
-        return {
-          mix, scale, unit: target.width / 256,
-          x: box.left + (centerX + (ax + bx) / 2) * scale,
-          y: box.top + (centerY + (ay + by) / 2) * scale,
-          tx: target.left + target.width / 2, ty: target.top + target.height / 2,
-        };
-      });
-    }
     function bounded(value, shift, low, high) {
       const room = Math.max(0, shift < 0 ? value - low : high - value);
       const distance = Math.abs(shift);
@@ -169,7 +131,6 @@
       const settle = motion.matches || elapsed > .5;
       entered ??= time;
       const intro = motion.matches ? 1 : clamp((time - entered) / .94);
-      const paths = flight();
       const margin = Math.max(.012, 4 / width);
       const span = .967 - margin;
       const dx = previous && !grip ? pointer.x - previous.x : 0;
@@ -180,11 +141,6 @@
       const stride = width * 4;
       for (let face = 0; face < 3; face++) {
         const { ax, ay, bx, by, ux, uy, vx, vy } = planes[face];
-        const path = paths?.[face];
-        if (path) {
-          trail.fillStyle = face ? gradients[face][2] : gradients[face][3];
-          trail.globalAlpha = .72 * (1 - clamp((path.mix - .72) / .28));
-        }
         const dragging = grip?.origin.face === face;
         const hovering = !grip && pointer?.face === face;
         const damping = dragging ? 36 : 9;
@@ -244,19 +200,6 @@
           const scatter = intro === 1 ? 0 : (1 - clamp((intro - p.phase * .04) / .74)) ** 3;
           const x0 = p.x + scatter * (50 + 48 * cos(p.phase) - p.x);
           const y0 = p.y + scatter * (50 + 48 * sin(p.phase) - p.y);
-          if (path?.mix > 0) {
-            const m = path.mix;
-            if (p.phase / turn < .8 * m * m) continue;
-            const outline = outlines[face][i % outlines[face].length];
-            const shrink = (1 - m) ** 2;
-            const trace = path.unit * m;
-            const sx = path.x + (path.tx - path.x) * m + (outline.x - 128) * trace;
-            const sy = path.y + (path.ty - path.y) * m + (outline.y - 128) * trace;
-            const size = p.size * Math.min(6, path.scale) * (1 - .65 * m);
-            trail.fillRect(sx + (x0 - centerX - (ax + bx) / 2) * path.scale * shrink,
-              sy + (y0 - centerY - (ay + by) / 2) * path.scale * shrink, size, size);
-            continue;
-          }
           const px = x0 * scale, py = y0 * scale;
           if (px < 0 || py < 0 || px >= width - 1 || py >= width - 1) continue;
           const ix = Math.floor(px), iy = Math.floor(py);
@@ -300,10 +243,6 @@
     }).observe(canvas);
     new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      if (!visible && canvas.closest(".hero")) {
-        const overlay = document.querySelector(".face-flight");
-        if (overlay) overlay.hidden = true;
-      }
       schedule();
     }).observe(canvas);
     document.addEventListener("visibilitychange", schedule);
