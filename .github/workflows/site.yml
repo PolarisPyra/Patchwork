@@ -43,6 +43,23 @@ jobs:
               || { echo "::error::sitemap.xml names /$page, which has no index.html"; exit 1; }
           done < <(grep -o '<loc>[^<]*' site/sitemap.xml | sed 's|<loc>https://[^/]*/||')
 
+      # Link preview images are named for their content (img/og-<first 8 of its sha256>.png), so
+      # a new image gets a new address and X, Slack and the rest fetch it instead of showing the
+      # copy they cached. Every page's preview image is there and is named for what it holds.
+      - name: Check the link preview images
+        run: |
+          for page in $(find site -name index.html); do
+            for url in $(grep -oE '(og|twitter):image" content="[^"]*' "$page" | sed 's/.*content="//'); do
+              path=${url#https://patchworkeditor.com/}
+              [ "$path" != "$url" ] && [ -f "site/$path" ] \
+                || { echo "::error file=$page::$url is not a file in site/"; exit 1; }
+              name=$(basename "$path" .png)
+              hash=$(sha256sum "site/$path" | cut -c1-8)
+              [ "$name" = "og-$hash" ] \
+                || { echo "::error file=$page::$path holds a different image than its name says; rename it og-$hash.png"; exit 1; }
+            done
+          done
+
       # Installed before the deploy token is in any step's environment, from the lockfile in
       # .github/deploy: npm ci takes only the packages it records, each checked against the hash
       # recorded for it, and runs none of their install scripts.

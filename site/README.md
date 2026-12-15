@@ -15,7 +15,7 @@ site/
   _headers                Cloudflare Pages headers (CSP, cache lifetimes)
   robots.txt
   sitemap.xml             every page, for search engines
-  img/og.png              link preview card (1200x630), a capture of the home page hero
+  img/og-<hash>.png       link preview card (1200x630), a capture of the home page hero
   fonts/                  Allo Latin variable webfont (weights 400 to 700) and its SIL Open Font License, self hosted
 ```
 
@@ -72,6 +72,20 @@ platform (the APK on Android), and falls back to the download section on an iPho
 system.
 
 Keep product screenshots out of the website and README while the app interface changes.
+
+## Link preview image
+
+X, Slack, Discord and the rest save a page's preview card for days and fetch the image again only
+when its address changes. So the image is named for its content: `img/og-` and the first 8
+characters of its SHA-256. To replace it, save the new 1200x630 capture, name it with
+`sha256sum`, delete the old file, and point `og:image` and `twitter:image` on all seven pages
+at the new name. The Site workflow fails a PR whose pages name a missing image or one whose name
+does not match its content.
+
+A card already shown for a page's address keeps its old title and text until the site's cache
+of that address expires, about a week on X. Facebook's Sharing Debugger and LinkedIn's Post
+Inspector fetch a page again on request; X has no such tool, so for an immediate new card there,
+post an address it has not seen, such as `https://patchworkeditor.com/?s=x`.
 
 ## Before the domain changes
 
