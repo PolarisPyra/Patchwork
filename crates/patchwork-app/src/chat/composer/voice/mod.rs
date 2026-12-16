@@ -222,7 +222,9 @@ impl Session {
         self.talking = false;
         self.audio.holding.store(false, Ordering::Relaxed);
         self.audio.muted.store(true, Ordering::Relaxed);
-        self.audio.live_level.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        self.audio
+            .live_level
+            .store(0.0_f32.to_bits(), Ordering::Relaxed);
     }
 
     /// Whether this call listens only while the microphone is held, and whether it is now.
@@ -269,18 +271,26 @@ impl Session {
         if !turn.spoken.is_empty() || turn.sent.elapsed() < NARRATE_AFTER {
             return Ok(());
         }
-        let Some(action) = reply.tools.iter().rev().find(|t| is_running(t)).map(action_of) else {
+        let Some(action) = reply
+            .tools
+            .iter()
+            .rev()
+            .find(|t| is_running(t))
+            .map(action_of)
+        else {
             return Ok(());
         };
-        let fresh = self.doing.is_none_or(|(last, at)| {
-            last != action && at.elapsed() >= NARRATE_EVERY
-        });
+        let fresh = self
+            .doing
+            .is_none_or(|(last, at)| last != action && at.elapsed() >= NARRATE_EVERY);
         if !fresh {
             return Ok(());
         }
         self.doing = Some((action, Instant::now()));
         if self.speak_replies && matches!(self.status, Phase::Waiting | Phase::Synthesizing) {
-            self.audio.replies.send(Some(format!("{}.", doing(action))))?;
+            self.audio
+                .replies
+                .send(Some(format!("{}.", doing(action))))?;
         }
         Ok(())
     }
@@ -375,7 +385,12 @@ impl Composer {
 
     /// Opens the language list beside the dictation menu with its search field focused, or
     /// closes it.
-    pub(super) fn show_languages(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_languages(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !open {
             self.dictation_menu.languages = None;
             cx.notify();
@@ -419,7 +434,9 @@ impl Composer {
         scroll.scroll_to_item(highlight);
         // The popover focuses itself once this frame is drawn; the field takes focus after it.
         let field = search.clone();
-        window.defer(cx, move |window, cx| field.update(cx, |s, cx| s.focus(window, cx)));
+        window.defer(cx, move |window, cx| {
+            field.update(cx, |s, cx| s.focus(window, cx))
+        });
         self.dictation_menu.languages = Some(LanguagePicker {
             search,
             highlight,
@@ -451,7 +468,9 @@ impl Composer {
                 return;
             }
             _ => {
-                picker.search.update(cx, |s, cx| s.set_value("", window, cx));
+                picker
+                    .search
+                    .update(cx, |s, cx| s.set_value("", window, cx));
                 picker.highlight = 0;
             }
         }
@@ -566,7 +585,11 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         // A message typed during a call is answered as if it were said.
-        if self.voice.as_ref().is_some_and(|v| v.live && v.then.is_none()) {
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.live && v.then.is_none())
+        {
             let turn = Turn::new(self.host.chat(cx), &text);
             self.dispatch(text.clone(), queue, window, cx);
             let chat = self.host.chat(cx).map(|c| c.id.clone());
@@ -636,9 +659,7 @@ impl Composer {
             chime::Chime::End.play(&AppState::get(cx).settings.voice);
         }
         self.keep_cut(session.and_then(|s| s.said));
-        let had = had
-            | self.voice_offer.take().is_some()
-            | self.voice_read_id.take().is_some();
+        let had = had | self.voice_offer.take().is_some() | self.voice_read_id.take().is_some();
         if had {
             cx.notify();
             cx.emit(ChatEvent::VoiceChanged);
@@ -851,8 +872,13 @@ impl Composer {
                 if session.live && session.greeted {
                     // A question or approval from the agent pauses the call until it is answered.
                     let host = &self.host;
-                    let asked = host.answering(cx) || host.chat(cx).is_some_and(|c| c.ask().is_some());
-                    let chime = if asked { chime::Chime::Approval } else { chime::Chime::End };
+                    let asked =
+                        host.answering(cx) || host.chat(cx).is_some_and(|c| c.ask().is_some());
+                    let chime = if asked {
+                        chime::Chime::Approval
+                    } else {
+                        chime::Chime::End
+                    };
                     chime.play(&AppState::get(cx).settings.voice);
                 }
                 if let Some(job) = session.then.take()

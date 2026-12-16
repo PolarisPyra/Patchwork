@@ -347,7 +347,10 @@ fn haptics_row(cx: &App, t: &Theme) -> Element {
 fn hold_row(cx: &App, t: &Theme) -> Element {
     let on = MobilePrefs::get(cx).hold_to_record;
     plain("Hold to record", Vec::new(), vec![switch(on, t)], t)
-        .label(&format!("Hold to record, {}", if on { "on" } else { "off" }))
+        .label(&format!(
+            "Hold to record, {}",
+            if on { "on" } else { "off" }
+        ))
         .press(t.bg_hover)
         .tap(move |_, cx| {
             set(cx, |prefs| prefs.hold_to_record = !on);

@@ -106,7 +106,10 @@ impl MicChoice {
 
     /// Listens on `name`, or the system default when `None`, from the next audio frame.
     pub fn pick(&self, name: Option<String>) {
-        *self.name.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = name;
+        *self
+            .name
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = name;
         self.changed.store(true, Ordering::Relaxed);
     }
 
@@ -346,7 +349,9 @@ fn own_streams() -> Vec<u64> {
     let clients: Vec<String> = pactl(&["list", "clients"])
         .unwrap_or_default()
         .iter()
-        .filter(|client| client["properties"]["application.process.id"].as_str() == Some(pid.as_str()))
+        .filter(|client| {
+            client["properties"]["application.process.id"].as_str() == Some(pid.as_str())
+        })
         .filter_map(|client| client["index"].as_u64())
         .map(|index| index.to_string())
         .collect();
@@ -355,7 +360,10 @@ fn own_streams() -> Vec<u64> {
         .iter()
         .filter(|stream| {
             let client = &stream["client"];
-            let client = client.as_str().map(str::to_owned).or_else(|| client.as_u64().map(|c| c.to_string()));
+            let client = client
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| client.as_u64().map(|c| c.to_string()));
             client.is_some_and(|client| clients.contains(&client))
         })
         .filter_map(|stream| stream["index"].as_u64())
@@ -369,7 +377,9 @@ fn own_streams() -> Vec<u64> {
 fn open_on_source(source: &str) -> Result<Microphone> {
     /// One stream opens at a time, so each knows which new stream is its own.
     static OPENING: Mutex<()> = Mutex::new(());
-    let _one = OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = OPENING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before = own_streams();
     let microphone = open_microphone(None)?;
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -386,7 +396,10 @@ fn open_on_source(source: &str) -> Result<Microphone> {
                     .stderr(std::process::Stdio::null())
                     .status()
                     .is_ok_and(|status| status.success());
-                ensure!(moved, "Patchwork couldn't switch to that microphone. Pick another one.");
+                ensure!(
+                    moved,
+                    "Patchwork couldn't switch to that microphone. Pick another one."
+                );
             }
             return Ok(microphone);
         }
@@ -429,7 +442,9 @@ static METER: Mutex<Option<Meter>> = Mutex::new(None);
 /// The first call starts listening on a background thread, which stops by itself once the level
 /// goes unasked for a second, so a menu can call this on every frame it shows a meter.
 pub(crate) fn input_level(name: Option<&str>) -> f32 {
-    let mut meter = METER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut meter = METER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let stale = meter
         .as_ref()
         .is_none_or(|m| m.done.load(Ordering::Relaxed) || m.name.as_deref() != name);
@@ -463,7 +478,10 @@ pub(crate) fn input_level(name: Option<&str>) -> f32 {
     let Some(meter) = meter.as_ref() else {
         return 0.;
     };
-    *meter.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+    *meter
+        .asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
     f32::from_bits(meter.level.load(Ordering::Relaxed))
 }
 
@@ -475,9 +493,7 @@ fn run_meter(name: Option<&str>, level: &AtomicU32, asked: &Mutex<Instant>, done
     let mut samples = vec![0.; RATE as usize / 40];
     let mut shown = 0.;
     loop {
-        let idle = asked
-            .lock()
-            .map_or(true, |at| at.elapsed() > METER_IDLE);
+        let idle = asked.lock().map_or(true, |at| at.elapsed() > METER_IDLE);
         if idle || done.load(Ordering::Relaxed) {
             return;
         }
@@ -489,7 +505,11 @@ fn run_meter(name: Option<&str>, level: &AtomicU32, asked: &Mutex<Instant>, done
         }
         let now = self::level(&samples);
         // Rise at once, fall back gently, as a level meter does.
-        shown = if now > shown { now } else { shown * 0.8 + now * 0.2 };
+        shown = if now > shown {
+            now
+        } else {
+            shown * 0.8 + now * 0.2
+        };
         level.store(f32::to_bits(shown), Ordering::Relaxed);
     }
 }
@@ -505,16 +525,20 @@ static INPUTS: Mutex<(Option<Instant>, Vec<String>)> = Mutex::new((None, Vec::ne
 /// Asking the system can take a moment, so the list is looked up again on a background thread
 /// once it is a few seconds old, and this returns at once with what is known.
 pub(crate) fn inputs() -> Vec<String> {
-    let mut known = INPUTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut known = INPUTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if known.0.is_none_or(|at| at.elapsed() > INPUTS_FRESH) {
         known.0 = Some(Instant::now());
-        let _ = thread::Builder::new().name("voice-inputs".into()).spawn(|| {
-            let found = microphone_names();
-            INPUTS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .1 = found;
-        });
+        let _ = thread::Builder::new()
+            .name("voice-inputs".into())
+            .spawn(|| {
+                let found = microphone_names();
+                INPUTS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .1 = found;
+            });
     }
     known.1.clone()
 }
@@ -901,8 +925,7 @@ impl Worker {
                     }
                     Ok(())
                 })?;
-            let outcome =
-                self.play_queue(&player, playback, listening.is_some().then_some(&heard));
+            let outcome = self.play_queue(&player, playback, listening.is_some().then_some(&heard));
             done.store(true, Ordering::Relaxed);
             outcome?;
             synthesis

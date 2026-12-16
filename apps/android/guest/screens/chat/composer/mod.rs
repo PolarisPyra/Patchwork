@@ -87,7 +87,8 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let talking = state.talk.is_some();
     let typed = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
     let (placeholder, italic_hint) = talk::line(state, cx).unwrap_or_else(|| {
-        let words = talk::dictate_placeholder(state).unwrap_or_else(|| placeholder_for(state, busy));
+        let words =
+            talk::dictate_placeholder(state).unwrap_or_else(|| placeholder_for(state, busy));
         (words.to_owned(), false)
     });
     let field = input(&state.draft, state.seq)

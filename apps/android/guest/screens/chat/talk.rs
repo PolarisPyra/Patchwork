@@ -46,7 +46,10 @@ pub(crate) enum Talk {
 
 /// What a live conversation keeps beside its turn: holding the microphone, and the chimes.
 #[derive(Debug, Default)]
-#[expect(clippy::struct_excessive_bools, reason = "independent switches of one call")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one call"
+)]
 pub(crate) struct Live {
     /// Whether the call hears the person only while they hold the microphone.
     pub(crate) hold: bool,
@@ -339,7 +342,8 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             } else {
                 take_ready_sentences(&full, 0)
             };
-            if (finished || ready.is_some()) && std::mem::take(&mut shell.screens.chat.live.voiced) {
+            if (finished || ready.is_some()) && std::mem::take(&mut shell.screens.chat.live.voiced)
+            {
                 // The reply's words take over from what the agent was doing.
                 call("speak_stop", "");
             }
@@ -437,7 +441,13 @@ pub(super) fn word(state: &mut State, word: &str, cx: &App) {
     if word.is_empty() {
         return;
     }
-    let Some(reply) = Session::get(cx).messages.list.iter().rev().find(|m| m.id == *reply_id) else {
+    let Some(reply) = Session::get(cx)
+        .messages
+        .list
+        .iter()
+        .rev()
+        .find(|m| m.id == *reply_id)
+    else {
         return;
     };
     let full = prose(reply);
@@ -726,7 +736,11 @@ pub(super) fn mic_button(state: &State, disc: f32, glyph: f32, cx: &App) -> Opti
         tap_mic(talk, disc, glyph, cx)
     };
     // The picker's switches: Hold to record, then Speak replies.
-    let switches = format!("{}{}", u8::from(state.live.hold), u8::from(!state.live.quiet));
+    let switches = format!(
+        "{}{}",
+        u8::from(state.live.hold),
+        u8::from(!state.live.quiet)
+    );
     let picker = row()
         .with_key("call-mic-picker")
         .w(PICKER_W)
@@ -738,7 +752,13 @@ pub(super) fn mic_button(state: &State, disc: f32, glyph: f32, cx: &App) -> Opti
             haptic(Haptic::VirtualKey, cx);
             call("mic_picker", &switches);
         });
-    Some(row().with_key("call-mic-group").align("center").with_child(mic).with_child(picker))
+    Some(
+        row()
+            .with_key("call-mic-group")
+            .align("center")
+            .with_child(mic)
+            .with_child(picker),
+    )
 }
 
 /// The microphone that a tap turns off and on, or that speaks over the agent.
@@ -895,9 +915,16 @@ fn doing(name: &str) -> &'static str {
     match name {
         "Bash" | "BashOutput" | "Shell" | "run_command" => "Running a command",
         "Read" | "NotebookRead" | "view_file" => "Reading files",
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "write_to_file" | "replace_file_content"
+        "Edit"
+        | "Write"
+        | "MultiEdit"
+        | "NotebookEdit"
+        | "write_to_file"
+        | "replace_file_content"
         | "multi_replace_file_content" => "Making changes",
-        "Grep" | "Glob" | "LS" | "grep_search" | "find_by_name" | "list_dir" => "Searching the code",
+        "Grep" | "Glob" | "LS" | "grep_search" | "find_by_name" | "list_dir" => {
+            "Searching the code"
+        }
         "WebSearch" | "WebFetch" | "search_web" | "read_url_content" => "Looking on the web",
         "Task" | "Agent" => "Handing part of this to a helper",
         "Skill" => "Loading a skill",
@@ -1006,7 +1033,8 @@ fn part_prose(text: &str) -> String {
             Event::End(TagEnd::CodeBlock) => code = false,
             Event::Text(s) | Event::Code(s) if !code => out.push_str(&s),
             Event::SoftBreak => out.push(' '),
-            Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
+            Event::HardBreak
+            | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
                 out.push('\n');
             }
             _ => {}

@@ -47,9 +47,13 @@ impl Pack {
     pub(crate) fn installed(self) -> bool {
         self.path().is_ok_and(|p| {
             if self == Self::Whisper {
-                return ["base-tokens.txt", "base-encoder.int8.onnx", "base-decoder.int8.onnx"]
-                    .iter()
-                    .all(|f| p.join(f).is_file());
+                return [
+                    "base-tokens.txt",
+                    "base-encoder.int8.onnx",
+                    "base-decoder.int8.onnx",
+                ]
+                .iter()
+                .all(|f| p.join(f).is_file());
             }
             p.join("tokens.txt").is_file()
                 && match self {

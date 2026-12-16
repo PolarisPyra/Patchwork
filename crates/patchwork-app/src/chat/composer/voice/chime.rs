@@ -53,21 +53,57 @@ impl Chime {
         const FS4: f32 = 369.99;
         match self {
             Self::Start => &[
-                Note { pitch: D5, at: 0., fade: 0.16 },
-                Note { pitch: A5, at: 0.09, fade: 0.22 },
+                Note {
+                    pitch: D5,
+                    at: 0.,
+                    fade: 0.16,
+                },
+                Note {
+                    pitch: A5,
+                    at: 0.09,
+                    fade: 0.22,
+                },
             ],
             Self::End => &[
-                Note { pitch: A5, at: 0., fade: 0.16 },
-                Note { pitch: D5, at: 0.09, fade: 0.22 },
+                Note {
+                    pitch: A5,
+                    at: 0.,
+                    fade: 0.16,
+                },
+                Note {
+                    pitch: D5,
+                    at: 0.09,
+                    fade: 0.22,
+                },
             ],
             Self::Lost => &[
-                Note { pitch: A4, at: 0., fade: 0.2 },
-                Note { pitch: FS4, at: 0.15, fade: 0.3 },
+                Note {
+                    pitch: A4,
+                    at: 0.,
+                    fade: 0.2,
+                },
+                Note {
+                    pitch: FS4,
+                    at: 0.15,
+                    fade: 0.3,
+                },
             ],
             Self::Approval => &[
-                Note { pitch: G5, at: 0., fade: 0.1 },
-                Note { pitch: G5, at: 0.11, fade: 0.1 },
-                Note { pitch: C6, at: 0.22, fade: 0.2 },
+                Note {
+                    pitch: G5,
+                    at: 0.,
+                    fade: 0.1,
+                },
+                Note {
+                    pitch: G5,
+                    at: 0.11,
+                    fade: 0.1,
+                },
+                Note {
+                    pitch: C6,
+                    at: 0.22,
+                    fade: 0.2,
+                },
             ],
         }
     }
@@ -82,7 +118,10 @@ impl Chime {
             reason = "a sound about a second long"
         )]
         let count = (length * RATE as f32) as usize;
-        #[expect(clippy::cast_precision_loss, reason = "sample indices stay far below 2^24")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sample indices stay far below 2^24"
+        )]
         let seconds = |i: usize| i as f32 / RATE as f32;
         (0..count)
             .map(|i| {
@@ -96,8 +135,12 @@ impl Chime {
                         let fade = (-t / note.fade).exp();
                         // A bell: the pitch with a little of its octave and twelfth above it.
                         let tone = (TAU * note.pitch * t).sin()
-                            + 0.3 * (TAU * note.pitch * 2. * t).sin() * (-t / (note.fade * 0.5)).exp()
-                            + 0.1 * (TAU * note.pitch * 3. * t).sin() * (-t / (note.fade * 0.3)).exp();
+                            + 0.3
+                                * (TAU * note.pitch * 2. * t).sin()
+                                * (-t / (note.fade * 0.5)).exp()
+                            + 0.1
+                                * (TAU * note.pitch * 3. * t).sin()
+                                * (-t / (note.fade * 0.3)).exp();
                         tone * swell * fade * PEAK / 1.4
                     })
                     .sum::<f32>()
@@ -143,7 +186,10 @@ mod tests {
         for chime in [Chime::Start, Chime::End, Chime::Lost, Chime::Approval] {
             let samples = chime.samples();
             let loudest = samples.iter().fold(0_f32, |m, s| m.max(s.abs()));
-            assert!(loudest > 0.05 && loudest < 1., "{chime:?} peaks at {loudest}");
+            assert!(
+                loudest > 0.05 && loudest < 1.,
+                "{chime:?} peaks at {loudest}"
+            );
             let last = samples.last().copied().unwrap_or_default().abs();
             assert!(last < 0.01, "{chime:?} ends at {last}");
         }

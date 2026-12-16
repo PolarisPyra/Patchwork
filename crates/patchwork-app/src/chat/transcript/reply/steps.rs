@@ -47,7 +47,8 @@ pub(super) fn reply_step(
     match &step {
         Step::Text(text) => {
             #[cfg(feature = "voice")]
-            if let Some(spoken) = spoken_part(w, m, text.get(part.clone()).unwrap_or_default(), t, cx)
+            if let Some(spoken) =
+                spoken_part(w, m, text.get(part.clone()).unwrap_or_default(), t, cx)
             {
                 return div()
                     .when(part.start == 0, gpui::Styled::pt_0p5)
@@ -119,7 +120,9 @@ fn spoken_part(w: &Workspace, m: &Message, source: &str, t: &Theme, cx: &gpui::A
             .collect(),
         _ => Vec::new(),
     };
-    Some(crate::chat::composer::voice::spoken_text(text, lit, &fading, t))
+    Some(crate::chat::composer::voice::spoken_text(
+        text, lit, &fading, t,
+    ))
 }
 
 pub(super) fn work_group_key(m: &Message, entries: &[Entry]) -> String {

@@ -34,7 +34,8 @@ impl Composer {
             return self.call_controls(t, cx);
         }
         let dictating = self.voice.as_ref().is_some_and(|v| v.dictate);
-        let split = (self.voice.is_none() || dictating).then(|| self.dictate_split(dictating, t, cx));
+        let split =
+            (self.voice.is_none() || dictating).then(|| self.dictate_split(dictating, t, cx));
         let split = match split {
             Some(split) if dictating => return split,
             split => split,
@@ -204,7 +205,10 @@ impl Composer {
                     ),
             )
             // Draw again next frame while the menu is open, so the bar follows the voice.
-            .child(gpui::canvas(|_, window, _| window.request_animation_frame(), |_, (), _, _| {}));
+            .child(gpui::canvas(
+                |_, window, _| window.request_animation_frame(),
+                |_, (), _, _| {},
+            ));
         let microphones = options.into_iter().enumerate().map(|(i, (name, label))| {
             let picked = name == chosen;
             menu_row(("dictate-microphone", i), label, picked, t).on_click(cx.listener(
@@ -327,12 +331,9 @@ fn menu_row(
         .cursor_pointer()
         .hover(|row| row.bg(t.bg_hover))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
-        .child(
-            div()
-                .flex_none()
-                .w(px(14.))
-                .when(picked, |slot| slot.child(patchwork_ui::icons::icon(IconName::Check, 14.))),
-        )
+        .child(div().flex_none().w(px(14.)).when(picked, |slot| {
+            slot.child(patchwork_ui::icons::icon(IconName::Check, 14.))
+        }))
 }
 
 /// The languages dictation can listen for, by code.
@@ -578,15 +579,19 @@ impl Composer {
             let n = v.levels.len();
             [v.levels[n - 5], v.levels[n - 3], v.levels[n - 1]]
         });
-        let dots = div().flex().flex_none().items_center().gap_0p5().children(
-            levels.into_iter().map(|level| {
-                div()
-                    .size_1()
-                    .rounded_full()
-                    .bg(t.accent)
-                    .opacity(0.45 + 0.55 * level.clamp(0., 1.))
-            }),
-        );
+        let dots =
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_0p5()
+                .children(levels.into_iter().map(|level| {
+                    div()
+                        .size_1()
+                        .rounded_full()
+                        .bg(t.accent)
+                        .opacity(0.45 + 0.55 * level.clamp(0., 1.))
+                }));
         let label = "End call";
         let tip = if connected {
             "End call (Esc)"
@@ -724,11 +729,11 @@ impl Composer {
                     .fold(menu.min_w(px(200.)), PopupMenu::item)
                     .item({
                         let composer = composer.clone();
-                        PopupMenuItem::new("Hold to record")
-                            .checked(hold)
-                            .on_click(move |_, _, cx| {
+                        PopupMenuItem::new("Hold to record").checked(hold).on_click(
+                            move |_, _, cx| {
                                 let _ = composer.update(cx, Composer::toggle_hold_to_record);
-                            })
+                            },
+                        )
                     })
                     .item({
                         let composer = composer.clone();

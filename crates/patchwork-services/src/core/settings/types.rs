@@ -601,7 +601,10 @@ impl TokenSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-#[expect(clippy::struct_excessive_bools, reason = "each is its own switch in Settings > Voice")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is its own switch in Settings > Voice"
+)]
 pub struct VoiceSettings {
     pub reply: ReplyVoice,
     pub speed: u16,
