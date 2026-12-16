@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.61] - 2026-12-16
+
+## What's Changed
+* feat(app): stay resident with a tray icon, hand relaunches to the running window by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/743
+* chore: ignore Python bytecode caches by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/744
+* fix(ui): let toasts with actions fade on their own by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/746
+* fix(ui): place button tooltips below the button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/747
+* feat(voice): run live voice and dictation in the composer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/745
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.60...26.12.61
+
 ## [26.12.60] - 2026-12-15
 
 ## What's Changed
