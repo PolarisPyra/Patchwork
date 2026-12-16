@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.63] - 2026-12-16
+
+## What's Changed
+* chore(deps): bump the cargo-minor-patch group across 1 directory with 10 updates by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/748
+* chore(deps): bump gradle-wrapper from 9.9.3 to 9.9.4 in /apps/android in the gradle group by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/725
+* chore(deps): bump the actions group across 1 directory with 4 updates by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/724
+* feat: open chat files in canvas and edit Markdown by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/751
+* fix: isolate title bar clicks and center the About dialog by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/752
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.62...26.12.63
+
 ## [26.12.62] - 2026-12-16
 
 ## What's Changed
