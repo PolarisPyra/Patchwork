@@ -125,6 +125,7 @@ pub(super) const PAGES: &[Page] = &[
             "Muted",
         ],
     },
+    #[cfg(feature = "voice")]
     Page {
         id: "voice",
         group: "App",

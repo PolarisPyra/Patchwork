@@ -10,6 +10,10 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+default = ["voice"]
+voice = ["patchwork-app/voice"]
+
 [dependencies]
 patchwork-app.workspace = true
 mimalloc = { workspace = true, default-features = true }

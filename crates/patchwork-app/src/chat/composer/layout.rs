@@ -296,6 +296,7 @@ impl Composer {
         } else {
             None
         };
+        #[cfg(feature = "voice")]
         let voice = if self.is_live_voice() {
             None
         } else {
@@ -308,6 +309,8 @@ impl Composer {
                     .map(|_| self.offer_bubble(&t, cx)),
             }
         };
+        #[cfg(not(feature = "voice"))]
+        let voice: Option<gpui::AnyElement> = None;
         let card_radius = radius_xl();
         let draft_size = fs_lg();
         let line = line_height(draft_size);
@@ -412,6 +415,7 @@ impl Composer {
                     return cx.stop_propagation();
                 }
                 if keys.key == "escape" {
+                    #[cfg(feature = "voice")]
                     if this.end_voice(cx) {
                         return cx.stop_propagation();
                     }

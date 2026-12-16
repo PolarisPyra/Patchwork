@@ -24,7 +24,7 @@ pub(super) struct Step {
     pub(super) subtitle: &'static str,
 }
 
-pub(super) const STEPS: [Step; 5] = [
+pub(super) const STEPS: &[Step] = &[
     Step {
         label: "Agent",
         title: "Connect your coding agents",
@@ -40,6 +40,7 @@ pub(super) const STEPS: [Step; 5] = [
         title: "Set up your projects",
         subtitle: "Choose where Patchwork should work. You can add and manage projects later.",
     },
+    #[cfg(feature = "voice")]
     Step {
         label: "Voice",
         title: "Download voice packs",
@@ -56,6 +57,7 @@ pub(super) const IMPORTS_STEP: usize = 1;
 
 pub(super) const PROJECTS_STEP: usize = 2;
 
+#[cfg(feature = "voice")]
 pub(super) const VOICE_STEP: usize = 3;
 
 pub(super) const LAST_STEP: usize = STEPS.len() - 1;
@@ -143,11 +145,17 @@ pub struct Onboarding {
     /// none.
     pub(super) runs_on: Vec<FocusHandle>,
     pub(super) scroll: ScrollHandle,
+    #[cfg(feature = "voice")]
     pub(super) voice_task: Option<gpui::Task<()>>,
+    #[cfg(feature = "voice")]
     pub(super) voice_status: String,
+    #[cfg(feature = "voice")]
     pub(super) voice_error: Option<String>,
+    #[cfg(feature = "voice")]
     pub(super) voice_run: super::voice_step::VoiceRun,
+    #[cfg(feature = "voice")]
     pub(super) voice_level: f32,
+    #[cfg(feature = "voice")]
     pub(super) voice_heard: Option<String>,
     /// Changes and Enter in the project name field.
     _name_typed: Subscription,
@@ -199,11 +207,17 @@ impl Onboarding {
             hosts: None,
             runs_on: vec![cx.focus_handle(), cx.focus_handle()],
             scroll: ScrollHandle::new(),
+            #[cfg(feature = "voice")]
             voice_task: None,
+            #[cfg(feature = "voice")]
             voice_status: String::new(),
+            #[cfg(feature = "voice")]
             voice_error: None,
+            #[cfg(feature = "voice")]
             voice_run: super::voice_step::VoiceRun::Download,
+            #[cfg(feature = "voice")]
             voice_level: 0.,
+            #[cfg(feature = "voice")]
             voice_heard: None,
             _name_typed: name_typed,
         };
@@ -238,10 +252,13 @@ impl Onboarding {
     }
 
     pub(super) fn can_continue(&self) -> bool {
+        #[cfg(feature = "voice")]
+        if self.step == VOICE_STEP && self.downloading_voice() {
+            return false;
+        }
         !self.saving
             && (self.step != 0 || self.agents.as_ref().is_some_and(|a| !a.is_empty()))
             && (self.step != IMPORTS_STEP || !self.scanning())
-            && (self.step != VOICE_STEP || !self.downloading_voice())
     }
 
     pub(super) fn go_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

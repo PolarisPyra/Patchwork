@@ -57,7 +57,10 @@ impl Composer {
         ) else {
             return;
         };
+        #[cfg(feature = "voice")]
         self.send_with_voice(text, intent == SendIntent::Queue, working, window, cx);
+        #[cfg(not(feature = "voice"))]
+        self.dispatch(text, intent == SendIntent::Queue, window, cx);
     }
 
     pub(super) fn dispatch(

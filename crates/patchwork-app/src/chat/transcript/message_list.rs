@@ -482,6 +482,7 @@ pub fn transcript(
         .collect();
     let theme = *t;
     let list = w.transcript.list.clone();
+    let drag_scroll = w.transcript.drag_scroll.layer(list.clone());
     let render = cx.processor(move |w, i: usize, _, cx| match pane {
         None => transcript_row(w, i, &before, busy, &theme, cx),
         Some(pane) => w
@@ -551,6 +552,7 @@ pub fn transcript(
                         .pr(room)
                         .child(rows)
                         .child(measure)
+                        .child(drag_scroll)
                         // The whole chat, which Ctrl+A selects.
                         .child(patchwork_ui::text::selection::whole_chat()),
                 )

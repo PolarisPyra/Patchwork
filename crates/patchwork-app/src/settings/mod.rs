@@ -12,6 +12,7 @@ mod nav;
 pub(crate) mod nav_motion;
 mod pages;
 mod chat;
+#[cfg(feature = "voice")]
 mod voice;
 mod costs;
 mod devices;

@@ -61,7 +61,7 @@ pub fn radius_xl() -> f32 {
 }
 
 /// The font families the app comes with, and its sizes, from `theme.css`'s `:root`.
-pub const FONT_UI: &str = ".SystemUIFont";
+pub const FONT_UI: &str = "Allo";
 pub const FONT_MONO: &str = "JetBrains Mono";
 pub(crate) const RADIUS_SM: f32 = 4.;
 pub(crate) const RADIUS: f32 = 6.;
@@ -127,5 +127,7 @@ pub fn line_height(size: f32) -> f32 {
 /// their width instead of shifting with each digit.
 #[must_use]
 pub fn tabular_figures() -> FontFeatures {
-    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+    static TNUM: std::sync::OnceLock<FontFeatures> = std::sync::OnceLock::new();
+    TNUM.get_or_init(|| serde_json::from_str(r#"{"tnum":1}"#).unwrap_or_default())
+        .clone()
 }

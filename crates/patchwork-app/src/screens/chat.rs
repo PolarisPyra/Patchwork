@@ -138,6 +138,7 @@ impl Workspace {
             ChatEvent::StopTask(task_id) => self.stop_background_task(task_id.clone(), cx),
             ChatEvent::RunAgain(tool_id) => self.run_cut_off_again_by_id(tool_id, cx),
             ChatEvent::DismissStopped => self.dismiss_all_cut_off(cx),
+            #[cfg(feature = "voice")]
             ChatEvent::VoiceChanged => cx.notify(),
         }
     }

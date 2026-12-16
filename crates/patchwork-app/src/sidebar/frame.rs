@@ -15,6 +15,7 @@ use crate::sidebar::{Sidebar, SidebarEvent, View};
 pub(crate) fn render(
     w: &mut Sidebar,
     view: View,
+    window: &mut gpui::Window,
     cx: &mut Context<Sidebar>,
 ) -> impl IntoElement + use<> {
     let t = *theme(cx);
@@ -109,7 +110,7 @@ pub(crate) fn render(
             )
         })
         .child(body)
-        .children(w.host.usage(cx))
+        .children(w.host.usage(window, cx))
 }
 
 /// A quiet row in place of an empty list.

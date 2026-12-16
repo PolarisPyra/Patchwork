@@ -18,6 +18,8 @@ impl Workspace {
 
     /// Closes the Usage popover without taking the keys, for when they are going somewhere else.
     pub fn dismiss_usage(&mut self, cx: &mut Context<Self>) {
-        self.usage.update(cx, crate::usage::Usage::dismiss);
+        if let Some(usage) = &self.usage {
+            usage.update(cx, crate::usage::Usage::dismiss);
+        }
     }
 }

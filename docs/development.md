@@ -33,6 +33,19 @@ rebuild only what changed.
   in debug builds, icons are read from disk, so an edited icon shows on the next launch. `IconName`
   implements gpui-component's `IconNamed`, so a kit button takes one as `.icon(IconName::X)`.
 
+## Build the compact Linux desktop
+
+Run `./scripts/build-compact.sh` or `just build-compact`. The script builds
+`target/compact/patchwork` and fails if the executable reaches 60,000,000 bytes.
+It uses the size-optimized Cargo profile and skips the offline voice engine,
+including dictation, voice conversations and read-aloud. The executable runs
+directly without unpacking on startup. Existing voice preferences and downloaded
+models remain available to the default build.
+
+Use `cargo build --release -p patchwork` for the full desktop with voice.
+On GNU/Linux with glibc 2.36 or newer and a compatible linker, setting
+`PATCHWORK_RELR=1` also packs relative relocations.
+
 ## Build the AppImage
 
 ```sh

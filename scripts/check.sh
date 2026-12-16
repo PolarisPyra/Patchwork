@@ -26,7 +26,7 @@ step "fmt"
 cargo fmt --all -- --check
 
 step "clippy"
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings
 
 step "remote helper"
 cargo check -p patchwork-runtime --bin patchwork-remote

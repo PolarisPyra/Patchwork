@@ -17,6 +17,15 @@ use std::path::PathBuf;
 fn main() -> Result<(), Box<dyn Error>> {
     // Without one of these, cargo runs this again whenever any file of the crate changes.
     println!("cargo:rerun-if-changed=build.rs");
+    // Keep portable packages compatible with older glibc. Native builds may opt
+    // into RELR on systems with glibc 2.36+ and a compatible linker.
+    if env::var("CARGO_CFG_TARGET_OS")? == "linux" && env::var("CARGO_CFG_TARGET_ENV")? == "gnu" {
+        println!("cargo:rustc-link-arg=-Wl,-O1,--as-needed");
+        println!("cargo:rerun-if-env-changed=PATCHWORK_RELR");
+        if env::var("PATCHWORK_RELR").as_deref() == Ok("1") {
+            println!("cargo:rustc-link-arg=-Wl,-z,pack-relative-relocs");
+        }
+    }
     if env::var("CARGO_CFG_TARGET_OS")? != "windows" {
         return Ok(());
     }

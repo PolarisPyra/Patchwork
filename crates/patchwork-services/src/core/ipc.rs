@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -12,6 +12,8 @@ use crate::core::Error;
 pub(crate) const RELAY_FILE: &str = "mcp-relay.json";
 
 static RELAY_READY: AtomicBool = AtomicBool::new(false);
+/// Set once the relay listens, or has failed to start.
+static RELAY_SETTLED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 static ENDPOINT: OnceLock<Value> = OnceLock::new();
 static HANDLERS: OnceLock<Handlers> = OnceLock::new();
 static DROPPED_CLIENTS: AtomicU64 = AtomicU64::new(0);
@@ -60,12 +62,79 @@ pub(crate) fn install(handlers: Handlers) {
     let _ = HANDLERS.set(handlers);
 }
 
-pub(crate) fn start() {
+pub(crate) fn start(owns_data: bool) {
     std::thread::spawn(|| {
         if let Err(e) = serve() {
             log::warn!(error:% = e; "MCP relay for the CLIs did not start: {{error}}");
+            settle_relay();
         }
     });
+    #[cfg(unix)]
+    if owns_data {
+        let data_dir = crate::core::system::dirs().data.clone();
+        let _ = std::thread::Builder::new()
+            .name("wake-socket".into())
+            .spawn(move || {
+                if let Err(e) = serve_wake_socket(&data_dir) {
+                    log::warn!(error:% = e; "fast wake socket did not start: {{error}}");
+                }
+            });
+    }
+    #[cfg(not(unix))]
+    let _ = owns_data;
+}
+
+#[cfg(unix)]
+fn serve_wake_socket(data_dir: &std::path::Path) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let path = data_dir.join(crate::core::system::processes::instance::WAKE_SOCKET);
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    let listener = UnixListener::bind(&path).map_err(|e| e.to_string())?;
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let expected_app = crate::core::system::processes::instance::identity();
+    let timeout = Duration::from_millis(200);
+    for mut stream in listener.incoming().flatten() {
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+        let mut line = String::new();
+        let read = std::io::Read::take(&mut BufReader::new(&stream), 4096).read_line(&mut line);
+        if read.is_err() || !line.ends_with('\n') {
+            continue;
+        }
+        if line.trim_end_matches('\n').strip_prefix("raise ") != Some(expected_app.as_str()) {
+            let _ = writeln!(stream, "wrong-app");
+            continue;
+        }
+        if let Some(handlers) = HANDLERS.get() {
+            (handlers.raise)();
+            let _ = writeln!(stream, "raised");
+        }
+    }
+    Ok(())
+}
+
+fn settle_relay() {
+    let (settled, changed) = &RELAY_SETTLED;
+    *settled.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    changed.notify_all();
+}
+
+/// Blocks until the relay listens or has failed to start, for at most `limit`.
+///
+/// An agent started before then gets neither Patchwork's MCP server nor its permission hooks.
+pub(crate) fn wait_for_relay(limit: Duration) {
+    let (settled, changed) = &RELAY_SETTLED;
+    let settled = settled.lock().unwrap_or_else(PoisonError::into_inner);
+    let (settled, _) = changed
+        .wait_timeout_while(settled, limit, |settled| !*settled)
+        .unwrap_or_else(PoisonError::into_inner);
+    if !*settled {
+        log::warn!("the MCP relay is slow to start, so agents start without it");
+    }
 }
 
 pub fn relay_file() -> Option<PathBuf> {
@@ -139,6 +208,7 @@ fn serve() -> Result<(), Error> {
         Ok(()) => RELAY_READY.store(true, Ordering::Relaxed),
         Err(e) => log::warn!(error:% = e; "MCP servers are not shared with the CLIs: {{error}}"),
     }
+    settle_relay();
     let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
         if open.fetch_add(1, Ordering::Relaxed) >= MAX_CLIENTS {

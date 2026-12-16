@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 chrono = { workspace = true, features = ["clock"] }
-gpui.workspace = true
+gpui = { workspace = true, default-features = true }
 log.workspace = true
 loom-android.workspace = true
 loom-core.workspace = true

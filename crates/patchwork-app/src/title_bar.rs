@@ -202,7 +202,13 @@ fn window_controls(
                         match button {
                             WindowButton::Minimize => window.minimize_window(),
                             WindowButton::Maximize => window.zoom_window(),
-                            WindowButton::Close => window.remove_window(),
+                            WindowButton::Close => {
+                                if crate::is_resident(cx) {
+                                    window.minimize_window();
+                                } else {
+                                    window.remove_window();
+                                }
+                            }
                         }
                     })
                 })
