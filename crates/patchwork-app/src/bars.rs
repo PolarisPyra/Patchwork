@@ -625,7 +625,11 @@ fn open_about(window: &mut Window, cx: &mut App) {
                     )
                     .child(row("Author").child(link("about-author", "PolarisPyra", AUTHOR_URL)))
                     .child(row("Source code").child(link("about-github", "GitHub", HELP_URL)))
-                    .child(row("Support").child(link("about-donate", "Donate on Ko-fi", DONATE_URL))),
+                    .child(row("Support").child(link(
+                        "about-donate",
+                        "Donate on Ko-fi",
+                        DONATE_URL,
+                    ))),
             )
     });
 }
