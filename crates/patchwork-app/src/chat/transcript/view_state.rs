@@ -9,6 +9,7 @@ use gpui::{App, Pixels, px};
 use lru::LruCache;
 use patchwork_ui::MeasuredList;
 
+use crate::chat::transcript::drag_scroll::DragScroll;
 use crate::chat::transcript::message_list::{Pieces, Row};
 use crate::chat::transcript::reply::checks::ChecksState;
 use crate::chat::transcript::turn_rail::RailState;
@@ -48,6 +49,8 @@ pub struct TranscriptView {
     pub checks: ChecksState,
     pub(crate) kept: LruCache<String, Kept>,
     pub(crate) keep_out: bool,
+    /// Scrolls the list while a selection is dragged past its edges.
+    pub(crate) drag_scroll: DragScroll,
 }
 
 pub(crate) struct Kept {
@@ -83,6 +86,7 @@ impl TranscriptView {
             checks: ChecksState::default(),
             kept: LruCache::new(KEPT),
             keep_out: false,
+            drag_scroll: DragScroll::default(),
         }
     }
 

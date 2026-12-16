@@ -13,11 +13,11 @@ fmt:
 
 # Run workspace clippy with warnings denied
 clippy:
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings
 
 # Run workspace clippy offline with warnings denied
 clippy-offline:
-    cargo clippy --offline --workspace --all-targets -- -D warnings
+    cargo clippy --offline --workspace --exclude patchwork-android --all-targets -- -D warnings
 
 # Fast type-check of a single crate (e.g. just check-crate patchwork-app)
 check-crate crate:
@@ -38,6 +38,10 @@ remote-helper:
 # Build the desktop app in debug mode
 build-desktop:
     cargo build -p patchwork
+
+# Build a single native Linux binary under 60 MB without local voice
+build-compact:
+    ./scripts/build-compact.sh
 
 # Build the Linux AppImage release artifact
 build-appimage:

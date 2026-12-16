@@ -49,7 +49,7 @@ pub trait SidebarHost {
     fn changes(&self, cx: &App) -> Option<AnyView>;
 
     /// The usage button at the sidebar's foot.
-    fn usage(&self, cx: &App) -> Option<AnyView>;
+    fn usage(&self, window: &mut Window, cx: &mut App) -> Option<AnyView>;
 
     /// Fills `menu`, the right-click menu of `row`, with what the row offers.
     ///

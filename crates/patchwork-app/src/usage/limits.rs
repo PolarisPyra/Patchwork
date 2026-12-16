@@ -50,7 +50,7 @@ pub struct Usage {
     pub(super) api_usable: bool,
     /// Whether a redraw in a second is already asked for, for a rate limit's wait.
     pub(super) ticking: bool,
-    _sign_ins: Option<FilesWatcher>,
+    sign_ins: Option<FilesWatcher>,
 }
 
 impl std::fmt::Debug for Usage {
@@ -68,33 +68,47 @@ impl Usage {
     /// The closed popover, which starts reading every shown agent's usage at once, so it opens
     /// on numbers already known rather than on agy's seconds-long `/usage` probe.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut usage = Self {
+        Self::follow_sign_ins(cx);
+        Self {
             open: false,
             entries: HashMap::new(),
             pending: HashSet::new(),
             up_to_date: None,
             api_usable: false,
             ticking: false,
-            _sign_ins: Self::follow_sign_ins(cx),
-        };
-        let shown = usage.shown_agents(cx);
-        usage.load(false, &shown, cx);
-        usage
+            sign_ins: None,
+        }
     }
 
     /// Reads an agent's usage again once its CLI signs in to another account or signs out.
-    fn follow_sign_ins(cx: &mut Context<Self>) -> Option<FilesWatcher> {
+    fn follow_sign_ins(cx: &mut Context<Self>) {
         let (sender, mut received) = futures::channel::mpsc::unbounded::<Vec<AgentKind>>();
         let core = Arc::clone(AppState::get(cx).core());
-        let watcher = FilesWatcher::start(&UsageCache::sign_in_files(), move |_| {
-            let changed = core.usage.follow_sign_ins();
-            if !changed.is_empty() {
-                let _ = sender.unbounded_send(changed);
-            }
-        })
-        .inspect_err(|e| log::warn!("couldn't watch CLI sign-ins: {e}"))
-        .ok()?;
+        // Register before reading usage so a sign-in during the initial probes
+        // is queued. Filesystem setup must not block workspace construction.
+        let registration = cx.background_spawn(async move {
+            FilesWatcher::start(&UsageCache::sign_in_files(), move |_| {
+                let changed = core.usage.follow_sign_ins();
+                if !changed.is_empty() {
+                    let _ = sender.unbounded_send(changed);
+                }
+            })
+            .inspect_err(|e| log::warn!("couldn't watch CLI sign-ins: {e}"))
+            .ok()
+        });
         cx.spawn(async move |this, cx| {
+            let watcher = registration.await;
+            if this
+                .update(cx, |this, cx| {
+                    this.sign_ins = watcher;
+                    let shown = this.shown_agents(cx);
+                    this.load(false, &shown, cx);
+                    cx.notify();
+                })
+                .is_err()
+            {
+                return;
+            }
             while let Some(changed) = received.next().await {
                 let reloaded = this.update(cx, |this, cx| {
                     let shown = this.shown_agents(cx);
@@ -111,7 +125,6 @@ impl Usage {
             }
         })
         .detach();
-        Some(watcher)
     }
 }
 

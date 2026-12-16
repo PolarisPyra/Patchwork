@@ -14,7 +14,7 @@ use crate::settings::general::app_icon_row;
 use patchwork_ui::{FONT_UI, theme};
 
 /// The family name that stands for the system's own font.
-const SYSTEM_FONT: &str = FONT_UI;
+const SYSTEM_FONT: &str = ".SystemUIFont";
 
 /// How tall a row of the kit's list is at its default size, so the menu's height counts rows.
 const ROW_H: f32 = 28.;

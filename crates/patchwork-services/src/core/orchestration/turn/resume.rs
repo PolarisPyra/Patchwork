@@ -7,6 +7,7 @@
 //! A goal the turn was pursuing, which the closing paused, is pursued again with it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::core::events::ChatEvent;
 use crate::core::orchestration::turn::start::TurnRequest;
@@ -14,6 +15,10 @@ use crate::core::orchestration::{self, goal};
 use crate::core::settings::ResumeAtLaunch;
 use crate::core::chats::{Goal, GoalStatus, MessageStatus, Role, Chat};
 use crate::core::{Error, Core};
+
+/// The longest a launch holds back resumed turns for the relay their agents connect to. It
+/// normally listens within milliseconds. Sweeping a crowded state folder can take longer.
+const RELAY_WAIT: Duration = Duration::from_secs(5);
 
 /// What the agent is told in place of a message from the user, after `why` its reply ended.
 ///
@@ -72,6 +77,7 @@ impl Core {
     pub fn resume_at_launch(self: &Arc<Self>) -> usize {
         match self.store.settings().resume_at_launch {
             ResumeAtLaunch::Always => {
+                crate::core::ipc::wait_for_relay(RELAY_WAIT);
                 self.resume_interrupted();
                 0
             }

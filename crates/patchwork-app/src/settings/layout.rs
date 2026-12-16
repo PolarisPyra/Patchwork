@@ -64,6 +64,7 @@ impl SettingsDialog {
             "appearance" => themes::appearance(self, window, cx),
             "shortcuts" => shortcuts::render(self, window, cx),
             "notifications" => notifications::render(self, cx),
+            #[cfg(feature = "voice")]
             "voice" => stack(super::voice::sections(self, window, cx)),
             "providers" => providers::render(self, window, cx),
             "permissions" => permissions::render(self, window, cx),

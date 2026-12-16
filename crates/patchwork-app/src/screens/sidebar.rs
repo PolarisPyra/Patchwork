@@ -41,8 +41,16 @@ impl SidebarHost for Host {
         Some(self.0.upgrade()?.read(cx).changes_view.clone().into())
     }
 
-    fn usage(&self, cx: &App) -> Option<AnyView> {
-        Some(self.0.upgrade()?.read(cx).usage.clone().into())
+    fn usage(&self, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let workspace = self.0.upgrade()?;
+        if let Some(view) = &workspace.read(cx).usage {
+            return Some(view.clone().into());
+        }
+        Some(workspace.update(cx, |w, cx| {
+            let view = Workspace::new_usage(window, cx);
+            w.usage = Some(view.clone());
+            view.into()
+        }))
     }
 
     fn row_menu(

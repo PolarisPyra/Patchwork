@@ -23,6 +23,7 @@ pub mod draft;
 pub mod plan;
 pub mod queued;
 pub mod workspace_row;
+#[cfg(feature = "voice")]
 pub(crate) mod voice;
 
 pub use draft::{Composer, Picks};

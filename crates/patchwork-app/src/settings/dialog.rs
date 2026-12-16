@@ -65,6 +65,7 @@ pub enum SettingsEvent {
 pub struct SettingsDialog {
     pub core: Arc<Core>,
     pub settings: Settings,
+    #[cfg(feature = "voice")]
     pub(super) voice: super::voice::Library,
     /// The page showing, by id.
     pub(super) section: &'static str,
@@ -148,6 +149,7 @@ impl SettingsDialog {
         }
         let mut dialog = Self {
             settings: core.settings(),
+            #[cfg(feature = "voice")]
             voice: super::voice::Library::new(),
             core,
             section: page,

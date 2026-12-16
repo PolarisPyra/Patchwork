@@ -40,6 +40,7 @@ pub use inputs::{select_box, switch};
 pub use rows::loading_row;
 pub use dialogs::prompt_dialog;
 pub use navigation::{activity_button, activity_count};
+pub use theme::component_theme::init_kit;
 pub use toasts::{Toast, ToastDismiss, init_toasts, push_toast, remove_toast, undo_toast};
 pub use popovers::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover, popover_card};
 pub use sheets::{modal_sheet, scrim};

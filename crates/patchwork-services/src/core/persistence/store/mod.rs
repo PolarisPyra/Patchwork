@@ -21,7 +21,7 @@ use crate::core::projects::Folder;
 use crate::core::settings::Settings;
 use crate::core::chats::Chat;
 
-pub(super) use codec::{dec, enc, err, from_json, json};
+pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
 pub(crate) use open::DB_FILE;
 
 #[derive(Debug)]

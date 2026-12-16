@@ -508,6 +508,7 @@ pub(super) const COMMANDS: &[Command] = &[
         false,
         NextTurn
     ),
+    #[cfg(feature = "voice")]
     cmd!(
         "chat.voice",
         "Chat",

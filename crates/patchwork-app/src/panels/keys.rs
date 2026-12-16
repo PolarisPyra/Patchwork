@@ -17,6 +17,17 @@ impl Workspace {
 
 /// `root` answering the window's keys and actions.
 pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    #[cfg(feature = "voice")]
+    let root = root.on_action(cx.listener(
+        |this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
+            if this.composer_shown() {
+                let composer = this.composer.clone();
+                window.defer(cx, move |window, cx| {
+                    composer.update(cx, |c, cx| c.toggle_voice(None, window, cx));
+                });
+            }
+        },
+    ));
     root
         // Any press lets go of the row the Delete key would act on; a click on a row picks it
         // again once the press is over.
@@ -40,6 +51,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         // Escape that nothing closed with it, such as a menu or a dialog, takes the focus off
         // whatever has it: the chat box, a field, a button. Tab brings the chat box back.
         .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+            #[cfg(feature = "voice")]
             if e.keystroke.key == "escape" && this.composer.read(cx).is_live_voice() {
                 let composer = this.composer.clone();
                 window.defer(cx, move |_, cx| {
@@ -50,6 +62,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 cx.stop_propagation();
                 return;
             }
+            #[cfg(feature = "voice")]
             if e.keystroke.key == "space"
                 && !e.keystroke.modifiers.modified()
                 && this.composer.read(cx).is_live_voice()
@@ -206,16 +219,6 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             cx.listener(|this, _: &patchwork_ui::actions::ChatOutline, window, cx| {
                 if !this.covered(cx) || this.dialogs.read(cx).chat_outline.is_some() {
                     this.toggle_chat_outline(window, cx);
-                }
-            }),
-        )
-        .on_action(
-            cx.listener(|this, _: &patchwork_ui::actions::ToggleVoice, window, cx| {
-                if this.composer_shown() {
-                    let composer = this.composer.clone();
-                    window.defer(cx, move |window, cx| {
-                        composer.update(cx, |c, cx| c.toggle_voice(None, window, cx));
-                    });
                 }
             }),
         )

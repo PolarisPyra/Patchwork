@@ -1,13 +1,16 @@
 //! The `chats`, `messages` and `folders` tables.
 
-use std::sync::Arc;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 
 use rusqlite::{Connection, Transaction, params};
 
 use super::{dec, enc, from_json, json};
+use super::store::decode_list;
 use crate::core::projects::Folder;
-use crate::core::chats::{Message, Chat, ToolCall};
+use crate::core::chats::{Chat, Message, Part, ToolCall};
+use crate::core::system::Locked;
 
 /// What tool calls returned, by message id and then call id.
 pub(super) type Outputs = HashMap<String, HashMap<String, String>>;
@@ -318,6 +321,16 @@ pub(super) fn load_folders(conn: &Connection) -> rusqlite::Result<Vec<Folder>> {
     Ok(folders)
 }
 
+fn optional_json<T: serde::de::DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    Ok(row
+        .get_ref(index)?
+        .as_str_or_null()?
+        .and_then(|text| serde_json::from_str(text).ok()))
+}
+
 pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
     let mut stmt = conn.prepare(
         "SELECT id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
@@ -337,19 +350,15 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
                 created_at: r.get(6)?,
                 access_mode: dec(r.get(7)?)?,
                 messages: vec![],
-                goal: r
-                    .get::<_, Option<String>>(8)?
-                    .and_then(|g| serde_json::from_str(&g).ok()),
+                goal: optional_json(r, 8)?,
                 position: r.get(9)?,
                 folder_id: r.get(10)?,
                 effort: r.get(11)?,
                 compact_window: None,
                 background: None,
                 archived_at: r.get(12)?,
-                parent: r
-                    .get::<_, Option<String>>(13)?
-                    .and_then(|p| serde_json::from_str(&p).ok()),
-                slash_commands: from_json(r.get(14)?),
+                parent: optional_json(r, 13)?,
+                slash_commands: from_json(r, 14)?,
                 imported_from: r.get(15)?,
                 context_pending: r.get(16)?,
                 role: r.get(17)?,
@@ -385,70 +394,130 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
             .and_then(|c| serde_json::from_str(c).ok())
             .unwrap_or_default();
     }
+    // Reserve capacity for the reader and renderer, with at most six temporary workers.
+    let workers = thread::available_parallelism().map_or(0, |n| n.get().saturating_sub(2).min(6));
+    load_messages(conn, &mut chats, workers)?;
+    Ok(chats)
+}
+
+struct Payload {
+    chat: usize,
+    position: usize,
+    tools: String,
+    parts: String,
+}
+
+type Contents = (Vec<ToolCall>, Vec<Part>);
+
+fn decode(tools: &str, parts: &str) -> Contents {
+    let mut calls: Vec<ToolCall> = decode_list(tools);
+    // Outputs are loaded separately when a chat opens.
+    for call in &mut calls {
+        call.output = None;
+    }
+    (calls, decode_list(parts))
+}
+
+fn decode_pending(jobs: &Mutex<mpsc::Receiver<Payload>>) -> Vec<(usize, usize, Contents)> {
+    let mut decoded = Vec::new();
+    loop {
+        // Release the queue before parsing so other workers can take the next row.
+        let job = jobs.locked().recv();
+        let Ok(job) = job else { break };
+        decoded.push((job.chat, job.position, decode(&job.tools, &job.parts)));
+    }
+    decoded
+}
+
+fn load_messages(conn: &Connection, chats: &mut [Chat], workers: usize) -> rusqlite::Result<()> {
+    // Below a page, copying and dispatching the strings costs more than decoding inline.
+    const PARALLEL_BYTES: usize = 4096;
     let mut stmt = conn.prepare(
-        "SELECT id, role, text, created_at, status, tools, plan, files, error, approvals,
+        "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
                 attachments, steer, finished_at, usage, queued, parts, cut_off, refusal, turn,
                 checks, cursor, review, via, background
-         FROM messages WHERE chat_id = ?1 ORDER BY position",
+         FROM messages ORDER BY chat_id, position",
     )?;
-    for t in &mut chats {
-        t.messages = stmt
-            .query_map([&t.id], |r| {
-                Ok(Message {
-                    id: r.get(0)?,
-                    role: dec(r.get(1)?)?,
-                    text: r.get(2)?,
-                    created_at: r.get(3)?,
-                    status: dec(r.get(4)?)?,
-                    tools: from_json(r.get(5)?),
-                    plan: from_json(r.get(6)?),
-                    files: from_json(r.get(7)?),
-                    error: r.get(8)?,
-                    approvals: from_json(r.get(9)?),
-                    attachments: from_json(r.get(10)?),
-                    steer: r.get(11)?,
-                    queued: r.get(14)?,
-                    // A task still live here was cut off by the app closing; recovery marks it
-                    // stopped.
-                    background: r
-                        .get::<_, Option<String>>(23)?
-                        .and_then(|j| serde_json::from_str(&j).ok())
-                        .unwrap_or_default(),
-                    finished_at: r.get(12)?,
-                    usage: r
-                        .get::<_, Option<String>>(13)?
-                        .and_then(|u| serde_json::from_str(&u).ok()),
-                    cut_off: r.get(16)?,
-                    refusal: r
-                        .get::<_, Option<String>>(17)?
-                        .and_then(|j| serde_json::from_str(&j).ok()),
-                    parts: from_json(r.get(15)?),
-                    turn: r
-                        .get::<_, Option<String>>(18)?
-                        .and_then(|j| serde_json::from_str(&j).ok()),
-                    checks: r
-                        .get::<_, Option<String>>(19)?
-                        .and_then(|j| serde_json::from_str(&j).ok()),
-                    cursor: r.get(20)?,
-                    review: r
-                        .get::<_, Option<String>>(21)?
-                        .and_then(|j| serde_json::from_str(&j).ok()),
-                    via: r
-                        .get::<_, Option<String>>(22)?
-                        .and_then(|j| serde_json::from_str(&j).ok()),
-                })
-            })?
-            .map(|m| {
-                m.map(|mut m| {
-                    // Outputs are most of a chat's size and only an opened chat shows them;
-                    // `load_outputs` reads them back when the chat is first used.
-                    m.tools.iter_mut().for_each(|tool| tool.output = None);
-                    Arc::new(m)
-                })
-            })
-            .collect::<rusqlite::Result<_>>()?;
-    }
-    Ok(chats)
+    // One SQLite cursor owns the snapshot. Only large JSON fields leave the reader.
+    let (send, recv) = mpsc::sync_channel::<Payload>(workers * 2);
+    let jobs = Mutex::new(recv);
+    thread::scope(|scope| {
+        let mut decoders = Vec::new();
+        let mut by_chat: HashMap<_, _> = chats
+            .iter_mut()
+            .enumerate()
+            .map(|(index, chat)| (chat.id.as_str(), (index, &mut chat.messages)))
+            .collect();
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let Some((chat, messages)) = by_chat.get_mut(r.get_ref(0)?.as_str()?) else {
+                continue;
+            };
+            let mut message = Message {
+                id: r.get(1)?,
+                role: dec(r.get(2)?)?,
+                text: r.get(3)?,
+                created_at: r.get(4)?,
+                status: dec(r.get(5)?)?,
+                tools: Vec::new(),
+                plan: from_json(r, 7)?,
+                files: from_json(r, 8)?,
+                error: r.get(9)?,
+                approvals: from_json(r, 10)?,
+                attachments: from_json(r, 11)?,
+                steer: r.get(12)?,
+                queued: r.get(15)?,
+                // A task still live here was cut off by the app closing; recovery marks it
+                // stopped.
+                background: optional_json(r, 24)?.unwrap_or_default(),
+                finished_at: r.get(13)?,
+                usage: optional_json(r, 14)?,
+                cut_off: r.get(17)?,
+                refusal: optional_json(r, 18)?,
+                parts: Vec::new(),
+                turn: optional_json(r, 19)?,
+                checks: optional_json(r, 20)?,
+                cursor: r.get(21)?,
+                review: optional_json(r, 22)?,
+                via: optional_json(r, 23)?,
+            };
+            let tools = r.get_ref(6)?.as_str()?;
+            let parts = r.get_ref(16)?.as_str()?;
+            let large = tools.len() + parts.len() >= PARALLEL_BYTES;
+            // Grow only as large rows arrive. On a full queue the reader helps decode.
+            if large
+                && decoders.len() < workers
+                && let Ok(worker) = thread::Builder::new()
+                    .name("decode-chat".into())
+                    .spawn_scoped(scope, || decode_pending(&jobs))
+            {
+                decoders.push(worker);
+            }
+            if !large
+                || decoders.is_empty()
+                || send
+                    .try_send(Payload {
+                        chat: *chat,
+                        position: messages.len(),
+                        tools: tools.to_owned(),
+                        parts: parts.to_owned(),
+                    })
+                    .is_err()
+            {
+                (message.tools, message.parts) = decode(tools, parts);
+            }
+            messages.push(Arc::new(message));
+        }
+        // Every row already has its final slot, regardless of which worker finishes first.
+        drop(send);
+        for decoder in decoders {
+            for (chat, position, payload) in decoder.join().expect("message decoder panicked") {
+                let message = Arc::make_mut(&mut chats[chat].messages[position]);
+                (message.tools, message.parts) = payload;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Fills in the tool outputs that `load_chats` left out of `chat`.
@@ -468,7 +537,7 @@ pub(super) fn read_outputs(conn: &Connection, chat_id: &str) -> rusqlite::Result
     )?;
     let mut outputs: Outputs = stmt
         .query_map([chat_id], |r| {
-            let tools: Vec<ToolCall> = from_json(r.get(1)?);
+            let tools: Vec<ToolCall> = from_json(r, 1)?;
             let outputs = tools
                 .into_iter()
                 .filter_map(|tool| Some((tool.id, tool.output?)))
@@ -503,4 +572,94 @@ pub(super) fn fill_outputs(chat: &mut Chat, mut saved: Outputs) {
             }
         }
     }
+}
+
+#[test]
+fn bulk_load_preserves_chat_and_message_order() -> Result<(), Box<dyn std::error::Error>> {
+    let mut conn = Connection::open_in_memory()?;
+    patchwork_storage::migrations::run(&mut conn)?;
+    conn.execute_batch(
+        r#"INSERT INTO chats (id, title, agent, created_at, position, access_mode) VALUES
+            ('b', 'First', 'codex', 1, 0, 'supervised'),
+            ('a', 'Second', 'codex', 2, 1, 'supervised'),
+            ('c', 'Empty', 'codex', 3, 2, 'supervised');
+        INSERT INTO messages (id, chat_id, position, role, text, created_at, status, tools, plan, files)
+        VALUES
+            ('late', 'b', 1, 'assistant', 'reply', 3, 'complete', '[]', '[]', '["src/lib.rs"]'),
+            ('other', 'a', 0, 'user', 'another', 2, 'complete', '[]', '[]', '[]'),
+            ('early', 'b', 0, 'user', 'start', 1, 'complete', '[]', '[]', '[]');"#,
+    )?;
+    let large = "x".repeat(8192);
+    conn.execute(
+        "UPDATE messages SET tools = ?1, parts = ?2 WHERE id != 'early'",
+        params![
+            serde_json::json!([{"id":"call","name":"test","summary":large,"status":"done","output":"later"}]).to_string(),
+            r#"[{"type":"tool","id":"call"}]"#,
+        ],
+    )?;
+    let chats = load_chats(&conn)?;
+    let mut serial = chats.clone();
+    for chat in &mut serial {
+        chat.messages.clear();
+    }
+    load_messages(&conn, &mut serial, 0)?;
+    for (chat, reference) in chats.iter().zip(&serial) {
+        assert_eq!(chat.messages, reference.messages);
+    }
+    let reply = &chats[0].messages[1];
+    assert_eq!(reply.tools[0].summary, large);
+    assert!(reply.tools[0].output.is_none());
+    assert_eq!(reply.parts.len(), 1);
+    let ids: Vec<Vec<_>> = chats
+        .iter()
+        .map(|chat| chat.messages.iter().map(|m| m.id.as_str()).collect())
+        .collect();
+    assert_eq!(ids, [vec!["early", "late"], vec!["other"], vec![]]);
+    assert_eq!(chats[0].messages[1].files, ["src/lib.rs"]);
+
+    // A bad row after a dispatched job must still let all workers exit.
+    conn.execute("UPDATE messages SET role = 'invalid' WHERE id = 'late'", [])?;
+    for chat in &mut serial {
+        chat.messages.clear();
+    }
+    assert!(load_messages(&conn, &mut serial, 2).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local SQLite snapshot in PATCHWORK_BENCH_DB"]
+fn benchmark_chat_loading() -> Result<(), Box<dyn std::error::Error>> {
+    let conn = Connection::open_with_flags(
+        std::env::var("PATCHWORK_BENCH_DB")?,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    // Keep the serial and parallel reads on the same snapshot.
+    conn.execute_batch("BEGIN")?;
+    let reference = load_chats(&conn)?;
+    let mut serial = reference.clone();
+    for chat in &mut serial {
+        chat.messages.clear();
+    }
+    load_messages(&conn, &mut serial, 0)?;
+    assert!(
+        reference
+            .iter()
+            .zip(&serial)
+            .all(|(a, b)| a.messages == b.messages)
+    );
+    drop(serial);
+    drop(reference);
+    for _ in 0..7 {
+        let start = std::time::Instant::now();
+        let chats = load_chats(&conn)?;
+        let elapsed = start.elapsed();
+        let messages = chats.iter().flat_map(|c| &c.messages);
+        let count = messages.clone().count();
+        let tools: usize = messages.map(|m| m.tools.len()).sum();
+        eprintln!(
+            "{} chats, {count} messages, {tools} tools in {elapsed:?}",
+            chats.len()
+        );
+    }
+    Ok(())
 }

@@ -23,7 +23,16 @@ use crate::window::Workspace;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_workspace(window, cx)
+        let start = patchwork_startup::frame_timer();
+        let view = self.render_workspace(window, cx);
+        if let Some(start) = start {
+            patchwork_startup::frame_report(&format!(
+                "workspace_render_us={}",
+                start.elapsed().as_micros()
+            ));
+        }
+        patchwork_startup::mark(patchwork_startup::Event::WorkspaceRender);
+        view
     }
 }
 

@@ -4,6 +4,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    patchwork_app::start_trace(std::time::Instant::now());
     let code = patchwork_app::run();
     if code != 0 {
         std::process::exit(code);

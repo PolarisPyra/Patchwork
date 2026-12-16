@@ -172,17 +172,22 @@ impl Core {
         let store = Store::open(&dirs.data)?;
         settings::follow(&store.settings());
         logging::start(&logs, &store.settings().logging);
-        let (mcp_servers, mcp_on, mcp_shared) = mcp::counts(&dirs.config);
-        logging::system::record(
-            &logs,
-            logging::system::Extensions {
-                agents: agents.list().len(),
-                hooks: extensions::hooks::agent_hooks(&store.settings()).len(),
-                mcp_servers,
-                mcp_on,
-                mcp_shared,
-            },
-        );
+        let config_dir = dirs.config.clone();
+        let agents_count = agents.list().len();
+        let hooks_count = extensions::hooks::agent_hooks(&store.settings()).len();
+        std::thread::spawn(move || {
+            let (mcp_servers, mcp_on, mcp_shared) = mcp::counts(&config_dir);
+            logging::system::record(
+                &logs,
+                logging::system::Extensions {
+                    agents: agents_count,
+                    hooks: hooks_count,
+                    mcp_servers,
+                    mcp_on,
+                    mcp_shared,
+                },
+            );
+        });
         vault::open(
             &dirs.data,
             &dirs.config,
@@ -191,7 +196,6 @@ impl Core {
         settings::unseal(&store)?;
         // Starts the MCP servers, which read their saved values: after the vault is open.
         mcp::init(&dirs.config);
-        ipc::start();
         for what in not_copied {
             log::warn!(what:% = what; "could not copy the released app's data: {{what}}");
         }
@@ -231,13 +235,22 @@ impl Core {
             observers: std::sync::Mutex::default(),
             me: std::sync::Weak::clone(me),
         });
-        core.purge_removed_backgrounds();
         core.install_handlers();
-        core.share_with_clis();
-        core.follow_skills();
-        std::thread::spawn(vault::take_old);
-        core.lock_when_idle();
-        core.connect_ready_agents();
+        ipc::start(core.store.owns_data());
+        let post_open = Arc::clone(&core);
+        let started = std::thread::Builder::new()
+            .name("core-post-open".into())
+            .spawn(move || {
+                post_open.purge_removed_backgrounds();
+                post_open.share_with_clis();
+                post_open.follow_skills();
+                vault::take_old();
+                post_open.lock_when_idle();
+                post_open.connect_ready_agents();
+            });
+        if let Err(e) = started {
+            log::error!(error:% = e; "could not finish opening Patchwork's data: {{error}}");
+        }
         Ok(core)
     }
 

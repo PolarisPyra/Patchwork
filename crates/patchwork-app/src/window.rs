@@ -72,7 +72,7 @@ pub struct Workspace {
     pub(crate) theme_switch: Option<Task<()>>,
     /// The project whose look the app is drawn in.
     pub(crate) themed_project: Option<String>,
-    pub usage: Entity<crate::usage::Usage>,
+    pub usage: Option<Entity<crate::usage::Usage>>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
     /// First-run setup, shown instead of everything else until the settings say it is done.
@@ -94,7 +94,6 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let composer = Self::new_composer(workspace.clone(), window, cx);
         let changes_view = Self::new_changes_view(window, cx);
-        let usage = Self::new_usage(window, cx);
         // The panel above the composer answers its keys before the composer's bindings do.
         let weak = cx.entity().downgrade();
         let prompt_keys = cx.intercept_keystrokes(move |ev, window, cx| {
@@ -174,7 +173,7 @@ impl Workspace {
             sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
             themed_project,
-            usage,
+            usage: None,
             dialogs,
             onboarding: None,
             title: patchwork_ui::actions::APP_TITLE.into(),

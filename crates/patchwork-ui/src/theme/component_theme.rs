@@ -1,13 +1,36 @@
 //! Patchwork's theme, mirrored into gpui-component's, so the kit's buttons, checkboxes,
 //! tooltips and lists draw in the window's palette, fonts and corners.
 
+use std::rc::Rc;
+
 use gpui::base::input::CursorBlink;
 use gpui::component::highlighter::HighlightTheme;
-use gpui::component::theme::{Theme as KitTheme, ThemeMode};
+use gpui::component::theme::{Theme as KitTheme, ThemeMode, ThemeRegistry};
 use gpui::{App, Hsla, Pixels, px};
 
 use crate::palette::{Theme, border_focus};
 use crate::sizes::{RADIUS_LG, STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
+
+/// Initializes gpui-kit with Patchwork's fonts already named in its theme.
+///
+/// The kit otherwise looks for a monospace font on the computer, which reads every installed
+/// font before the first frame, only for [`mirror`] to replace the answer.
+pub fn init_kit(cx: &mut App) {
+    let mut kit = KitTheme::default();
+    kit.font_family = font_ui();
+    kit.mono_font_family = font_mono();
+    cx.set_global(kit);
+    gpui::init(cx);
+    // The kit fills these in only for a theme it made itself.
+    let registry = ThemeRegistry::global(cx);
+    let light = Rc::clone(registry.default_light_theme());
+    let dark = Rc::clone(registry.default_dark_theme());
+    KitTheme::update(cx, |kit| {
+        kit.light_theme = light;
+        kit.dark_theme = dark;
+    });
+    KitTheme::change(ThemeMode::Light, None, cx);
+}
 
 /// Copies `theme` into gpui-component's global theme, with the caret blinking when `blink` is on.
 /// Does nothing before `gpui::init`.

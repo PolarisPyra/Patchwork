@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/patchwork-startup",
   "apps/desktop",
   "crates/patchwork-app",
   "crates/loom/loom-core",
@@ -32,7 +33,8 @@ categories = ["development-tools"]
 # Every crate the workspace uses, so all members resolve to the same version. Features are turned
 # on by the member that needs them.
 [workspace.dependencies]
-patchwork-app = { path = "crates/patchwork-app" }
+patchwork-startup = { path = "crates/patchwork-startup" }
+patchwork-app = { path = "crates/patchwork-app", default-features = false }
 loom-android = { path = "crates/loom/loom-android" }
 loom-core = { path = "crates/loom/loom-core" }
 patchwork-domain = { path = "crates/patchwork-domain" }
@@ -42,7 +44,7 @@ patchwork-runtime = { path = "crates/patchwork-runtime" }
 patchwork-storage = { path = "crates/patchwork-storage" }
 patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
-patchwork-ui = { path = "crates/patchwork-ui" }
+patchwork-ui = { path = "crates/patchwork-ui", default-features = false }
 
 android_logger = { version = "0.15", default-features = false }
 anyhow = { version = "1", default-features = false }
@@ -100,6 +102,8 @@ thiserror = { version = "2", default-features = false }
 toml = { version = "1.1", default-features = false }
 toml_edit = { version = "0.25", default-features = false }
 tracing = { version = "0.1", default-features = false }
+# The system tray. Linux uses its StatusNotifierItem backend (ksni) instead of GTK.
+tray-icon = { version = "0.26", default-features = false }
 trash = { version = "5.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
 # The release gpui-kit builds, so its grammars are compiled into the app once.
@@ -129,14 +133,25 @@ debug = "line-tables-only"
 # The debug info stays in each object file instead of going through the linker, so links are faster.
 split-debuginfo = "unpacked"
 
-# The app that ships: thin LTO optimizes across crates, and one codegen unit per crate lets LLVM
+# The app that ships: fat LTO optimizes across crates, and one codegen unit per crate lets LLVM
 # optimize each crate whole, for a smaller, faster binary at the cost of a slower release build.
 # The debug info the dependencies carry is stripped; symbols stay, so a crash still names
-# its functions.
+# its functions. Panics unwind, because the app outlives a panic on one of its threads.
 [profile.release]
-lto = "thin"
+lto = "fat"
+opt-level = 3
 codegen-units = 1
 strip = "debuginfo"
+
+# The release for size, at the cost of speed and of the function names in a crash report.
+[profile.compact]
+inherits = "release"
+opt-level = "z"
+strip = "symbols"
+
+# Paints the window's first frame, which the compositor waits for. Built for size it takes twice as long.
+[profile.compact.package.patchwork-startup]
+opt-level = 3
 
 [workspace.lints.rust]
 ambiguous_negative_literals = "warn"

@@ -217,7 +217,7 @@ impl Render for Sidebar {
             self.keyboard_cursor = false;
         }
         match self.host.view(cx) {
-            Some(view) => frame::render(self, view, cx).into_any_element(),
+            Some(view) => frame::render(self, view, window, cx).into_any_element(),
             None => Empty.into_any_element(),
         }
     }

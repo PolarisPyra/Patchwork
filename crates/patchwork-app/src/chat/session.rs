@@ -277,6 +277,7 @@ impl Workspace {
                 log::info!("a second launch asked for this window");
                 cx.activate(true);
                 window.activate_window();
+                window.refresh();
             }
             // Git asks for a sign-in on the thread that runs it; the question is shown here.
             WindowCommand::AskCredentials(request) => {

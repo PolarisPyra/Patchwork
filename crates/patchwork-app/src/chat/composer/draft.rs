@@ -128,8 +128,11 @@ impl ComposerMotion {
 
 /// The box a message is written in, with the agent, model and options it sends with.
 pub struct Composer {
+    #[cfg(feature = "voice")]
     pub(super) voice: Option<super::voice::Session>,
+    #[cfg(feature = "voice")]
     pub(super) voice_offer: Option<super::voice::engine::Job>,
+    #[cfg(feature = "voice")]
     pub(super) voice_read_id: Option<String>,
     /// The editor's events, held for as long as the composer lives.
     _subscriptions: Vec<Subscription>,
@@ -304,8 +307,11 @@ impl Composer {
             prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
+            #[cfg(feature = "voice")]
             voice: None,
+            #[cfg(feature = "voice")]
             voice_offer: None,
+            #[cfg(feature = "voice")]
             voice_read_id: None,
         }
     }

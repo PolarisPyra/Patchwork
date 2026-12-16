@@ -23,10 +23,17 @@ pub(in super::super) fn json<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "[]".into())
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "takes the column as read, so a row maps with `from_json(r.get(n)?)`"
-)]
-pub(in super::super) fn from_json<T: DeserializeOwned + Default>(s: String) -> T {
-    serde_json::from_str(&s).unwrap_or_default()
+/// Decode lists straight from SQLite's row buffer. Empty lists dominate message metadata.
+pub(in super::super) fn from_json<T: DeserializeOwned>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Vec<T>> {
+    Ok(decode_list(row.get_ref(index)?.as_str()?))
+}
+
+pub(in super::super) fn decode_list<T: DeserializeOwned>(text: &str) -> Vec<T> {
+    match text {
+        "[]" => Vec::new(),
+        text => serde_json::from_str(text).unwrap_or_default(),
+    }
 }

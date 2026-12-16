@@ -142,5 +142,6 @@ pub enum ChatEvent {
     RunAgain(String),
     /// Dismiss every background task Patchwork closing ended.
     DismissStopped,
+    #[cfg(feature = "voice")]
     VoiceChanged,
 }

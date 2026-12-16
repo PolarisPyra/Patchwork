@@ -14,7 +14,7 @@ use gpui::component::shimmer::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs, radius_sm};
+use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs};
 use gpui::component::Sizable as _;
 use gpui::component::button::ButtonVariants as _;
 use patchwork_ui::text::{format_clock, full_elapsed};
@@ -129,46 +129,53 @@ pub(super) fn foot(
             )
         });
         let copy_id = m.id.clone();
-        let reading = w.composer.read(cx).reading_message_id() == Some(m.id.as_str());
-        let read_id = m.id.clone();
-        let read_label = if reading {
-            "Stop reading"
-        } else {
-            "Read aloud"
+        #[cfg(not(feature = "voice"))]
+        let read_button: Option<AnyElement> = None;
+        #[cfg(feature = "voice")]
+        let read_button = {
+            let reading = w.composer.read(cx).reading_message_id() == Some(m.id.as_str());
+            let read_id = m.id.clone();
+            let read_label = if reading {
+                "Stop reading"
+            } else {
+                "Read aloud"
+            };
+            let read_button = patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
+                .ghost()
+                .small()
+                .accessibility_label(read_label)
+                .h_6()
+                .px_1p5()
+                .rounded(px(patchwork_ui::radius_sm()))
+                .text_color(if reading { t.accent } else { t.text_muted })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(fs_xs()))
+                        .child(
+                            Icon::new(if reading {
+                                IconName::SpeakerSlash
+                            } else {
+                                IconName::SpeakerHigh
+                            })
+                            .size(px(13.)),
+                        )
+                        .child(read_label),
+                )
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    if let Some(text) = w.message(&read_id).map(|m| m.text.clone()) {
+                        let id = read_id.clone();
+                        let composer = w.composer.clone();
+                        window.defer(cx, move |window, cx| {
+                            composer
+                                .update(cx, |c, cx| c.toggle_read_message(id, text, window, cx));
+                        });
+                    }
+                }));
+            Some(read_button)
         };
-        let read_button = patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
-            .ghost()
-            .small()
-            .accessibility_label(read_label)
-            .h_6()
-            .px_1p5()
-            .rounded(px(radius_sm()))
-            .text_color(if reading { t.accent } else { t.text_muted })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(px(fs_xs()))
-                    .child(
-                        Icon::new(if reading {
-                            IconName::SpeakerSlash
-                        } else {
-                            IconName::SpeakerHigh
-                        })
-                        .size(px(13.)),
-                    )
-                    .child(read_label),
-            )
-            .on_click(cx.listener(move |w, _, window, cx| {
-                if let Some(text) = w.message(&read_id).map(|m| m.text.clone()) {
-                    let id = read_id.clone();
-                    let composer = w.composer.clone();
-                    window.defer(cx, move |window, cx| {
-                        composer.update(cx, |c, cx| c.toggle_read_message(id, text, window, cx));
-                    });
-                }
-            }));
         out.push(
             div()
                 .flex()
@@ -206,7 +213,7 @@ pub(super) fn foot(
                     ),
                 )
                 .children(other_fork)
-                .child(read_button)
+                .children(read_button)
                 .child(
                     div()
                         .ml_1p5()
