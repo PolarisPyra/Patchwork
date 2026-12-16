@@ -1,4 +1,4 @@
-//! The file panel right of the chat: a file's code, its diff, or a reply's plan, with the
+//! The file panel right of the chat: a file's code, its diff, or a Markdown file's source to edit, with the
 //! file's name, its actions, and its staged state.
 //!
 //! The canvas reads the open chat and the project's changes through [`CanvasHost`], and asks
@@ -21,6 +21,7 @@ mod header;
 mod history;
 mod host;
 mod layout;
+mod markdown;
 mod open_file;
 
 pub use host::{CanvasEvent, CanvasHost};

@@ -9,9 +9,11 @@
 //! from `assets/icons/` on disk, so an edited icon shows on the next launch without a rebuild,
 //! falling back to the packed blob whenever the source tree is unavailable.
 
+mod download;
 mod icon;
 mod spinner;
 
+pub use download::{DOWNLOAD_MOTION, download_icon, download_progress};
 pub use icon::{Icon, icon, icon_by_name, mono_svg};
 pub use spinner::Spinner;
 

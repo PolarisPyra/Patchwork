@@ -102,14 +102,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project(cx) else {
-            return;
+        // A reply's files are in the folder its task worked in, which may be its worktree, and a
+        // chat without a project works in its scratch folder.
+        let root = match self.project(cx) {
+            Some(project) => message
+                .as_ref()
+                .and_then(|_| self.chat_folder())
+                .unwrap_or_else(|| project.path.clone()),
+            None => match self.scratch_folder() {
+                Some(folder) => folder,
+                None => return,
+            },
         };
-        // A reply's files are in the folder its task worked in, which may be its worktree.
-        let root = message
-            .as_ref()
-            .and_then(|_| self.chat_folder())
-            .unwrap_or_else(|| project.path.clone());
         self.open_canvas_at(path, root, message, tab, window, cx);
     }
 
@@ -117,10 +121,13 @@ impl Workspace {
     /// chat works in; an absolute one under that folder is taken as relative to it, and one
     /// outside it opens in its own folder.
     pub fn open_linked_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
+        let folder = match self.project(cx) {
+            Some(project) => self.chat_folder().unwrap_or_else(|| project.path.clone()),
+            None => match self.scratch_folder() {
+                Some(folder) => folder,
+                None => return,
+            },
         };
-        let folder = self.chat_folder().unwrap_or_else(|| project.path.clone());
         let file = std::path::Path::new(path);
         let (root, path) = if file.is_absolute() {
             if let Ok(inside) = file.strip_prefix(&folder) {
@@ -151,10 +158,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.project(cx) else {
+        let Some(id) = self.canvas_key(cx) else {
             return;
         };
-        let id = project.id.clone();
         let host: Rc<dyn CanvasHost> = Rc::new(Host(cx.entity().downgrade()));
         let path = Some(path.to_string());
         let canvas = cx.new(|cx| Canvas::new(host, id, root, path, message, tab, window, cx));
@@ -183,11 +189,6 @@ impl Workspace {
             }
             CanvasEvent::GitChanged => self.load_git(cx),
             CanvasEvent::Review { project, text } => self.send_review(project, text.clone(), cx),
-            CanvasEvent::AttachFile(path) => {
-                let path = path.clone();
-                self.composer
-                    .update(cx, |c, cx| c.attach_paths(&[path], cx));
-            }
             CanvasEvent::AddSnippet(snippet) => {
                 let snippet = snippet.clone();
                 self.composer
@@ -216,10 +217,25 @@ impl Workspace {
 
     /// What shows in the dock beside the chat while its project is the open one: the file panel.
     pub(crate) fn canvas_area(&self, cx: &App) -> Option<gpui::AnyView> {
-        let project = self.project(cx).map(|p| &p.id);
+        let key = self.canvas_key(cx);
         self.canvas
             .as_ref()
-            .filter(|canvas| Some(&canvas.read(cx).project_id) == project)
+            .filter(|canvas| Some(&canvas.read(cx).project_id) == key.as_ref())
             .map(|canvas| canvas.clone().into())
+    }
+
+    /// Whom the file panel belongs to: the open project, or the open chat when it has none.
+    fn canvas_key(&self, cx: &App) -> Option<String> {
+        if let Some(project) = self.project(cx) {
+            return Some(project.id.clone());
+        }
+        let chat = self.chat.as_ref().filter(|c| c.project_id.is_none())?;
+        Some(format!("chat:{}", chat.id))
+    }
+
+    /// The scratch folder the open chat works in when it has no project.
+    fn scratch_folder(&self) -> Option<String> {
+        let chat = self.chat.as_ref().filter(|c| c.project_id.is_none())?;
+        Some(self.core.chat_dir(&chat.id).to_string_lossy().into_owned())
     }
 }

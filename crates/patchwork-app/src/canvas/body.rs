@@ -1,4 +1,4 @@
-//! The canvas's body: the diff, the code, or the plan, and its footer.
+//! The canvas's body: the diff, the code, or a Markdown file's source, and its footer.
 
 use gpui::component::Colorize as _;
 use gpui::component::button::ButtonVariants as _;
@@ -11,10 +11,9 @@ use gpui::component::empty::{
 use patchwork_ui::icons::Spinner;
 use std::path::PathBuf;
 use gpui::{
-    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role, SharedString,
+    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role,
     StyledText, div, img, Window, prelude::*, px, relative, uniform_list,
 };
-use patchwork_domain::chats::{Message, StepStatus};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_md, fs_sm, Theme, tabular_figures, theme};
 use patchwork_ui::text::base_name;
@@ -113,19 +112,21 @@ impl Canvas {
         }
     }
 
-    pub(super) fn body(
-        &mut self,
-        message: Option<&Message>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *theme(cx);
         let active = self.active_tab();
-        let path = match (&self.path, active) {
-            (Some(path), tab) if tab != CanvasTab::Plan => path.clone(),
-            _ => return plan_view(message, &t).into_any_element(),
+        let Some(path) = self.path.clone() else {
+            return centered(div())
+                .child(empty_state("No file selected", &t))
+                .into_any_element();
         };
         match active {
+            CanvasTab::Markdown => {
+                if let Some(Ok(text)) = &self.file {
+                    let text = text.clone();
+                    return self.markdown_view(text, window, cx);
+                }
+            }
             CanvasTab::Image => {
                 let Some(media) = &self.media else {
                     // The file's kind is still being read; hold its place.
@@ -178,7 +179,8 @@ impl Canvas {
             CanvasTab::History => return self.history_view(&t, cx),
             _ => {}
         }
-        let result = if active == CanvasTab::Code {
+        let source = matches!(active, CanvasTab::Code | CanvasTab::Markdown);
+        let result = if source {
             &self.file
         } else {
             &self.diff
@@ -205,7 +207,7 @@ impl Canvas {
                                         .text_size(px(fs_md()))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(t.text)
-                                        .child(if active == CanvasTab::Code {
+                                        .child(if source {
                                             "Can't display this file"
                                         } else {
                                             "Can't load the diff"
@@ -440,74 +442,4 @@ pub(super) fn centered(d: gpui::Div) -> gpui::Div {
         .justify_center()
         .p_6()
         .text_center()
-}
-
-/// The reply's plan and the files it changed.
-pub(super) fn plan_view(message: Option<&Message>, t: &Theme) -> gpui::Div {
-    let steps = message.map(|m| m.plan.as_slice()).unwrap_or_default();
-    let files = message.map(|m| m.files.as_slice()).unwrap_or_default();
-    div()
-        .py_4()
-        .px_5()
-        .child(if steps.is_empty() {
-            centered(div()).child(empty_state(
-                "The agent hasn't shared a plan for this task",
-                t,
-            ))
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(steps.iter().map(|step| {
-                    let mark = match step.status {
-                        StepStatus::Done => icon(IconName::Check, 14.)
-                            .text_color(t.accent_text)
-                            .into_any_element(),
-                        StepStatus::Running => Spinner::new()
-                            .with_size(gpui::px(14.))
-                            .color(t.accent_text)
-                            .into_any_element(),
-                        StepStatus::Error => icon(IconName::X, 14.)
-                            .text_color(t.danger)
-                            .into_any_element(),
-                        StepStatus::Pending => icon(IconName::Circle, 14.)
-                            .text_color(t.text_subtle)
-                            .into_any_element(),
-                    };
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .child(div().mt_1().flex_none().child(mark))
-                        .child(div().min_w_0().child(step.text.clone()))
-                }))
-        })
-        .when(!files.is_empty(), |d| {
-            d.child(
-                div()
-                    .mt_6()
-                    .mb_2()
-                    .text_size(px(patchwork_ui::fs_xs()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_muted)
-                    .child("Files changed"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(files.iter().map(|file| {
-                        div()
-                            .id(SharedString::from(format!("changed-{file}")))
-                            .py_1()
-                            .px_2()
-                            .font_family(font_mono())
-                            .text_size(px(fs_sm()))
-                            .truncate()
-                            .child(file.clone())
-                    })),
-            )
-        })
 }

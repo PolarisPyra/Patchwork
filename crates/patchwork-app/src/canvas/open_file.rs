@@ -21,7 +21,8 @@ const CONFLICT_ROW_CHARS: usize = 90;
 /// What the canvas shows of its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasTab {
-    Plan,
+    /// A Markdown file's source, to edit and save.
+    Markdown,
     Code,
     Diff,
     History,
@@ -98,6 +99,10 @@ pub struct Canvas {
     /// Whether the diff marks the line under the pointer.
     pub(super) diff_hover: bool,
     pub(super) focus: FocusHandle,
+    /// The Markdown tab's editor, once the tab was shown.
+    pub(super) markdown: Option<super::markdown::MarkdownEditor>,
+    /// When the file was last downloaded, to drop the download icon's arrow.
+    pub(super) downloaded: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for Canvas {
@@ -191,7 +196,13 @@ impl Canvas {
             diff_wrap: false,
             diff_hover: true,
             focus: cx.focus_handle(),
+            markdown: None,
+            downloaded: None,
         };
+        // A Markdown file opens on its source to edit.
+        if this.tab == CanvasTab::Code && this.is_markdown() {
+            this.tab = CanvasTab::Markdown;
+        }
         this.load(cx);
         this
     }
@@ -387,9 +398,12 @@ impl Canvas {
 
     pub(super) fn active_tab(&self) -> CanvasTab {
         match (self.path.is_some(), self.preview()) {
-            (false, _) => CanvasTab::Plan,
-            (true, Some(preview)) if self.tab != CanvasTab::Plan || self.outside() => preview,
-            (true, None) if self.outside() => CanvasTab::Code,
+            (false, _) => CanvasTab::Code,
+            (true, Some(preview)) => preview,
+            (true, None) if self.tab == CanvasTab::Markdown && !self.is_markdown() => {
+                CanvasTab::Code
+            }
+            (true, None) if self.outside() && self.tab != CanvasTab::Markdown => CanvasTab::Code,
             _ => self.tab,
         }
     }

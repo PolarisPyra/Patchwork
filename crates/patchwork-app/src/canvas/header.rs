@@ -1,18 +1,15 @@
 //! The canvas's header and tabs.
 
-use std::path::PathBuf;
 
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Selectable as _, Sizable as _};
-use patchwork_ui::Clipboard;
 
 use gpui::{FontWeight, SharedString, div, prelude::*, px};
-use patchwork_domain::chats::Message;
 use patchwork_ui::text::highlight::file_label;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_lg, fs_sm, tabular_figures};
+use patchwork_ui::{Theme, fs_lg, fs_sm, radius, radius_sm, tabular_figures};
 use patchwork_ui::text::{base_name, dir_name};
-use patchwork_ui::icons::icon;
+use patchwork_ui::icons::{download_icon, download_progress, icon};
 use super::diff::Review;
 use super::host::CanvasEvent;
 use super::open_file::{Canvas, CanvasTab};
@@ -139,10 +136,6 @@ impl Canvas {
                         self.path.is_some()
                             && !patchwork_services::platform::ssh::is_remote(&self.root),
                         |d| {
-                            let attach_path = self
-                                .path
-                                .as_deref()
-                                .map(|p| PathBuf::from(&self.root).join(p));
                             let diff_snippet = (self.tab == CanvasTab::Diff)
                                 .then(|| {
                                     let path = self.path.as_deref()?;
@@ -151,19 +144,7 @@ impl Canvas {
                                         .then(|| format!("```diff\n# {path}\n{diff}\n```"))
                                 })
                                 .flatten();
-                            d.when_some(attach_path, |d, full| {
-                                d.child(
-                                    patchwork_ui::button("canvas-add-to-draft")
-                                        .small()
-                                        .accessibility_label("Add file to draft")
-                                        .child(icon(IconName::Plus, 14.))
-                                        .child("Add to draft")
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(CanvasEvent::AttachFile(full.clone()));
-                                        })),
-                                )
-                            })
-                            .when_some(diff_snippet, |d, snippet| {
+                            d.when_some(diff_snippet, |d, snippet| {
                                 d.child(
                                     patchwork_ui::button("canvas-add-diff-to-draft")
                                         .small()
@@ -185,17 +166,16 @@ impl Canvas {
                                         cx.listener(|this, _, _, cx| this.open_in_editor(cx)),
                                     ),
                             )
-                            .when_some(
-                                self.file.as_ref().and_then(|f| f.as_ref().ok()).cloned(),
-                                |d, content| {
-                                    d.child(
-                                        Clipboard::new("copy-file")
-                                            .small()
-                                            .label("Copy")
-                                            .accessibility_label("Copy")
-                                            .value(content),
-                                    )
-                                },
+                            .child(
+                                patchwork_ui::button("download-file")
+                                    .small()
+                                    .accessibility_label("Download")
+                                    .child(download_icon(
+                                        14.,
+                                        download_progress(self.downloaded, cx),
+                                    ))
+                                    .child("Download")
+                                    .on_click(cx.listener(|this, _, _, cx| this.download(cx))),
                             )
                         },
                     )
@@ -210,14 +190,8 @@ impl Canvas {
             )
     }
 
-    pub(super) fn tabs(
-        &self,
-        message: Option<&Message>,
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn tabs(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let active = self.active_tab();
-        let plan = message.map_or(0, |m| m.plan.len());
         let change = self.change(cx);
         let diff_count = if self.turn(cx).is_some() {
             match &self.diff {
@@ -238,13 +212,13 @@ impl Canvas {
             self.path.is_some(),
             self.outside(),
             self.preview(),
-            plan,
+            self.is_markdown(),
             diff_count,
         );
         let (fg, selected) = (t.text, t.bg_selected_muted);
-        // Pills, not the kit's segmented tabs: those fix their highlight's corners and draw over
-        // any style given them. A light track holds a pill per tab; the shown one is darker and
-        // in the text colour, the others muted. Holds its width while the controls beside it
+        // Rounded rectangles, not the kit's segmented tabs: those fix their highlight's corners and
+        // draw over any style given them. A light track holds one per tab; the shown one is darker
+        // and in the text colour, the others muted. Holds its width while the controls beside it
         // change with the tab, so the tabs are never cut off.
         let bar = div()
             .id("canvas-tabs")
@@ -253,7 +227,7 @@ impl Canvas {
             .flex_none()
             .gap_0p5()
             .p(px(3.))
-            .rounded_full()
+            .rounded(px(radius()))
             .bg(t.bg_hover)
             .children(tabs.into_iter().map(|(id, label, count)| {
                 let on = id == active;
@@ -277,7 +251,7 @@ impl Canvas {
                     .selected(on)
                     .h(px(26.))
                     .px_4()
-                    .rounded_full()
+                    .rounded(px(radius_sm()))
                     .text_sm()
                     .text_color(if on { t.text } else { t.text_muted })
                     .when(on, |b| b.bg(t.bg_app).shadow_xs())
@@ -310,11 +284,27 @@ impl Canvas {
             .items_center()
             .gap_1()
             .flex_none()
-            .h_10()
+            // The header above ends in the same space, so the tabs sit evenly between it and the
+            // line below.
+            .pb_3()
             .px_3()
             .border_b_1()
             .border_color(t.border)
             .child(bar)
+            .when(active == CanvasTab::Markdown, |d| {
+                let unsaved = self.markdown_unsaved(cx);
+                d.child(
+                    div().ml_auto().child({
+                        use gpui::component::Disableable as _;
+                        patchwork_ui::button("save-markdown")
+                            .small()
+                            .accessibility_label("Save")
+                            .disabled(!unsaved)
+                            .label("Save")
+                            .on_click(cx.listener(|this, _, _, cx| this.save_markdown(cx)))
+                    }),
+                )
+            })
             .when(active == CanvasTab::Code && !self.outside(), |d| {
                 let on = self.blame_on;
                 d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
@@ -341,14 +331,14 @@ impl Canvas {
     }
 }
 
-/// The canvas's tabs in order, each with its label and the count its badge shows: only Plan with
-/// no file, only Code or the preview for a file outside the project, Plan and the preview for a
-/// file the canvas previews, else Plan, Code, Diff and History.
+/// The canvas's tabs in order, each with its label and the count its badge shows: none with no
+/// file, only the preview for a file the canvas previews, Code for a file outside the project,
+/// else Code, Diff and History, with Markdown first for a Markdown file.
 fn tab_list(
     has_file: bool,
     outside: bool,
     preview: Option<CanvasTab>,
-    plan: usize,
+    markdown: bool,
     diff: usize,
 ) -> Vec<(CanvasTab, &'static str, usize)> {
     let preview_tab = |preview: CanvasTab| {
@@ -362,16 +352,21 @@ fn tab_list(
             0,
         )
     };
+    let markdown = markdown.then_some((CanvasTab::Markdown, "Markdown", 0));
     match (has_file, preview) {
-        (false, _) => vec![(CanvasTab::Plan, "Plan", plan)],
-        (true, Some(preview)) if outside => vec![preview_tab(preview)],
-        (true, None) if outside => vec![(CanvasTab::Code, "Code", 0)],
-        (true, Some(preview)) => vec![(CanvasTab::Plan, "Plan", plan), preview_tab(preview)],
-        (true, None) => vec![
-            (CanvasTab::Plan, "Plan", plan),
-            (CanvasTab::Code, "Code", 0),
-            (CanvasTab::Diff, "Diff", diff),
-            (CanvasTab::History, "History", 0),
-        ],
+        (false, _) => Vec::new(),
+        (true, Some(preview)) => vec![preview_tab(preview)],
+        (true, None) if outside => markdown
+            .into_iter()
+            .chain([(CanvasTab::Code, "Code", 0)])
+            .collect(),
+        (true, None) => markdown
+            .into_iter()
+            .chain([
+                (CanvasTab::Code, "Code", 0),
+                (CanvasTab::Diff, "Diff", diff),
+                (CanvasTab::History, "History", 0),
+            ])
+            .collect(),
     }
 }

@@ -1,6 +1,5 @@
 //! What the canvas reads from the window that holds it, and what it asks of it.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{App, EventEmitter};
@@ -35,7 +34,6 @@ pub enum CanvasEvent {
         /// The notes, as one message.
         text: String,
     },
-    AttachFile(PathBuf),
     AddSnippet(String),
 }
 

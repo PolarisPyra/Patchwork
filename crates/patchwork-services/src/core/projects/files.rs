@@ -138,6 +138,25 @@ pub fn read_file(root: &str, rel: &str) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Writes `text` over the project file `rel`, or over a file on this machine named by its full
+/// path, as [`read_file`] reads them.
+///
+/// # Errors
+///
+/// Returns an error when the project is on a remote host, the path resolves outside the project,
+/// or the file cannot be written.
+pub fn write_file(root: &str, rel: &str, text: &str) -> Result<(), Error> {
+    if ssh::split(root).is_some() {
+        return Err("Files in a remote project can't be saved here".into());
+    }
+    let path = if Path::new(rel).is_absolute() {
+        PathBuf::from(rel)
+    } else {
+        resolve_inside(root, rel)?
+    };
+    std::fs::write(&path, text).map_err(|e| format!("Couldn't save {rel}. {e}").into())
+}
+
 /// The bytes of the project file `rel`, text or not, reading at most one byte past `limit` so a
 /// caller can tell a file over it from one that fits.
 ///
