@@ -1,22 +1,28 @@
+use std::time::{Duration, Instant};
+
 use gpui::{App, BorrowAppContext as _};
 use loom_android::call;
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Features, Session};
-use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
+use patchwork_protocol::messages::{Message, MessageStatus, Part, Role, ToolStatus};
 use patchwork_ui::{fs_lg, fs_sm, theme};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use crate::shared::{Haptic, UNTITLED, haptic, model_name, title_of};
+use crate::shared::prefs::MobilePrefs;
+use crate::shared::{Haptic, agent_kind, haptic};
 use crate::shell::Shell;
+use crate::ui::markdown::MUTED;
 use crate::ui::{Cx, Ui as _, col, color, icon, row, text};
 
 use super::{Device, State, gate, models, running};
 
-const ORB_SIZE: f32 = 268.0;
-const ACTION_DISC: f32 = 56.0;
-const ACTION_GLYPH: f32 = 24.0;
+/// How long the microphone must be held for its release to end the turn; a shorter press latches.
+const HOLD: Duration = Duration::from_millis(200);
 const MIN_STREAM_CHARS: usize = 20;
 const MAX_STREAM_RUN: usize = 180;
+/// How long a turn thinks before the call says what the agent is doing, and how often after.
+const NARRATE_AFTER: Duration = Duration::from_secs(2);
+const NARRATE_EVERY: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Talk {
@@ -33,7 +39,40 @@ pub(crate) enum Talk {
         spoken_len: usize,
         done: bool,
         caption: String,
+        /// How far into the reply's prose the phone has read aloud, in bytes.
+        said: usize,
     },
+}
+
+/// What a live conversation keeps beside its turn: holding the microphone, and the chimes.
+#[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one call"
+)]
+pub(crate) struct Live {
+    /// Whether the call hears the person only while they hold the microphone.
+    pub(crate) hold: bool,
+    /// Whether the person has the microphone, held down or latched by a tap.
+    pub(crate) talking: bool,
+    /// When the microphone went down, to tell a hold from a tap.
+    pressed: Option<Instant>,
+    /// What the phone heard earlier in this hold, before a pause stopped its recognizer.
+    heard: String,
+    /// The approval a chime last announced.
+    chimed: Option<String>,
+    /// Whether replies show as text only, without being read aloud.
+    quiet: bool,
+    /// Whether the microphone has sent nothing but silence while listening.
+    silent: bool,
+    /// When the agent's turn began thinking.
+    since: Option<Instant>,
+    /// What the agent is doing while it thinks, as the call last said it.
+    doing: Option<&'static str>,
+    /// When the call last said what the agent is doing.
+    narrated: Option<Instant>,
+    /// Whether the phone is reading what the agent is doing aloud.
+    voiced: bool,
 }
 
 pub(super) fn dictate_placeholder(state: &State) -> Option<&'static str> {
@@ -96,14 +135,27 @@ pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.chat.closing = false;
     call("keyboard_hide", "");
     call("keep_screen_on", "1");
+    call("voice_chime", "start");
+    shell.screens.chat.live = Live {
+        hold: MobilePrefs::get(cx).hold_to_record,
+        ..Live::default()
+    };
     listen(&mut shell.screens.chat);
     shell.refresh();
 }
 
 pub(super) fn end(state: &mut State, cx: &mut App) {
+    hang_up(state, "end", cx);
+}
+
+/// Ends the call with `chime`: `end` when the person hangs up, `lost` when the phone can't hear.
+fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
     let Some(was) = state.talk.take() else {
         return;
     };
+    let voiced = state.live.voiced;
+    state.live = Live::default();
+    call("voice_chime", chime);
     call("keep_screen_on", "0");
     match was {
         Talk::Listening { .. } => {
@@ -113,8 +165,10 @@ pub(super) fn end(state: &mut State, cx: &mut App) {
         Talk::Speaking { .. } => {
             call("speak_stop", "");
         }
+        Talk::Thinking { .. } if voiced => call("speak_stop", ""),
         Talk::Muted | Talk::Thinking { .. } => {}
     }
+    call("mic_release", "");
 }
 
 fn clear_device(cx: &mut App) {
@@ -126,16 +180,30 @@ fn clear_device(cx: &mut App) {
     }
 }
 
+/// Gives the person the turn: the phone listens, unless the call waits for the microphone to be
+/// held.
 fn listen(state: &mut State) {
+    let live = &mut state.live;
+    if std::mem::take(&mut live.voiced) {
+        call("speak_stop", "");
+    }
+    live.silent = false;
+    live.since = None;
+    live.doing = None;
+    if state.live.hold && !state.live.talking {
+        state.talk = Some(Talk::Muted);
+        return;
+    }
     state.talk = Some(Talk::Listening {
         caption: String::new(),
     });
-    call("speech_start", "");
+    call("speech_start", if state.live.hold { "hold" } else { "" });
 }
 
 pub(super) fn partial(state: &mut State, words: &str) {
     if let Some(Talk::Listening { caption }) = &mut state.talk {
-        let next = words.trim();
+        let joined = joined(&state.live.heard, words.trim());
+        let next = joined.as_str();
         if caption != next {
             caption.clear();
             caption.push_str(next);
@@ -147,7 +215,14 @@ pub(super) fn heard(shell: &mut Shell, words: &str, cx: &mut Cx<'_>) {
     if !matches!(shell.screens.chat.talk, Some(Talk::Listening { .. })) {
         return;
     }
-    let text = words.trim().to_string();
+    let live = &mut shell.screens.chat.live;
+    let text = joined(&std::mem::take(&mut live.heard), words.trim());
+    if live.hold && live.talking {
+        // The recognizer stopped for a pause while the microphone is still held.
+        live.heard = text;
+        listen(&mut shell.screens.chat);
+        return;
+    }
     if text.is_empty() {
         listen(&mut shell.screens.chat);
         return;
@@ -158,7 +233,7 @@ pub(super) fn heard(shell: &mut Shell, words: &str, cx: &mut Cx<'_>) {
         shell.refresh();
         return;
     }
-    let after = last_reply(&Session::get(cx).messages.list).map(|reply| reply.id.clone());
+    let after = last_reply_id(cx);
     let queuing = running(cx);
     let weak = cx.entity().downgrade();
     let prompt = text.clone();
@@ -176,7 +251,7 @@ pub(super) fn heard(shell: &mut Shell, words: &str, cx: &mut Cx<'_>) {
         return;
     }
     let state = &mut shell.screens.chat;
-    state.talk = Some(Talk::Thinking { after, prompt });
+    think(state, after, prompt);
     state.show_newest();
     shell.refresh();
 }
@@ -186,11 +261,17 @@ pub(super) fn ended(shell: &mut Shell, notice: Option<&'static str>, fatal: bool
         return;
     }
     if notice.is_none() {
-        listen(&mut shell.screens.chat);
+        let live = &shell.screens.chat.live;
+        if live.hold && !live.talking {
+            // Let go with nothing more heard: send what the hold heard before.
+            heard(shell, "", cx);
+        } else {
+            listen(&mut shell.screens.chat);
+        }
         return;
     }
     if fatal {
-        end(&mut shell.screens.chat, cx);
+        hang_up(&mut shell.screens.chat, "lost", cx);
     } else {
         shell.screens.chat.talk = Some(Talk::Muted);
     }
@@ -207,6 +288,11 @@ pub(super) fn spoken(shell: &mut Shell, voiced: bool, cx: &mut Cx<'_>) {
         return;
     }
     if voiced {
+        // Read to the end, so nothing is left to mute.
+        if let Some(Talk::Speaking { reply_id, .. }) = &shell.screens.chat.talk {
+            let reply_id = reply_id.clone();
+            shell.screens.chat.said.remove(&reply_id);
+        }
         listen(&mut shell.screens.chat);
     } else {
         shell.screens.chat.talk = Some(Talk::Muted);
@@ -220,6 +306,7 @@ pub(super) fn spoken(shell: &mut Shell, voiced: bool, cx: &mut Cx<'_>) {
 }
 
 pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
+    announce_approval(&mut shell.screens.chat, cx);
     let is_running = running(cx);
     match shell.screens.chat.talk.clone() {
         Some(Talk::Thinking { after, .. }) => {
@@ -240,7 +327,26 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                 }
                 _ => false,
             };
+            if shell.screens.chat.live.quiet {
+                if finished {
+                    listen(&mut shell.screens.chat);
+                    shell.refresh();
+                } else if narrate(&mut shell.screens.chat.live, &reply) {
+                    shell.refresh();
+                }
+                return;
+            }
             let full = prose(&reply);
+            let ready = if finished {
+                None
+            } else {
+                take_ready_sentences(&full, 0)
+            };
+            if (finished || ready.is_some()) && std::mem::take(&mut shell.screens.chat.live.voiced)
+            {
+                // The reply's words take over from what the agent was doing.
+                call("speak_stop", "");
+            }
             if finished {
                 let clean = full.trim();
                 if clean.is_empty() {
@@ -251,19 +357,23 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                         spoken_len: full.len(),
                         done: true,
                         caption: latest_caption(clean),
+                        said: 0,
                     });
                     call("speak_chunk", clean);
                     call("speak_done", "");
                 }
                 shell.refresh();
-            } else if let Some((chunk, next_len)) = take_ready_sentences(&full, 0) {
+            } else if let Some((chunk, next_len)) = ready {
                 shell.screens.chat.talk = Some(Talk::Speaking {
                     reply_id: reply.id,
                     spoken_len: next_len,
                     done: false,
                     caption: latest_caption(&chunk),
+                    said: 0,
                 });
                 call("speak_chunk", &chunk);
+                shell.refresh();
+            } else if narrate(&mut shell.screens.chat.live, &reply) {
                 shell.refresh();
             }
         }
@@ -272,6 +382,7 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             spoken_len,
             done: false,
             caption,
+            said,
         }) => {
             let Some(reply) = Session::get(cx)
                 .messages
@@ -302,6 +413,7 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                     spoken_len: full.len(),
                     done: true,
                     caption: next_caption,
+                    said,
                 });
                 shell.refresh();
             } else if let Some((chunk, next_len)) = take_ready_sentences(&full, spoken_len) {
@@ -311,11 +423,210 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                     spoken_len: next_len,
                     done: false,
                     caption: latest_caption(&chunk),
+                    said,
                 });
                 shell.refresh();
             }
         }
         _ => {}
+    }
+}
+
+/// Lights the reply up to `word`, which the phone just began reading aloud.
+pub(super) fn word(state: &mut State, word: &str, cx: &App) {
+    let word = word.trim();
+    let Some(Talk::Speaking { reply_id, said, .. }) = &mut state.talk else {
+        return;
+    };
+    if word.is_empty() {
+        return;
+    }
+    let Some(reply) = Session::get(cx)
+        .messages
+        .list
+        .iter()
+        .rev()
+        .find(|m| m.id == *reply_id)
+    else {
+        return;
+    };
+    let full = prose(reply);
+    if let Some(at) = full.get(*said..).and_then(|rest| rest.find(word)) {
+        *said += at + word.len();
+        // Kept so that the words left unsaid stay muted if the reply is cut short.
+        state.said.insert(reply_id.clone(), *said);
+    }
+}
+
+/// The text parts of `reply` as the phone reads them, each with how many of its bytes are
+/// read, while it is the reply being read aloud or after it was cut short with words unsaid.
+pub(super) fn reading(state: &State, reply: &Message) -> Option<Vec<(String, usize)>> {
+    let said = match &state.talk {
+        Some(Talk::Speaking { reply_id, said, .. }) if *reply_id == reply.id => *said,
+        _ => {
+            let said = *state.said.get(&reply.id)?;
+            let unsaid = prose(reply)
+                .get(said..)
+                .is_some_and(|rest| rest.chars().any(char::is_alphanumeric));
+            if !unsaid {
+                return None;
+            }
+            said
+        }
+    };
+    let said = &said;
+    let mut start = 0;
+    let parts = reply
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Text { text } => Some(part_prose(text)),
+            _ => None,
+        })
+        .map(|words| {
+            let lit = said.saturating_sub(start).min(words.len());
+            // `prose` ends each part with a line break.
+            start += words.len() + 1;
+            (words, lit)
+        })
+        .collect();
+    Some(parts)
+}
+
+/// A reply's words as the phone reads them, `lit` bytes in full color and the rest muted.
+pub(super) fn spoken_text(words: &str, lit: usize, cx: &App) -> Element {
+    let t = theme(cx);
+    let mut out = col().gap(8.0);
+    let mut start = 0;
+    for line in words.split('\n') {
+        let here = lit.saturating_sub(start).min(line.len());
+        start += line.len() + 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut cut = here;
+        while !line.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let mut paragraph = text(line.to_string()).size(fs_lg()).fg(t.text);
+        if cut < line.len() {
+            let from = line[..cut].encode_utf16().count();
+            let to = line.encode_utf16().count();
+            paragraph = paragraph
+                .prop("runs", format!("{from},{to},{MUTED}"))
+                .prop("muted_color", color(t.text_muted));
+        }
+        out = out.with_child(paragraph);
+    }
+    out
+}
+
+/// Chimes once for each approval or question that arrives in the chat during a call.
+fn announce_approval(state: &mut State, cx: &App) {
+    if state.talk.is_none() {
+        return;
+    }
+    let Some(chat) = state.chat.as_deref() else {
+        return;
+    };
+    let latest = Session::get(cx)
+        .approvals
+        .list
+        .iter()
+        .rev()
+        .find(|approval| approval.chat_id == chat)
+        .map(|approval| approval.id.clone());
+    if latest.is_some() && latest != state.live.chimed {
+        call("voice_chime", "approval");
+        state.live.chimed = latest;
+    }
+}
+
+/// The microphone went down in hold mode: take the turn, or give it back after a tap latched it.
+fn press(shell: &mut Shell, cx: &mut Cx<'_>) {
+    haptic(Haptic::VirtualKey, cx);
+    if shell.screens.chat.live.talking {
+        stop_talking(&mut shell.screens.chat);
+    } else {
+        start_talking(&mut shell.screens.chat, cx);
+        shell.screens.chat.live.pressed = Some(Instant::now());
+    }
+    shell.refresh();
+}
+
+/// The microphone came up in hold mode: a hold ends the turn, a tap leaves it latched.
+fn release(shell: &mut Shell, _cx: &mut Cx<'_>) {
+    let live = &mut shell.screens.chat.live;
+    let held = live.pressed.take().is_some_and(|at| at.elapsed() > HOLD);
+    if live.talking && held {
+        stop_talking(&mut shell.screens.chat);
+        shell.refresh();
+    }
+}
+
+/// Stops the agent if it has the turn, and listens.
+fn start_talking(state: &mut State, cx: &mut Cx<'_>) {
+    match state.talk {
+        Some(Talk::Speaking { .. }) => {
+            call("speak_stop", "");
+            if running(cx) {
+                Session::stop(cx);
+            }
+        }
+        Some(Talk::Thinking { .. }) => {
+            if running(cx) {
+                Session::stop(cx);
+            }
+        }
+        Some(Talk::Listening { .. } | Talk::Muted) | None => {}
+    }
+    state.live.talking = true;
+    state.live.heard.clear();
+    if !matches!(state.talk, Some(Talk::Listening { .. })) {
+        listen(state);
+    }
+}
+
+/// Lets go of the microphone: what the phone heard goes out once its recognizer finishes.
+fn stop_talking(state: &mut State) {
+    state.live.talking = false;
+    state.live.pressed = None;
+    if matches!(state.talk, Some(Talk::Listening { .. })) {
+        call("speech_stop", "");
+    } else {
+        state.talk = Some(Talk::Muted);
+    }
+}
+
+/// Turns Hold to record on or off, for this call and the next.
+pub(super) fn set_hold(shell: &mut Shell, on: bool, cx: &mut Cx<'_>) {
+    let mut prefs = MobilePrefs::get(cx);
+    if prefs.hold_to_record != on {
+        prefs.hold_to_record = on;
+        MobilePrefs::set(prefs, cx);
+    }
+    let state = &mut shell.screens.chat;
+    if state.talk.is_none() || state.live.hold == on {
+        return;
+    }
+    state.live.hold = on;
+    state.live.talking = false;
+    state.live.pressed = None;
+    state.live.heard.clear();
+    if on && matches!(state.talk, Some(Talk::Listening { .. })) {
+        call("speech_cancel", "");
+        clear_device(cx);
+        state.talk = Some(Talk::Muted);
+    }
+    shell.refresh();
+}
+
+/// `more` after `before`, with a space between when both have words.
+fn joined(before: &str, more: &str) -> String {
+    match (before.is_empty(), more.is_empty()) {
+        (true, _) => more.to_owned(),
+        (_, true) => before.to_owned(),
+        _ => format!("{before} {more}"),
     }
 }
 
@@ -348,197 +659,277 @@ fn toggle_mute_or_barge(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.refresh();
 }
 
-fn orb_tap(shell: &mut Shell, cx: &mut Cx<'_>) {
-    match &shell.screens.chat.talk {
-        Some(Talk::Listening { caption }) if !caption.trim().is_empty() => {
-            haptic(Haptic::VirtualKey, cx);
-            call("speech_stop", "");
+/// How wide the End call button is: its dots, its words and the room around them.
+const END_W: f32 = 104.0;
+/// How wide the arrow beside the microphone that picks which one to use is, and its glyph.
+const PICKER_W: f32 = 18.0;
+const PICKER_GLYPH: f32 = 12.0;
+/// How wide and tall the End call button's dots are.
+const DOTS_W: f32 = 16.0;
+const DOTS_H: f32 = 4.0;
+/// How many of the last words heard the composer's line shows.
+const HEARD_CHARS: usize = 70;
+
+/// What the composer's field says while a live conversation runs and nothing is typed, and
+/// whether it is the user's words being heard, which show in italics.
+pub(super) fn line(state: &State, cx: &App) -> Option<(String, bool)> {
+    let talk = state.talk.as_ref()?;
+    Some(match talk {
+        Talk::Listening { caption } if !caption.trim().is_empty() => (heard_tail(caption), true),
+        Talk::Listening { .. } if state.live.silent => {
+            ("Connect a microphone, then try again.".to_owned(), false)
         }
-        _ => toggle_mute_or_barge(shell, cx),
-    }
+        Talk::Listening { .. } => ("Listening... or type a message".to_owned(), false),
+        Talk::Muted if state.live.hold => ("Press and hold to record".to_owned(), false),
+        Talk::Muted => ("You\u{2019}re muted".to_owned(), false),
+        Talk::Thinking { .. } => match state.live.doing {
+            Some(doing) => (format!("{doing}..."), false),
+            None => ("Thinking...".to_owned(), false),
+        },
+        Talk::Speaking { .. } => (format!("{} is speaking...", agent_name(cx)), false),
+    })
 }
 
-pub(super) fn overlay(shell: &Shell, cx: &App) -> Option<Element> {
-    let talk = shell.screens.chat.talk.as_ref()?;
-    let t = theme(cx);
-    let session = Session::get(cx);
-    let title = session
-        .chats
-        .open_chat()
-        .map_or_else(|| UNTITLED.to_string(), title_of);
-    let subtitle = models::choice(cx)
-        .map(|(_, agent, model)| model_name(&agent, model.as_deref()))
-        .filter(|name| !name.is_empty());
-
-    let (phase, status_text, caption, orb_label, primary_icon, primary_label, primary_active) =
-        match talk {
-            Talk::Listening { caption } => (
-                "listening",
-                "Listening",
-                caption.as_str(),
-                if caption.trim().is_empty() {
-                    "Listening. Tap to pause"
-                } else {
-                    "Listening. Tap to send now"
-                },
-                "pause",
-                "Pause microphone",
-                false,
-            ),
-            Talk::Muted => (
-                "muted",
-                "Paused",
-                "Tap to speak",
-                "Paused. Tap to resume listening",
-                "microphone-bold",
-                "Resume listening",
-                true,
-            ),
-            Talk::Thinking { prompt, .. } => (
-                "thinking",
-                "Thinking",
-                prompt.as_str(),
-                "Thinking. Tap to interrupt",
-                "stop",
-                "Stop thinking",
-                false,
-            ),
-            Talk::Speaking { caption, .. } => (
-                "speaking",
-                "Speaking",
-                caption.as_str(),
-                "Speaking. Tap to interrupt",
-                "microphone-bold",
-                "Interrupt and speak",
-                false,
-            ),
-        };
-
-    let mut top = col()
-        .fill_w()
-        .align("center")
-        .pad_top(20.0)
-        .pad_h(24.0)
-        .gap(2.0)
-        .with_child(
-            text(title)
-                .size(fs_sm())
-                .bold()
-                .fg(t.text)
-                .lines(1)
-                .prop("text_align", "center"),
-        );
-    if let Some(model) = subtitle {
-        top = top.with_child(
-            text(model)
-                .size(fs_sm())
-                .fg(t.text_muted)
-                .lines(1)
-                .prop("text_align", "center"),
-        );
+/// The last words heard, cut to what fits on the composer's one line.
+fn heard_tail(caption: &str) -> String {
+    let caption = caption.trim();
+    let count = caption.chars().count();
+    if count <= HEARD_CHARS {
+        return caption.to_owned();
     }
+    let tail: String = caption.chars().skip(count - HEARD_CHARS).collect();
+    format!("\u{2026}{}", tail.trim_start())
+}
 
-    let orb = Element::new(ElementKind::Canvas)
-        .with_key("voice-orb")
-        .prop("src", "voice_orb")
-        .prop("phase", phase)
-        .prop("accent", color(t.accent))
-        .prop("surface", color(t.bg_app))
-        .prop("ink", color(t.text))
-        .w(ORB_SIZE)
-        .h(ORB_SIZE)
-        .label(orb_label)
-        .tap(orb_tap);
+/// The name of the agent the chat talks to, as the composer's line says it.
+fn agent_name(cx: &App) -> &'static str {
+    models::choice(cx)
+        .and_then(|(_, agent, _)| agent_kind(&agent))
+        .map_or("Agent", |kind| kind.identity().name)
+}
 
-    let center = col()
-        .grow(1.0)
-        .fill_w()
-        .align("center")
-        .justify("center")
-        .pad_h(28.0)
-        .gap(16.0)
-        .with_child(orb)
-        .with_child(
-            text(status_text)
-                .size(fs_lg())
-                .bold()
-                .fg(t.text)
-                .lines(1)
-                .prop("text_align", "center")
-                .prop("live", true),
-        )
-        .with_child(
-            col()
-                .fill_w()
-                .min_h(60.0)
-                .max_w(320.0)
-                .align("center")
-                .with_child(
-                    text(caption.to_string())
-                        .size(fs_sm())
-                        .fg(t.text_muted)
-                        .lines(3)
-                        .prop("text_align", "center"),
-                ),
-        );
-
-    let (primary_fill, primary_ink) = if primary_active {
-        (t.accent, t.bg_app)
+/// The microphone, which turns it off and on, or speaks over the agent while it has the turn,
+/// with an arrow beside it that picks which microphone the phone listens with.
+pub(super) fn mic_button(state: &State, disc: f32, glyph: f32, cx: &App) -> Option<Element> {
+    let t = theme(cx);
+    let talk = state.talk.as_ref()?;
+    let mic = if state.live.hold {
+        let talking = state.live.talking;
+        row()
+            .with_key("call-mic-hold")
+            .w(disc)
+            .h(disc)
+            .justify("center")
+            .radius(disc / 2.0)
+            .label(if talking {
+                "Stop recording"
+            } else {
+                "Press and hold to record"
+            })
+            .with_child(icon(
+                "microphone",
+                glyph,
+                if talking { t.text } else { t.text_muted },
+            ))
+            .hold(press, release)
     } else {
-        (t.bg_elevated.opacity(0.92), t.text)
+        tap_mic(talk, disc, glyph, cx)
     };
-
-    let primary_btn = row()
-        .with_key("voice-primary")
-        .w(ACTION_DISC)
-        .h(ACTION_DISC)
+    // The picker's switches: Hold to record, then Speak replies.
+    let switches = format!(
+        "{}{}",
+        u8::from(state.live.hold),
+        u8::from(!state.live.quiet)
+    );
+    let picker = row()
+        .with_key("call-mic-picker")
+        .w(PICKER_W)
+        .h(disc)
         .justify("center")
-        .radius(ACTION_DISC / 2.0)
-        .bg(primary_fill)
-        .press(t.bg_hover)
-        .label(primary_label)
-        .with_child(icon(primary_icon, ACTION_GLYPH, primary_ink))
-        .tap(toggle_mute_or_barge);
+        .label("Choose microphone")
+        .with_child(icon("caret-down", PICKER_GLYPH, t.text_muted))
+        .tap(move |_, cx| {
+            haptic(Haptic::VirtualKey, cx);
+            call("mic_picker", &switches);
+        });
+    Some(
+        row()
+            .with_key("call-mic-group")
+            .align("center")
+            .with_child(mic)
+            .with_child(picker),
+    )
+}
 
-    let end_btn = row()
-        .with_key("voice-end")
-        .w(ACTION_DISC)
-        .h(ACTION_DISC)
+/// The microphone that a tap turns off and on, or that speaks over the agent.
+fn tap_mic(talk: &Talk, disc: f32, glyph: f32, cx: &App) -> Element {
+    let t = theme(cx);
+    let (name, label) = match talk {
+        Talk::Listening { .. } => ("microphone", "Turn microphone off"),
+        Talk::Muted => ("microphone-slash", "Turn microphone on"),
+        Talk::Thinking { .. } | Talk::Speaking { .. } => ("microphone", "Interrupt and speak"),
+    };
+    row()
+        .with_key("call-mic")
+        .w(disc)
+        .h(disc)
         .justify("center")
-        .radius(ACTION_DISC / 2.0)
-        .bg(t.text)
-        .press(t.text_muted)
-        .label("End live conversation")
-        .with_child(icon("x-bold", ACTION_GLYPH, t.bg_app))
+        .radius(disc / 2.0)
+        .label(label)
+        .with_child(icon(name, glyph, t.text))
+        .tap(toggle_mute_or_barge)
+}
+
+/// The button that ends the call, with three dots that follow its sound.
+pub(super) fn end_button(height: f32, radius: f32, cx: &App) -> Element {
+    let t = theme(cx);
+    let dots = Element::new(ElementKind::Canvas)
+        .with_key("call-dots")
+        .prop("src", "voice_dots")
+        .prop("tint", color(t.accent))
+        .w(DOTS_W)
+        .h(DOTS_H);
+    row()
+        .with_key("call-end")
+        .w(END_W)
+        .h(height)
+        .justify("center")
+        .align("center")
+        .gap(6.0)
+        .radius(radius)
+        .bg(t.bg_hover)
+        .label("End call")
+        .with_child(dots)
+        .with_child(text("End call").size(fs_sm()).fg(t.text).lines(1))
         .tap(|shell, cx| {
             haptic(Haptic::VirtualKey, cx);
             end(&mut shell.screens.chat, cx);
             shell.refresh();
-        });
+        })
+}
 
-    let actions = row()
-        .fill_w()
-        .justify("center")
-        .pad_bottom(32.0)
-        .pad_top(8.0)
-        .gap(28.0)
-        .with_child(primary_btn)
-        .with_child(end_btn);
+/// How much room the call's buttons take at the composer's right.
+pub(super) fn controls_width(disc: f32, gap: f32) -> f32 {
+    disc + PICKER_W + gap + END_W
+}
 
-    Some(
-        col()
-            .with_key("voice-live-overlay")
-            .absolute()
-            .prop("top", 0.0_f32)
-            .prop("left", 0.0_f32)
-            .prop("right", 0.0_f32)
-            .prop("bottom", 0.0_f32)
-            .bg(t.bg_app.opacity(0.68))
-            .tap(|_, _| {})
-            .with_child(top)
-            .with_child(center)
-            .with_child(actions),
-    )
+/// The id of the agent's latest reply, which a new turn's reply comes after.
+pub(super) fn last_reply_id(cx: &App) -> Option<String> {
+    last_reply(&Session::get(cx).messages.list).map(|reply| reply.id.clone())
+}
+
+/// Hands the agent the turn after the person sent `prompt`, its reply to come after `after`.
+fn think(state: &mut State, after: Option<String>, prompt: String) {
+    state.talk = Some(Talk::Thinking { after, prompt });
+    state.live.since = Some(Instant::now());
+    state.live.doing = None;
+    state.live.narrated = None;
+}
+
+/// Hands the agent the turn after the person typed `prompt` during a call, cutting off whoever
+/// had it.
+pub(super) fn typed(state: &mut State, after: Option<String>, prompt: String, cx: &mut App) {
+    match state.talk {
+        Some(Talk::Listening { .. }) => {
+            call("speech_cancel", "");
+            clear_device(cx);
+        }
+        Some(Talk::Speaking { .. }) => call("speak_stop", ""),
+        Some(Talk::Muted | Talk::Thinking { .. }) => {}
+        None => return,
+    }
+    let live = &mut state.live;
+    if std::mem::take(&mut live.voiced) {
+        call("speak_stop", "");
+    }
+    live.talking = false;
+    live.pressed = None;
+    live.heard.clear();
+    live.silent = false;
+    think(state, after, prompt);
+}
+
+/// Turns reading replies aloud on or off for this call, from the microphone picker.
+pub(super) fn set_speak(shell: &mut Shell, on: bool) {
+    let state = &mut shell.screens.chat;
+    if state.talk.is_none() || state.live.quiet != on {
+        return;
+    }
+    state.live.quiet = !on;
+    if !on {
+        if std::mem::take(&mut state.live.voiced) {
+            call("speak_stop", "");
+        }
+        if let Some(Talk::Speaking { reply_id, done, .. }) = state.talk.clone() {
+            call("speak_stop", "");
+            state.said.remove(&reply_id);
+            if done {
+                listen(state);
+            } else {
+                // Shown as text from here, and the person's turn comes once it ends.
+                think(state, None, String::new());
+            }
+        }
+    }
+    shell.refresh();
+}
+
+/// Notes whether the microphone sends only silence while the phone listens.
+pub(super) fn set_silent(state: &mut State, on: bool) {
+    if matches!(state.talk, Some(Talk::Listening { .. })) {
+        state.live.silent = on;
+    }
+}
+
+/// Says what the agent is doing while it thinks, once it has thought a while, at most every few
+/// seconds. True when the composer's line changes.
+fn narrate(live: &mut Live, reply: &Message) -> bool {
+    let Some(name) = reply.parts.iter().rev().find_map(|part| match part {
+        Part::Tool {
+            name,
+            status: ToolStatus::Running,
+            ..
+        } => Some(name.as_str()),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let phrase = doing(name);
+    let now = Instant::now();
+    let early = live.since.is_some_and(|at| now - at < NARRATE_AFTER);
+    let recent = live.narrated.is_some_and(|at| now - at < NARRATE_EVERY);
+    if live.doing == Some(phrase) || early || recent {
+        return false;
+    }
+    live.doing = Some(phrase);
+    live.narrated = Some(now);
+    if !live.quiet {
+        call("speak_chunk", &format!("{phrase}."));
+        live.voiced = true;
+    }
+    true
+}
+
+/// What the agent is doing while tool `name` runs, in a few words.
+fn doing(name: &str) -> &'static str {
+    match name {
+        "Bash" | "BashOutput" | "Shell" | "run_command" => "Running a command",
+        "Read" | "NotebookRead" | "view_file" => "Reading files",
+        "Edit"
+        | "Write"
+        | "MultiEdit"
+        | "NotebookEdit"
+        | "write_to_file"
+        | "replace_file_content"
+        | "multi_replace_file_content" => "Making changes",
+        "Grep" | "Glob" | "LS" | "grep_search" | "find_by_name" | "list_dir" => {
+            "Searching the code"
+        }
+        "WebSearch" | "WebFetch" | "search_web" | "read_url_content" => "Looking on the web",
+        "Task" | "Agent" => "Handing part of this to a helper",
+        "Skill" => "Loading a skill",
+        _ => "Working on it",
+    }
 }
 
 fn last_reply(messages: &[Message]) -> Option<&Message> {
@@ -624,24 +1015,30 @@ fn latest_caption(text: &str) -> String {
 fn prose(reply: &Message) -> String {
     let mut out = String::new();
     for part in &reply.parts {
-        let Part::Text { text } = part else {
-            continue;
-        };
-        let mut code = false;
-        for event in Parser::new(text) {
-            match event {
-                Event::Start(Tag::CodeBlock(_)) => code = true,
-                Event::End(TagEnd::CodeBlock) => code = false,
-                Event::Text(s) | Event::Code(s) if !code => out.push_str(&s),
-                Event::SoftBreak => out.push(' '),
-                Event::HardBreak
-                | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
-                    out.push('\n');
-                }
-                _ => {}
-            }
+        if let Part::Text { text } = part {
+            out.push_str(&part_prose(text));
+            out.push('\n');
         }
-        out.push('\n');
+    }
+    out
+}
+
+/// The words of one text part that the phone reads aloud, without its code blocks.
+fn part_prose(text: &str) -> String {
+    let mut out = String::new();
+    let mut code = false;
+    for event in Parser::new(text) {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::Text(s) | Event::Code(s) if !code => out.push_str(&s),
+            Event::SoftBreak => out.push(' '),
+            Event::HardBreak
+            | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
+                out.push('\n');
+            }
+            _ => {}
+        }
     }
     out
 }

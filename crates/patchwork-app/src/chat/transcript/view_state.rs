@@ -40,6 +40,9 @@ pub struct TranscriptView {
     pub open_steps: HashSet<String>,
     pub open_work: HashSet<String>,
     pub work_toggles: u64,
+    /// The reply last drawn as it was read aloud, whose rows are measured again when that ends.
+    #[cfg(feature = "voice")]
+    pub(crate) spoken: Option<String>,
     /// Runs of subagents listed open, by their first call.
     pub open_agents: HashSet<String>,
     /// Review cards turned from how they first show, by reply.
@@ -79,6 +82,8 @@ impl TranscriptView {
             open_steps: HashSet::new(),
             open_work: HashSet::new(),
             work_toggles: 0,
+            #[cfg(feature = "voice")]
+            spoken: None,
             open_agents: HashSet::new(),
             open_reviews: HashSet::new(),
             rail: RailState::new(cx),

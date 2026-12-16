@@ -197,10 +197,6 @@ impl Composer {
                 )
         });
         let send = self.send_controls(s, t, window, cx);
-        #[cfg(feature = "voice")]
-        let dictate = self.dictate_button(t, cx);
-        #[cfg(not(feature = "voice"))]
-        let dictate: Option<AnyElement> = None;
         let draft_count = (s.draft_words > 0).then(|| {
             let word_label = if s.draft_words == 1 { "word" } else { "words" };
             div()
@@ -230,7 +226,6 @@ impl Composer {
                     .flex()
                     .items_center()
                     .child(attach)
-                    .children(dictate)
                     .child(model)
                     .child(agent_role)
                     .children(account),

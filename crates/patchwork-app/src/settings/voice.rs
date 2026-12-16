@@ -34,13 +34,19 @@ const PAUSES: [(u16, &str); 4] = [
     (1500, "1.5 s"),
 ];
 
-const PACKS: [(Pack, &str, &str, &str); 2] = [
+const PACKS: [(Pack, &str, &str, &str); 3] = [
     (Pack::Voices, "Kokoro voices", "remove-kokoro", "320 MB"),
     (
         Pack::Recognition,
         "Speech recognition",
         "remove-recognition",
         "310 MB",
+    ),
+    (
+        Pack::Whisper,
+        "Dictation languages",
+        "remove-whisper",
+        "210 MB",
     ),
 ];
 
@@ -69,7 +75,7 @@ enum Running {
 }
 
 struct Scan {
-    sizes: [u64; 2],
+    sizes: [u64; PACKS.len()],
     microphones: Vec<String>,
     speakers: Vec<String>,
 }
@@ -512,6 +518,13 @@ impl SettingsDialog {
                 "Reduce background noise",
                 v.noise_suppression,
                 |d, on, cx| d.set_voice(|v| v.noise_suppression = on, cx),
+                cx,
+            ))
+            .child(switch_row(
+                "voice-hold",
+                "Hold to record",
+                v.hold_to_record,
+                |d, on, cx| d.set_voice(|v| v.hold_to_record = on, cx),
                 cx,
             ))
             .child(switch_row(

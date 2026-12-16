@@ -1,6 +1,6 @@
 use patchwork_client::{Features, SendIntent, Session};
 use crate::shared::{Haptic, haptic};
-use crate::screens::chat::{Picked, commands, gate, mention, running};
+use crate::screens::chat::{Picked, commands, gate, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::Cx;
 
@@ -63,6 +63,9 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     files.extend(context);
     let restore_chats = std::mem::take(&mut state.picked_chats);
     let weak = cx.entity().downgrade();
+    // Typed during a call: the agent takes the turn, and the call goes on.
+    let in_call = (shell.screens.chat.talk.is_some() && !queuing)
+        .then(|| (talk::last_reply_id(cx), text.clone()));
     let sent = Session::send_checked(text, files, queuing, cx, move |err, cx| {
         let _ = weak.update(cx, |shell, cx| {
             let state = &mut shell.screens.chat;
@@ -86,6 +89,9 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         return;
     }
     let state = &mut shell.screens.chat;
+    if let Some((after, prompt)) = in_call {
+        talk::typed(state, after, prompt, cx);
+    }
     state.draft.clear();
     state.seq += 1;
     state.show_newest();

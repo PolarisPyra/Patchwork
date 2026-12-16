@@ -7,7 +7,7 @@ use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
 use patchwork_protocol::messages::{Message, MessageStatus, Role};
 use crate::screens::chat::chips::{sent_chats, with_chips};
-use crate::screens::chat::{AttachmentImage, Sheet, mention, running};
+use crate::screens::chat::{AttachmentImage, Sheet, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -175,9 +175,14 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         return col().align("end").pad_left(BUBBLE_INSET).with_child(bubble);
     }
     let mut blocks = col().gap(12.0);
+    // While the phone reads this reply aloud, its words show plain and light up as they are read.
+    let mut reading = talk::reading(&shell.screens.chat, m).map(Vec::into_iter);
     for (ix, block) in rich_blocks(&m.parts).into_iter().enumerate() {
         let element = match block {
-            Rich::Text(source) => col().gap(8.0).with_children(formatted(source, cx)),
+            Rich::Text(source) => match reading.as_mut().and_then(Iterator::next) {
+                Some((words, lit)) => talk::spoken_text(&words, lit, cx),
+                None => col().gap(8.0).with_children(formatted(source, cx)),
+            },
             Rich::Tools(calls) => tools(shell, &format!("{}:{ix}", m.id), &calls, cx),
             Rich::Approval {
                 id,

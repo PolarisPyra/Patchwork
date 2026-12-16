@@ -601,6 +601,10 @@ impl TokenSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is its own switch in Settings > Voice"
+)]
 pub struct VoiceSettings {
     pub reply: ReplyVoice,
     pub speed: u16,
@@ -608,9 +612,14 @@ pub struct VoiceSettings {
     pub pause_ms: u16,
     pub noise_suppression: bool,
     pub hands_free: bool,
+    /// Whether the call's microphone listens only while it is held down.
+    pub hold_to_record: bool,
     pub read_typed_replies: bool,
     pub microphone: Option<String>,
     pub speakers: Option<String>,
+    /// The language dictation listens for: a Whisper code such as `fr`, `auto` to detect it,
+    /// or `en` for the live English model.
+    pub dictation_language: String,
 }
 
 impl Default for VoiceSettings {
@@ -622,9 +631,11 @@ impl Default for VoiceSettings {
             pause_ms: 650,
             noise_suppression: true,
             hands_free: true,
+            hold_to_record: false,
             read_typed_replies: false,
             microphone: None,
             speakers: None,
+            dictation_language: "en".into(),
         }
     }
 }

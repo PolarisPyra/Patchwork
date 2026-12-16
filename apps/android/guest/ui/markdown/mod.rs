@@ -26,7 +26,8 @@ const CODE: u32 = 4;
 pub(crate) const LINK: u32 = 8;
 const STRIKE: u32 = 16;
 const SCALE: u32 = 64;
-const MUTED: u32 = 128;
+/// A run drawn in the muted text color.
+pub(crate) const MUTED: u32 = 128;
 const QUOTE: u32 = 256;
 const MARGIN: u32 = 512;
 

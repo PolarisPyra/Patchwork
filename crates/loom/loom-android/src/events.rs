@@ -100,6 +100,14 @@ pub enum Speech {
     Error(i32),
     /// The phone finished reading words aloud; false when it has no offline voice to read them.
     Spoken(bool),
+    /// The phone began reading this word aloud.
+    Word(String),
+    /// The person turned Hold to record on or off from the microphone picker.
+    Hold(bool),
+    /// The person turned Speak replies on or off from the microphone picker.
+    Speak(bool),
+    /// The microphone began sending only silence, or stopped.
+    Silent(bool),
 }
 
 static INBOX: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());

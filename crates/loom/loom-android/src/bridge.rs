@@ -250,6 +250,8 @@ mod android {
             5 => key("long_press"),
             12 => key("dismiss"),
             6 => Event::Scroll { dx: x, dy: y },
+            15 => Event::PointerDown { x, y },
+            16 => Event::PointerUp { x, y },
             7 => return post(HostEvent::Back),
             8 => return post(HostEvent::Resume),
             9 => return post(HostEvent::Pause),
@@ -336,6 +338,10 @@ mod android {
             3 => Speech::Error(value as i32),
             4 => Speech::Level(value),
             5 => Speech::Spoken(value > 0.0),
+            6 => Speech::Word(read(&mut env, &text)),
+            7 => Speech::Hold(value > 0.5),
+            8 => Speech::Speak(value > 0.5),
+            9 => Speech::Silent(value > 0.5),
             _ => return,
         };
         post(HostEvent::Speech(speech));

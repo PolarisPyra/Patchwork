@@ -242,6 +242,7 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
     }
     rows.push(choice("Text size", sizes, t).with_key("appearance-text-size"));
     rows.push(haptics_row(cx, t).with_key("appearance-haptics"));
+    rows.push(hold_row(cx, t).with_key("appearance-hold-to-record"));
     rows
 }
 
@@ -339,6 +340,20 @@ fn haptics_row(cx: &App, t: &Theme) -> Element {
         .tap(move |_, cx| {
             set(cx, |prefs| prefs.haptics = !on);
             haptic(Haptic::ToggleOn, cx);
+        })
+}
+
+/// Whether a live conversation hears the person only while they hold the microphone.
+fn hold_row(cx: &App, t: &Theme) -> Element {
+    let on = MobilePrefs::get(cx).hold_to_record;
+    plain("Hold to record", Vec::new(), vec![switch(on, t)], t)
+        .label(&format!(
+            "Hold to record, {}",
+            if on { "on" } else { "off" }
+        ))
+        .press(t.bg_hover)
+        .tap(move |_, cx| {
+            set(cx, |prefs| prefs.hold_to_record = !on);
         })
 }
 

@@ -46,6 +46,16 @@ pub(super) fn reply_step(
     };
     match &step {
         Step::Text(text) => {
+            #[cfg(feature = "voice")]
+            if let Some(spoken) =
+                spoken_part(w, m, text.get(part.clone()).unwrap_or_default(), t, cx)
+            {
+                return div()
+                    .when(part.start == 0, gpui::Styled::pt_0p5)
+                    .when(part.start > 0, gpui::Styled::pt_2)
+                    .when(part.end >= text.len(), gpui::Styled::pb_2)
+                    .child(spoken);
+            }
             let key = crate::chat::transcript::message_list::text_key(&m.id, i, part.start);
             div()
                 .when(part.start == 0, gpui::Styled::pt_0p5)
@@ -87,6 +97,32 @@ pub(super) fn reply_step(
             t,
         )),
     }
+}
+
+/// Part of a reply's text while the reply is read aloud, its words lit as they are said, or
+/// `None` when it is not being read or holds nothing that is.
+#[cfg(feature = "voice")]
+fn spoken_part(w: &Workspace, m: &Message, source: &str, t: &Theme, cx: &gpui::App) -> Option<Div> {
+    let spoken = w.composer.read(cx).spoken(&m.id)?;
+    let prose = crate::chat::composer::voice::engine::prose(source);
+    let text = prose.trim();
+    let first = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    // A part not queued to be read yet shows all its words still to come.
+    let start = spoken.text.find(first);
+    let lit = start.map_or(0, |start| spoken.at.saturating_sub(start));
+    // Words said a moment ago come up to full color, unless motion is reduced.
+    let fading: Vec<_> = match start {
+        Some(start) if !cx.reduce_motion() => spoken
+            .fading
+            .iter()
+            .filter(|(words, _)| words.start >= start)
+            .map(|(words, along)| (words.start - start..words.end - start, *along))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Some(crate::chat::composer::voice::spoken_text(
+        text, lit, &fading, t,
+    ))
 }
 
 pub(super) fn work_group_key(m: &Message, entries: &[Entry]) -> String {

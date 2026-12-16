@@ -148,6 +148,10 @@ pub(crate) struct State {
     pub(crate) voice_base: Option<String>,
     pub(crate) dictating: bool,
     pub(crate) talk: Option<talk::Talk>,
+    /// The live conversation's microphone hold and chimes.
+    pub(crate) live: talk::Live,
+    /// How far into each reply's prose the phone read aloud before it was cut short, by id.
+    pub(crate) said: HashMap<String, usize>,
     /// Whether the composer's field has the keyboard.
     pub(crate) focused: bool,
     pub(crate) attachment_images: HashMap<AttachmentKey, AttachmentImage>,
@@ -223,6 +227,14 @@ enum Arrival {
     },
     /// The phone finished reading a reply aloud; false when it had no voice to read it.
     Spoken(bool),
+    /// The phone began reading this word of the reply aloud.
+    Word(String),
+    /// Hold to record was turned on or off from the microphone picker.
+    Hold(bool),
+    /// Speak replies was turned on or off from the microphone picker.
+    Speak(bool),
+    /// The microphone began or stopped sending only silence.
+    Silent(bool),
 }
 
 /// What the microphone and the file picker reported, waiting for the chat to take it.
@@ -322,6 +334,10 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
             });
         }
         Speech::Spoken(voiced) => device.arrived.push(Arrival::Spoken(voiced)),
+        Speech::Word(word) => device.arrived.push(Arrival::Word(word)),
+        Speech::Hold(on) => device.arrived.push(Arrival::Hold(on)),
+        Speech::Speak(on) => device.arrived.push(Arrival::Speak(on)),
+        Speech::Silent(on) => device.arrived.push(Arrival::Silent(on)),
         Speech::Level(_) => {}
     });
 }
@@ -390,6 +406,10 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                 }
             }
             Arrival::Spoken(voiced) => talk::spoken(shell, voiced, cx),
+            Arrival::Word(word) => talk::word(&mut shell.screens.chat, &word, cx),
+            Arrival::Hold(on) => talk::set_hold(shell, on, cx),
+            Arrival::Speak(on) => talk::set_speak(shell, on),
+            Arrival::Silent(on) => talk::set_silent(&mut shell.screens.chat, on),
         }
     }
     if !listening && !shell.screens.chat.dictating {
@@ -987,22 +1007,11 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         .with_key("chat-main")
         .fill_w()
         .fill_h()
-        .prop(
-            "blur",
-            if state.talk.is_some() {
-                11.0_f32
-            } else {
-                0.0_f32
-            },
-        )
         .with_child(header(shell, cx))
         .with_children(banner)
         .with_child(middle)
         .with_child(composer::bottom(shell, cx));
     let mut screen = depth().bg(t.bg_app).with_child(main);
-    if let Some(live) = talk::overlay(shell, cx) {
-        screen = screen.with_child(live);
-    }
     let closing = state.closing;
     match &state.sheet {
         Some(Sheet::Models { agent, legacy }) => {
