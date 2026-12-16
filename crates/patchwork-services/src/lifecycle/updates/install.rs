@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::platform::Error;
 
-/// Whether this copy can replace itself: a release build that runs from an AppImage, an app
-/// bundle, or (on Windows) the exe.
+/// Whether this copy can replace itself: a release build that runs from an AppImage, a managed
+/// standalone installation, an app bundle, or the Windows exe.
 pub(super) fn can_install() -> bool {
     if cfg!(debug_assertions) {
         return false;
@@ -17,7 +17,96 @@ pub(super) fn can_install() -> bool {
     } else if cfg!(target_os = "macos") {
         app_bundle().is_some()
     } else {
-        std::env::var_os("APPIMAGE").is_some()
+        linux_target().is_some()
+    }
+}
+
+/// The file an update replaces and Patchwork restarts into, where that is not the running
+/// executable as the system reports it.
+pub(crate) fn restart_path() -> Option<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        return None;
+    }
+    linux_target().map(|target| match target {
+        LinuxTarget::AppImage(path) | LinuxTarget::Binary(path, _) => path.clone(),
+    })
+}
+
+enum LinuxTarget {
+    AppImage(PathBuf),
+    Binary(PathBuf, Channel),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Channel {
+    Stable,
+    Nightly,
+}
+
+#[derive(serde::Deserialize)]
+struct Receipt {
+    schema_version: u32,
+    managed_by: String,
+    install_type: String,
+    architecture: String,
+    channel: Channel,
+}
+
+fn managed_target(root: &Path, exe: &Path) -> Option<LinuxTarget> {
+    let launcher = root.join("current/launcher");
+    let receipt: Receipt =
+        serde_json::from_slice(&std::fs::read(root.join("install.json")).ok()?).ok()?;
+    if receipt.schema_version != 1
+        || receipt.managed_by != "patchwork"
+        || receipt.install_type != "standalone"
+        || receipt.architecture != std::env::consts::ARCH
+        || exe != root.join("current/bin/patchwork").canonicalize().ok()?
+        || exe.parent()?.parent()?.parent()? != root.join("versions").canonicalize().ok()?
+        || !launcher.is_file()
+    {
+        return None;
+    }
+    Some(LinuxTarget::Binary(launcher, receipt.channel))
+}
+
+fn linux_target() -> Option<&'static LinuxTarget> {
+    static TARGET: std::sync::OnceLock<Option<LinuxTarget>> = std::sync::OnceLock::new();
+    TARGET
+        .get_or_init(|| {
+            if !cfg!(target_os = "linux") {
+                return None;
+            }
+            if let Some(image) = std::env::var_os("APPIMAGE") {
+                return Some(LinuxTarget::AppImage(image.into()));
+            }
+            let root = dirs::home_dir()?.join(".local/lib/patchwork");
+            managed_target(&root, &std::env::current_exe().ok()?)
+        })
+        .as_ref()
+}
+
+pub(super) fn standalone() -> Option<&'static Path> {
+    match linux_target()? {
+        LinuxTarget::Binary(path, _) => Some(path),
+        LinuxTarget::AppImage(_) => None,
+    }
+}
+
+pub(super) fn nightly() -> bool {
+    matches!(
+        linux_target(),
+        Some(LinuxTarget::Binary(_, Channel::Nightly))
+    )
+}
+
+/// Confirm startup only from the active standalone executable.
+pub fn confirm_startup() {
+    if let Some(root) = standalone().and_then(|path| path.parent()?.parent()) {
+        let pending = root.join("pending");
+        if std::fs::read_to_string(&pending).is_ok_and(|v| v.trim() == crate::platform::VERSION) {
+            let _ = std::fs::remove_file(pending);
+        }
     }
 }
 
@@ -32,21 +121,30 @@ fn app_bundle() -> Option<PathBuf> {
     (bundle.extension()? == "app").then(|| bundle.to_path_buf())
 }
 
-/// Moves the checked AppImage over the running one, which keeps its open file until the restart.
+/// Standalone archives are handled by the managed launcher.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(super) fn install(file: &Path) -> Result<(), Error> {
+    let result = match linux_target() {
+        Some(LinuxTarget::AppImage(target)) => replace(file, target),
+        _ => Err("This copy of Patchwork can't replace itself.".into()),
+    };
+    let _ = std::fs::remove_file(file);
+    result
+}
+
+/// Copies `file` beside `target` and moves it into place, so the move is a rename on one
+/// filesystem and `target` is never half written.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn replace(file: &Path, target: &Path) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
-    let target = PathBuf::from(std::env::var_os("APPIMAGE").ok_or("Not running as an AppImage.")?);
-    // Copied beside the AppImage first, so the move into place is a rename on one filesystem.
     let staged = target.with_extension("download");
     let result = std::fs::copy(file, &staged)
         .and_then(|_| std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)))
-        .and_then(|()| std::fs::rename(&staged, &target))
+        .and_then(|()| std::fs::rename(&staged, target))
         .map_err(|e| format!("Could not replace {}: {e}", target.display()));
     if result.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
-    let _ = std::fs::remove_file(file);
     result.map_err(Error::from)
 }
 
@@ -157,4 +255,33 @@ fn install_bundle(image: &Path) -> Result<(), Error> {
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn only_active_receipted_binary_is_managed() -> std::io::Result<()> {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("patchwork-update-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let active = root.join("versions/1.0.0");
+    fs::create_dir_all(active.join("bin"))?;
+    fs::write(active.join("launcher"), "")?;
+    fs::write(active.join("bin/patchwork"), "")?;
+    std::os::unix::fs::symlink(&active, root.join("current"))?;
+    let exe = active.join("bin/patchwork").canonicalize()?;
+    assert!(managed_target(&root, &exe).is_none());
+    let receipt = r#"{"schema_version":1,"managed_by":"patchwork","install_type":"standalone","architecture":"x86_64","channel":"nightly"}"#;
+    fs::write(root.join("install.json"), receipt)?;
+    assert!(matches!(
+        managed_target(&root, &exe),
+        Some(LinuxTarget::Binary(_, Channel::Nightly))
+    ));
+    fs::hard_link(&exe, root.join("other"))?;
+    assert!(managed_target(&root, &root.join("other")).is_none());
+    fs::write(
+        root.join("install.json"),
+        receipt.replace("patchwork", "external"),
+    )?;
+    assert!(managed_target(&root, &exe).is_none());
+    fs::remove_dir_all(root)
 }

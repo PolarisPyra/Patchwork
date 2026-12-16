@@ -620,6 +620,7 @@ pub fn run() -> i32 {
                 }
             };
             cx.update(|cx| {
+                patchwork_services::lifecycle::updates::confirm_startup();
                 start_background_services(Arc::clone(&core));
                 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 tray::start(Arc::clone(&core), window, cx);

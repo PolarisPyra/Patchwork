@@ -32,12 +32,11 @@ pub fn evaluate(
     }
 }
 
-/// What to start after an update, where it is not the running executable: the AppImage, whose
-/// running copy is a file inside its mount.
+/// What to start after an update, where the system's name for the running executable won't do.
+///
+/// That is the AppImage, whose running copy is a file inside its mount, or the standalone launcher
+/// that supervises the first start of an updated version.
 #[must_use]
 pub fn restart_path() -> Option<PathBuf> {
-    if cfg!(any(windows, target_os = "macos")) {
-        return None;
-    }
-    std::env::var_os("APPIMAGE").map(PathBuf::from)
+    crate::lifecycle::updates::install_path()
 }

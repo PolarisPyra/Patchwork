@@ -9,6 +9,10 @@ A GitHub release tagged `YY.M.N` (CalVer: the next N this month, or 0 in a new m
 | File | What it is |
 | --- | --- |
 | `Patchwork_amd64.AppImage` | Linux, built by `scripts/build.sh` |
+| `Patchwork_amd64.tar.xz` | Managed Linux installation with launcher, SSH helpers, icon and desktop file |
+| `Patchwork_amd64.deb`, `Patchwork_x86_64.rpm` | Debian and RPM packages |
+| `Patchwork_x86_64.flatpak` | Flatpak bundle for Freedesktop 25.08 |
+| `PKGBUILD` | Arch package recipe pinned to this release's archive checksum |
 | `Patchwork_x64.exe` | Windows, the release build of the app |
 | `Patchwork_aarch64.dmg` | macOS on Apple silicon, `Patchwork.app` signed ad hoc |
 | `Patchwork_android.apk` | Android (`arm64-v8a`), signed with the Android release key |
@@ -144,3 +148,41 @@ It writes `target/release/Patchwork_amd64.AppImage`. appimagetool comes from PAT
 downloaded to `target/` the first time. The AppImage runtime, the part of the file that mounts
 and starts the app, is downloaded to `target/` the first time too, from a pinned type2-runtime
 release, so appimagetool does not fetch the newest one on every build.
+
+## Standalone Linux updates
+
+Once the site and first archive are published, install on x86_64 Linux with
+`curl -fsSL https://patchworkeditor.com/install.sh | sh`. For nightly builds use
+`sh -s -- nightly` in place of `sh`. To inspect the installer first, download it and
+run `sh install.sh`. It requires curl, jq, minisign, GNU coreutils, diffutils, tar,
+xz and flock. Allow at least 1 GiB free. The installer refuses existing paths.
+Add `~/.local/bin` to PATH if needed.
+
+The launcher reads `~/.local/lib/patchwork/install.json`. GUI updates and
+`patchwork update` use the same launcher transaction. Use `patchwork update --check`
+to check without installing, and `patchwork version` to see the active version.
+Downloads resume from a checksum-specific partial file. Both the manifest and
+archive must pass Minisign verification. The updater also checks SHA-256, channel,
+version and layout before switching the current symlink. It rejects downgrades.
+
+On the next normal launch without arguments, the launcher waits for the workspace
+to open. An exit before confirmation restores the previous version and blocks the
+failed release. A hung process must exit before recovery starts. After confirmation,
+the launcher retains the previous version and prunes older builds. Use
+`patchwork rollback` to switch back manually. Rollback changes executables only,
+so data migrations must remain backward compatible. See `update.log` in the install
+directory for version switches. Quit the app before `patchwork uninstall`. It asks
+for confirmation and leaves application data in place.
+
+Scheduled runs at 05:27 UTC build Linux nightly versions numbered
+`99.0.<workflow run number>` and refresh the signed files on the nightly prerelease.
+Stable releases use the regular CalVer tags. Keep the installer key in sync with
+the Rust key. Run `scripts/test-standalone.sh` to exercise signed fixtures offline.
+
+Run `scripts/package-linux.sh` after `scripts/build.sh` with dpkg-deb, rpmbuild
+and Flatpak installed. Pass `--archive-only` to skip native packages and Flatpak.
+The packages install the executable directly and do not use the standalone receipt.
+Publishing assets on GitHub does not register an APT, DNF or Flatpak remote or
+submit the PKGBUILD to the AUR. Until those are configured, install newer package
+files manually. The Flatpak requests home access for projects and uses sandbox
+tools, so host command availability can differ from native installs.

@@ -68,6 +68,8 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 #[derive(Debug, Deserialize)]
 pub(super) struct Release {
     tag_name: String,
+    #[serde(default)]
+    channel: Option<String>,
     /// The release's section of CHANGELOG.md.
     #[serde(default)]
     pub(super) body: Option<String>,
@@ -211,10 +213,24 @@ pub(super) fn latest() -> Result<Release, Error> {
             .read_to_vec()
             .map_err(|e| format!("The update server sent an unreadable release: {e}"))
     };
-    let manifest = fetch(LATEST_RELEASE)?;
-    let signature = fetch(&format!("{LATEST_RELEASE}.minisig"))
+    let url = if super::install::nightly() {
+        "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
+    } else {
+        LATEST_RELEASE
+    };
+    let manifest = fetch(url)?;
+    let signature = fetch(&format!("{url}.minisig"))
         .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;
-    read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)
+    let release = read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)?;
+    let channel = if super::install::nightly() {
+        "nightly"
+    } else {
+        "stable"
+    };
+    if release.channel.as_deref().unwrap_or("stable") != channel {
+        return Err("Unexpected update channel.".into());
+    }
+    Ok(release)
 }
 
 /// The release `manifest` describes, once `signature` is found to be `key`'s over it.
