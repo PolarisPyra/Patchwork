@@ -22,6 +22,10 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = *theme(cx);
+        // The download icon's arrow is dropping.
+        if patchwork_ui::icons::download_progress(self.downloaded, cx).is_some() {
+            window.request_animation_frame();
+        }
         let message = self.live_message(cx);
         // The agent may have edited the file while it was streaming.
         let streaming = message.as_ref().is_some_and(Message::is_streaming);
@@ -30,14 +34,14 @@ impl Canvas {
         }
         self.was_streaming = streaming;
         let header = self.header(&t, cx);
-        let tabs = self.tabs(message.as_ref(), &t, cx);
-        let body = self.body(message.as_ref(), window, cx);
+        let tabs = self.tabs(&t, cx);
+        let body = self.body(window, cx);
         let footer = self.footer(&t, cx);
         // The code and the diff are lists that scroll themselves and draw only what is in view.
         // The PDF's pages do too, under a scrollbar of their own.
         let scrolls = !matches!(
             self.active_tab(),
-            CanvasTab::Code | CanvasTab::Diff | CanvasTab::Pdf
+            CanvasTab::Code | CanvasTab::Diff | CanvasTab::Pdf | CanvasTab::Markdown
         );
         div()
             .id("canvas")
@@ -47,6 +51,12 @@ impl Canvas {
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && (this.draft.is_some() || this.editing.is_some()) {
                     this.cancel_note(window, cx);
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "s"
+                    && e.keystroke.modifiers.secondary(cx)
+                    && this.active_tab() == CanvasTab::Markdown
+                {
+                    this.save_markdown(cx);
                     cx.stop_propagation();
                 }
             }))

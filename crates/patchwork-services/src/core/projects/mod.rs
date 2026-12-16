@@ -12,7 +12,7 @@ mod types;
 pub mod watch;
 
 #[doc(inline)]
-pub use files::{missing_files, read_file, resolve_inside};
+pub use files::{missing_files, read_file, resolve_inside, write_file};
 pub(crate) use files::read_bytes;
 pub(crate) use files::make_project;
 #[doc(inline)]

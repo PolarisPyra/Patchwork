@@ -1,4 +1,4 @@
-//! What the canvas's buttons do: stage, reject, open in the editor, copy, and review.
+//! What the canvas's buttons do: stage, reject, open in the editor, copy, download, and review.
 
 use gpui::{PromptLevel, Window, prelude::*};
 use patchwork_client::local::core::source_control::HunkAction;
@@ -136,6 +136,40 @@ impl Canvas {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    /// Saves a copy of the file where the user picks, then drops the download icon's arrow.
+    pub(super) fn download(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        self.action_error = None;
+        let from = std::path::PathBuf::from(&self.root).join(&path);
+        let name = base_name(&path).to_owned();
+        let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) else {
+            self.action_error = Some("Couldn't find a folder to save to".to_owned());
+            cx.notify();
+            return;
+        };
+        let picked = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let saved = match picked.await {
+                Ok(Ok(Some(to))) => cx
+                    .background_spawn(async move { std::fs::copy(&from, to).map(|_| ()) })
+                    .await
+                    .map_err(|e| e.to_string()),
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(e)) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match saved {
+                    Ok(()) => this.downloaded = Some(std::time::Instant::now()),
+                    Err(e) => this.action_error = Some(format!("Couldn't download {name}. {e}")),
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

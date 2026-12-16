@@ -15,8 +15,10 @@ use gpui::{
 };
 use crate::{Theme, font_mono, fs_lg, fs_md, fs_sm, fs_xs, radius, radius_sm, theme};
 
+use super::file_links;
 use super::store::state_for;
 use super::tree::{self, TreeBlock};
+use crate::icons::{IconName, icon};
 use crate::text::links::{chat_link, clickable, open_link};
 use crate::text::selection::{Owner, claim};
 
@@ -102,7 +104,12 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = state_for(&self.key, &self.source, self.chips, cx);
+        let source = if self.chips {
+            std::borrow::Cow::Borrowed(self.source.as_ref())
+        } else {
+            file_links::marked(&self.source)
+        };
+        let state = state_for(&self.key, &source, self.chips, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
         let extensions = extensions(self.chips, cx);
@@ -215,7 +222,7 @@ pub fn code_label(lang: Option<&str>) -> SharedString {
 
 /// The blocks Patchwork draws itself: an `svg` block as its drawing, a tree such as a folder
 /// layout as gpui-kit's tree, a `choices` block as nothing (the choices show above the composer),
-/// and in a user message each chip as a [`Chip`]. Made once, so a text is not parsed again every
+/// the marker after a prose link to a file as its download icon, and in a user message each chip as a [`Chip`]. Made once, so a text is not parsed again every
 /// frame.
 struct Extensions {
     plain: MarkdownExtensions,
@@ -239,7 +246,8 @@ fn extensions(chips: bool, cx: &mut App) -> MarkdownExtensions {
             Some(block) => tree::draw(block, hash_of(&block.source), window, cx),
             None => gpui::Empty.into_any_element(),
         })
-        .block_renderer("choices", |_, _, _| gpui::Empty);
+        .block_renderer("choices", |_, _, _| gpui::Empty)
+        .plugin(FileLinks);
     let extensions = Extensions {
         chips: plain.clone().plugin(Chips),
         plain,
@@ -323,6 +331,55 @@ impl MarkdownPlugin for Chips {
                 el.cursor_pointer()
                     .on_click(move |_, window, cx| open_link(&url, window, cx))
             });
+        Some(InlineElement::new(element))
+    }
+}
+
+/// Draws the marker [`file_links::marked`] writes after a prose link to a file as an open icon,
+/// to show the link opens the file in the file panel.
+struct FileLinks;
+
+impl MarkdownPlugin for FileLinks {
+    fn name(&self) -> &'static str {
+        "file-link"
+    }
+
+    fn parse(
+        &self,
+        node: &markdown_ast::Node,
+        cx: &MarkdownParseContext<'_>,
+    ) -> Option<MarkdownNode> {
+        let markdown_ast::Node::InlineCode(code) = node else {
+            return None;
+        };
+        let url = code.value.strip_prefix(file_links::MARK)?;
+        let source = cx.node_source(node).unwrap_or_default().to_owned();
+        Some(
+            MarkdownNode::new("file-link", SharedString::from(url.to_owned()))
+                .text("")
+                .markdown(source),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<InlineElement> {
+        let url = node.data::<SharedString>()?.clone();
+        let side = (f32::from(context.font_size()) + 3.).round();
+        let element = div()
+            .id(ElementId::from(("file-link", hash_of(node.as_markdown()))))
+            .flex()
+            .items_center()
+            .h(context.line_height())
+            .pl_1()
+            .text_color(theme(cx).accent_text)
+            .cursor_pointer()
+            .child(icon(IconName::ArrowSquareOut, side))
+            .on_click(move |_, window, cx| open_link(&url, window, cx));
         Some(InlineElement::new(element))
     }
 }

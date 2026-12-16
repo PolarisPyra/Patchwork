@@ -7,6 +7,7 @@
 //! file panel and addresses in the browser.
 
 mod chips;
+mod file_links;
 mod inspector;
 mod find;
 mod parts;
