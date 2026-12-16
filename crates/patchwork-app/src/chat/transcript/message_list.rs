@@ -153,8 +153,29 @@ fn track_transcript_arrivals(
 ///
 /// Another chat starts over at its end, items that arrive or go are spliced in, and the last item
 /// and the last piece of any reply still streaming are measured again, since they can grow out of
-/// sight.
+/// sight. A reply that starts or stops being read aloud is measured again too, since it is drawn
+/// differently while it is.
 pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
+    sync_rows(w, cx);
+    #[cfg(feature = "voice")]
+    {
+        let spoken = w.composer.read(cx).spoken_message().map(str::to_owned);
+        let before = std::mem::replace(&mut w.transcript.spoken, spoken.clone());
+        if before != spoken {
+            let changed = [before, spoken];
+            let rows = &w.transcript.rows.1;
+            for (i, _) in rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| changed.iter().flatten().any(|id| *id == row.id))
+            {
+                w.transcript.list.remeasure_items(i..i + 1);
+            }
+        }
+    }
+}
+
+fn sync_rows(w: &mut Workspace, cx: &gpui::App) {
     let notes = w.shows_notes(cx);
     let compact = AppState::get(cx).settings.compact_tools;
     let w: &mut crate::chat::ChatUi = w;

@@ -13,6 +13,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,9 +36,13 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.os.SystemClock
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -47,6 +53,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 import org.json.JSONException
 import org.json.JSONObject
@@ -103,13 +110,16 @@ class PatchworkActivity : Activity() {
                     Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                 }
             }
-            "speech_start" -> speechStart()
+            "speech_start" -> speechStart("hold" == arg)
             "speech_stop" -> speechStop()
             "speech_cancel" -> speechCancel()
             "speak" -> speak(arg)
             "speak_chunk" -> speakChunk(arg)
             "speak_done" -> speakDone()
             "speak_stop" -> speakStop()
+            "mic_picker" -> showMicPicker(arg?.getOrNull(0) == '1', arg?.getOrNull(1) != '0')
+            "voice_chime" -> VoiceChime.play(arg)
+            "mic_release" -> releaseMic()
             "keep_screen_on" -> setKeepScreenOn("1" == arg)
             "pick_files" -> pickFiles()
             "install_update" -> installUpdate(arg)
@@ -183,6 +193,87 @@ class PatchworkActivity : Activity() {
         val toast = Toast.makeText(this, words, Toast.LENGTH_SHORT)
         activeToast = toast
         toast.show()
+    }
+
+    /** Asks which microphone a call listens with: the phone's own or a connected headset. */
+    private fun showMicPicker(holding: Boolean, speaking: Boolean) {
+        if (isFinishing || isDestroyed) return
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager? ?: return
+        val choosable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val devices: List<AudioDeviceInfo> =
+            if (choosable) {
+                audio.availableCommunicationDevices.filter { it.type in HEADSET_TYPES }
+            } else {
+                emptyList()
+            }
+        val current = if (choosable) audio.communicationDevice?.id else null
+        val labels =
+            arrayOf<CharSequence>("Phone microphone") + devices.map { micName(it) }
+        val checked = devices.indexOfFirst { it.id == current } + 1
+        val pad = Math.round(HOLD_PAD_DP * resources.displayMetrics.density)
+        val hold =
+            CheckBox(this).apply {
+                text = "Hold to record"
+                isChecked = holding
+                setPadding(paddingLeft, pad, pad, pad)
+                setOnCheckedChangeListener { _, on -> speech(SPEECH_HOLD, null, if (on) 1f else 0f) }
+            }
+        val speak =
+            CheckBox(this).apply {
+                text = "Speak replies"
+                isChecked = speaking
+                setPadding(paddingLeft, 0, pad, pad)
+                setOnCheckedChangeListener { _, on -> speech(SPEECH_SPEAK, null, if (on) 1f else 0f) }
+            }
+        val holdRow =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad, 0, pad, 0)
+                addView(hold)
+                addView(speak)
+            }
+        dismissPopup()
+        val dialog =
+            AlertDialog.Builder(this, dialogTheme(dark(resources.configuration)))
+                .setTitle("Microphone")
+                .setView(holdRow)
+                .setSingleChoiceItems(labels, checked) { picked, which ->
+                    if (choosable) {
+                        if (which == 0) {
+                            audio.clearCommunicationDevice()
+                        } else {
+                            audio.setCommunicationDevice(devices[which - 1])
+                        }
+                    }
+                    picked.dismiss()
+                }
+                .create()
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) {
+                activeDialog = null
+            }
+        }
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    /** Hands the microphone back to the phone's own once a call ends. */
+    private fun releaseMic() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager?)?.clearCommunicationDevice()
+        }
+    }
+
+    private fun micName(device: AudioDeviceInfo): String {
+        val name = device.productName?.toString()?.trim().orEmpty()
+        if (name.isNotEmpty() && name != Build.MODEL) {
+            return name
+        }
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth headset"
+            AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
+            else -> "Wired headset"
+        }
     }
 
     private fun showPopupMenu(arg: String?) {
@@ -404,10 +495,18 @@ class PatchworkActivity : Activity() {
     private val pendingChunks = ArrayDeque<String>()
     private var streamClosed = false
     private var streamSpeaking = false
+    /** The recognizer's last level, when it last changed, and whether the microphone seems silent. */
+    private var lastRms = Float.NaN
+    private var rmsSince = 0L
+    private var micSilent = false
     private var activeSession = 0
+    // Each piece being read aloud, by utterance id, so its words can be named as they are read.
+    private val pieceWords = ConcurrentHashMap<String, String>()
     private var sessionPieces = 0
     private var activeUtterance: String? = null
     private var listenWhenAllowed = false
+    /** Whether the recognizer listens for a held microphone, through pauses. */
+    private var listenHolding = false
 
     private fun setKeepScreenOn(on: Boolean) {
         if (on) {
@@ -582,8 +681,10 @@ class PatchworkActivity : Activity() {
         }
     }
 
-    fun speechStart() {
+    /** Starts listening; `holding` waits through pauses, as the person holds the microphone. */
+    fun speechStart(holding: Boolean = false) {
         runOnUiThread {
+            listenHolding = holding
             pendingListen?.let { mainHandler.removeCallbacks(it) }
             pendingListen = null
             if (
@@ -604,7 +705,8 @@ class PatchworkActivity : Activity() {
             pendingListen?.let { mainHandler.removeCallbacks(it) }
             pendingListen = null
             listenWhenAllowed = false
-            listeningActive = false
+            // Letting go of a held microphone still needs to hear that nothing was said.
+            listeningActive = listenHolding && listeningActive
             Loom.voiceLevel(0f)
             recognizer?.stopListening()
         }
@@ -698,6 +800,17 @@ class PatchworkActivity : Activity() {
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        if (listenHolding) {
+            // Letting go of the microphone ends the turn, so a pause should not.
+            intent.putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                HOLD_SILENCE_MS,
+            )
+            intent.putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                HOLD_SILENCE_MS,
+            )
+        }
         if (canOnDevice) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
@@ -722,6 +835,7 @@ class PatchworkActivity : Activity() {
             val text = (words ?: "").trim()
             pendingChunks.clear()
             activeSession += 1
+            pieceWords.clear()
             sessionPieces = 0
             activeUtterance = null
             streamSpeaking = false
@@ -745,6 +859,7 @@ class PatchworkActivity : Activity() {
             if (!streamSpeaking) {
                 pendingChunks.clear()
                 activeSession += 1
+                pieceWords.clear()
                 sessionPieces = 0
                 activeUtterance = null
                 streamClosed = false
@@ -781,6 +896,7 @@ class PatchworkActivity : Activity() {
             streamSpeaking = false
             activeUtterance = null
             activeSession += 1
+            pieceWords.clear()
             Loom.voiceLevel(0f)
             voice?.stop()
         }
@@ -886,6 +1002,7 @@ class PatchworkActivity : Activity() {
                 val id = "words-$activeSession-$sessionPieces"
                 val mode = if (sessionPieces == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 sessionPieces += 1
+                pieceWords[id] = piece
                 activeUtterance = id
                 engine.speak(piece, mode, null, id)
             }
@@ -899,10 +1016,25 @@ class PatchworkActivity : Activity() {
 
         override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
             Loom.voicePulse(0.9f)
+            val utterance = utteranceId ?: return
+            val piece = pieceWords[utterance] ?: return
+            val from = start.coerceIn(0, piece.length)
+            val word = piece.substring(from, end.coerceIn(from, piece.length))
+            runOnUiThread {
+                if (utterance.startsWith("words-$activeSession-")) {
+                    speech(SPEECH_WORD, word, 0f)
+                }
+            }
         }
 
         override fun onDone(id: String?) {
             runOnUiThread {
+                // Engines that report no words still light each piece once it is read.
+                val piece = id?.let { pieceWords.remove(it) }
+                val last = piece?.trim()?.split(Regex("\\s+"))?.lastOrNull()
+                if (last != null && id?.startsWith("words-$activeSession-") == true) {
+                    speech(SPEECH_WORD, last, 0f)
+                }
                 if (id != null && id == activeUtterance && pendingChunks.isEmpty()) {
                     activeUtterance = null
                     Loom.voiceLevel(0f)
@@ -954,12 +1086,17 @@ class PatchworkActivity : Activity() {
         voice?.shutdown()
         voice = null
         voiceReady = false
+        pieceWords.clear()
+        releaseMic()
         super.onDestroy()
     }
 
     private inner class Listener : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             busyRetries = 0
+            lastRms = Float.NaN
+            rmsSince = SystemClock.uptimeMillis()
+            micSilent = false
             speech(SPEECH_READY, null, 0f)
         }
 
@@ -968,6 +1105,19 @@ class PatchworkActivity : Activity() {
         override fun onRmsChanged(rmsdB: Float) {
             val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             Loom.voiceLevel(level)
+            // A microphone that sends nothing reports the very same level every time.
+            val now = SystemClock.uptimeMillis()
+            if (rmsdB != lastRms) {
+                lastRms = rmsdB
+                rmsSince = now
+                if (micSilent) {
+                    micSilent = false
+                    speech(SPEECH_SILENT, null, 0f)
+                }
+            } else if (!micSilent && listeningActive && now - rmsSince > SILENT_MS) {
+                micSilent = true
+                speech(SPEECH_SILENT, null, 1f)
+            }
         }
 
         override fun onBufferReceived(buffer: ByteArray?) {}
@@ -1043,6 +1193,23 @@ class PatchworkActivity : Activity() {
         private const val SPEECH_ERROR = 3
         private const val SPEECH_LEVEL = 4
         private const val SPEECH_SPOKEN = 5
+        private const val SPEECH_WORD = 6
+        private const val SPEECH_HOLD = 7
+        private const val SPEECH_SPEAK = 8
+        private const val SPEECH_SILENT = 9
+        /** How long the microphone's level must stay unchanged to count as silent. */
+        private const val SILENT_MS = 3_000L
+        private const val HOLD_SILENCE_MS = 10_000L
+        private const val HOLD_PAD_DP = 16f
+
+        // The connected devices a call can listen with instead of the phone's own microphone.
+        private val HEADSET_TYPES =
+            setOf(
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+            )
         /** The error sent when the phone has no speech recognizer. */
         private const val NO_RECOGNIZER = -1
         /** The error sent when the person refuses the microphone. */

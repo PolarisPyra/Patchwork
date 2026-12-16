@@ -297,8 +297,13 @@ impl Composer {
             None
         };
         #[cfg(feature = "voice")]
-        let voice = if self.is_live_voice() {
-            None
+        let voice = if let Some(session) = self.voice.as_ref().filter(|v| v.is_live() && empty) {
+            let agent = self
+                .host
+                .chat(cx)
+                .map_or("Agent", |chat| chat.agent.identity().name);
+            let size = fs_lg();
+            Some(session.live_line(agent, composer_compact, size, line_height(size), &t))
         } else {
             match self.voice.as_ref().filter(|_| empty) {
                 Some(v) => Some(v.bubble(&t, cx)),

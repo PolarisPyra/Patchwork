@@ -11,7 +11,7 @@ use super::Shell;
 use crate::screens;
 use crate::ui::{Action, Cx, Ui as _, argb, col, depth, row, text};
 
-const TOAST_FOR: Duration = Duration::from_secs(4);
+const TOAST_FOR: Duration = Duration::from_secs(5);
 
 pub(crate) struct Menu {
     pub(crate) title: Option<String>,

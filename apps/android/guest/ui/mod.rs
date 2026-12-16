@@ -572,6 +572,27 @@ pub(crate) trait Ui: Sized {
         self.on_key("long_press", act)
     }
 
+    /// Runs `press` when a finger goes down on the box and `release` when it lifts or slides off.
+    #[must_use]
+    fn hold(
+        self,
+        press: impl Fn(&mut Shell, &mut Cx<'_>) + 'static,
+        release: impl Fn(&mut Shell, &mut Cx<'_>) + 'static,
+    ) -> Self {
+        let press: Action = Rc::new(press);
+        let release: Action = Rc::new(release);
+        self.handle(EventKind::PointerDown, move |_, cx| {
+            let act = Rc::clone(&press);
+            queue(cx, Box::new(move |shell, cx| act(shell, cx)));
+            Propagation::Stop
+        })
+        .handle(EventKind::PointerUp, move |_, cx| {
+            let act = Rc::clone(&release);
+            queue(cx, Box::new(move |shell, cx| act(shell, cx)));
+            Propagation::Stop
+        })
+    }
+
     /// Runs `act` when the keyboard's action key is pressed in a field.
     #[must_use]
     fn on_submit(self, act: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Self {

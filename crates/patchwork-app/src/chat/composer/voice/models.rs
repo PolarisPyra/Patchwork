@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context as _, Result, ensure};
 use sha2::{Digest as _, Sha256};
-use sherpa_onnx::{OfflineTts, OfflineTtsConfig, OnlineRecognizer, OnlineRecognizerConfig};
+use sherpa_onnx::{
+    OfflineRecognizer, OfflineRecognizerConfig, OfflineTts, OfflineTtsConfig, OnlineRecognizer,
+    OnlineRecognizerConfig,
+};
 
 use super::engine::{Event, Phase};
 
@@ -12,6 +15,8 @@ use super::engine::{Event, Phase};
 pub(crate) enum Pack {
     Recognition,
     Voices,
+    /// Whisper, which dictates in languages other than English.
+    Whisper,
 }
 impl Pack {
     fn info(self) -> (&'static str, &'static str, &'static str) {
@@ -20,6 +25,11 @@ impl Pack {
                 "asr-models",
                 "sherpa-onnx-streaming-zipformer-en-2023-06-26",
                 "639e25b578e9e997131402199419c13a941f8e4e198e2da1ce57dbf5cf401282",
+            ),
+            Self::Whisper => (
+                "asr-models",
+                "sherpa-onnx-whisper-base",
+                "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
             ),
             Self::Voices => (
                 "tts-models",
@@ -36,15 +46,22 @@ impl Pack {
     }
     pub(crate) fn installed(self) -> bool {
         self.path().is_ok_and(|p| {
+            if self == Self::Whisper {
+                return ["base-tokens.txt", "base-encoder.int8.onnx", "base-decoder.int8.onnx"]
+                    .iter()
+                    .all(|f| p.join(f).is_file());
+            }
             p.join("tokens.txt").is_file()
                 && match self {
                     Self::Recognition => ["encoder", "decoder", "joiner"].iter().all(|id| {
                         p.join(format!("{id}-epoch-99-avg-1-chunk-16-left-128.int8.onnx"))
                             .is_file()
                     }),
-                    Self::Voices => ["model.onnx", "voices.bin", "espeak-ng-data/phondata"]
-                        .iter()
-                        .all(|f| p.join(f).is_file()),
+                    Self::Voices | Self::Whisper => {
+                        ["model.onnx", "voices.bin", "espeak-ng-data/phondata"]
+                            .iter()
+                            .all(|f| p.join(f).is_file())
+                    }
                 }
         })
     }
@@ -135,6 +152,7 @@ impl Pack {
             let mut entry = entry?;
             let item = entry.path()?;
             if item.ends_with("tokens.txt")
+                || item.to_string_lossy().ends_with("-tokens.txt")
                 || item.ends_with("model.onnx")
                 || item.ends_with("voices.bin")
                 || item.ends_with("LICENSE")
@@ -185,6 +203,31 @@ pub(super) fn recognizer(
     let recognizer = OnlineRecognizer::create(&asr).context("Could not load speech recognition")?;
     Ok(recognizer)
 }
+/// Loads Whisper to dictate in `language`, a Whisper code, or any language when it is `auto`.
+pub(super) fn whisper(
+    language: &str,
+    stop: &AtomicBool,
+    events: &std::sync::mpsc::Sender<Event>,
+) -> Result<OfflineRecognizer> {
+    let input = Pack::Whisper.install(stop, events)?;
+    events.send(Event::Status(Phase::Starting))?;
+    let mut asr = OfflineRecognizerConfig {
+        decoding_method: Some("greedy_search".into()),
+        ..Default::default()
+    };
+    let file = |name: &str| Some(input.join(name).display().to_string());
+    asr.model_config.whisper.encoder = file("base-encoder.int8.onnx");
+    asr.model_config.whisper.decoder = file("base-decoder.int8.onnx");
+    // A regional code such as `pt-BR` uses its base language; Whisper has no regional variants.
+    let base = language.split('-').next().unwrap_or(language);
+    asr.model_config.whisper.language = (base != "auto").then(|| base.to_owned());
+    asr.model_config.whisper.task = Some("transcribe".into());
+    asr.model_config.whisper.tail_paddings = -1;
+    asr.model_config.tokens = file("base-tokens.txt");
+    asr.model_config.num_threads = 2;
+    OfflineRecognizer::create(&asr).context("Could not load dictation in that language")
+}
+
 pub(super) fn voice(
     stop: &AtomicBool,
     events: &std::sync::mpsc::Sender<Event>,

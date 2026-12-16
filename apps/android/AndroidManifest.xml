@@ -12,6 +12,7 @@
     <!-- Hears the person in the composer: holding the mic dictates, and voice mode sends each
          phrase. A phone without a microphone still types. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Installs an update of the app from Settings. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

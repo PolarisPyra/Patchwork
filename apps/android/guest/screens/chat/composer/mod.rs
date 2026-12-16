@@ -11,7 +11,7 @@ use gpui::{App};
 use loom_core::{Element};
 use patchwork_client::{Session};
 use patchwork_ui::{fs_lg, theme};
-use crate::shared::{TOUCH};
+use crate::shared::{CONTROL_RADIUS, TOUCH};
 use super::chips::{with_chips};
 use super::{commands, mention, talk};
 use crate::shell::{Shell};
@@ -84,18 +84,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         out = out.with_child(menu);
     }
     let busy = super::running(cx);
-    let placeholder = talk::dictate_placeholder(state).unwrap_or_else(|| {
-        if busy {
-            "Add a follow-up"
-        } else if state.files.iter().any(|file| file.preview.is_some()) {
-            "Ask about image"
-        } else if !state.files.is_empty() {
-            "Ask about files"
-        } else if state.chat.is_some() {
-            "Ask a follow-up"
-        } else {
-            PLACEHOLDER
-        }
+    let talking = state.talk.is_some();
+    let typed = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
+    let (placeholder, italic_hint) = talk::line(state, cx).unwrap_or_else(|| {
+        let words = talk::dictate_placeholder(state).unwrap_or_else(|| placeholder_for(state, busy));
+        (words.to_owned(), false)
     });
     let field = input(&state.draft, state.seq)
         .prop("caret_color", color(t.accent))
@@ -103,7 +96,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("multiline", true)
         .prop("max_lines", if pill { 1_i32 } else { 6_i32 })
         .prop("placeholder", placeholder)
-        .prop("placeholder_color", color(t.text_subtle))
+        .prop("placeholder_italic", italic_hint)
+        .prop(
+            "placeholder_color",
+            color(if talking { t.text_muted } else { t.text_subtle }),
+        )
         .size(fs_lg())
         .prop("line_height", LINE)
         .fg(t.text)
@@ -129,7 +126,12 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .collect();
     let field = with_chips(field, &state.draft, &chats, cx);
     let field = if pill {
-        let beside = SIDE + DISC * 2.0 + 6.0 + TEXT_GAP;
+        let right = if talking {
+            talk::controls_width(DISC, 6.0) + if busy || typed { DISC + 6.0 } else { 0.0 }
+        } else {
+            DISC * 2.0 + 6.0
+        };
+        let beside = SIDE + right + TEXT_GAP;
         let above = ((ROW - LINE) / 2.0).max(0.0);
         field
             .min_h(ROW)
@@ -163,12 +165,21 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if !pill && let Some(chip) = effort_chip(cx) {
         left = left.with_child(chip);
     }
-    let right = row()
-        .with_key("controls-right")
-        .align("center")
-        .gap(6.0)
-        .with_child(dictate_button(state, cx))
-        .with_child(send_button(state, goal, cx));
+    let mut right = row().with_key("controls-right").align("center").gap(6.0);
+    if let Some(mic) = talk::mic_button(state, DISC, QUIET_GLYPH, cx) {
+        // A call keeps the send or stop button while there is something to send or the agent
+        // works, then the microphone and End call.
+        if busy || goal || typed {
+            right = right.with_child(send_button(state, goal, cx));
+        }
+        right = right
+            .with_child(mic)
+            .with_child(talk::end_button(DISC, CONTROL_RADIUS, cx));
+    } else {
+        right = right
+            .with_child(dictate_button(state, cx))
+            .with_child(send_button(state, goal, cx));
+    }
     let mut controls = row()
         .with_key("controls")
         .min_h(ROW)
@@ -218,4 +229,19 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .with_children(head)
         .with_child(card);
     out.with_child(frame)
+}
+
+/// What the field says while it is empty and no call or dictation is running.
+fn placeholder_for(state: &super::State, busy: bool) -> &'static str {
+    if busy {
+        "Add a follow-up"
+    } else if state.files.iter().any(|file| file.preview.is_some()) {
+        "Ask about image"
+    } else if !state.files.is_empty() {
+        "Ask about files"
+    } else if state.chat.is_some() {
+        "Ask a follow-up"
+    } else {
+        PLACEHOLDER
+    }
 }

@@ -1,29 +1,23 @@
+pub(crate) mod chime;
 pub(crate) mod engine;
 pub(crate) mod models;
-pub(crate) mod orb;
 mod view;
 
-pub(crate) use view::level_meter;
+pub(crate) use view::{level_meter, spoken_text};
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
-use gpui::{App, Context, Focusable as _, Task, Window};
+use gpui::{App, AppContext as _, Context, Focusable as _, Task, Window};
+use gpui::component::input::{InputEvent, InputState};
 use patchwork_client::AppState;
 use patchwork_domain::chats::{Chat, MessageStatus, Role};
 use crate::chat::host::ChatEvent;
 use super::Composer;
 use engine::{Audio, Event, Job, Phase};
+use patchwork_ui::chat::turn_contents::{Action, action_of, is_running};
 use unicode_segmentation::UnicodeSegmentation as _;
-
-pub(crate) struct LiveVoiceState {
-    pub phase: Phase,
-    pub caption: String,
-    pub live_level: Option<Arc<AtomicU32>>,
-    pub offer_mb: Option<u32>,
-    pub installing: bool,
-}
 
 struct Turn {
     previous: Option<String>,
@@ -33,12 +27,124 @@ struct Turn {
     observed: usize,
 }
 
+/// How long a word takes to come up to full color once it is said.
+const WORD_FADE: Duration = Duration::from_millis(150);
+
+/// The reply being read aloud, as the words queued to be said, and how far they have been said.
+struct Said {
+    message: String,
+    text: String,
+    phrase: Range<usize>,
+    at: usize,
+    /// Words said within the last `WORD_FADE`, with when they were said.
+    fading: Vec<(Range<usize>, Instant)>,
+}
+
+/// The words of a reply being read aloud, or cut short, and how far they were said.
+pub(crate) struct Spoken<'a> {
+    /// The words queued to be said.
+    pub(crate) text: &'a str,
+    /// How many bytes of `text` have been said.
+    pub(crate) at: usize,
+    /// Words still coming up to full color, each with how far along it is, from 0 to 1.
+    pub(crate) fading: Vec<(Range<usize>, f32)>,
+}
+
+impl Said {
+    fn new(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            text: String::new(),
+            phrase: 0..0,
+            at: 0,
+            fading: Vec::new(),
+        }
+    }
+
+    /// Lights the words up to `at`, fading them in from now.
+    fn light(&mut self, at: usize) -> bool {
+        if at <= self.at {
+            return false;
+        }
+        let now = Instant::now();
+        self.fading.retain(|(_, since)| now - *since < WORD_FADE);
+        self.fading.push((self.at..at, now));
+        self.at = at;
+        true
+    }
+
+    /// The words of a reply that stopped before it was all said; None when it was said through.
+    fn cut_short(self) -> Option<(String, String, usize)> {
+        let rest = self.text.get(self.at..)?;
+        let unsaid = rest.chars().any(char::is_alphanumeric);
+        unsaid.then_some((self.message, self.text, self.at))
+    }
+
+    /// Moves on to `line`, the next phrase played; false when it is not in the queued words.
+    fn begin(&mut self, line: &str) -> bool {
+        let from = self.phrase.end.min(self.text.len());
+        let Some(found) = self.text[from..].find(line) else {
+            return false;
+        };
+        let start = from + found;
+        self.phrase = start..start + line.len();
+        let first = self.word_end(0.);
+        self.at = self.at.max(start);
+        self.light(first);
+        true
+    }
+
+    /// Follows playback `through` the current phrase (0 to 1); true when another word was reached.
+    fn reach(&mut self, through: f32) -> bool {
+        let at = self.word_end(through);
+        self.light(at)
+    }
+
+    /// The end of the word playback is in, `through` the current phrase.
+    fn word_end(&self, through: f32) -> usize {
+        let Some(line) = self.text.get(self.phrase.clone()) else {
+            return self.at;
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a byte offset into one short phrase, from a fraction clamped to 0..=1"
+        )]
+        let target = (line.len() as f32 * through.clamp(0., 1.)) as usize;
+        line.split_word_bound_indices()
+            .map(|(i, word)| i + word.len())
+            .find(|&end| end > target)
+            .map_or(self.phrase.end, |end| self.phrase.start + end)
+    }
+}
+
+/// The dictation arrow's menu: whether it is open, and the language list beside it.
+#[derive(Default)]
+pub(super) struct DictationMenu {
+    open: bool,
+    languages: Option<LanguagePicker>,
+}
+
+/// The open language list: its search field, the row the arrow keys are on, and its scroll.
+struct LanguagePicker {
+    search: gpui::Entity<InputState>,
+    highlight: usize,
+    scroll: gpui::ScrollHandle,
+    _edits: gpui::Subscription,
+    _keys: gpui::Subscription,
+}
+
 enum ReplyState<'a> {
     Pending,
     Active(&'a patchwork_domain::chats::Message),
     Ended,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "what kind of session it is and the state of its microphone are separate facts"
+)]
 pub(super) struct Session {
     audio: Audio,
     read_only: bool,
@@ -53,7 +159,143 @@ pub(super) struct Session {
     levels: [f32; 17],
     then: Option<Job>,
     then_read_id: Option<String>,
+    said: Option<Said>,
+    /// The microphones that can be picked during a call, found once it starts.
+    inputs: Vec<String>,
+    /// Whether the call's microphone listens only while it is held down.
+    hold: bool,
+    /// Whether the user has the microphone to talk, in a call that holds to record.
+    talking: bool,
+    /// When the microphone was last pressed, until it is let go.
+    pressed: Option<Instant>,
+    /// Whether the call has made its starting sound, and so makes one when it ends.
+    greeted: bool,
+    /// Whether the microphone has given only silence for a while.
+    silent: bool,
+    /// Whether replies are spoken, or only written, for the rest of the call.
+    speak_replies: bool,
+    /// What the agent was last said to be doing in this turn, and when, before its reply.
+    doing: Option<(Action, Instant)>,
     _task: Task<()>,
+}
+
+/// How long the microphone has to be held before letting go sends the turn; a shorter tap
+/// leaves it on until it is tapped again.
+const HOLD: Duration = Duration::from_millis(200);
+/// How long the agent works on a turn before the call says what it is doing.
+const NARRATE_AFTER: Duration = Duration::from_secs(2);
+/// The least time between two remarks on what the agent is doing.
+const NARRATE_EVERY: Duration = Duration::from_secs(6);
+
+/// What a call says the agent is doing while it works before replying.
+fn doing(action: Action) -> &'static str {
+    match action {
+        Action::Read => "Reading files",
+        Action::Search => "Searching the code",
+        Action::Command => "Running a command",
+        Action::Edit => "Making changes",
+        Action::Web => "Looking on the web",
+        Action::Agent => "Handing part of this to a helper",
+        Action::Skill => "Loading a skill",
+        Action::Other => "Working on it",
+    }
+}
+
+impl Session {
+    /// Gives the user the microphone, speaking over or stopping the agent if it has the turn.
+    fn start_talking(&mut self, cx: &mut Context<Composer>) {
+        self.talking = true;
+        match self.status {
+            Phase::Speaking | Phase::Synthesizing => self.audio.skip.store(true, Ordering::Relaxed),
+            Phase::Waiting => cx.emit(ChatEvent::Stop),
+            _ => {}
+        }
+        self.audio.holding.store(true, Ordering::Relaxed);
+        self.audio.muted.store(false, Ordering::Relaxed);
+        if self.status == Phase::Muted {
+            self.status = Phase::Listening;
+        }
+    }
+
+    /// Takes the microphone back, which sends what the user said.
+    fn stop_talking(&mut self) {
+        self.talking = false;
+        self.audio.holding.store(false, Ordering::Relaxed);
+        self.audio.muted.store(true, Ordering::Relaxed);
+        self.audio.live_level.store(0.0_f32.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Whether this call listens only while the microphone is held, and whether it is now.
+    pub(in crate::chat::composer) fn holds_to_record(&self) -> (bool, bool) {
+        (self.hold, self.talking)
+    }
+
+    /// Whether this is a live conversation, rather than dictation or a reply read aloud.
+    pub(in crate::chat::composer) fn is_live(&self) -> bool {
+        self.live
+    }
+
+    /// Whether replies are spoken in this call, rather than only written.
+    pub(in crate::chat::composer) fn speaks_replies(&self) -> bool {
+        self.speak_replies
+    }
+
+    /// Lets go of the reply being waited on, so nothing more of it is spoken.
+    fn drop_turn(&mut self) {
+        if self.waiting.take().is_some() {
+            let _ = self.audio.replies.send(None);
+        }
+        self.doing = None;
+    }
+
+    /// Waits on the reply to `text`, a message typed and sent during the call.
+    fn typed(&mut self, turn: Turn, chat: String, text: String) {
+        self.drop_turn();
+        if matches!(self.status, Phase::Speaking | Phase::Synthesizing) {
+            self.audio.skip.store(true, Ordering::Relaxed);
+        }
+        self.audio.typed.store(true, Ordering::Relaxed);
+        self.chat = Some(chat);
+        self.waiting = Some(turn);
+        self.silent = false;
+        self.status(Phase::Waiting, text);
+    }
+
+    /// Says what the agent is doing, when it has worked a while on `reply` without a word.
+    fn narrate(&mut self, reply: &patchwork_domain::chats::Message) -> anyhow::Result<()> {
+        let Some(turn) = &self.waiting else {
+            return Ok(());
+        };
+        if !turn.spoken.is_empty() || turn.sent.elapsed() < NARRATE_AFTER {
+            return Ok(());
+        }
+        let Some(action) = reply.tools.iter().rev().find(|t| is_running(t)).map(action_of) else {
+            return Ok(());
+        };
+        let fresh = self.doing.is_none_or(|(last, at)| {
+            last != action && at.elapsed() >= NARRATE_EVERY
+        });
+        if !fresh {
+            return Ok(());
+        }
+        self.doing = Some((action, Instant::now()));
+        if self.speak_replies && matches!(self.status, Phase::Waiting | Phase::Synthesizing) {
+            self.audio.replies.send(Some(format!("{}.", doing(action))))?;
+        }
+        Ok(())
+    }
+
+    /// What the agent is doing, while the call waits on its reply and has said so.
+    pub(in crate::chat::composer) fn doing(&self) -> Option<&'static str> {
+        self.doing
+            .filter(|_| self.waiting.is_some())
+            .map(|(action, _)| doing(action))
+    }
+
+    /// Whether the microphone has given only silence for a while.
+    pub(in crate::chat::composer) fn is_silent(&self) -> bool {
+        self.silent
+    }
 }
 
 impl Composer {
@@ -73,26 +315,246 @@ impl Composer {
             })
     }
 
-    pub(crate) fn live_voice_snapshot(&self) -> Option<LiveVoiceState> {
-        if let Some(session) = self.voice.as_ref().filter(|v| v.live) {
-            return Some(LiveVoiceState {
-                phase: session.status,
-                caption: session.caption.clone(),
-                live_level: Some(Arc::clone(&session.audio.live_level)),
-                offer_mb: None,
-                installing: session.then.is_some(),
+    /// What a live conversation is doing, while one runs or waits on its download.
+    /// The words of message `id` queued to be read aloud, and how many bytes of them have been
+    /// said, while it is being read.
+    ///
+    /// A reply cut short by the user keeps its unsaid words, so they stay dim afterwards.
+    pub(crate) fn spoken(&self, id: &str) -> Option<Spoken<'_>> {
+        let live = self
+            .voice
+            .as_ref()
+            .and_then(|v| v.said.as_ref())
+            .filter(|said| said.message == id);
+        if let Some(said) = live {
+            let now = Instant::now();
+            let fading = said
+                .fading
+                .iter()
+                .filter_map(|(words, since)| {
+                    let along = (now - *since).as_secs_f32() / WORD_FADE.as_secs_f32();
+                    (along < 1.).then(|| (words.clone(), along))
+                })
+                .collect();
+            return Some(Spoken {
+                text: &said.text,
+                at: said.at,
+                fading,
             });
         }
-        if matches!(self.voice_offer, Some(Job::Conversation)) {
-            return Some(LiveVoiceState {
-                phase: Phase::Downloading,
-                caption: String::new(),
-                live_level: None,
-                offer_mb: Some(missing_size(&Job::Conversation)),
-                installing: false,
-            });
+        self.voice_cut.get(id).map(|(text, at)| Spoken {
+            text,
+            at: *at,
+            fading: Vec::new(),
+        })
+    }
+
+    /// Keeps the unsaid words of `said` dim when it stopped before it was all said.
+    fn keep_cut(&mut self, said: Option<Said>) {
+        if let Some((id, text, at)) = said.and_then(Said::cut_short) {
+            self.voice_cut.insert(id, (text, at));
         }
-        None
+    }
+
+    /// The message being read aloud, while one is.
+    pub(crate) fn spoken_message(&self) -> Option<&str> {
+        self.voice
+            .as_ref()
+            .and_then(|v| v.said.as_ref())
+            .map(|said| said.message.as_str())
+    }
+
+    /// Opens or closes the dictation arrow's menu; closing it closes its language list too.
+    pub(super) fn show_dictation_menu(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.dictation_menu.open = open;
+        if !open {
+            self.dictation_menu.languages = None;
+        }
+        cx.notify();
+    }
+
+    /// Opens the language list beside the dictation menu with its search field focused, or
+    /// closes it.
+    pub(super) fn show_languages(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.dictation_menu.languages = None;
+            cx.notify();
+            return;
+        }
+        if self.dictation_menu.languages.is_some() {
+            return;
+        }
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search languages"));
+        let edits = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(picker) = this.dictation_menu.languages.as_mut()
+            {
+                picker.highlight = 0;
+                picker.scroll.scroll_to_item(0);
+                cx.notify();
+            }
+        });
+        // The field's own keys would move its caret or close the popover; while it has focus,
+        // the arrows walk the list, Enter picks, and Escape clears the search, then closes.
+        let field = search.focus_handle(cx);
+        let composer = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let key = event.keystroke.key.as_str();
+            if event.keystroke.modifiers.modified()
+                || !matches!(key, "up" | "down" | "enter" | "escape")
+                || !field.is_focused(window)
+            {
+                return;
+            }
+            cx.stop_propagation();
+            let key = key.to_owned();
+            _ = composer.update(cx, |c, cx| c.language_key(&key, window, cx));
+        });
+        let chosen = AppState::get(cx).settings.voice.dictation_language.clone();
+        let highlight = view::LANGUAGES
+            .iter()
+            .position(|(code, _)| *code == chosen)
+            .unwrap_or_default();
+        let scroll = gpui::ScrollHandle::new();
+        scroll.scroll_to_item(highlight);
+        // The popover focuses itself once this frame is drawn; the field takes focus after it.
+        let field = search.clone();
+        window.defer(cx, move |window, cx| field.update(cx, |s, cx| s.focus(window, cx)));
+        self.dictation_menu.languages = Some(LanguagePicker {
+            search,
+            highlight,
+            scroll,
+            _edits: edits,
+            _keys: keys,
+        });
+        cx.notify();
+    }
+
+    /// Acts on a key pressed in the language search field.
+    fn language_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.dictation_menu.languages.as_mut() else {
+            return;
+        };
+        let query = picker.search.read(cx).value();
+        let found = view::matching_languages(&query);
+        match key {
+            "up" => picker.highlight = picker.highlight.saturating_sub(1),
+            "down" => picker.highlight = (picker.highlight + 1).min(found.len().saturating_sub(1)),
+            "enter" => {
+                if let Some(&(code, _)) = found.get(picker.highlight) {
+                    self.choose_language(code, cx);
+                }
+                return;
+            }
+            _ if query.is_empty() => {
+                self.show_languages(false, window, cx);
+                return;
+            }
+            _ => {
+                picker.search.update(cx, |s, cx| s.set_value("", window, cx));
+                picker.highlight = 0;
+            }
+        }
+        picker.scroll.scroll_to_item(picker.highlight);
+        cx.notify();
+    }
+
+    /// Dictates in `language` from now on and closes the dictation menu.
+    pub(super) fn choose_language(&mut self, language: &str, cx: &mut Context<Self>) {
+        self.pick_dictation_language(language, cx);
+        self.show_dictation_menu(false, cx);
+    }
+
+    /// Keeps `language`, a code from the dictation menu's list, as the language to dictate in.
+    pub(crate) fn pick_dictation_language(&mut self, language: &str, cx: &mut Context<Self>) {
+        let core = std::sync::Arc::clone(AppState::get(cx).core());
+        if let Err(error) =
+            core.update_settings(|s| language.clone_into(&mut s.voice.dictation_language))
+        {
+            AppState::set_error(cx, Some(error.to_string()));
+        }
+        cx.notify();
+    }
+
+    /// Listens on `name` for the rest of the call, or the system default when `None`, and keeps
+    /// it as the microphone picked in Settings > Voice.
+    pub(crate) fn pick_microphone(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(session) = &self.voice {
+            session.audio.mic.pick(name.clone());
+        }
+        let core = std::sync::Arc::clone(AppState::get(cx).core());
+        if let Err(error) = core.update_settings(|s| s.voice.microphone = name) {
+            AppState::set_error(cx, Some(error.to_string()));
+        }
+        AppState::update(cx, AppState::reload_settings);
+        cx.notify();
+    }
+
+    /// Presses the call's microphone, in a call that holds to record: a press gives the user the
+    /// microphone, or takes it back when a tap left it on.
+    pub(crate) fn press_live_mic(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.voice.as_mut().filter(|v| v.live && v.hold) else {
+            return;
+        };
+        if session.talking {
+            session.stop_talking();
+        } else {
+            session.start_talking(cx);
+            session.pressed = Some(Instant::now());
+        }
+        cx.notify();
+        cx.emit(ChatEvent::VoiceChanged);
+    }
+
+    /// Lets go of the call's microphone: after a hold this sends the turn, after a tap the
+    /// microphone stays on.
+    pub(crate) fn release_live_mic(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.voice.as_mut().filter(|v| v.live && v.hold) else {
+            return;
+        };
+        let held = session.pressed.take().is_some_and(|at| at.elapsed() > HOLD);
+        if held && session.talking {
+            session.stop_talking();
+            cx.notify();
+            cx.emit(ChatEvent::VoiceChanged);
+        }
+    }
+
+    /// Turns holding the microphone to talk on or off, for this call and the ones after it.
+    pub(crate) fn toggle_hold_to_record(&mut self, cx: &mut Context<Self>) {
+        let hold = !AppState::get(cx).settings.voice.hold_to_record;
+        let core = std::sync::Arc::clone(AppState::get(cx).core());
+        if let Err(error) = core.update_settings(|s| s.voice.hold_to_record = hold) {
+            AppState::set_error(cx, Some(error.to_string()));
+        }
+        AppState::update(cx, AppState::reload_settings);
+        if let Some(session) = self.voice.as_mut().filter(|v| v.live) {
+            session.hold = hold;
+            session.talking = false;
+            session.pressed = None;
+            session.audio.holding.store(false, Ordering::Relaxed);
+            session.audio.muted.store(hold, Ordering::Relaxed);
+            if matches!(session.status, Phase::Listening | Phase::Muted) {
+                session.status = if hold { Phase::Muted } else { Phase::Listening };
+                session.caption.clear();
+            }
+        }
+        cx.notify();
+        cx.emit(ChatEvent::VoiceChanged);
+    }
+
+    /// Speaks replies for the rest of the call, or only writes them, stopping one being spoken.
+    pub(crate) fn toggle_spoken_replies(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.voice.as_mut().filter(|v| v.live) else {
+            return;
+        };
+        session.speak_replies = !session.speak_replies;
+        if !session.speak_replies && matches!(session.status, Phase::Speaking | Phase::Synthesizing)
+        {
+            session.audio.skip.store(true, Ordering::Relaxed);
+        }
+        cx.notify();
+        cx.emit(ChatEvent::VoiceChanged);
     }
 
     pub(super) fn send_with_voice(
@@ -103,6 +565,20 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A message typed during a call is answered as if it were said.
+        if self.voice.as_ref().is_some_and(|v| v.live && v.then.is_none()) {
+            let turn = Turn::new(self.host.chat(cx), &text);
+            self.dispatch(text.clone(), queue, window, cx);
+            let chat = self.host.chat(cx).map(|c| c.id.clone());
+            if let Some((session, chat)) = self.voice.as_mut().zip(chat)
+                && !queue
+            {
+                session.typed(turn, chat, text);
+            }
+            cx.notify();
+            cx.emit(ChatEvent::VoiceChanged);
+            return;
+        }
         let settings = &AppState::get(cx).settings;
         let read = settings.voice.read_typed_replies
             && !working
@@ -154,7 +630,13 @@ impl Composer {
     }
 
     pub(crate) fn end_voice(&mut self, cx: &mut Context<Self>) -> bool {
-        let had = self.voice.take().is_some()
+        let session = self.voice.take();
+        let had = session.is_some();
+        if session.as_ref().is_some_and(|s| s.live && s.greeted) {
+            chime::Chime::End.play(&AppState::get(cx).settings.voice);
+        }
+        self.keep_cut(session.and_then(|s| s.said));
+        let had = had
             | self.voice_offer.take().is_some()
             | self.voice_read_id.take().is_some();
         if had {
@@ -189,6 +671,27 @@ impl Composer {
         let next = !session.audio.muted.load(Ordering::Relaxed);
         session.audio.muted.store(next, Ordering::Relaxed);
         session.status = if next { Phase::Muted } else { Phase::Listening };
+        if next {
+            session.caption.clear();
+            session
+                .audio
+                .live_level
+                .store(0.0_f32.to_bits(), Ordering::Relaxed);
+        }
+        cx.notify();
+        cx.emit(ChatEvent::VoiceChanged);
+    }
+
+    /// Turns the call's microphone off or back on, leaving whatever the agent is saying alone.
+    pub(crate) fn toggle_live_mic(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &mut self.voice else {
+            return;
+        };
+        let next = !session.audio.muted.load(Ordering::Relaxed);
+        session.audio.muted.store(next, Ordering::Relaxed);
+        if matches!(session.status, Phase::Listening | Phase::Muted) {
+            session.status = if next { Phase::Muted } else { Phase::Listening };
+        }
         if next {
             session.caption.clear();
             session
@@ -246,9 +749,17 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dictate = matches!(job, Job::Dictate);
+        let dictate = matches!(job, Job::Dictate(_));
         let live = matches!(job, Job::Conversation);
-        let read_only = !matches!(job, Job::Conversation | Job::Dictate);
+        let said = match (&job, &read_id) {
+            (Job::Read(text), Some(id)) => Some(Said {
+                text: engine::prose(text),
+                ..Said::new(id)
+            }),
+            _ => None,
+        };
+        let read_only = !matches!(job, Job::Conversation | Job::Dictate(_));
+        let hold = live && AppState::get(cx).settings.voice.hold_to_record;
         let audio = match Audio::start(job, AppState::get(cx).settings.voice.clone()) {
             Ok(audio) => audio,
             Err(error) => {
@@ -257,8 +768,22 @@ impl Composer {
                 return;
             }
         };
-        if !live {
-            self.focus(window, cx);
+        // A call keeps the draft focused too, so a message can be typed instead of said.
+        self.focus(window, cx);
+        if live {
+            cx.spawn(async move |this, cx| {
+                let inputs = cx
+                    .background_executor()
+                    .spawn(async { engine::devices().0 })
+                    .await;
+                let _ = this.update(cx, |composer, cx| {
+                    if let Some(session) = &mut composer.voice {
+                        session.inputs = inputs;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
         let task = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -282,6 +807,15 @@ impl Composer {
             levels: [0.; 17],
             then: None,
             then_read_id: None,
+            said,
+            inputs: Vec::new(),
+            hold,
+            talking: false,
+            pressed: None,
+            greeted: false,
+            silent: false,
+            speak_replies: true,
+            doing: None,
             _task: task,
         });
         cx.notify();
@@ -314,6 +848,13 @@ impl Composer {
                 return true;
             }
             Ok(false) => {
+                if session.live && session.greeted {
+                    // A question or approval from the agent pauses the call until it is answered.
+                    let host = &self.host;
+                    let asked = host.answering(cx) || host.chat(cx).is_some_and(|c| c.ask().is_some());
+                    let chime = if asked { chime::Chime::Approval } else { chime::Chime::End };
+                    chime.play(&AppState::get(cx).settings.voice);
+                }
                 if let Some(job) = session.then.take()
                     && missing_packs(&job).is_empty()
                     && session.active(self, window, cx)
@@ -324,7 +865,12 @@ impl Composer {
                     return false;
                 }
             }
-            Err(error) => AppState::set_error(cx, Some(format!("Voice mode: {error:#}"))),
+            Err(error) => {
+                if session.live {
+                    chime::Chime::Lost.play(&AppState::get(cx).settings.voice);
+                }
+                AppState::set_error(cx, Some(format!("Voice mode: {error:#}")));
+            }
         }
         cx.notify();
         cx.emit(ChatEvent::VoiceChanged);
@@ -342,7 +888,10 @@ pub(super) fn missing_packs(job: &Job) -> Vec<models::Pack> {
     let needed: &[models::Pack] = match job {
         Job::Conversation | Job::Test => &[models::Pack::Voices, models::Pack::Recognition],
         Job::Read(_) | Job::Typed => &[models::Pack::Voices],
-        Job::Dictate => &[models::Pack::Recognition],
+        Job::Dictate(language) if language != "en" => {
+            &[models::Pack::Recognition, models::Pack::Whisper]
+        }
+        Job::Dictate(_) => &[models::Pack::Recognition],
         Job::Install(_) => &[],
     };
     needed
@@ -359,6 +908,7 @@ pub(super) fn missing_size(job: &Job) -> u32 {
         .map(|pack| match pack {
             Pack::Voices => 320,
             Pack::Recognition => 310,
+            Pack::Whisper => 210,
         })
         .sum()
 }
@@ -421,18 +971,24 @@ impl Session {
                 ReplyState::Pending => {}
                 ReplyState::Active(reply) => {
                     let done = reply.status == MessageStatus::Complete;
-                    if let Some(chunk) = turn.advance(&reply.text, done) {
+                    let chunk = turn.advance(&reply.text, done);
+                    if let Some(chunk) = chunk.filter(|_| self.speak_replies) {
+                        let said = self.said.get_or_insert_with(|| Said::new(&reply.id));
+                        if said.message != reply.id {
+                            *said = Said::new(&reply.id);
+                        }
+                        said.text.push_str(&chunk);
                         self.audio.replies.send(Some(chunk))?;
                     }
                     if done {
                         self.audio.replies.send(None)?;
                         self.waiting = None;
+                        self.doing = None;
+                    } else if self.live {
+                        self.narrate(reply)?;
                     }
                 }
-                ReplyState::Ended => {
-                    let _ = self.audio.replies.send(None);
-                    self.waiting = None;
-                }
+                ReplyState::Ended => self.drop_turn(),
             }
         }
         let mut changed_ui = false;
@@ -444,6 +1000,16 @@ impl Session {
             };
             match event {
                 Event::Status(label) => {
+                    if matches!(label, Phase::Listening | Phase::Muted) {
+                        composer.keep_cut(self.said.take());
+                        if self.live && !self.greeted {
+                            self.greeted = true;
+                            chime::Chime::Start.play(&AppState::get(cx).settings.voice);
+                        }
+                    }
+                    if label != Phase::Listening {
+                        self.silent = false;
+                    }
                     self.status(label, String::new());
                     changed_ui = true;
                 }
@@ -452,10 +1018,23 @@ impl Session {
                     changed_ui = true;
                 }
                 Event::Speaking(text) => {
+                    if let Some(said) = &mut self.said {
+                        said.begin(&text);
+                    }
                     self.status(Phase::Speaking, text);
                     changed_ui = true;
                 }
+                Event::Progress(through) => {
+                    if self.said.as_mut().is_some_and(|said| said.reach(through)) {
+                        changed_ui = true;
+                    }
+                }
                 Event::Error(message) => break Err(anyhow::anyhow!("{message}")),
+                Event::CutShort => self.drop_turn(),
+                Event::Silent(silent) => {
+                    self.silent = silent;
+                    changed_ui = true;
+                }
                 Event::Level(level) => {
                     self.levels.rotate_left(1);
                     if let Some(latest) = self.levels.last_mut() {

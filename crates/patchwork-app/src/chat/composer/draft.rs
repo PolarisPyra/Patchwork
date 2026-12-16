@@ -131,9 +131,15 @@ pub struct Composer {
     #[cfg(feature = "voice")]
     pub(super) voice: Option<super::voice::Session>,
     #[cfg(feature = "voice")]
+    pub(super) dictation_menu: super::voice::DictationMenu,
+    #[cfg(feature = "voice")]
     pub(super) voice_offer: Option<super::voice::engine::Job>,
     #[cfg(feature = "voice")]
     pub(super) voice_read_id: Option<String>,
+    /// Replies the user cut short in a live conversation, as the words queued to be said and
+    /// how many bytes of them were said, by message id.
+    #[cfg(feature = "voice")]
+    pub(super) voice_cut: std::collections::HashMap<String, (String, usize)>,
     /// The editor's events, held for as long as the composer lives.
     _subscriptions: Vec<Subscription>,
     pub(super) host: Rc<dyn ChatHost>,
@@ -310,9 +316,13 @@ impl Composer {
             #[cfg(feature = "voice")]
             voice: None,
             #[cfg(feature = "voice")]
+            dictation_menu: super::voice::DictationMenu::default(),
+            #[cfg(feature = "voice")]
             voice_offer: None,
             #[cfg(feature = "voice")]
             voice_read_id: None,
+            #[cfg(feature = "voice")]
+            voice_cut: std::collections::HashMap::new(),
         }
     }
 

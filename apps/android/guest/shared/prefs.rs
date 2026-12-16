@@ -43,6 +43,8 @@ pub(crate) struct MobilePrefs {
     pub(crate) oled: bool,
     pub(crate) text_size: TextSize,
     pub(crate) haptics: bool,
+    /// Whether a live conversation hears the person only while they hold the microphone.
+    pub(crate) hold_to_record: bool,
 }
 
 impl Default for MobilePrefs {
@@ -52,6 +54,7 @@ impl Default for MobilePrefs {
             oled: true,
             text_size: TextSize::Medium,
             haptics: true,
+            hold_to_record: false,
         }
     }
 }
@@ -98,10 +101,11 @@ impl MobilePrefs {
             TextSize::Large => "large",
         };
         format!(
-            "color_mode={}\noled={}\ntext_size={size}\nhaptics={}\n",
+            "color_mode={}\noled={}\ntext_size={size}\nhaptics={}\nhold_to_record={}\n",
             self.color_mode.as_str(),
             self.oled,
             self.haptics,
+            self.hold_to_record,
         )
     }
 
@@ -133,6 +137,11 @@ impl MobilePrefs {
                 "haptics" => {
                     if let Ok(haptics) = value.parse::<bool>() {
                         prefs.haptics = haptics;
+                    }
+                }
+                "hold_to_record" => {
+                    if let Ok(hold) = value.parse::<bool>() {
+                        prefs.hold_to_record = hold;
                     }
                 }
                 _ => {}

@@ -78,6 +78,8 @@ object Loom {
     const val DISMISS = 12
     const val SWIPE = 13
     const val POPUP = 14
+    const val PRESS = 15
+    const val RELEASE = 16
     private const val ARRIVE_MS = 150L
     private const val MORPH_MS = 330L
     private const val APPEAR_FROM = 0.6f
@@ -88,6 +90,7 @@ object Loom {
     private const val L_FOCUS = 4
     private const val L_KEY = 8
     private const val L_SCROLL = 16
+    private const val L_POINTER = 32
 
     private const val CHIP = 32
     private const val SCALE = 64
@@ -117,7 +120,7 @@ object Loom {
     private var activity: PatchworkActivity? = null
     private var root: Flex? = null
     private var frame: Drawer? = null
-    private var activeOrb: VoiceOrbView? = null
+    private var activeDots: VoiceDotsView? = null
 
     /** The app's root view, which moves screens and the menu with the finger. */
     val drawer: Drawer?
@@ -142,7 +145,7 @@ object Loom {
         activity = owner
         density = owner.resources.displayMetrics.density
         VIEWS.clear()
-        activeOrb = null
+        activeDots = null
         val root = Flex(owner)
         this.root = root
         root.axis = Flex.DEPTH
@@ -226,14 +229,14 @@ object Loom {
     @JvmStatic
     fun voiceLevel(level: Float) {
         UI.post {
-            activeOrb?.pushLevel(level)
+            activeDots?.pushLevel(level)
         }
     }
 
     @JvmStatic
     fun voicePulse(strength: Float = 0.85f) {
         UI.post {
-            activeOrb?.pushSpeechPulse(strength)
+            activeDots?.pushLevel(strength)
         }
     }
 
@@ -291,6 +294,20 @@ object Loom {
         var selectable = false
         var blurDp = 0f
         var blurAnimator: ValueAnimator? = null
+        var hint: String? = null
+        var hintItalic = false
+    }
+
+    /** Shows the field's placeholder, in italics when it is words being heard. */
+    private fun hint(view: TextView, n: N) {
+        val words = n.hint
+        view.hint = if (words != null && n.hintItalic) {
+            SpannableString(words).apply {
+                setSpan(StyleSpan(Typeface.ITALIC), 0, words.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        } else {
+            words
+        }
     }
 
     private fun node(view: View): N? {
@@ -354,12 +371,9 @@ object Loom {
             }
             K_INPUT -> view = input(cx, n)
             K_CANVAS -> {
-                if ("voice_orb" == find(props, "src")) {
-                    val orb = VoiceOrbView(cx)
-                    activeOrb = orb
-                    view = orb
-                } else {
-                    view = View(cx)
+                view = when (find(props, "src")) {
+                    "voice_dots" -> VoiceDotsView(cx).also { activeDots = it }
+                    else -> View(cx)
                 }
             }
             K_SCROLL -> view = scroll(cx, n, "horizontal" == find(props, "axis"))
@@ -411,8 +425,8 @@ object Loom {
             n.blurAnimator?.cancel()
             n.blurAnimator = null
         }
-        if (view === activeOrb) {
-            activeOrb = null
+        if (view === activeDots) {
+            activeDots = null
         }
         if (view is Scanner) {
             view.stop()
@@ -815,8 +829,8 @@ object Loom {
             }
             else -> {}
         }
-        if (view is VoiceOrbView) {
-            voiceOrbProp(view, name, value)
+        if (view is VoiceDotsView) {
+            if (name == "tint") (value as? Int)?.let { view.setTint(it) }
         } else if (view is TextView) {
             textProp(view, n, name, value)
         } else if (view is ImageView) {
@@ -865,15 +879,6 @@ object Loom {
             view.setRenderEffect(
                 RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
             )
-        }
-    }
-
-    private fun voiceOrbProp(view: VoiceOrbView, name: String, value: Any?) {
-        when (name) {
-            "phase" -> view.setPhase(value as? String)
-            "accent" -> (value as? Int)?.let { view.setAccent(it) }
-            "surface" -> (value as? Int)?.let { view.setSurface(it) }
-            "ink" -> (value as? Int)?.let { view.setInk(it) }
         }
     }
 
@@ -932,7 +937,14 @@ object Loom {
                     caret(view, value)
                 }
             }
-            "placeholder" -> view.hint = value as? String
+            "placeholder" -> {
+                n.hint = value as? String
+                hint(view, n)
+            }
+            "placeholder_italic" -> {
+                n.hintItalic = true == value
+                hint(view, n)
+            }
             "placeholder_color" -> {
                 if (value is Int) {
                     view.setHintTextColor(value)
@@ -1143,6 +1155,19 @@ object Loom {
             view.setOnLongClickListener(null)
             view.isLongClickable = false
         }
+        if ((n.listen and L_POINTER) != 0 && view !is EditText) {
+            view.isClickable = true
+            view.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> send(id, PRESS, null, event.x, event.y)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        send(id, RELEASE, null, event.x, event.y)
+                }
+                false
+            }
+        } else if (view !is EditText) {
+            view.setOnTouchListener(null)
+        }
         if (view is TextView && view !is EditText && !n.links.isNullOrEmpty()) {
             n.dirtyText = true
         }
@@ -1158,7 +1183,9 @@ object Loom {
     }
 
     private fun box(view: View, n: N) {
-        val pressable = (n.listen and L_ACTIVATE) != 0 || (n.listen and L_KEY) != 0
+        val pressable =
+            (n.listen and L_ACTIVATE) != 0 || (n.listen and L_KEY) != 0 ||
+                (n.listen and L_POINTER) != 0
         var content: Drawable? = null
         if (n.background != null || n.borderColor != null) {
             val shape = GradientDrawable()
