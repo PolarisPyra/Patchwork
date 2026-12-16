@@ -1,0 +1,18 @@
+pkgname=patchwork-ade-bin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Patchwork agentic development environment"
+arch=('x86_64')
+url="https://patchworkeditor.com"
+license=('MIT')
+depends=('alsa-lib' 'libxkbcommon-x11' 'fontconfig' 'dbus' 'wayland' 'libxcb')
+options=('!strip')
+source=("patchwork-$pkgver.tar.xz::https://github.com/PolarisPyra/Patchwork/releases/download/$pkgver/Patchwork_amd64.tar.xz")
+sha256sums=('@SHA256@')
+
+package() {
+    install -Dm755 bin/patchwork* -t "$pkgdir/usr/bin"
+    install -Dm644 logo.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/dev.patchwork.ade.png"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 patchwork.desktop "$pkgdir/usr/share/applications/dev.patchwork.ade.desktop"
+}

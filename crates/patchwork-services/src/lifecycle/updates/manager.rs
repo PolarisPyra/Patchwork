@@ -235,10 +235,29 @@ impl Updates {
             self.changed();
         };
         let folder = crate::platform::dirs().cache.join("updates");
-        let installed = release
-            .download()
-            .and_then(|download| download.fetch(&folder, &progress))
-            .and_then(|file| install::install(&file));
+        let installed = if let Some(launcher) = install::standalone() {
+            progress(0, None);
+            std::process::Command::new(launcher)
+                .args(["update", "--expect", &version])
+                .output()
+                .map_err(|e| crate::platform::Error::from(e.to_string()))
+                .and_then(|result| {
+                    if result.status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "Standalone update failed: {}",
+                            String::from_utf8_lossy(&result.stderr).trim()
+                        )
+                        .into())
+                    }
+                })
+        } else {
+            release
+                .download()
+                .and_then(|download| download.fetch(&folder, &progress))
+                .and_then(|file| install::install(&file))
+        };
         let state = match installed {
             Ok(()) => UpdateState::Ready { version },
             Err(e) => {
