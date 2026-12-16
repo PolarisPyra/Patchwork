@@ -165,7 +165,6 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let mut toast = Toast::error(error.clone())
             .id::<ErrorToast>()
-            .autohide(false)
             .on_close(move |_, cx| {
                 if AppState::get(cx).error.as_deref() == Some(shown.as_str()) {
                     AppState::set_error(cx, None);

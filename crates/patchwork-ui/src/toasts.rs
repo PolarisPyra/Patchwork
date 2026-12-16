@@ -126,7 +126,6 @@ impl Toast {
         builder: impl Fn(&ToastDismiss, &mut Window, &mut App) -> Button + 'static,
     ) -> Self {
         self.action = Some((ActionLayout::Inline, Rc::new(builder)));
-        self.autohide = false;
         self
     }
 
@@ -136,7 +135,6 @@ impl Toast {
         builder: impl Fn(&ToastDismiss, &mut Window, &mut App) -> Button + 'static,
     ) -> Self {
         self.action = Some((ActionLayout::Below, Rc::new(builder)));
-        self.autohide = false;
         self
     }
 
