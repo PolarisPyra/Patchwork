@@ -16,7 +16,11 @@ pub(super) fn is_markdown(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| MARKDOWN_EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)))
+        .is_some_and(|e| {
+            MARKDOWN_EXTENSIONS
+                .iter()
+                .any(|m| e.eq_ignore_ascii_case(m))
+        })
 }
 
 /// The Markdown tab's editor and what it was last read from or saved to.

@@ -1,6 +1,5 @@
 //! The canvas's header and tabs.
 
-
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Selectable as _, Sizable as _};
 
@@ -293,17 +292,15 @@ impl Canvas {
             .child(bar)
             .when(active == CanvasTab::Markdown, |d| {
                 let unsaved = self.markdown_unsaved(cx);
-                d.child(
-                    div().ml_auto().child({
-                        use gpui::component::Disableable as _;
-                        patchwork_ui::button("save-markdown")
-                            .small()
-                            .accessibility_label("Save")
-                            .disabled(!unsaved)
-                            .label("Save")
-                            .on_click(cx.listener(|this, _, _, cx| this.save_markdown(cx)))
-                    }),
-                )
+                d.child(div().ml_auto().child({
+                    use gpui::component::Disableable as _;
+                    patchwork_ui::button("save-markdown")
+                        .small()
+                        .accessibility_label("Save")
+                        .disabled(!unsaved)
+                        .label("Save")
+                        .on_click(cx.listener(|this, _, _, cx| this.save_markdown(cx)))
+                }))
             })
             .when(active == CanvasTab::Code && !self.outside(), |d| {
                 let on = self.blame_on;

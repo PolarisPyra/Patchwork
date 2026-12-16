@@ -11,8 +11,8 @@ use gpui::component::empty::{
 use patchwork_ui::icons::Spinner;
 use std::path::PathBuf;
 use gpui::{
-    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role,
-    StyledText, div, img, Window, prelude::*, px, relative, uniform_list,
+    AnyElement, FontWeight, ListHorizontalSizingBehavior, ObjectFit, Role, StyledText, div, img,
+    Window, prelude::*, px, relative, uniform_list,
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_md, fs_sm, Theme, tabular_figures, theme};
@@ -180,11 +180,7 @@ impl Canvas {
             _ => {}
         }
         let source = matches!(active, CanvasTab::Code | CanvasTab::Markdown);
-        let result = if source {
-            &self.file
-        } else {
-            &self.diff
-        };
+        let result = if source { &self.file } else { &self.diff };
         match result {
             None => centered(div())
                 .text_color(t.text_subtle)
