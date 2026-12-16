@@ -435,7 +435,7 @@ impl Composer {
         // The popover focuses itself once this frame is drawn; the field takes focus after it.
         let field = search.clone();
         window.defer(cx, move |window, cx| {
-            field.update(cx, |s, cx| s.focus(window, cx))
+            field.update(cx, |s, cx| s.focus(window, cx));
         });
         self.dictation_menu.languages = Some(LanguagePicker {
             search,
