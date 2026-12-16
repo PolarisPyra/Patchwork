@@ -50,7 +50,7 @@ Match what the app already draws. Reuse these before writing anything new, and c
   - Buttons: `patchwork_ui::button`, or `action_button` for dialog actions.
   - Sidebar icons: `activity_button`.
   - Fields and controls: `select_box`, `switch`, and `segmented` for two to five choices.
-  - Overlays and feedback: `popover_card` / `place_popover` for popovers, `modal_sheet` and `scrim` for sheets, `push_toast` / `undo_toast` for feedback, `text_tooltip` for tooltips.
+  - Overlays and feedback: `popover_card` / `place_popover` for popovers, `modal_sheet` and `scrim` for sheets, `push_toast` / `undo_toast` for feedback, `text_tooltip` for tooltips. Tooltips sit below the control they describe, never above it; `patchwork_ui::button` places them there, so don't override it.
   - Settings pages: the controls in `settings/controls` (`token_row`, `switch_row`, `section_heading`, `empty`, `alert`).
 - **Fixed chrome sizes:** `TOOLBAR_H`, `STATUSBAR_H` and `ACTIVITY_BAR_W`; don't change them.
 - **Light and dark:** every change must read correctly in both. Use tokens that already switch with the scheme instead of picking a color for one of them.

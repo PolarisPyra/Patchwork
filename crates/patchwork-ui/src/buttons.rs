@@ -9,7 +9,10 @@ use gpui::component::{IconName as KitIconName, Sizable, Size};
 use gpui::{App, ClipboardItem, ElementId, SharedString, Window, prelude::*};
 
 pub fn button(id: impl Into<ElementId>) -> Button {
-    Button::new(id).cursor_pointer()
+    // Tooltips sit below what they describe.
+    Button::new(id)
+        .cursor_pointer()
+        .tooltip_placement(gpui::component::Placement::Bottom)
 }
 
 pub const ACTION_MIN_W: f32 = 88.;
