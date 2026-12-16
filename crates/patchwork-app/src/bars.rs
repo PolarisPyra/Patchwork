@@ -31,6 +31,12 @@ const BAR_ICON: f32 = 20.;
 
 const HELP_URL: &str = "https://github.com/PolarisPyra/Patchwork";
 
+/// The author's GitHub profile, which the About dialog links to.
+const AUTHOR_URL: &str = "https://github.com/PolarisPyra";
+
+/// Where the About dialog sends someone who wants to support Patchwork.
+const DONATE_URL: &str = "https://ko-fi.com/polarispyra";
+
 /// The machine button's size, the same as the activity bar's buttons.
 const MACHINE_BUTTON: f32 = 28.;
 
@@ -156,53 +162,56 @@ impl Workspace {
             .pl(px(TOOLBAR_PL))
             .child(
                 div().flex_1().flex_basis(px(0.)).min_w_0().flex().child(
-                    bare_button("machine", menu_open, cx)
-                        .accessibility_label(format!("Machine: {name}"))
-                        .h(px(MACHINE_BUTTON))
-                        .min_w(px(MACHINE_BUTTON))
-                        .rounded(px(radius()))
-                        .pl(px((MACHINE_BUTTON - 20.) / 2.))
-                        .pr_1p5()
-                        .aria_expanded(menu_open)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_size(px(fs_md()))
-                                .child(
-                                    div()
-                                        .size_5()
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(mark),
-                                )
-                                .child(
-                                    div()
-                                        .max_w(px(180.))
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(name),
-                                )
-                                .child(icon(IconName::CaretDown, 14.)),
-                        )
-                        .dropdown_menu(move |menu, _, cx| {
-                            let items = items_of
-                                .upgrade()
-                                .map(|w| w.read(cx).machine_items(&items_of, cx))
-                                .unwrap_or_default();
-                            items
-                                .into_iter()
-                                .fold(menu.min_w(px(180.)), PopupMenu::item)
-                        })
-                        .on_open_change(move |open, _, cx| {
-                            let open = *open;
-                            let _ = open_of.update(cx, |w, cx| {
-                                w.dialogs_mut(cx, |d| d.machine_menu_open = open);
-                            });
-                        }),
+                    // Keep presses and double-clicks off the draggable title bar.
+                    div().flex().occlude().child(
+                        bare_button("machine", menu_open, cx)
+                            .accessibility_label(format!("Machine: {name}"))
+                            .h(px(MACHINE_BUTTON))
+                            .min_w(px(MACHINE_BUTTON))
+                            .rounded(px(radius()))
+                            .pl(px((MACHINE_BUTTON - 20.) / 2.))
+                            .pr_1p5()
+                            .aria_expanded(menu_open)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(fs_md()))
+                                    .child(
+                                        div()
+                                            .size_5()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(mark),
+                                    )
+                                    .child(
+                                        div()
+                                            .max_w(px(180.))
+                                            .truncate()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(name),
+                                    )
+                                    .child(icon(IconName::CaretDown, 14.)),
+                            )
+                            .dropdown_menu(move |menu, _, cx| {
+                                let items = items_of
+                                    .upgrade()
+                                    .map(|w| w.read(cx).machine_items(&items_of, cx))
+                                    .unwrap_or_default();
+                                items
+                                    .into_iter()
+                                    .fold(menu.min_w(px(180.)), PopupMenu::item)
+                            })
+                            .on_open_change(move |open, _, cx| {
+                                let open = *open;
+                                let _ = open_of.update(cx, |w, cx| {
+                                    w.dialogs_mut(cx, |d| d.machine_menu_open = open);
+                                });
+                            }),
+                    ),
                 ),
             )
             .child(
@@ -239,6 +248,7 @@ impl Workspace {
                                     .flex()
                                     .items_center()
                                     .gap_1()
+                                    .occlude()
                                     .children(self.update_button(cx))
                                     .child(
                                         title_button(
@@ -255,9 +265,9 @@ impl Workspace {
                                         ),
                                     )
                                     .child(
-                                        title_button("title-bar-help", "Help", false, cx)
+                                        title_button("title-bar-help", "About", false, cx)
                                             .icon(IconName::Question)
-                                            .on_click(|_, _, cx| cx.open_url(HELP_URL)),
+                                            .on_click(|_, window, cx| open_about(window, cx)),
                                     ),
                             ),
                     )
@@ -561,6 +571,67 @@ impl Workspace {
             .child(bar)
             .into_any_element()
     }
+}
+
+fn open_about(window: &mut Window, cx: &mut App) {
+    use gpui::component::WindowExt as _;
+    window.open_dialog(cx, |dialog: gpui::component::dialog::Dialog, _, cx| {
+        let t = *theme(cx);
+        let link = |id: &'static str, label: &'static str, url: &'static str| {
+            div()
+                .id(id)
+                .role(Role::Link)
+                .aria_label(label)
+                .flex_none()
+                .text_color(t.accent_text)
+                .cursor_pointer()
+                .hover(Styled::underline)
+                .child(label)
+                .on_click(move |_, _, cx| cx.open_url(url))
+        };
+        let row = |label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(div().text_color(t.text_muted).child(label))
+        };
+        dialog
+            .centered()
+            .entrance(gpui::component::dialog::DialogEntrance::Fade)
+            .close_button(false)
+            .w(px(480.))
+            .p_6()
+            .bg(t.bg_elevated)
+            .rounded(px(patchwork_ui::radius_lg()))
+            .title(
+                patchwork_ui::dialog_title(patchwork_ui::actions::APP_TITLE)
+                    .text_size(px(patchwork_ui::fs_xl()))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt_3()
+                    .gap_4()
+                    .text_size(px(fs_md()))
+                    .text_color(t.text)
+                    .child(
+                        row("Version")
+                            .font_features(patchwork_ui::tabular_figures())
+                            .child(patchwork_services::platform::VERSION),
+                    )
+                    .child(row("Author").child(link("about-author", "PolarisPyra", AUTHOR_URL)))
+                    .child(row("Source code").child(link("about-github", "GitHub", HELP_URL)))
+                    .child(row("Support").child(link(
+                        "about-donate",
+                        "Donate on Ko-fi",
+                        DONATE_URL,
+                    ))),
+            )
+    });
 }
 
 /// A button of the title bar's right end, named by its accessibility label.

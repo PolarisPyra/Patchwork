@@ -134,6 +134,7 @@ fn window_controls(
         .items_center()
         .flex_shrink_0()
         .h_full()
+        .occlude()
         .children(shown.into_iter().enumerate().map(|(i, button)| {
             let close = button == WindowButton::Close;
             let (hover_fill, press_fill, hover_text) = if close {
