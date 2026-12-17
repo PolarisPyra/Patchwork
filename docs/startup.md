@@ -10,7 +10,7 @@ GPUI draws every desktop frame through its GPU renderer. The app never attaches 
 4. If the data and fonts are ready when the window opens, GPUI lays out the workspace immediately. Otherwise GPUI renders the loading view until both are ready. Both views use the same GPU renderer.
 5. The first GPU submission waits for device setup. Startup tracing records the first submission and the first submission containing application content separately. They can be the same frame.
 
-The startup code lives in `crates/patchwork-app/src/lib.rs` and `crates/patchwork-startup/`. The app uses the published `gpui-kit` and its `gpui-fast` backend from crates.io.
+The startup code lives in `crates/patchwork-app/src/lib.rs` and `crates/patchwork-startup/`. The app uses the published `gpui-kit` with the official GPUI backend (`gpui-pre`) from crates.io.
 
 ## Measuring
 

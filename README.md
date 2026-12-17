@@ -87,7 +87,7 @@ theme and Chat theme. Code is colored by gpui-kit's syntax theme, in its light o
 | Platform | Download |
 | --- | --- |
 | Linux | [`Patchwork_amd64.AppImage`](https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage) |
-| Windows | [`Patchwork_x64.exe`](https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_x64.exe) |
+| Windows | [`Patchwork_x64.msi`](https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_x64.msi) (installer) or [`Patchwork_x64.exe`](https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_x64.exe) (no install) |
 | macOS (Apple silicon) | [`Patchwork_aarch64.dmg`](https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.dmg) |
 
 These links always point at the latest version. On Linux, run `chmod +x Patchwork_amd64.AppImage`

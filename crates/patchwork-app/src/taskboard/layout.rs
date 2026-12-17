@@ -103,7 +103,7 @@ impl Orchestrator {
             Shown::None => div().size_full().bg(t.bg_app).into_any_element(),
             Shown::Butterfly => {
                 let flight = Rc::clone(&self.flight);
-                butterfly_field(box_bounds, true, flight, None).into_any_element()
+                butterfly_field(box_bounds, still, flight, None).into_any_element()
             }
             Shown::Image { path } => {
                 // The picture before this one stays under it until this one is loaded, so

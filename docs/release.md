@@ -13,7 +13,8 @@ A GitHub release tagged `YY.M.N` (CalVer: the next N this month, or 0 in a new m
 | `Patchwork_amd64.deb`, `Patchwork_x86_64.rpm` | Debian and RPM packages |
 | `Patchwork_x86_64.flatpak` | Flatpak bundle for Freedesktop 25.08 |
 | `PKGBUILD` | Arch package recipe pinned to this release's archive checksum |
-| `Patchwork_x64.exe` | Windows, the release build of the app |
+| `Patchwork_x64.exe` | Windows, the release build of the app, which the updater replaces in place |
+| `Patchwork_x64.msi` | Windows installer for that exe (`packaging/windows/Patchwork.wxs`): installs it for the user in `%LOCALAPPDATA%\Programs\Patchwork`, with a Start menu entry and an uninstaller in Settings → Apps |
 | `Patchwork_aarch64.dmg` | macOS on Apple silicon, `Patchwork.app` signed ad hoc |
 | `Patchwork_android.apk` | Android (`arm64-v8a`), signed with the Android release key |
 | `latest.json` | The release's tag and notes, and each file's address, SHA-256 and signature, which the app's updater reads |

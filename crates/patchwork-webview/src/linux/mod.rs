@@ -4,11 +4,11 @@
 
 mod host;
 mod nested;
+mod pane;
 mod shm;
 mod wayland;
 mod x11;
 
-use std::any::Any;
 use std::fmt;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -25,6 +25,7 @@ use wayland_backend::client::Backend;
 
 use self::host::Host;
 use self::nested::{Connected, Nested};
+pub use self::pane::Pane;
 use self::wayland::Wayland;
 use self::x11::X11;
 use crate::{Cursor, Modifiers, Pointer, View};
@@ -80,7 +81,7 @@ pub unsafe fn connect(window: &impl HasDisplayHandle) {
     let _ = SYSTEM.set(system);
 }
 
-/// A surface of Patchwork's window that a page can be shown on.
+/// A surface of Patchwork's window that a page can be shown on, from [`Pane::target`].
 #[derive(Debug)]
 pub struct Target(RawWindowHandle);
 
@@ -88,14 +89,6 @@ pub struct Target(RawWindowHandle);
 // the display's connection, which may be used from any thread.
 #[expect(unsafe_code, reason = "the handle holds a pointer")]
 unsafe impl Send for Target {}
-
-impl Target {
-    /// Takes the handle a window's native surface gives, or `None` for anything else.
-    #[must_use]
-    pub fn new(handle: &dyn Any) -> Option<Self> {
-        handle.downcast_ref::<RawWindowHandle>().copied().map(Self)
-    }
-}
 
 /// What the display's thread is asked to do.
 enum Command {

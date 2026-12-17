@@ -132,7 +132,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The Android guest is linted on its own target below. Built beside the desktop app, gpui-kit
-      # takes the app's `gpui-fast` feature and no longer matches the guest's platform.
+      # takes the app's window-system features and no longer matches the guest's platform.
       - name: Lint workspace
         run: cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings
 

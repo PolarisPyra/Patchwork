@@ -49,7 +49,8 @@ base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 futures = { workspace = true, default-features = true }
-gpui = { workspace = true, features = ["gpui-fast", "x11"] }
+# The official GPUI on every platform (gpui-kit's `gpui-pre`), the backend the phone uses too.
+gpui = { workspace = true, features = ["x11", "gpui-pre"] }
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 indexmap.workspace = true
 log = { workspace = true, default-features = true }
