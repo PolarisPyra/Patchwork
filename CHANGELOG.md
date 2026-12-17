@@ -3,6 +3,17 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.65] - 2026-12-17
+
+## What's Changed
+* Add categorized Patchwork tool reference by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/754
+* perf(desktop): reduce redraw work and retained text and align message typography by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/757
+* perf(browser): reduce frame buffering and capture overhead by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/755
+* perf(chats): reduce memory use when loading chats and resuming sessions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/756
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.64...26.12.65
+
 ## [26.12.64] - 2026-12-17
 
 ## What's Changed
