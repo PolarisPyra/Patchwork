@@ -67,6 +67,8 @@ pub struct Held {
     summary: OnceCell<Arc<Chat>>,
     /// Whether the chat's tool outputs are in memory.
     outputs: bool,
+    /// Only unmodified outputs read from SQLite may be discarded on a chat switch.
+    cached_outputs: bool,
 }
 
 impl Held {
@@ -75,7 +77,32 @@ impl Held {
             chat,
             summary: OnceCell::new(),
             outputs: true,
+            cached_outputs: false,
         }
+    }
+
+    fn release_cached_outputs(&mut self) {
+        if !self.cached_outputs {
+            return;
+        }
+        self.summary.take();
+        let mut shared = false;
+        for message in &mut self.chat.messages {
+            if !message.tools.iter().any(|tool| tool.output.is_some()) {
+                continue;
+            }
+            // Another pane can still be showing this message. Never copy its
+            // entire transcript just to evict a cache entry.
+            if Arc::strong_count(message) > 1 {
+                shared = true;
+                continue;
+            }
+            for tool in &mut Arc::make_mut(message).tools {
+                tool.output = None;
+            }
+            self.outputs = false;
+        }
+        self.cached_outputs = shared;
     }
 
     /// A chat from `load_chats`, whose tool outputs are still in the database.
@@ -114,6 +141,7 @@ impl Inner {
         }
         load_outputs(&self.conn, held)?;
         held.outputs = true;
+        held.cached_outputs = true;
         Ok(())
     }
 
@@ -162,6 +190,7 @@ impl Deref for Held {
 
 impl DerefMut for Held {
     fn deref_mut(&mut self) -> &mut Chat {
+        self.cached_outputs = false;
         self.summary.take();
         &mut self.chat
     }

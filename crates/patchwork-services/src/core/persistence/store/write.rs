@@ -8,6 +8,34 @@ use crate::core::chats::Chat;
 use super::{WRITE_DELAY, Held, err, Store};
 
 impl Store {
+    /// Edit only chat fields. The closure sees no messages, and the existing
+    /// transcript and its output cache stay untouched even if the write fails.
+    pub(crate) fn update_chat_metadata<R>(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut Chat) -> R,
+    ) -> Result<R, Error> {
+        let mut inner = self.lock();
+        let index = inner
+            .chats
+            .iter()
+            .position(|chat| chat.id == id)
+            .ok_or(crate::core::chats::NOT_FOUND)?;
+        let mut next = inner.chats[index].with_messages(Vec::new());
+        let result = edit(&mut next);
+        if next.id != id || !next.messages.is_empty() {
+            return Err("A metadata update cannot replace the chat or its messages".into());
+        }
+        let tx = inner.conn.transaction().map_err(err)?;
+        save_chat_row(&tx, &next).map_err(err)?;
+        tx.commit().map_err(err)?;
+        let held = &mut inner.chats[index];
+        next.messages = std::mem::take(&mut held.chat.messages);
+        held.chat = next;
+        held.summary.take();
+        Ok(result)
+    }
+
     pub(crate) fn insert_chats(&self, chats: Vec<Chat>) -> Result<(), Error> {
         let mut inner = self.lock();
         let tx = inner.conn.transaction().map_err(err)?;

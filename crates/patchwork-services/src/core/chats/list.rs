@@ -69,8 +69,8 @@ impl Core {
 
     /// Reads the tool outputs of the chat `id` into memory, without holding the store
     /// meanwhile. Slow on a long chat: call it off the UI thread.
-    pub fn read_chat_outputs(&self, id: &str) {
-        self.store.read_outputs(id);
+    pub fn read_chat_outputs(&self, id: &str) -> Option<Chat> {
+        self.store.read_outputs(id)
     }
 
     /// Puts `ids` in `folder_id` (None: the top level) in their new order.
@@ -192,8 +192,7 @@ impl Core {
     /// saved.
     pub(crate) fn rename_chat(&self, id: &str, title: &str) -> Result<(), Error> {
         let title = clean_name(title)?;
-        self.chat(id)?;
-        self.store.update_chat(id, |t| t.title = title)?;
+        self.store.update_chat_metadata(id, |t| t.title = title)?;
         note(id, "renamed".into());
         Ok(())
     }
@@ -204,14 +203,17 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub(crate) fn set_chat_archived(&self, id: &str, archived: bool) -> Result<(), Error> {
-        self.chat(id)?;
         if archived {
+            self.store
+                .with_chats(|chats| chats.iter().any(|chat| chat.id == id))
+                .then_some(())
+                .ok_or(super::NOT_FOUND)?;
             self.runner.cancel(id);
             crate::core::logging::CHAT_LOG.forget(id);
             crate::core::agent_tools::end_chat(id);
         }
         self.store
-            .update_chat(id, |t| t.archived_at = archived.then(now_ms))?;
+            .update_chat_metadata(id, |t| t.archived_at = archived.then(now_ms))?;
         note(id, if archived { "archived" } else { "unarchived" }.into());
         Ok(())
     }
@@ -222,8 +224,8 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub fn set_chat_favorite(&self, id: &str, favorite: bool) -> Result<(), Error> {
-        self.chat(id)?;
-        self.store.update_chat(id, |t| t.favorite = favorite)
+        self.store
+            .update_chat_metadata(id, |t| t.favorite = favorite)
     }
 
     /// Lists a task first in its project, or a chat first among the chats, or back where it was.
@@ -232,8 +234,7 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub fn set_chat_pinned(&self, id: &str, pinned: bool) -> Result<(), Error> {
-        self.chat(id)?;
-        self.store.update_chat(id, |t| t.pinned = pinned)
+        self.store.update_chat_metadata(id, |t| t.pinned = pinned)
     }
 
     /// Marks a chat as having a reply not yet seen, or as seen.
@@ -242,7 +243,6 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub fn set_chat_unread(&self, id: &str, unread: bool) -> Result<(), Error> {
-        self.chat(id)?;
-        self.store.update_chat(id, |t| t.unread = unread)
+        self.store.update_chat_metadata(id, |t| t.unread = unread)
     }
 }

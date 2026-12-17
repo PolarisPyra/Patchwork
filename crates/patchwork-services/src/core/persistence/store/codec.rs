@@ -34,6 +34,12 @@ pub(in super::super) fn from_json<T: DeserializeOwned>(
 pub(in super::super) fn decode_list<T: DeserializeOwned>(text: &str) -> Vec<T> {
     match text {
         "[]" => Vec::new(),
-        text => serde_json::from_str(text).unwrap_or_default(),
+        text => {
+            // These lists live as long as the store. A one-element Vec otherwise
+            // reserves space for four full ToolCalls, Parts or Attachments.
+            let mut items: Vec<T> = serde_json::from_str(text).unwrap_or_default();
+            items.shrink_to_fit();
+            items
+        }
     }
 }
