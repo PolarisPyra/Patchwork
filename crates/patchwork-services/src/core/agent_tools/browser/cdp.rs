@@ -491,7 +491,7 @@ impl Wire {
         let id = self.send(method, params)?;
         let until = Instant::now() + CALL_LIMIT;
         while Instant::now() < until {
-            let Some(message) = self.read()? else {
+            let Some(mut message) = self.read()? else {
                 continue;
             };
             if message["id"].as_u64() == Some(id) {
@@ -502,7 +502,10 @@ impl Wire {
                     )
                     .into());
                 }
-                return Ok(message["result"].clone());
+                return Ok(message
+                    .get_mut("result")
+                    .map(Value::take)
+                    .unwrap_or_default());
             }
             hear(self, &message)?;
         }
@@ -525,7 +528,7 @@ pub(crate) struct Tab {
     pub(crate) opener: Option<String>,
     pub(crate) notes: Notes,
     /// The frames of a recording, as PNG, while one runs.
-    pub(crate) recording: Option<Vec<Vec<u8>>>,
+    pub(crate) recording: Option<VecDeque<Vec<u8>>>,
     pub(crate) size: (u32, u32),
     /// Whether the page was given a size of its own, rather than the room it is shown in.
     pub(crate) sized: bool,
@@ -671,7 +674,7 @@ impl Tab {
     ///
     /// Returns the exception the script threw.
     pub(crate) fn eval(&mut self, expression: &str) -> Result<Value, Error> {
-        let result = self.call(
+        let mut result = self.call(
             "Runtime.evaluate",
             json!({"expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true}),
         )?;
@@ -682,7 +685,10 @@ impl Tab {
                 .unwrap_or("The script failed");
             return Err(text.to_string().into());
         }
-        Ok(result["result"]["value"].clone())
+        Ok(result
+            .pointer_mut("/result/value")
+            .map(Value::take)
+            .unwrap_or_default())
     }
 
     /// Goes to `url` and waits for the page to load, then returns its title and address.
@@ -781,7 +787,7 @@ impl Tab {
             && let Ok(png) = self.png(false)
             && let Some(frames) = self.recording.as_mut()
         {
-            frames.push(png);
+            super::gif::push_frame(frames, png);
         }
     }
 
