@@ -24,16 +24,11 @@ pub mod text;
 mod theme;
 mod tooltips;
 mod toasts;
-mod tokens;
-
-use theme::{component_theme, in_scheme, palette};
-use tokens::sizes;
 
 pub use feedback::alert_with_actions;
 pub use assets::{Assets, asset, fonts};
 pub use buttons::{ACTION_MIN_W, Clipboard, action_button, button, dialog_title};
 pub use divider::divider;
-pub use in_scheme::{InSchemeElement, in_scheme};
 pub use menus::{Choice, fill as fill_menu, shape as menu_shape};
 pub use tooltips::text_tooltip;
 pub use inputs::{select_box, switch};
@@ -45,11 +40,12 @@ pub use toasts::{Toast, ToastDismiss, init_toasts, push_toast, remove_toast, und
 pub use popovers::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover, popover_card};
 pub use sheets::{modal_sheet, scrim};
 pub use measured_list::{MeasuredList, RenderRow};
+pub use theme::{apply, follow};
+// The design tokens live in Quilt's `quilt-swatch`; they stay reachable here while the app moves over.
 #[doc(inline)]
-pub use palette::{InScheme, Theme, applied, apply, border_focus, follow, glass_over, ink_over, theme};
-#[doc(inline)]
-pub use sizes::{
-    ACTIVITY_BAR_W, FONT_MONO, FONT_UI, STATUSBAR_H, TOOLBAR_H, font_mono, font_ui, fs, fs_lg,
-    fs_md, fs_sm, fs_xl, fs_xs, fs_xxl, line_height, radius, radius_lg, radius_sm, radius_xl,
-    roomy, tabular_figures,
+pub use quilt_swatch::{
+    ACTIVITY_BAR_W, FONT_MONO, FONT_UI, InScheme, InSchemeElement, STATUSBAR_H, TOOLBAR_H, Theme,
+    applied, border_focus, font_mono, font_ui, fs, fs_lg, fs_md, fs_sm, fs_xl, fs_xs, fs_xxl,
+    glass_over, in_scheme, ink_over, line_height, radius, radius_lg, radius_sm, radius_xl, roomy,
+    tabular_figures, theme,
 };

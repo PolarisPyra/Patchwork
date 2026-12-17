@@ -8,8 +8,8 @@ use gpui::component::highlighter::HighlightTheme;
 use gpui::component::theme::{Theme as KitTheme, ThemeMode, ThemeRegistry};
 use gpui::{App, Hsla, Pixels, px};
 
-use crate::palette::{Theme, border_focus};
-use crate::sizes::{RADIUS_LG, STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
+use quilt_swatch::{Theme, border_focus};
+use quilt_swatch::{RADIUS_LG, STATUSBAR_H, font_mono, font_ui, fs, radius, radius_lg};
 
 /// Initializes gpui-kit with Patchwork's fonts already named in its theme.
 ///

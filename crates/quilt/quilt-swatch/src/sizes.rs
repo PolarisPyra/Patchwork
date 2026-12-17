@@ -65,7 +65,7 @@ pub const FONT_UI: &str = "Allo";
 pub const FONT_MONO: &str = "JetBrains Mono";
 pub(crate) const RADIUS_SM: f32 = 4.;
 pub(crate) const RADIUS: f32 = 6.;
-pub(crate) const RADIUS_LG: f32 = 10.;
+pub const RADIUS_LG: f32 = 10.;
 pub(crate) const RADIUS_XL: f32 = 16.;
 pub(crate) const MAX_SURFACE_RADIUS: f32 = 24.;
 /// The roundest a color scheme may make a button's corners.
