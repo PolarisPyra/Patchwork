@@ -307,7 +307,7 @@ fn pactl(args: &[&str]) -> Option<Vec<serde_json::Value>> {
     if !cfg!(target_os = "linux") {
         return None;
     }
-    let out = std::process::Command::new("pactl")
+    let out = patchwork_services::platform::command("pactl")
         .args(["-f", "json"])
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -390,7 +390,7 @@ fn open_on_source(source: &str) -> Result<Microphone> {
             .collect();
         if !fresh.is_empty() {
             for stream in fresh {
-                let moved = std::process::Command::new("pactl")
+                let moved = patchwork_services::platform::command("pactl")
                     .args(["move-source-output", &stream.to_string(), source])
                     .stdin(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())

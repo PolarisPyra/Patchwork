@@ -191,7 +191,7 @@ pub(super) fn install(file: &Path) -> Result<(), Error> {
 /// Runs `program` and waits for it; an error names `doing`.
 #[cfg(target_os = "macos")]
 fn run(program: &str, args: &[&std::ffi::OsStr], doing: &str) -> Result<(), Error> {
-    let done = std::process::Command::new(program)
+    let done = crate::platform::command(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()

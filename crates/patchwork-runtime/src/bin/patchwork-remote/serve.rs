@@ -65,6 +65,10 @@ pub fn run_inline() -> i32 {
     clippy::print_stderr,
     reason = "ssh carries the helper's stderr back to Patchwork; it has no log of its own"
 )]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
+)]
 fn start(bytes: &[u8]) -> i32 {
     let spec: Spec = match serde_json::from_slice(bytes) {
         Ok(spec) => spec,
@@ -112,6 +116,10 @@ fn args(cmd: &mut Command, args: &[String]) {
 #[expect(
     clippy::print_stderr,
     reason = "ssh carries the helper's stderr back to Patchwork; it has no log of its own"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
 )]
 pub fn shell() -> i32 {
     let dir = std::env::args()

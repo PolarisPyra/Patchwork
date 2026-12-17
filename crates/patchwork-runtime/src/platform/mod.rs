@@ -19,7 +19,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[doc(inline)]
 pub use error::Error;
 #[doc(inline)]
-pub use processes::programs::{hide_console, host_command, host_env};
+pub use processes::programs::{command, hide_console, host_command, host_env};
 pub use processes::programs::path_var;
 pub use processes::programs::{Locked, blocked, lossy_lines, unreachable};
 #[cfg(windows)]

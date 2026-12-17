@@ -12,4 +12,7 @@ allow-print-in-tests = true
 disallowed-methods = [
     { path = "std::env::set_var", reason = "pass variables to a child with `Command::env`" },
     { path = "std::env::remove_var", reason = "remove a child's variable with `Command::env_remove`" },
+    # A console program Patchwork starts on Windows flashes a terminal window unless started with
+    # CREATE_NO_WINDOW, which these constructors apply.
+    { path = "std::process::Command::new", reason = "make commands with `patchwork_runtime::platform::command` or `host_command`, which start without a console window on Windows" },
 ]

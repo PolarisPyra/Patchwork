@@ -45,8 +45,7 @@ pub(crate) fn turn_command(kind: AgentKind) -> Result<Command, Error> {
     let caps = kind.capabilities();
     if caps.runs_in_patchwork {
         let exe = std::env::current_exe().map_err(|e| format!("Failed to find Patchwork: {e}"))?;
-        let mut cmd = Command::new(exe);
-        crate::core::system::hide_console(&mut cmd);
+        let mut cmd = crate::platform::command(exe);
         // Patchwork's own agent runs commands in the environment the user's shell sets up, so it
         // gets it whole; the bridge only needs the PATH to find `opencode`. Either way the shell
         // need not be read again.
@@ -74,7 +73,7 @@ pub(crate) fn remote_turn_command(kind: AgentKind) -> Result<Command, Error> {
         Some(name) if !kind.capabilities().runs_in_patchwork => name,
         _ => return turn_command(kind),
     };
-    let mut cmd = Command::new(name);
+    let mut cmd = crate::platform::command(name);
     cmd.envs(kind.provider().command_env(true));
     Ok(cmd)
 }

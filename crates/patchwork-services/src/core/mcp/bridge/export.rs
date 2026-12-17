@@ -16,7 +16,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -250,7 +249,7 @@ fn apply(agent: AgentKind, program: &Path, step: &Step) -> bool {
         Step::Remove(name) => (name, remove_args(agent, name)),
         Step::Add(name, entry) => (name, add_args(agent, name, entry)),
     };
-    let mut command = Command::new(program);
+    let mut command = crate::platform::command(program);
     command.args(&args).stdin(std::process::Stdio::null());
     if let Some(path) = crate::core::system::search_path() {
         command.env("PATH", path);

@@ -132,7 +132,7 @@ pub fn cancel_sign_in(agent: AgentKind, key: &str, projects: &[Project]) {
 /// cannot start, or it says the sign-out failed.
 pub fn sign_out(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), Error> {
     let (name, folder) = target(agent, key, projects)?;
-    let mut cmd = std::process::Command::new(program(agent)?);
+    let mut cmd = crate::platform::command(program(agent)?);
     cmd.args(["mcp", "logout", name.as_str()])
         .current_dir(folder)
         .stdin(std::process::Stdio::null());

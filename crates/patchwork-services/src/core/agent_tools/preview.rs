@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -180,7 +180,7 @@ fn kill_group(child: &mut Child) {
     {
         if let Ok(pid) = i32::try_from(child.id()) {
             // The server runs in its own process group so its children end with it.
-            let _ = Command::new("kill")
+            let _ = crate::platform::command("kill")
                 .args(["-TERM", &format!("-{pid}")])
                 .status();
         }
@@ -595,7 +595,7 @@ fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "Start a dev server?",
         &format!("{command}\nin {}", dir.display()),
     )?;
-    let mut shell = Command::new("sh");
+    let mut shell = crate::platform::command("sh");
     shell
         .args(["-c", &command])
         .current_dir(&dir)

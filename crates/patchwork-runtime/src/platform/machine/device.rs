@@ -50,7 +50,7 @@ fn local() -> Kind {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let said = std::process::Command::new("pmset")
+        let said = crate::platform::command("pmset")
             .args(["-g", "batt"])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
