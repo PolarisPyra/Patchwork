@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-
 use patchwork_domain::chats::{CardKind, ToolCard};
 use serde_json::{Value, json};
 
