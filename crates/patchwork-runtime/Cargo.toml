@@ -43,6 +43,7 @@ region = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 winreg = { workspace = true, default-features = true }
 win32job = { workspace = true }
+windows = { workspace = true, features = ["Win32_System_Power", "Win32_System_SystemInformation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = { workspace = true, optional = true }
