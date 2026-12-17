@@ -1,7 +1,7 @@
 //! The machines projects can live on: this computer and the SSH hosts, each with the kind of
 //! machine it is.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;
 use patchwork_ui::icons::Spinner;

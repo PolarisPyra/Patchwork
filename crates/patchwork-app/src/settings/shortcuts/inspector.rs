@@ -1,5 +1,5 @@
 use gpui::component::Disableable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Div, FontWeight, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_lg, fs_sm, fs_xs, radius_sm};

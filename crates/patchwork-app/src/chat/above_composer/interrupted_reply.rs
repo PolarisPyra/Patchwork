@@ -6,8 +6,8 @@
 //! reset and resume then, when the user asks.
 
 use crate::window::Workspace;
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::Anchor;
 use patchwork_client::local::core::provider::AgentKind;

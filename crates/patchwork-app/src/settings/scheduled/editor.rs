@@ -3,7 +3,7 @@
 use chrono::{Local, NaiveTime, TimeZone as _};
 use patchwork_ui::Clipboard;
 use patchwork_ui::switch;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};

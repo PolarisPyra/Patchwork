@@ -1,10 +1,10 @@
-//! Patchwork's spinner as a gpui-kit component: a faint ring with a quarter arc running around it.
+//! Quilt's spinner: a faint ring with a quarter arc running around it.
 
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use gpui::component::{Sizable, Size};
+use crate::{Sizable, Size};
 use gpui::{App, Hsla, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px};
 
 /// How long the arc takes to run once around the ring, in seconds.

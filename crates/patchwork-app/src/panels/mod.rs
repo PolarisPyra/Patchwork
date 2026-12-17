@@ -12,7 +12,7 @@ mod home;
 mod keys;
 
 use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_client::AppState;
 use patchwork_ui::text::display_title;

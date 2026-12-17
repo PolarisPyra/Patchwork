@@ -2,7 +2,7 @@
 
 use gpui::component::Sizable as _;
 use gpui::component::Disableable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::Textarea;
 use patchwork_ui::icons::Spinner;
 use gpui::{ClickEvent, Div, Role, WeakEntity, div, prelude::*, px};

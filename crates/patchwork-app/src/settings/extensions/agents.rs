@@ -1,7 +1,7 @@
 //! Extensions → Agents: the custom agents that `&name` summons, kept up
 //! to date as their folder changes.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use futures::StreamExt;

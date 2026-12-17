@@ -2,7 +2,7 @@
 //! gets one of its own, what cleaning up keeps, and the button that deletes stale task worktrees
 //! now.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_services::core::worktree::CleanupCandidate;
 use patchwork_ui::switch;
 use gpui::component::Disableable as _;

@@ -1,6 +1,6 @@
 //! A chat app's own page: how to set it up, its switch, status and credentials.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
 use patchwork_ui::logos::platform_logo;
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};

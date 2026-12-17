@@ -2,7 +2,7 @@
 //! that picks the sidebar's view, and the status bar.
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::status_bar::StatusBar;
 use gpui::component::toolbar::Toolbar;
 use patchwork_ui::icons::Spinner;
@@ -292,7 +292,7 @@ impl Workspace {
 
     /// The title bar's update button, while a newer version is ready to restart into or out to
     /// download.
-    fn update_button(&self, cx: &mut Context<Self>) -> Option<gpui::component::button::Button> {
+    fn update_button(&self, cx: &mut Context<Self>) -> Option<quilt::button::Button> {
         let ready = match self.core.update_status().state {
             UpdateState::Ready { .. } => true,
             UpdateState::Available { .. } => false,
@@ -640,7 +640,7 @@ fn title_button(
     label: &'static str,
     open: bool,
     cx: &App,
-) -> gpui::component::button::Button {
+) -> quilt::button::Button {
     bare_button(id, open, cx)
         .cursor_pointer()
         .with_size(gpui::component::Size::Size(px(28.)))
@@ -656,7 +656,7 @@ fn machine_label(name: &str, local: bool) -> String {
     }
 }
 
-fn bare_button(id: &'static str, open: bool, cx: &App) -> gpui::component::button::Button {
+fn bare_button(id: &'static str, open: bool, cx: &App) -> quilt::button::Button {
     let t = *theme(cx);
     let rest = if open { t.text } else { t.text_muted };
     patchwork_ui::button(id)

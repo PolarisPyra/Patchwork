@@ -2,7 +2,7 @@
 //! environment's names, and its tools, which Patchwork's own copy can leave out of API turns.
 
 use std::fmt::Write as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};

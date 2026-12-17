@@ -3,7 +3,7 @@
 use gpui::{AnyElement, Role, Window, div, prelude::*, px};
 use gpui::component::Sizable as _;
 use gpui::component::alert::Alert;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{alert_with_actions, fs_sm, radius, theme};
 

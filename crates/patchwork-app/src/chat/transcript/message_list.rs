@@ -2,7 +2,7 @@
 
 use crate::window::Workspace;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::ActiveTheme as _;
 use gpui::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -613,7 +613,7 @@ fn jump_to_latest(
     let reduced = cx.reduce_motion();
     let button = patchwork_ui::button("transcript-jump-to-latest")
         .secondary()
-        .icon(IconName::ArrowDown)
+        .icon(patchwork_ui::icons::IconName::ArrowDown)
         .accessibility_label("Jump to latest")
         .rounded(cx.theme().radius_full())
         .border_1()

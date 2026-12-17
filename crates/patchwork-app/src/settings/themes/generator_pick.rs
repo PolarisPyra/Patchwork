@@ -1,7 +1,7 @@
 //! The agent, model and effort of the chats that write themes and backgrounds, picked on one row
 //! of each pane that generates them.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};

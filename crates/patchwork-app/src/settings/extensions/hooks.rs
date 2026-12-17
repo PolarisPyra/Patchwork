@@ -2,7 +2,7 @@
 //! and the apps they ask for. A bundle is a folder with a `hooks.json`, or a `plugin.json` when it
 //! carries more.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
 use gpui::component::collapsible::Collapsible;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};

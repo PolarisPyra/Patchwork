@@ -1,7 +1,7 @@
 //! The Settings dialog drawn: the list at the left, and the open page with its header.
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::base::Dialog;
 use gpui::component::breadcrumb::{Breadcrumb, BreadcrumbItem};

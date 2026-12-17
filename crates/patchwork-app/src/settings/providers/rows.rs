@@ -7,7 +7,7 @@
 use std::rc::Rc;
 use patchwork_ui::switch;
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::Clipboard;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::tag::Tag;

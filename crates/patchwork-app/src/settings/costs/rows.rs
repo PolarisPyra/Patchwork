@@ -11,7 +11,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::list_box;
 use crate::settings::dialog::SettingsEvent;
 use patchwork_ui::{Theme, fs_lg, fs_sm, fs_xs, radius, radius_lg};
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 use patchwork_ui::text::format_tokens;
 
 /// `$12.34`, `$1,234`, or `<$0.01` for a cost too small to show.

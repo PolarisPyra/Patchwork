@@ -1,6 +1,6 @@
 //! The pairing code sent to a bot, and the pairings it has made.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::platform::Platform;

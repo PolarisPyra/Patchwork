@@ -1,16 +1,26 @@
-//! The app's buttons: gpui-kit's, with the pointing-hand cursor.
+//! The app's buttons: Quilt's, with the pointing-hand cursor.
 
 use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::button::ButtonVariants as _;
 use gpui::component::{IconName as KitIconName, Sizable, Size};
 use gpui::{App, ClipboardItem, ElementId, SharedString, Window, prelude::*};
+use quilt::{Button, ButtonVariants as _};
 
+use crate::icons::IconName;
+
+/// A button with the pointing-hand cursor. Its tooltip sits below it.
 pub fn button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).cursor_pointer()
+}
+
+/// gpui-component's button, drawn as [`button`] is, for the places that hold only its buttons:
+/// a `ButtonGroup`, until Quilt has one.
+pub fn kit_button(id: impl Into<ElementId>) -> gpui::component::button::Button {
     // Tooltips sit below what they describe.
-    Button::new(id)
+    gpui::component::button::Button::new(id)
         .cursor_pointer()
         .tooltip_placement(gpui::component::Placement::Bottom)
 }
@@ -138,9 +148,9 @@ impl RenderOnce for Clipboard {
 
         button(self.id)
             .icon(if copied {
-                KitIconName::Check
+                IconName::Check
             } else {
-                KitIconName::Copy
+                IconName::Copy
             })
             .when_some(self.label, Button::label)
             .ghost()

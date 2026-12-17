@@ -9,7 +9,7 @@ use patchwork_client::local::core::chats::{Message, Chat};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, fs_xs, radius_sm, Theme};
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::markdown;
 use patchwork_ui::chat::{

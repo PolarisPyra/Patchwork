@@ -55,12 +55,12 @@ impl Canvas {
             .outline()
             .small()
             .child(
-                patchwork_ui::button("previous-change")
+                patchwork_ui::kit_button("previous-change")
                     .icon(IconName::ArrowUp)
                     .accessibility_label("Previous change"),
             )
             .child(
-                patchwork_ui::button("next-change")
+                patchwork_ui::kit_button("next-change")
                     .icon(IconName::ArrowDown)
                     .accessibility_label("Next change"),
             )

@@ -1,7 +1,7 @@
 //! The form's fields: a text field, the list of models, and the extra headers.
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::checkbox::Checkbox;

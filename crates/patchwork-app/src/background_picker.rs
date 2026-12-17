@@ -8,7 +8,7 @@ use gpui::base::{Radio, RadioGroup};
 use gpui::component::ActiveTheme as _;
 use gpui::component::Sizable as _;
 use gpui::component::ThemeStyled as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::{
     AnyElement, ClipboardEntry, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,

@@ -7,7 +7,7 @@ use super::pieces::is_open;
 use super::pieces::action_button;
 use gpui::component::Icon;
 use gpui::component::alert::Alert;
-use gpui::component::button::Button;
+use quilt::button::Button;
 use gpui::component::collapsible::Collapsible;
 use patchwork_ui::Clipboard;
 use gpui::component::shimmer::ShimmerText;
@@ -16,7 +16,7 @@ use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, C
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs};
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::{format_clock, full_elapsed};
 use patchwork_ui::icons::icon;
 use crate::chat::window::{ReplyNotice};

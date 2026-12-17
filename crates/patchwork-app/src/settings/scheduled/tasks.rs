@@ -10,7 +10,7 @@ use patchwork_services::platform::now_ms;
 use patchwork_domain::chats::AccessMode;
 
 use crate::settings::{SettingsDialog, SettingsEvent};
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_client::AppState;
 use patchwork_ui::icons::IconName;

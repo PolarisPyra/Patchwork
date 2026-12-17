@@ -1,6 +1,6 @@
 use crate::window::Workspace;
-use gpui::component::button::ButtonCustomVariant;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonCustomVariant;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui::component::tag::Tag;

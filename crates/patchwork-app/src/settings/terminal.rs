@@ -1,7 +1,7 @@
 //! Settings → Terminal: how the integrated terminal starts, looks, and
 //! behaves.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::settings::{

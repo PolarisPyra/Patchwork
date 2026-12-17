@@ -27,6 +27,7 @@ voice = [
 ]
 
 [dependencies]
+quilt.workspace = true
 patchwork-startup.workspace = true
 patchwork-ui.workspace = true
 patchwork-services = { workspace = true, features = ["launcher-icon"] }

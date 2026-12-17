@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::{Anchor, AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::import::{ImportScan, ImportSource};

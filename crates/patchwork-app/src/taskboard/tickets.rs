@@ -10,7 +10,7 @@ use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
 use gpui::component::WindowExt as _;
 use gpui::component::Colorize as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::dialog::Dialog;
 use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -389,7 +389,7 @@ fn small_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
     cx: &App,
-) -> gpui::component::button::Button {
+) -> quilt::button::Button {
     patchwork_ui::button(id)
         .custom(quiet(cx))
         .accessibility_label(label.to_string())

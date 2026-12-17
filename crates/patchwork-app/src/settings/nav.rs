@@ -1,7 +1,7 @@
 //! The Settings list: its search at the top, then either the pages under their group headers or
 //! what the search finds.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::rc::Rc;
 

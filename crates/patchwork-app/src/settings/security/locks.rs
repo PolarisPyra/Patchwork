@@ -1,8 +1,8 @@
 //! The Vault pane's password fields and rows, by whether the vault is open, waiting for its
 //! password, or has none, and the pane drawn from them.
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

@@ -1,7 +1,7 @@
 //! The cards of Settings → Themes: a color scheme or a backdrop as a picture over its name.
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::rc::Rc;
 

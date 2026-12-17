@@ -1,7 +1,7 @@
 //! Setup's first step: which agent CLIs are installed and signed in, which to
 //! connect, and which one new tasks start with.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

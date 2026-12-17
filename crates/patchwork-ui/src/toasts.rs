@@ -8,7 +8,7 @@ use gpui::base::{
     Root, RootPlugin, Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
 };
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 use gpui::component::{Icon, IconName as KitIconName, IconNamed, Sizable as _};
 use gpui::{
     Anchor, Animation, AnimationExt as _, App, ClickEvent, ElementId, Entity, EventEmitter,

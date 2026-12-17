@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, button::ButtonVariants as _};
+use gpui::component::{Sizable as _};
+use quilt::button::ButtonVariants as _;
 use gpui::component::attachment::{
     Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
@@ -441,7 +442,7 @@ fn tool_button(
     id: &'static str,
     glyph: IconName,
     label: &'static str,
-) -> gpui::component::button::Button {
+) -> quilt::button::Button {
     crate::button(id)
         .ghost()
         .with_size(gpui::component::Size::Size(px(crate::TOOLBAR_H * 0.85)))

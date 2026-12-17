@@ -24,7 +24,7 @@ use patchwork_ui::{font_ui, fs_md, fs_xs, radius, radius_sm, Theme};
 use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
 use gpui::component::message::MessageAlignment;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::format_clock;
 use patchwork_ui::icons::icon;
 use patchwork_ui::chat::image_markdown::without_image_markdown;

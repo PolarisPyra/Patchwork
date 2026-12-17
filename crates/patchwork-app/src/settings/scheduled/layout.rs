@@ -1,6 +1,6 @@
 //! The scheduled tasks pane drawn: each task as a card, and the list of them.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;

@@ -4,9 +4,9 @@
 //! Every call to the server's API may touch disk, so each runs off the UI thread through
 //! [`SettingsDialog::run`], and the page draws what came back.
 
-use gpui::component::button::ButtonVariant;
+use quilt::button::ButtonVariant;
 use patchwork_ui::switch;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::alert::Alert;
 use gpui::component::Sizable as _;

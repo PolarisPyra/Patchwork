@@ -16,7 +16,7 @@ use patchwork_ui::{fs_xs, radius, radius_sm, Theme};
 use gpui::base::{Avatar, AvatarFallback};
 use gpui::component::badge::Badge;
 use gpui::component::collapsible::Collapsible;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::text::full_elapsed;
 use patchwork_ui::icons::icon;
 

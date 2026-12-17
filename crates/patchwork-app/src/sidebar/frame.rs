@@ -1,7 +1,7 @@
 //! The sidebar drawn: its sections and their labels.
 
 use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::Empty;
 use gpui::component::kbd::Kbd;
 use patchwork_ui::icons::{IconName, icon};

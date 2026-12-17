@@ -4,8 +4,8 @@
 
 use crate::window::Workspace;
 use gpui::component::Disableable as _;
-use gpui::component::button::{Button, ButtonCustomVariant};
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::{Button, ButtonCustomVariant};
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;

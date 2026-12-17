@@ -2,7 +2,7 @@
 //! this computer, with a dot for whether it is answering. A saved server's tile opens its row; a
 //! server running here that is not added yet adds it.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

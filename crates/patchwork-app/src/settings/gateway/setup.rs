@@ -7,7 +7,7 @@ use patchwork_domain::platform::Platform;
 
 use crate::settings::SettingsDialog;
 use patchwork_ui::{font_mono, fs_md, fs_sm, radius_sm, theme};
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 
 /// One step: what to do, a command to run, and the page to do it on.
 struct Step {

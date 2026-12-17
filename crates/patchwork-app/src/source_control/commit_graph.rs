@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use gpui::component::Colorize as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{
     Anchor, AnyElement, App, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
     SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,

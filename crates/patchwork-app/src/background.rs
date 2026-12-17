@@ -1,7 +1,7 @@
 //! A chat's or an agent's own background: the picker in a card over the chat or the agent's page,
 //! which stays undimmed behind it to show each pick. Escape or a press outside closes it.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::base::Dialog;
 use gpui::component::ThemeStyled as _;

@@ -1,7 +1,7 @@
 //! The API provider form drawn.
 
-use gpui::component::button::ButtonCustomVariant;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonCustomVariant;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;

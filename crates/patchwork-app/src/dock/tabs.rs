@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui::component::ActiveTheme as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui::component::tab::{Tab, TabBar};
 use gpui::{AnyElement, MouseButton, WeakEntity, div, prelude::*, px};

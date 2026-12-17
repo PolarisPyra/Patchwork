@@ -21,7 +21,7 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::Focusable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{Disableable as _, Sizable as _};
 use gpui::{

@@ -1,6 +1,6 @@
 //! A provider's system prompt, and its editor.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use patchwork_ui::logos::agent_label;
 use gpui::{Div, Window, div, prelude::*};

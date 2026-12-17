@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use gpui::component::WindowExt as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 
 /// The dialog's width, as the kit's alert dialog draws it.

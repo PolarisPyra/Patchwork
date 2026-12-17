@@ -4,7 +4,7 @@
 
 use gpui::component::Sizable as _;
 use patchwork_ui::switch;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::orchestration::{EnvCheck, Restarted};
 use patchwork_client::local::core::provider::AgentKind;
