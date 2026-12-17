@@ -64,7 +64,10 @@ fn local() -> Kind {
 /// Asking WMI through PowerShell took seconds on a slow laptop, before the window could show
 /// which kind of machine it is.
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "Windows reports the firmware table and the battery only through its C API")]
+#[expect(
+    unsafe_code,
+    reason = "Windows reports the firmware table and the battery only through its C API"
+)]
 mod win {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::SystemInformation::{FIRMWARE_TABLE_PROVIDER, GetSystemFirmwareTable};
@@ -78,9 +81,9 @@ mod win {
     const UNKNOWN: u8 = 255;
 
     pub(super) fn kind() -> Kind {
-        let by_case = smbios().and_then(|raw| chassis_from_smbios(&raw)).map_or(Kind::Other, |chassis| {
-            from_chassis(&chassis.to_string())
-        });
+        let by_case = smbios()
+            .and_then(|raw| chassis_from_smbios(&raw))
+            .map_or(Kind::Other, |chassis| from_chassis(&chassis.to_string()));
         if by_case != Kind::Other {
             return by_case;
         }
@@ -120,7 +123,9 @@ mod win {
 #[must_use]
 pub fn chassis_from_smbios(raw: &[u8]) -> Option<u32> {
     let length = u32::from_le_bytes(raw.get(4..8)?.try_into().ok()?);
-    let end = 8_usize.checked_add(usize::try_from(length).ok()?)?.min(raw.len());
+    let end = 8_usize
+        .checked_add(usize::try_from(length).ok()?)?
+        .min(raw.len());
     let table = raw.get(8..end)?;
     let mut at = 0;
     while at + 4 <= table.len() {
@@ -210,14 +215,35 @@ mod tests {
     fn finds_the_chassis_after_other_structures() {
         let table = [
             // Type 0 (BIOS), 4 formatted bytes, one string "A".
-            0, 4, 0, 0, b'A', 0, 0,
+            0,
+            4,
+            0,
+            0,
+            b'A',
+            0,
+            0,
             // Type 3 (enclosure), 6 formatted bytes, chassis 10 (notebook) with the lock bit, no strings.
-            3, 6, 1, 0, 1, 0x80 | 0x0a, 0, 0,
-            127, 4, 2, 0, 0, 0,
+            3,
+            6,
+            1,
+            0,
+            1,
+            0x80 | 0x0a,
+            0,
+            0,
+            127,
+            4,
+            2,
+            0,
+            0,
+            0,
         ];
         let chassis = chassis_from_smbios(&raw(&table));
         assert_eq!(chassis, Some(10));
-        assert_eq!(from_chassis(&chassis.unwrap_or_default().to_string()), Kind::Laptop);
+        assert_eq!(
+            from_chassis(&chassis.unwrap_or_default().to_string()),
+            Kind::Laptop
+        );
     }
 
     #[test]
