@@ -1,5 +1,5 @@
 use gpui::component::WindowExt as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::dialog::Dialog;
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::{ClipboardItem, Entity, WeakEntity, Window, div, prelude::*, px};

@@ -2,7 +2,7 @@
 //! reply a reviewer looked at. Concerns show open, an approval closed.
 
 use crate::window::Workspace;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::component::collapsible::Collapsible;

@@ -1,7 +1,7 @@
 //! The controls every settings pane is drawn with: rows, headings, switches, segmented choices, steppers, alerts and chips.
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Selectable as _;
 use gpui::component::Sizable as _;
@@ -308,7 +308,7 @@ pub fn remove_button(
     patchwork_ui::action_button(id)
         .disabled(busy)
         .accessibility_label(label)
-        .when(confirm, gpui::component::button::ButtonVariants::danger)
+        .when(confirm, quilt::button::ButtonVariants::danger)
         .child(label)
         .when(!busy, |b| {
             b.on_click(cx.listener(move |d, _, _, cx| click(d, confirm, cx)))
@@ -362,7 +362,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .children(options.iter().enumerate().map(|(i, (option, text))| {
             let text: SharedString = text.clone().into();
             let checked = *option == value;
-            patchwork_ui::button(SharedString::from(format!("{id}-{i}")))
+            patchwork_ui::kit_button(SharedString::from(format!("{id}-{i}")))
                 .label(text.clone())
                 .accessibility_label(text)
                 .selected(checked)

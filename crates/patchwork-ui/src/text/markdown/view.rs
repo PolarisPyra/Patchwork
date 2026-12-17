@@ -7,7 +7,8 @@ use gpui::base::text::{
     CodeBlock, InlineElement, InlineRenderContext, Link, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin, SelectionFormat, TextView, TextViewStyle, markdown_ast,
 };
-use gpui::component::{Sizable as _, button::ButtonVariants as _};
+use gpui::component::{Sizable as _};
+use quilt::button::ButtonVariants as _;
 use crate::Clipboard;
 use gpui::{
     AnyElement, App, ElementId, Global, HighlightStyle, Hsla, Image, ImageFormat, MouseButton,

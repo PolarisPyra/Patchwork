@@ -17,7 +17,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{empty, list_box, section_heading, segmented};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_sm, radius_lg, radius_sm, tabular_figures, theme};
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::text::format_tokens;
 use patchwork_ui::icons::icon;
 

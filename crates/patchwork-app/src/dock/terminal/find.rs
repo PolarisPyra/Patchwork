@@ -6,7 +6,7 @@ use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelu
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_xs, radius_sm, tabular_figures, theme};
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::icon;
 

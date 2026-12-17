@@ -14,7 +14,7 @@ use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, radius_sm};
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 
 use patchwork_ui::icons::icon;
 

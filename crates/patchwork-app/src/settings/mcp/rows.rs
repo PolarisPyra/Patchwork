@@ -2,7 +2,7 @@
 
 use patchwork_ui::logos::agent_logo;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_domain::provider::AgentKind;
 use patchwork_client::local::core::mcp::{self, ToolInfo, clis};

@@ -3,7 +3,7 @@
 //! of all.
 
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 
 use patchwork_ui::icons::Spinner;
 use std::hash::{DefaultHasher, Hash, Hasher};

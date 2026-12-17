@@ -1,7 +1,7 @@
 //! A file in conflict: its two sides marked in the code, and each conflict settled by taking one
 //! side or both.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{AnyElement, Hsla, Role, ScrollStrategy, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{Conflict, Take, resolve_conflict};

@@ -1,7 +1,7 @@
 //! The canvas's body: the diff, the code, or a Markdown file's source, and its footer.
 
 use gpui::component::Colorize as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::scroll::ScrollableElement as _;

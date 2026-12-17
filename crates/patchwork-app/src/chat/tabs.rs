@@ -1,6 +1,6 @@
 use crate::window::Workspace;
-use gpui::component::button::ButtonCustomVariant;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonCustomVariant;
+use quilt::button::ButtonVariants as _;
 use gpui::component::tab::{Tab, TabBar};
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

@@ -1,6 +1,6 @@
 //! The canvas's header and tabs.
 
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::{Selectable as _, Sizable as _};
 
 use gpui::{FontWeight, SharedString, div, prelude::*, px};

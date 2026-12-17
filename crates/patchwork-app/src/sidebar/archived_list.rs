@@ -7,7 +7,7 @@ use gpui::component::scroll::ScrollableElement as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Chat;
 use patchwork_client::AppState;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::text::display_title;
 use patchwork_ui::logos::{agent_label, agent_logo};

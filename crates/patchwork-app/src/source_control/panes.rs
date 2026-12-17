@@ -18,7 +18,7 @@ use super::commit_graph;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, fs_sm, radius_sm, Theme, theme};
 use patchwork_ui::icons::icon;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};

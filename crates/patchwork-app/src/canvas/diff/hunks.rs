@@ -5,7 +5,7 @@ use super::parse::{Kind, Parsed, Row};
 use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::diff::{
     Diff, DiffAnnotation, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition, DiffSide,
     DiffSpanHighlight,

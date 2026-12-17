@@ -1,5 +1,5 @@
 use gpui::component::Selectable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::tag::Tag;
 use gpui::{FontWeight, prelude::*, px};
 

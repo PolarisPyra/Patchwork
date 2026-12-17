@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::component::menu::{
     ContextMenu, ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
 };
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::{Anchor, SharedString, Window, prelude::*, px};
 use patchwork_client::AppState;

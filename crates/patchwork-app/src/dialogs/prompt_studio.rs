@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use gpui::component::WindowExt as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::dialog::DialogFooter;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::{

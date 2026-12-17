@@ -10,7 +10,7 @@ use patchwork_ui::chat::{
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_sm, radius_sm, Theme};
 use gpui::component::Selectable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 
 pub const SIGILS_PAGE: &str = "Sigils";

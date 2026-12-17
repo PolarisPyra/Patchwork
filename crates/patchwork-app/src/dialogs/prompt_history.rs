@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{

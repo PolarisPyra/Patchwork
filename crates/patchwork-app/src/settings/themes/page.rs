@@ -2,7 +2,7 @@
 //! dark and the accent, then the themes, one kind at a time (the palettes, and the themes of the
 //! Orchestrator and of chats), and the interface.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

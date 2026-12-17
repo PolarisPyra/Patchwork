@@ -5,7 +5,7 @@
 //! showing. What is hard to read in it is listed under the sliders.
 
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use std::sync::Arc;
 
 use gpui::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};

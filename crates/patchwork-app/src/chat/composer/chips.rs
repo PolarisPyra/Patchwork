@@ -11,7 +11,7 @@ use gpui::{
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, radius_lg};
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::{Choice, fill_menu, menu_shape};
 use super::menus::{Menu, Pick};

@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use gpui::{Anchor, AnyElement, Focusable as _, div, prelude::*, px, relative};
 use gpui::component::Sizable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::Input;
 use gpui::component::popover::Popover;
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs, radius, radius_lg, radius_sm, icons::IconName};

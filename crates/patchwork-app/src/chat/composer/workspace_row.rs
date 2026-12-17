@@ -4,7 +4,7 @@
 use gpui::{AnyElement, Div, Window, div, prelude::*, px};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_xs};
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::full_elapsed;
 

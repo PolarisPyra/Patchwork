@@ -14,7 +14,7 @@ use patchwork_services::platform::new_id;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, Message};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::markdown::markdown;
 use patchwork_client::local::core::Core;

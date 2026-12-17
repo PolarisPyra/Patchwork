@@ -1,4 +1,4 @@
-use gpui::component::button::Button;
+use quilt::button::Button;
 use gpui::component::switch::Switch;
 use gpui::{ElementId, SharedString, div, prelude::*, px};
 

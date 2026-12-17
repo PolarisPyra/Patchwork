@@ -5,9 +5,9 @@ use std::io::Write;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use gpui::component::{
     Sizable as _, WindowExt as _,
-    button::ButtonVariants as _,
     input::{Editor, EditorState},
 };
+use quilt::button::ButtonVariants as _;
 use crate::{Toast, button, icons::IconName, push_toast};
 
 pub(super) fn expand(code: SharedString, language: SharedString, id: usize) -> impl IntoElement {

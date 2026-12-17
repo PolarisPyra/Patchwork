@@ -5,7 +5,7 @@
 //! that exited zero having run something.
 
 use crate::window::Workspace;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::collapsible::Collapsible;

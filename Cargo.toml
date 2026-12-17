@@ -7,6 +7,8 @@ members = [
   "crates/loom/loom-core",
   "crates/patchwork-ui",
   "crates/quilt/quilt-swatch",
+  "crates/quilt/quilt-seam",
+  "crates/quilt/quilt",
   "apps/android",
   "crates/loom/loom-android",
   "crates/patchwork-domain",
@@ -48,7 +50,9 @@ patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
 patchwork-webview = { path = "crates/patchwork-webview" }
 patchwork-ui = { path = "crates/patchwork-ui", default-features = false }
-quilt-swatch = { path = "crates/quilt/quilt-swatch" }
+quilt = { path = "crates/quilt/quilt", default-features = false }
+quilt-seam = { path = "crates/quilt/quilt-seam", default-features = false }
+quilt-swatch = { path = "crates/quilt/quilt-swatch", default-features = false }
 
 android_logger = { version = "0.15", default-features = false }
 anyhow = { version = "1", default-features = false }

@@ -1,7 +1,7 @@
 //! The sidebar's tasks view: the projects and their chats.
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -126,7 +126,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .ghost()
                 .size_6()
                 .p_0()
-                .icon(gpui::component::Icon::from(IconName::ArrowsOutLineVertical).xsmall())
+                .icon(IconName::ArrowsOutLineVertical)
                 .accessibility_label("Collapse projects")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();

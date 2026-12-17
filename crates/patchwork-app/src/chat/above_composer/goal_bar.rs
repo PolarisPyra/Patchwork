@@ -1,6 +1,6 @@
 //! The small button the strips above the composer share.
 
-use gpui::component::button::Button;
+use quilt::button::Button;
 use gpui::{div, prelude::*, px};
 use patchwork_ui::{Theme, fs_xs, radius_sm};
 

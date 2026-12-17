@@ -9,7 +9,7 @@ use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, tabular_figures};
 use patchwork_ui::text::{base_name, dir_name};
 use gpui::component::Sizable as _;
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 
 use gpui::component::menu::{ContextMenuExt as _, PopupMenu};
 

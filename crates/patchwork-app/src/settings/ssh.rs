@@ -2,7 +2,7 @@
 //! dialog offers as machines. Test logs in with keys only, so it shows whether Patchwork could
 //! reach a host unattended. Add Device appends a host to the config, which ssh then reads.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use patchwork_ui::icons::Spinner;

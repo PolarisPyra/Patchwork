@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::list::ListItem;
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::tree::{TreeItem, TreeState, tree};

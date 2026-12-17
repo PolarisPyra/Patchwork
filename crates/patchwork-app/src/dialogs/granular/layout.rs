@@ -1,8 +1,8 @@
 //! Drawing the card: panels for the orchestrator and its executor, and the buttons under them.
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::menu::DropdownMenu as _;

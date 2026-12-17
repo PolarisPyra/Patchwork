@@ -5,7 +5,7 @@
 //! in the chat, or seen by the agent; once answered, a line with its outcome.
 
 use crate::window::Workspace;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

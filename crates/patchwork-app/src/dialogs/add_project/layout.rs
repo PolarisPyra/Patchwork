@@ -1,7 +1,7 @@
 //! The dialog drawn: the path field over the list of folders.
 
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};

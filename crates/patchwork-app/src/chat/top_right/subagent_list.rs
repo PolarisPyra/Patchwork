@@ -4,7 +4,7 @@
 use crate::window::Workspace;
 use gpui::component::collapsible::Collapsible;
 use gpui::component::Sizable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::Spinner;
 use gpui::component::menu::DropdownMenu as _;
 use patchwork_ui::{Choice, fill_menu};

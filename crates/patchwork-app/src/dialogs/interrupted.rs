@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{App, Window};
 use patchwork_ui::Toast;
 

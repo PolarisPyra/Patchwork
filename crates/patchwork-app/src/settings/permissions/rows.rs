@@ -1,6 +1,6 @@
 //! A rule drawn as a row, and the row that adds one.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use super::rules::ADD_FIELD;

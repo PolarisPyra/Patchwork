@@ -2,7 +2,7 @@
 //! files and its changed files.
 
 use crate::window::Workspace;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::Sizable as _;
 use std::path::PathBuf;
 

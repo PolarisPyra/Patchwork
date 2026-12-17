@@ -5,7 +5,7 @@
 
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{
@@ -208,7 +208,7 @@ fn icon_button(
     label: &'static str,
     name: IconName,
     t: &Theme,
-) -> gpui::component::button::Button {
+) -> quilt::button::Button {
     patchwork_ui::button(SharedString::from(format!("queue-{kind}-{id}")))
         .ghost()
         .small()

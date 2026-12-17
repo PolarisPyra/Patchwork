@@ -5,7 +5,7 @@
 use gpui::component::accordion::Accordion;
 use patchwork_ui::Clipboard;
 use gpui::component::description_list::DescriptionList;
-use gpui::component::button::{Button, ButtonVariants as _};
+use quilt::button::{Button, ButtonVariants as _};
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use std::collections::HashSet;

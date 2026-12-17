@@ -1,8 +1,8 @@
 //! Setup's third step: open a folder as a project, or make a new one, and
 //! pick the one to start in.
 
-use gpui::component::button::Button;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::Button;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use gpui::component::Sizable as _;
 use gpui::component::input::Input;

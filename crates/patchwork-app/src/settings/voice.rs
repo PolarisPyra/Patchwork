@@ -1,5 +1,5 @@
 use gpui::component::Disableable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, SharedString, Task, Window, div, prelude::*, px};
 use patchwork_client::local::core::settings::{ReplyVoice, VoiceSettings};
 use patchwork_ui::icons::IconName;

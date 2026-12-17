@@ -2,7 +2,7 @@
 
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{KeyDownEvent, Role, Window, div, prelude::*, px};
 use patchwork_ui::icons::IconName;
 use patchwork_domain::chats::Message;

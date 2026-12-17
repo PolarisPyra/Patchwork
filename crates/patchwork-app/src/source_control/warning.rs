@@ -1,5 +1,5 @@
 use gpui::component::Sizable as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::{ClipboardItem, Div, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_services::git::warning_message;
 use patchwork_ui::{Theme, fs_sm};

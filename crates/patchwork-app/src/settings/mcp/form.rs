@@ -1,7 +1,7 @@
 //! The form that adds one of Patchwork's MCP servers or changes it: a name, a
 //! command line or URL, and its environment or headers. Pasted JSON imports every server in it.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Disableable as _;
 use std::collections::BTreeMap;
 

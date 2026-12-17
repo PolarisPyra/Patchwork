@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::window::Workspace;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::{Anchor, App, Div, Hsla, Window, div, prelude::*, px};
 use patchwork_client::AppState;

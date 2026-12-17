@@ -21,7 +21,7 @@ use crate::chat::transcript::message_list::text_key;
 use crate::chat::transcript::reply::pieces::{TEXT_PER_PIECE, clears_goal};
 use crate::chat::transcript::user_message::{shown_text, user_text_key};
 use gpui::component::Disableable as _;
-use gpui::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::icons::icon;

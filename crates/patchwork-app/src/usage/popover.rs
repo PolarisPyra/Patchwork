@@ -4,7 +4,7 @@
 //! it starts over, so one glance answers "how close am I" for all of them without switching tabs.
 
 use gpui::component::Sizable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui::component::empty::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
 use gpui::component::popover::Popover;
 use gpui::component::progress::Progress;

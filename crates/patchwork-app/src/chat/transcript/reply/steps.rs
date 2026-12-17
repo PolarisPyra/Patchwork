@@ -12,7 +12,7 @@ use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, StepStatus};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_md, fs_sm, fs_xs, radius_sm, Theme};
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::{markdown::markdown, markdown::markdown_part};
 use patchwork_ui::chat::{

@@ -1,0 +1,31 @@
+[package]
+name = "quilt"
+description = "Quilt, Patchwork's components, drawn from Quilt's tokens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+# Built on its own, as in its tests, it needs a GPUI backend; the app picks its own.
+default = ["gpui/default"]
+# Lets Quilt's controls stand in for gpui-component's while the app moves over: its sizes, its
+# dropdown menus and its key labels in tooltips.
+kit = ["gpui/component"]
+
+[dependencies]
+quilt-seam.workspace = true
+quilt-swatch.workspace = true
+
+gpui.workspace = true
+log = { workspace = true, default-features = true }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

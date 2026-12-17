@@ -11,13 +11,13 @@
 
 mod download;
 mod icon;
-mod spinner;
 
 pub use download::{DOWNLOAD_MOTION, download_icon, download_progress};
-pub use icon::{Icon, icon, icon_by_name, mono_svg};
-pub use spinner::Spinner;
+pub use icon::{icon, icon_by_name};
+pub use quilt::{Icon, mono_svg};
+pub use quilt::Spinner;
 
-/// gpui-component's buttons take the icon by name: `Button::new(id).icon(IconName::X)`.
+/// gpui-component's menus and controls take the icon by name: `.icon(IconName::X)`.
 impl gpui::component::IconNamed for IconName {
     fn path(self) -> gpui::SharedString {
         self.asset_path().into()

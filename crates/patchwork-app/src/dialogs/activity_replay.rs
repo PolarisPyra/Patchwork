@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use chrono::{DateTime, Local};
 use gpui::component::WindowExt as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::dialog::Dialog;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{ClipboardItem, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px};

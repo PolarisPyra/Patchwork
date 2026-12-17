@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use patchwork_ui::{Choice, fill_menu, switch};
 use gpui::component::menu::DropdownMenu as _;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 
 use futures::StreamExt;
 use futures::channel::mpsc;

@@ -3,7 +3,7 @@
 use crate::window::Workspace;
 use crate::chat::transcript::reply::approvals::code_block;
 use crate::chat::transcript::reply::approvals::shown_pattern;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::scroll::ScrollableElement as _;
 use gpui::{Anchor, Div, FontWeight, Role, SharedString, div, prelude::*, px};

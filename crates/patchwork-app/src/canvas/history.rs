@@ -1,8 +1,8 @@
 //! The open file's past: who last changed each line, beside the code, and the list of commits
 //! that changed the file, each opening what it changed.
 
-use gpui::component::button::ButtonCustomVariant;
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonCustomVariant;
+use quilt::button::ButtonVariants as _;
 use gpui::component::Sizable as _;
 use gpui::component::list::ListItem;
 use gpui::component::skeleton::Skeleton;

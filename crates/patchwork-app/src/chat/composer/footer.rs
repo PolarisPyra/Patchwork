@@ -14,7 +14,7 @@ use gpui::{
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_xs, tabular_figures};
 use gpui::component::Disableable as _;
-use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 
 use super::account_picker::account_label;
@@ -464,7 +464,7 @@ pub(super) fn model_trigger(
     effort: Option<&str>,
     t: &Theme,
     cx: &gpui::App,
-) -> gpui::component::button::Button {
+) -> quilt::button::Button {
     let mut aria = format!("Choose model: {label}");
     if let Some(effort) = effort {
         aria = format!("{aria}, effort {effort}");

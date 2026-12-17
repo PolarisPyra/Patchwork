@@ -1,7 +1,7 @@
 //! Git's sign-in questions: a dialog over the window that takes a user name, a password drawn as
 //! dots, or a yes or no, and hands the answer to the git command waiting on it. Escape declines.
 
-use gpui::component::button::ButtonVariants as _;
+use quilt::button::ButtonVariants as _;
 use gpui::component::WindowExt as _;
 use std::collections::VecDeque;
 
