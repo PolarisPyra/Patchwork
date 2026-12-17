@@ -5,16 +5,18 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, BoxShadow, Corners, Hsla, Pixels, Rgba, Window, canvas, fill, linear_color_stop,
+    Bounds, BoxShadow, Corners, Hsla, Pixels, Rgba, Window, canvas, fill, linear_color_stop,
     linear_gradient, point, prelude::*, px, size,
 };
 use patchwork_domain::themes::{CellSize, Color, Dust, Motion, SavedScene, Scene, Sprite};
 
 use super::field::{
     FLY, FRAMES_PER_SECOND, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, depth_in_pill, in_sight,
-    next_frame, no_pill, now, paint_layer, scale_of, scatter,
+    draw_layer, next_frame, no_pill, now, scale_of, scatter,
 };
+use super::picture::{Picture, paint_kept};
 use super::sky;
+use crate::font_mono;
 
 /// The side of a filled sprite's tile, in pixels: large and small.
 const TILE: (f32, f32) = (8., 5.);
@@ -27,7 +29,7 @@ const MAX_DENSITY: f32 = 0.2;
 
 /// The colors a scene falls back on: the page's own, and the one for characters a sprite
 /// gives no color.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fallback {
     pub surface: Hsla,
     pub faint: Hsla,
@@ -112,7 +114,7 @@ fn glow(
     place: Bounds<Pixels>,
     fallback: Fallback,
     scale: f32,
-    window: &mut Window,
+    picture: &mut Picture,
 ) {
     let first = sprite.art.iter().flat_map(|row| row.chars());
     let Some(glyph) = first.into_iter().find(|c| *c != ' ') else {
@@ -126,7 +128,7 @@ fn glow(
         spread_radius: px(-6. * scale),
         inset: false,
     };
-    window.paint_drop_shadows(place, Corners::all(place.size.height / 2.), &[light]);
+    picture.shadow(place, Corners::all(place.size.height / 2.), light);
 }
 
 /// Paints a filled sprite as tiles. A tile behind `frost` is only a trace of its color.
@@ -136,7 +138,7 @@ fn tiles(
     side: f32,
     frost: Bounds<Pixels>,
     fallback: Fallback,
-    window: &mut Window,
+    picture: &mut Picture,
 ) {
     for (row, line) in sprite.art.iter().enumerate() {
         for (col, glyph) in line.chars().enumerate() {
@@ -150,7 +152,7 @@ fn tiles(
             let tile = Bounds::new(at, size(px(side), px(side)));
             let color = Hsla::from(gpui::rgb(color_of(sprite, glyph, fallback).0));
             let behind = depth_in_pill(frost, tile.center()) > 0.;
-            window.paint_quad(fill(tile, color.opacity(if behind { 0.2 } else { 1. })));
+            picture.quad(fill(tile, color.opacity(if behind { 0.2 } else { 1. })));
         }
     }
 }
@@ -201,12 +203,12 @@ fn dust(dust: &Dust, grid: &mut Grid, time: f32) {
 }
 
 /// Paints the sky: the theme's color, or two fading from the top to the bottom.
-fn sky(scene: &Scene, bounds: Bounds<Pixels>, fallback: Fallback, window: &mut Window) {
+fn sky(scene: &Scene, bounds: Bounds<Pixels>, fallback: Fallback, picture: &mut Picture) {
     let color = |c: &Color| Hsla::from(gpui::rgb(c.0));
     match scene.sky.as_slice() {
-        [] => window.paint_quad(fill(bounds, fallback.surface)),
-        [only] => window.paint_quad(fill(bounds, color(only))),
-        [top, bottom, ..] => window.paint_quad(fill(
+        [] => picture.quad(fill(bounds, fallback.surface)),
+        [only] => picture.quad(fill(bounds, color(only))),
+        [top, bottom, ..] => picture.quad(fill(
             bounds,
             linear_gradient(
                 180.,
@@ -217,10 +219,11 @@ fn sky(scene: &Scene, bounds: Bounds<Pixels>, fallback: Fallback, window: &mut W
     }
 }
 
-/// Paints the scene at `time` over `bounds`, with what is behind `frost` drawn as glows.
+/// Draws the scene at `time` over `bounds`, with what is behind `frost` drawn as glows.
 /// `scale` is how much smaller than the page it is drawn.
 #[expect(clippy::too_many_arguments, reason = "one call, from the field")]
-fn paint(
+fn draw(
+    picture: &mut Picture,
     scene: &Scene,
     bounds: Bounds<Pixels>,
     frost: Bounds<Pixels>,
@@ -228,9 +231,8 @@ fn paint(
     time: f32,
     scale: f32,
     window: &mut Window,
-    cx: &mut App,
 ) {
-    sky(scene, bounds, fallback, window);
+    sky(scene, bounds, fallback, picture);
     if scale <= 0. {
         return;
     }
@@ -251,6 +253,8 @@ fn paint(
         let inks = [1., 0.75, 0.4].map(|alpha| paint_of(color, alpha));
         sky::shooting_star(&mut large, time, inks);
     }
+    // The sprites are a layer over the sky: their lights, then their tiles.
+    picture.layer();
     for sprite in &scene.sprites {
         let is_small = sprite.size == CellSize::Small;
         let cell = match (sprite.filled, is_small) {
@@ -267,10 +271,10 @@ fn paint(
         );
         if sprite.glow {
             let place = Bounds::new(origin, size(px(extent.0 * scale), px(extent.1 * scale)));
-            glow(sprite, place, fallback, scale, window);
+            glow(sprite, place, fallback, scale, picture);
         }
         if sprite.filled {
-            tiles(sprite, origin, cell.0 * scale, frost, fallback, window);
+            tiles(sprite, origin, cell.0 * scale, frost, fallback, picture);
         } else {
             let grid = if is_small { &mut small } else { &mut large };
             write(sprite, grid, corner, fallback);
@@ -278,8 +282,8 @@ fn paint(
     }
     large.shrink(scale);
     small.shrink(scale);
-    paint_layer(&large, bounds, frost, SKY.0 * scale, false, window, cx);
-    paint_layer(&small, bounds, frost, FLY.0 * scale, false, window, cx);
+    draw_layer(picture, &large, bounds, frost, SKY.0 * scale, false, window);
+    draw_layer(picture, &small, bounds, frost, FLY.0 * scale, false, window);
 }
 
 /// A scene filling its parent, read from `holder` each frame.
@@ -312,7 +316,18 @@ pub fn scene_field<T: 'static>(
             };
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);
-            paint(scene, bounds, frost, fallback, time, scale, window, cx);
+            let moment = (
+                scene.clone(),
+                fallback,
+                time,
+                bounds,
+                frost,
+                scale,
+                font_mono(),
+            );
+            paint_kept(moment, window, cx, |picture, window, _| {
+                draw(picture, scene, bounds, frost, fallback, time, scale, window);
+            });
         },
     )
     .size_full()

@@ -6,6 +6,7 @@
 
 mod butterfly;
 mod field;
+mod picture;
 mod presets;
 mod scene;
 mod sky;

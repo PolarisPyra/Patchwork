@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, BoxShadow, Corners, EntityId, Font, FontFeatures, Hsla, Pixels, Point, ShapedLine,
-    TextAlign, TextRun, Window, canvas, fill, font, hsla, point, prelude::*, px, size,
+    TextRun, Window, canvas, fill, font, hsla, point, prelude::*, px, size,
 };
 
 use super::butterfly::{self, Flight};
+use super::picture::{Picture, paint_kept};
 use super::sky;
 use crate::font_mono;
 
@@ -22,7 +23,7 @@ use crate::font_mono;
 pub(super) const SKY: (f32, f32) = (13., 16.);
 pub(super) const FLY: (f32, f32) = (8., 10.);
 
-/// How often the picture changes. A frame between two changes repaints the lines already shaped.
+/// How often the picture changes. A frame between two changes paints the picture it kept.
 pub(super) const FRAMES_PER_SECOND: f32 = 20.;
 
 /// The colors the picture is drawn in.
@@ -186,7 +187,7 @@ struct Glow {
 }
 
 impl Glow {
-    fn paint(&self, window: &mut Window) {
+    fn draw(&self, picture: &mut Picture) {
         let shadow = BoxShadow {
             color: self.color,
             offset: point(px(0.), px(0.)),
@@ -195,21 +196,22 @@ impl Glow {
             inset: false,
         };
         let round = Corners::all(self.place.size.height / 2.);
-        window.paint_drop_shadows(self.place, round, &[shadow]);
+        picture.shadow(self.place, round, shadow);
     }
 }
 
-/// Paints a layer over `bounds` in characters of `font_size`, with a glow for each character
+/// Draws a layer over `bounds` in characters of `font_size`, with a glow for each character
 /// behind `frost` and, when `halo` is set, a halo under each run of its brightest characters.
-pub(super) fn paint_layer(
+pub(super) fn draw_layer(
+    picture: &mut Picture,
     grid: &Grid,
     bounds: Bounds<Pixels>,
     frost: Bounds<Pixels>,
     font_size: f32,
     halo: bool,
     window: &mut Window,
-    cx: &mut App,
 ) {
+    picture.layer();
     // The font's ligatures would join "::" and "**" into shapes of their own.
     let mono = Font {
         features: FontFeatures::disable_ligatures(),
@@ -278,7 +280,7 @@ pub(super) fn paint_layer(
     }
     // The lights go under the characters of every line, not only their own.
     for glow in glows {
-        glow.paint(window);
+        glow.draw(picture);
     }
     // A sparse sky uses only a few different glyphs. Shape each ASCII character once
     // per layer, independent of its color, without shaping the gaps between stars.
@@ -298,17 +300,11 @@ pub(super) fn paint_layer(
             for run in &line.runs {
                 for g in &run.glyphs {
                     let at = origin + point(g.position.x, baseline + g.position.y);
-                    if let Err(e) =
-                        window.paint_glyph(at, run.font_id, g.id, px(font_size), ink.color())
-                    {
-                        log::debug!(error:% = e; "could not paint a background glyph: {{error}}");
-                    }
+                    picture.glyph(at, run.font_id, g.id, px(font_size), ink.color());
                 }
             }
-        } else if let Err(e) =
-            shape().paint(origin, px(grid.cell_h), TextAlign::Left, None, window, cx)
-        {
-            log::debug!(error:% = e; "could not paint a background character: {{error}}");
+        } else {
+            picture.line(shape(), origin, px(grid.cell_h));
         }
     }
 }
@@ -400,7 +396,8 @@ pub(super) fn scale_of(bounds: Bounds<Pixels>, tall: Option<f32>) -> f32 {
 /// A `still` picture is the one drawn when the system asks for less motion, and `scale` is how
 /// much smaller than the page it is drawn.
 #[expect(clippy::too_many_arguments, reason = "one call, from the field")]
-fn paint(
+fn draw(
+    picture: &mut Picture,
     bounds: Bounds<Pixels>,
     frost: Bounds<Pixels>,
     flight: &mut Flight,
@@ -408,9 +405,8 @@ fn paint(
     still: bool,
     scale: f32,
     window: &mut Window,
-    cx: &mut App,
 ) {
-    window.paint_quad(fill(bounds, backdrop()));
+    picture.quad(fill(bounds, backdrop()));
     if scale <= 0. {
         return;
     }
@@ -426,12 +422,12 @@ fn paint(
     sky::draw(&mut stars, time, still);
     flight.wake(&mut stars, time);
     stars.shrink(scale);
-    paint_layer(&stars, bounds, frost, SKY.0 * scale, false, window, cx);
+    draw_layer(picture, &stars, bounds, frost, SKY.0 * scale, false, window);
 
     let mut wings = Grid::new(width, height, fly_w, FLY.1);
     butterfly::draw(&mut wings, flight);
     wings.shrink(scale);
-    paint_layer(&wings, bounds, frost, FLY.0 * scale, true, window, cx);
+    draw_layer(picture, &wings, bounds, frost, FLY.0 * scale, true, window);
 }
 
 /// The animated backdrop, filling its parent.
@@ -460,10 +456,22 @@ pub fn butterfly_field(
             } else {
                 (now() * FRAMES_PER_SECOND).floor() / FRAMES_PER_SECOND
             };
-            let mut flight = flight.borrow_mut();
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);
-            paint(bounds, frost, &mut flight, time, still, scale, window, cx);
+            let moment = (time, still, bounds, frost, scale, font_mono());
+            paint_kept(moment, window, cx, |picture, window, _| {
+                let mut flight = flight.borrow_mut();
+                draw(
+                    picture,
+                    bounds,
+                    frost,
+                    &mut flight,
+                    time,
+                    still,
+                    scale,
+                    window,
+                );
+            });
         },
     )
     .size_full()
