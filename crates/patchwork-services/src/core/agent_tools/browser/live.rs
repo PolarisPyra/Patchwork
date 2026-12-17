@@ -281,6 +281,7 @@ struct Link {
     speaker: Speaker,
     next: u64,
     asked: Vec<(u64, Asked)>,
+    history_changed: bool,
 }
 
 impl Link {
@@ -311,10 +312,21 @@ impl Link {
             speaker,
             next: 0,
             asked: Vec::new(),
+            history_changed: false,
         };
         link.send("Page.enable", json!({}), Asked::Nothing);
         link.send("Page.getNavigationHistory", json!({}), Asked::History);
         Ok(link)
+    }
+
+    /// Frame events arrive in bursts. Keep one history query in flight and
+    /// refresh once more if a later event could have changed its answer.
+    fn refresh_history(&mut self) {
+        if self.asked.iter().any(|(_, a)| matches!(a, Asked::History)) {
+            self.history_changed = true;
+        } else {
+            self.send("Page.getNavigationHistory", json!({}), Asked::History);
+        }
     }
 
     /// Sends `method` without waiting; its answer is read later as `asked`.
@@ -503,11 +515,10 @@ impl Worker {
 
     fn on_message(&mut self, message: &Value) -> Result<(), Error> {
         if let Some(id) = message["id"].as_u64() {
-            let result = match message.get("error") {
-                Some(error) => json!({"errorText": error["message"]}),
-                None => message["result"].clone(),
-            };
-            return self.on_answer(id, &result);
+            if let Some(error) = message.get("error") {
+                return self.on_answer(id, &json!({"errorText": error["message"]}));
+            }
+            return self.on_answer(id, &message["result"]);
         }
         let params = &message["params"];
         match message["method"].as_str().unwrap_or_default() {
@@ -515,13 +526,11 @@ impl Worker {
                 if params["frameId"].as_str().is_some() =>
             {
                 let loading = message["method"] == "Page.frameStartedLoading";
-                self.show(|page| page.loading = loading);
-                self.link
-                    .send("Page.getNavigationHistory", json!({}), Asked::History);
+                self.set_loading(loading);
+                self.link.refresh_history();
             }
             "Page.frameNavigated" | "Page.navigatedWithinDocument" | "Page.loadEventFired" => {
-                self.link
-                    .send("Page.getNavigationHistory", json!({}), Asked::History);
+                self.link.refresh_history();
             }
             "Page.windowOpen" => {
                 self.follow_at = self.follow_at.min(Instant::now() + FOLLOW_SOON);
@@ -540,12 +549,14 @@ impl Worker {
         Ok(())
     }
 
+    fn set_loading(&self, loading: bool) {
+        self.show(|page| std::mem::replace(&mut page.loading, loading) != loading);
+    }
+
     /// Changes what the view says of the page, and tells when that made a difference.
-    fn show(&self, change: impl FnOnce(&mut LivePage)) {
+    fn show(&self, change: impl FnOnce(&mut LivePage) -> bool) {
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = shared.page.clone();
-        change(&mut shared.page);
-        let changed = shared.page != before;
+        let changed = change(&mut shared.page);
         drop(shared);
         if changed {
             (self.changed)();
@@ -570,22 +581,34 @@ impl Worker {
                 }
             }
             Asked::History => {
+                if std::mem::take(&mut self.link.history_changed) {
+                    self.link.refresh_history();
+                }
                 let history = History::of(result);
                 let Some(entry) = history.entries.get(history.current) else {
                     return Ok(());
                 };
-                let text = |key: &str| entry[key].as_str().unwrap_or_default().to_string();
-                let blank = entry["url"] == BLANK;
-                let (title, url) = if blank {
-                    Default::default()
+                let text = |key: &str| entry[key].as_str().unwrap_or_default();
+                let (title, url) = if entry["url"] == BLANK {
+                    ("", "")
                 } else {
                     (text("title"), text("url"))
                 };
+                let back = self.opened || history.back().is_some();
+                let forward = history.forward().is_some();
                 self.show(|page| {
-                    page.title = title;
-                    page.url = url;
-                    page.can_back = self.opened || history.back().is_some();
-                    page.can_forward = history.forward().is_some();
+                    if page.title == title
+                        && page.url == url
+                        && page.can_back == back
+                        && page.can_forward == forward
+                    {
+                        return false;
+                    }
+                    title.clone_into(&mut page.title);
+                    url.clone_into(&mut page.url);
+                    page.can_back = back;
+                    page.can_forward = forward;
+                    true
                 });
             }
             Asked::Show(to) => {
@@ -688,7 +711,7 @@ impl Worker {
         self.link = Link::start(&self.address, self.link.number + 1, &self.tell)?;
         self.retry = None;
         self.dialog = false;
-        self.show(|page| page.loading = false);
+        self.set_loading(false);
         Ok(())
     }
 }

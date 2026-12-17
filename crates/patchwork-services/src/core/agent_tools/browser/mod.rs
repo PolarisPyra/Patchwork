@@ -412,9 +412,13 @@ fn on_element(target: &str, then: &str) -> String {
   if (!el) {{ try {{ el = document.querySelector(t); }} catch (_) {{}} }}
   if (!el) {{
     const want = t.trim().toLowerCase();
-    const all = [...document.querySelectorAll('a,button,input,select,textarea,label,summary,[role],[contenteditable=true]')];
+    const all = document.querySelectorAll('a,button,input,select,textarea,label,summary,[role],[contenteditable=true]');
     const said = e => (e.innerText || e.value || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || '').trim().toLowerCase();
-    el = all.find(e => said(e) === want) || all.find(e => said(e).includes(want));
+    for (const candidate of all) {{
+      const name = said(candidate);
+      if (name === want) {{ el = candidate; break; }}
+      if (!el && name.includes(want)) el = candidate;
+    }}
   }}
   if (!el && /^e\d+$/.test(t)) throw new Error('The reference ' + t + ' is from before the page changed; read the page again for fresh references');
   if (!el) throw new Error('Nothing on the page matches ' + t);
@@ -427,7 +431,7 @@ fn on_element(target: &str, then: &str) -> String {
 /// The script that lists what a person sees and can use on the page, each with a reference the
 /// other tools take.
 const SNAPSHOT: &str = r#"(() => {
-  const out = [];
+  const out = [], pending = [];
   const seen = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const roleOf = e => e.getAttribute('role') || ({A: 'link', BUTTON: 'button', SELECT: 'select', TEXTAREA: 'textbox', SUMMARY: 'button', IMG: 'image', H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading', LI: 'item', P: 'text', LABEL: 'label'})[e.tagName] || (e.tagName === 'INPUT' ? (['checkbox','radio','submit','button'].includes(e.type) ? e.type : 'textbox') : e.tagName.toLowerCase());
   const nameOf = e => (e.getAttribute('aria-label') || e.getAttribute('alt') || e.getAttribute('placeholder') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('name') || '').replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -436,7 +440,7 @@ const SNAPSHOT: &str = r#"(() => {
     if (out.length >= 400) break;
     if (!seen(e)) continue;
     let ref = e.getAttribute('data-pw-ref');
-    if (!ref) { ref = 'e' + (++window.__pwRef); e.setAttribute('data-pw-ref', ref); }
+    if (!ref) { ref = 'e' + (++window.__pwRef); pending.push([e, ref]); }
     const role = roleOf(e);
     let line = ref + ' ' + role + ' "' + nameOf(e) + '"';
     if (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT') {
@@ -447,6 +451,8 @@ const SNAPSHOT: &str = r#"(() => {
     if (e.disabled) line += ' disabled';
     out.push(line);
   }
+  // Finish layout reads before mutating attributes that can invalidate style.
+  for (const [e, ref] of pending) e.setAttribute('data-pw-ref', ref);
   return document.title + '\n' + location.href + '\n\n' + out.join('\n');
 })()"#;
 
@@ -599,9 +605,29 @@ pub(crate) fn inspect(tab: &mut Tab, args: &Value) -> Result<String, Error> {
     Ok(serde_json::to_string_pretty(&tab.eval(&on_element(target, INSPECT))?).unwrap_or_default())
 }
 
+/// Bound the protocol reply before serialization. One Unicode scalar occupies at
+/// most two UTF-16 units. Leave an extra scalar for the truncation marker.
+fn page_text(tab: &mut Tab) -> Result<String, Error> {
+    let units = 2 * (TEXT_LIMIT + 1);
+    let text = tab.eval(&format!(
+        r"(() => {{
+        const text = document.body ? document.body.innerText : '';
+        let end = {units};
+        if (text.length <= end) return text;
+        const last = text.charCodeAt(end - 1);
+        if (last >= 0xd800 && last <= 0xdbff) end--;
+        return text.slice(0, end);
+    }})()"
+    ))?;
+    Ok(cut(text.as_str().unwrap_or_default(), TEXT_LIMIT))
+}
+
 /// The page's elements a person can see and use, with references.
 pub(crate) fn snapshot(tab: &mut Tab) -> Result<String, Error> {
-    Ok(tab.eval(SNAPSHOT)?.as_str().unwrap_or_default().to_string())
+    Ok(match tab.eval(SNAPSHOT)? {
+        Value::String(text) => text,
+        _ => String::new(),
+    })
 }
 
 /// Saves a PNG of `tab` under the chat's screenshots and returns its card.
@@ -640,63 +666,77 @@ pub(crate) fn screenshot(
         .to_json())
 }
 
+// Observe all events preceding the response on this same ordered connection.
+// This works even when a page is busy running JavaScript.
+fn sync_events(tab: &mut Tab) -> Result<(), Error> {
+    tab.call("Page.getNavigationHistory", json!({}))?;
+    Ok(())
+}
+
 /// The console lines kept for `tab`, those matching `pattern` when one is given, emptied with
 /// `clear`.
 pub(crate) fn console(tab: &mut Tab, pattern: &str, clear: bool) -> Result<String, Error> {
-    tab.pump(Duration::from_millis(200))?;
+    sync_events(tab)?;
     let filter = (!pattern.is_empty())
         .then(|| regex::Regex::new(pattern))
         .transpose()
         .map_err(|e| format!("The pattern is not a regular expression: {e}"))?;
-    let lines: Vec<String> = tab
+    let lines: Vec<&str> = tab
         .notes
         .console
         .iter()
         .filter(|l| filter.as_ref().is_none_or(|f| f.is_match(l)))
-        .cloned()
+        .map(String::as_str)
         .collect();
-    if clear {
-        tab.notes.console.clear();
-    }
-    Ok(if lines.is_empty() {
+    let output = if lines.is_empty() {
         "No console messages.".into()
     } else {
         lines.join("\n")
-    })
+    };
+    if clear {
+        tab.notes.console.clear();
+    }
+    Ok(output)
 }
 
 /// The requests kept for `tab`, those whose address matches `pattern` when one is given.
 pub(crate) fn network(tab: &mut Tab, pattern: &str, clear: bool) -> Result<String, Error> {
-    tab.pump(Duration::from_millis(200))?;
-    let lines: Vec<String> = tab
-        .notes
-        .requests
-        .iter()
-        .filter(|(_, r)| pattern.is_empty() || r.url.contains(pattern))
-        .map(|(_, r)| {
-            let status = r
-                .failed
-                .clone()
-                .unwrap_or_else(|| r.status.map_or("pending".into(), |s| s.to_string()));
-            format!("{} {} {} [{}]", r.method, status, r.url, r.kind)
-        })
-        .collect();
+    sync_events(tab)?;
+    use std::fmt::Write as _;
+    let mut output = String::new();
+    for (_, request) in &tab.notes.requests {
+        if !request.url.contains(pattern) {
+            continue;
+        }
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(&request.method);
+        output.push(' ');
+        if let Some(reason) = &request.failed {
+            output.push_str(reason);
+        } else if let Some(status) = request.status {
+            let _ = write!(output, "{status}");
+        } else {
+            output.push_str("pending");
+        }
+        let _ = write!(output, " {} [{}]", request.url, request.kind);
+    }
     if clear {
         tab.notes.requests.clear();
     }
-    Ok(if lines.is_empty() {
-        "No requests.".into()
-    } else {
-        lines.join("\n")
-    })
+    if output.is_empty() {
+        output.push_str("No requests.");
+    }
+    Ok(output)
 }
 
 /// `text` cut to `limit` characters, saying so when it was cut.
 pub(crate) fn cut(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
+    let Some((end, _)) = text.char_indices().nth(limit) else {
         return text.to_string();
-    }
-    let kept: String = text.chars().take(limit).collect();
+    };
+    let kept = &text[..end];
     format!("{kept}\n\n[cut at {limit} characters]")
 }
 
@@ -909,12 +949,7 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
     Some(match tool {
         NAVIGATE => navigate(cx, args),
         TABS => tabs(cx, args),
-        PAGE_TEXT => with_session(cx, |s| {
-            let text = s
-                .current()?
-                .eval("document.body ? document.body.innerText : ''")?;
-            Ok(cut(text.as_str().unwrap_or_default(), TEXT_LIMIT))
-        }),
+        PAGE_TEXT => with_session(cx, |s| page_text(s.current()?)),
         READ_PAGE => with_session(cx, |s| snapshot(s.current()?).map(|t| cut(&t, TEXT_LIMIT))),
         FIND => find(cx, args),
         CLICK => with_session(cx, |s| click(s.current()?, args)),
@@ -1232,6 +1267,108 @@ mod live_tests {
     use super::cdp::Browser;
     use serde_json::json;
 
+    /// Run in separate processes with and without PATCHWORK_FULL_TEXT to compare peak RSS.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "starts the installed Chromium-family browser"]
+    fn browser_read_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut browser = Browser::launch(dir.path()).unwrap();
+        let mut tab = browser.open_tab(true, false).unwrap();
+        tab.navigate("data:text/html,<p>test</p>").unwrap();
+        tab.eval("document.body.textContent = 'x'.repeat(16000000); true")
+            .unwrap();
+        let peak = || {
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .unwrap()
+                .to_owned()
+        };
+        let before = peak();
+        let full = std::env::var_os("PATCHWORK_FULL_TEXT").is_some();
+        let result = if full {
+            let text = tab
+                .eval("document.body ? document.body.innerText : ''")
+                .unwrap();
+            super::cut(text.as_str().unwrap(), super::TEXT_LIMIT)
+        } else {
+            super::page_text(&mut tab).unwrap()
+        };
+        assert_eq!(
+            result,
+            format!(
+                "{}\n\n[cut at 40000 characters]",
+                "x".repeat(super::TEXT_LIMIT)
+            )
+        );
+        eprintln!("full={full} before={before} after={}", peak());
+    }
+
+    #[test]
+    #[ignore = "starts the installed Chromium-family browser"]
+    fn browser_read_cost() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let mut browser = Browser::launch(dir.path()).unwrap();
+        let mut tab = browser.open_tab(true, false).unwrap();
+        tab.navigate("data:text/html,<title>Read test</title><p>Hello</p>")
+            .unwrap();
+        tab.eval("console.log('read marker')").unwrap();
+        assert!(
+            super::console(&mut tab, "marker", true)
+                .unwrap()
+                .contains("read marker")
+        );
+        assert_eq!(
+            super::console(&mut tab, "", false).unwrap(),
+            "No console messages."
+        );
+        let requests = super::network(&mut tab, "", true).unwrap();
+        assert!(requests.contains("data:text/html"), "{requests}");
+        assert_eq!(super::network(&mut tab, "", false).unwrap(), "No requests.");
+        tab.eval("document.body.textContent = 'x'.repeat(4000000); true")
+            .unwrap();
+        let expected = format!(
+            "{}\n\n[cut at 40000 characters]",
+            "x".repeat(super::TEXT_LIMIT)
+        );
+        for _ in 0..5 {
+            let start = Instant::now();
+            tab.pump(Duration::from_millis(200)).unwrap();
+            let wait = start.elapsed();
+            let start = Instant::now();
+            super::console(&mut tab, "", false).unwrap();
+            let read = start.elapsed();
+            let start = Instant::now();
+            let full = tab
+                .eval("document.body ? document.body.innerText : ''")
+                .unwrap();
+            assert_eq!(
+                super::cut(full.as_str().unwrap(), super::TEXT_LIMIT),
+                expected
+            );
+            let old = start.elapsed();
+            drop(full);
+            let start = Instant::now();
+            assert_eq!(super::page_text(&mut tab).unwrap(), expected);
+            eprintln!(
+                "events {wait:?} -> {read:?}, page {old:?} -> {:?}",
+                start.elapsed()
+            );
+        }
+        tab.eval(
+            r"document.body.textContent = 'A' + String.fromCodePoint(0x10400).repeat(50000); true",
+        )
+        .unwrap();
+        let full = tab.eval("document.body.innerText").unwrap();
+        assert_eq!(
+            super::page_text(&mut tab).unwrap(),
+            super::cut(full.as_str().unwrap(), super::TEXT_LIMIT)
+        );
+    }
+
     /// Drives a real browser: snapshot, fill, click, console, screenshot and a GIF.
     #[test]
     #[ignore = "starts the installed Chromium-family browser"]
@@ -1275,7 +1412,7 @@ mod live_tests {
             picture.height()
         );
         let gif = out.join("page.gif");
-        let frames = super::gif::encode(&[first, second], &gif, 600).unwrap();
+        let frames = super::gif::encode([first, second].into(), &gif, 600).unwrap();
         println!(
             "GIF {} frames {frames} bytes {}",
             gif.display(),

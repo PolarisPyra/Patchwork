@@ -9,7 +9,7 @@ use std::time::Duration;
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use patchwork_webview::{Display, Listener as PageListener, Speaker as PageSpeaker};
-use tungstenite::protocol::Role;
+use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
 use crate::core::Error;
@@ -89,11 +89,11 @@ impl Listener {
     /// # Errors
     ///
     /// Returns an error when the connection or the tab is closed.
-    pub(crate) fn next(&mut self) -> Result<Option<String>, Error> {
+    pub(crate) fn next(&mut self) -> Result<Option<tungstenite::Utf8Bytes>, Error> {
         let closed = |e: &dyn std::fmt::Display| format!("The browser tab closed: {e}");
         match self {
             Self::Port(ws) => match ws.read() {
-                Ok(Message::Text(text)) => Ok(Some(text.as_str().to_string())),
+                Ok(Message::Text(text)) => Ok(Some(text)),
                 Ok(_) => Ok(None),
                 Err(tungstenite::Error::Io(e))
                     if matches!(
@@ -106,7 +106,10 @@ impl Listener {
                 Err(e) => Err(closed(&e).into()),
             },
             #[cfg(any(target_os = "windows", target_os = "macos"))]
-            Self::Page(page, patience) => page.next(*patience).map_err(|e| closed(&e).into()),
+            Self::Page(page, patience) => page
+                .next(*patience)
+                .map(|text| text.map(Into::into))
+                .map_err(|e| closed(&e).into()),
         }
     }
 }
@@ -132,8 +135,11 @@ pub(crate) fn connect(
                 TcpStream::connect(host).map_err(|e| format!("Could not reach the tab: {e}"))?;
             // Each message is small and waited for, so none should wait for a fuller packet.
             stream.set_nodelay(true).map_err(failed)?;
-            let (reading, _) = tungstenite::client(address, stream)
-                .map_err(|e| format!("Could not connect to the tab: {e}"))?;
+            // Commands are small. Grow on demand for screenshots and large replies.
+            let config = WebSocketConfig::default().read_buffer_size(8192);
+            let (reading, _) =
+                tungstenite::client::client_with_config(address, stream, Some(config))
+                    .map_err(|e| format!("Could not connect to the tab: {e}"))?;
             reading
                 .get_ref()
                 .set_read_timeout(patience)
@@ -143,7 +149,7 @@ pub(crate) fn connect(
                 Speaker::Port(Box::new(WebSocket::from_raw_socket(
                     writing,
                     Role::Client,
-                    None,
+                    Some(WebSocketConfig::default().read_buffer_size(1024)),
                 ))),
                 Listener::Port(Box::new(reading)),
             ))
