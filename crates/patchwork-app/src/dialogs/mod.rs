@@ -35,6 +35,7 @@ use crate::screens::background::Owner;
 /// The workspace opens and closes them, since what each does when it closes reaches into the
 /// rest of the window; this view keeps them and draws them over everything.
 pub(crate) struct Dialogs {
+    pub(crate) preview: Option<patchwork_ui::chat::ImagePreview>,
     /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) attention_inbox: Option<Entity<AttentionInboxDialog>>,
@@ -58,6 +59,7 @@ impl Dialogs {
     /// None open, with the dialogs that live as long as the window.
     pub(crate) fn new(credentials: Entity<CredentialDialog>) -> Self {
         Self {
+            preview: None,
             palette: None,
             attention_inbox: None,
             branch_switcher: None,
@@ -75,7 +77,8 @@ impl Dialogs {
 
     /// Whether a dialog or a menu is over the window. It keeps the keys to itself.
     pub(crate) fn covered(&self, cx: &App) -> bool {
-        self.palette.is_some()
+        self.preview.is_some()
+            || self.palette.is_some()
             || self.attention_inbox.is_some()
             || self.branch_switcher.is_some()
             || self.chat_outline.is_some()
@@ -90,13 +93,18 @@ impl Dialogs {
 }
 
 impl Render for Dialogs {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Laid over the whole window, as its own children were, and drawn after the rest of it.
         div()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
+            .children(
+                self.preview
+                    .as_ref()
+                    .map(|preview| deferred(preview.layer(window, cx)).with_priority(2)),
+            )
             // Cached, so a moving chat backdrop under them does not draw them again each frame.
             .children(
                 self.settings

@@ -19,9 +19,10 @@ use patchwork_ui::chat::{
     turn_contents::CommandResult, turn_contents::Entry, turn_contents::Step,
     turn_contents::action_of, turn_contents::command_result, turn_contents::details_of,
     turn_contents::entry_active, turn_contents::entry_label, turn_contents::lines_of,
-    turn_contents::count_of, turn_contents::steps_of, turn_contents::work_key,
+    turn_contents::local_url, turn_contents::count_of, turn_contents::steps_of,
+    turn_contents::work_key,
 };
-use super::{approvals, subagent_cards};
+use super::{approvals, subagent_cards, tool_cards};
 use crate::chat::above_composer::proposed_plan;
 use crate::chat::transcript::message_list::compaction_marker;
 use patchwork_ui::chat::note_pill::note_pill;
@@ -89,6 +90,7 @@ pub(super) fn reply_step(
         Step::Work(entries) => work_strip(w, m, entries, part, t, cx),
         Step::Agents(tools) => subagent_cards::subagents(w, m, tools, t, cx),
         Step::Note(tool) => note_pill(m, i, tool, t),
+        Step::Card(tool) => tool_cards::tool_card(m, i, tool, t, cx),
         Step::Approvals(ids) => approvals::approvals(w, m, ids, t, cx),
         Step::Compaction(state) => div().pb_5().child(compaction_marker(
             SharedString::from(format!("compaction-{}-{i}", m.id)),
@@ -165,6 +167,16 @@ fn work_strip(
         .iter()
         .filter(|e| matches!(e, Entry::Tool(_)))
         .count();
+    // A dev server a shell command started, under the group's last part.
+    let preview = (part.end >= entries.len())
+        .then(|| {
+            entries.iter().rev().find_map(|e| match e {
+                Entry::Tool(tool) => local_url(tool),
+                Entry::Thinking { .. } => None,
+            })
+        })
+        .flatten()
+        .map(|url| div().mt_1().flex().child(preview_link(&key, url, t, cx)));
     if compact && !open && !active {
         let summary = work_heading(tools, entries.len());
         let last_label = entries.last().map(entry_label);
@@ -194,7 +206,8 @@ fn work_strip(
                             .text_color(t.text_muted)
                             .child(format!("· {label}"))
                     })),
-            );
+            )
+            .children(preview);
     }
     let (head_click, strip_click) = if open {
         (Some(toggle), None)
@@ -269,6 +282,46 @@ fn work_strip(
         .when(part.start == 0, gpui::Styled::pt_1)
         .when(part.end >= entries.len(), gpui::Styled::pb_2)
         .child(strip)
+        .children(preview)
+}
+
+/// The action that opens a dev server a shell command started in the canvas's browser, for
+/// agents that start servers themselves instead of with the preview tools.
+pub(super) fn preview_link(
+    key: &str,
+    url: String,
+    t: &Theme,
+    cx: &mut Context<Workspace>,
+) -> gpui::Stateful<Div> {
+    let shown = url
+        .split_once("://")
+        .map_or(url.as_str(), |(_, rest)| rest)
+        .trim_end_matches('/')
+        .to_string();
+    // Hover changes the text, never the surface.
+    let hover = t.text;
+    div()
+        .id(SharedString::from(format!("{key}-preview")))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .min_w_0()
+        .cursor_pointer()
+        .text_size(px(fs_sm()))
+        .text_color(t.text_muted)
+        .hover(move |s| s.text_color(hover))
+        .child(icon(IconName::Globe, 14.))
+        .child(div().flex_none().child("Open preview"))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(t.text_subtle)
+                .child(shown),
+        )
+        .on_click(cx.listener(move |w, _, window, cx| {
+            w.open_browser(Some(url.clone()), window, cx);
+        }))
 }
 
 /// One call or block of reasoning: its icon, label, result and mark, and

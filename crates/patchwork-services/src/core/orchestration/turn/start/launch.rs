@@ -384,6 +384,7 @@ impl Runner {
             root: &root,
             dispatcher,
             point: point.as_ref(),
+            fast: crate::core::agent_tools::fast_mode(core, &chat_id),
         }));
         if let Some(why) = provider::hooks::unguarded(agent, &args) {
             return Err(why.into());

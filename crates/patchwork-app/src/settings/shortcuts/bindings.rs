@@ -868,6 +868,10 @@ pub fn bind_keys(core: &Core, cx: &mut App) {
         KeyBinding::new("super-q", actions::Quit, None),
         KeyBinding::new("tab", NoAction, Some("Terminal")),
         KeyBinding::new("shift-tab", NoAction, Some("Terminal")),
+        KeyBinding::new("tab", NoAction, Some("WebPage")),
+        KeyBinding::new("shift-tab", NoAction, Some("WebPage")),
+        KeyBinding::new("ctrl-a", NoAction, Some("WebPage")),
+        KeyBinding::new("escape", NoAction, Some("WebPage")),
     ]);
     let terminal = KeyBindingContextPredicate::parse("Terminal")
         .ok()

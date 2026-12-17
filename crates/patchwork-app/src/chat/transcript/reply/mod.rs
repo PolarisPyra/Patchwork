@@ -9,5 +9,6 @@ pub mod pieces;
 pub mod review;
 pub mod steps;
 pub mod subagent_cards;
+pub mod tool_cards;
 
 pub use pieces::{is_open, pieces_of, reply_piece};

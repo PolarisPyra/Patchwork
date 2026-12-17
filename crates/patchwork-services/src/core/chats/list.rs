@@ -208,6 +208,7 @@ impl Core {
         if archived {
             self.runner.cancel(id);
             crate::core::logging::CHAT_LOG.forget(id);
+            crate::core::agent_tools::end_chat(id);
         }
         self.store
             .update_chat(id, |t| t.archived_at = archived.then(now_ms))?;

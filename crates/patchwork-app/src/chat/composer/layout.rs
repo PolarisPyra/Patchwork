@@ -145,12 +145,13 @@ impl Composer {
             .unwrap_or_default();
         let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
+        let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
-            plan: self.plan_chip(turn_plan, &t, cx),
+            plan: task_button,
         };
         let queued = self.queued_list(&queued, working, &t, cx);
         let editor = self.editor.read(cx);
@@ -487,6 +488,7 @@ impl Composer {
                 window.prevent_default();
             })
             .child(row)
+            .children(checklist)
             .children(queued)
             .child(card);
         // The token use, on the line just above the frame.

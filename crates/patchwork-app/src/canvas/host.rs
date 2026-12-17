@@ -1,5 +1,6 @@
 //! What the canvas reads from the window that holds it, and what it asks of it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{App, EventEmitter};
@@ -17,6 +18,9 @@ pub trait CanvasHost {
 
     /// The file at `path` in the project's uncommitted changes.
     fn change(&self, path: &str, cx: &App) -> Option<FileChange>;
+
+    /// The open chat's id, whose browser the Browser tab shows.
+    fn chat_id(&self, cx: &App) -> Option<String>;
 }
 
 /// What the canvas asks of the window that holds it.
@@ -35,6 +39,13 @@ pub enum CanvasEvent {
         text: String,
     },
     AddSnippet(String),
+    /// The user added the Browser tab's page to their message.
+    AddPage {
+        /// A link to the page.
+        text: String,
+        /// A picture of the page as it was shown.
+        picture: Option<PathBuf>,
+    },
 }
 
 impl EventEmitter<CanvasEvent> for Canvas {}

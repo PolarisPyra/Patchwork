@@ -37,10 +37,37 @@ pub enum Step<'a> {
     Compaction(Compaction),
     /// A Patchwork tool a chat-app agent ran, drawn as a pill so its history reads at a glance.
     Note(&'a ToolCall),
+    /// A Patchwork tool whose result is a card: a file, an image, findings, a schedule.
+    Card(&'a ToolCall),
 }
 
 /// The prefix of the tools Patchwork's own MCP server gives an agent.
 pub const PATCHWORK_TOOL: &str = "mcp__patchwork__";
+
+/// The Patchwork tool a call ran, without its server's prefix, whichever agent ran it.
+///
+/// Claude Code names it `mcp__patchwork__name`, Codex `MCP` with the summary
+/// `patchwork.name`, and OpenCode `patchwork_name`.
+#[must_use]
+pub fn patchwork_tool(tool: &ToolCall) -> Option<&str> {
+    if let Some(name) = tool.name.strip_prefix(PATCHWORK_TOOL) {
+        return Some(name);
+    }
+    if tool.name == "MCP" {
+        return tool.summary.strip_prefix("patchwork.");
+    }
+    tool.name.strip_prefix("patchwork_")
+}
+
+/// Whether a call's result is drawn as a card: a Patchwork tool that shows one, an MCP app's
+/// view, or OpenCode's code (`Execute`) when what it returned is a Patchwork tool's card.
+fn shows_card(tool: &ToolCall) -> bool {
+    let output = tool.output.as_deref();
+    patchwork_tool(tool).is_some_and(patchwork_domain::chats::shows_card)
+        || output.is_some_and(|o| patchwork_domain::chats::app_view(o).is_some())
+        || (tool.name == "Execute"
+            && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
+}
 
 /// Calls that keep a plan the composer already shows, so the turn does not repeat it.
 const HIDDEN_TOOLS: [&str; 5] = [
@@ -78,6 +105,7 @@ enum StepAt {
     Approvals(Vec<usize>),
     Compaction(usize),
     Note(usize),
+    Card(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,7 +144,11 @@ impl StepPlan {
         let push = |steps: &mut Vec<StepAt>, entry: EntryAt| {
             if let EntryAt::Tool(i) = entry {
                 let tool = &message.tools[i];
-                if notes && tool.name.starts_with(PATCHWORK_TOOL) {
+                if shows_card(tool) {
+                    steps.push(StepAt::Card(i));
+                    return;
+                }
+                if notes && patchwork_tool(tool).is_some() {
                     steps.push(StepAt::Note(i));
                     return;
                 }
@@ -293,6 +325,7 @@ fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
             _ => return None,
         },
         StepAt::Note(i) => Step::Note(tool(*i)?),
+        StepAt::Card(i) => Step::Card(tool(*i)?),
     })
 }
 
@@ -331,7 +364,7 @@ fn size_of(step: &Step) -> usize {
         Step::Agents(tools) => tools.len(),
         Step::Approvals(ids) => ids.len(),
         Step::Text(_) | Step::Plan(_) => 1,
-        Step::Compaction(_) | Step::Note(_) => 0,
+        Step::Compaction(_) | Step::Note(_) | Step::Card(_) => 0,
     }
 }
 
@@ -430,7 +463,7 @@ pub fn fold_head_of(message: &Message, actions: usize, open: bool) -> FoldSummar
 #[must_use]
 pub fn shown(message: &Message, step: &Step, i: usize, hidden: usize) -> bool {
     i >= hidden
-        || matches!(step, Step::Compaction(_) | Step::Note(_))
+        || matches!(step, Step::Compaction(_) | Step::Note(_) | Step::Card(_))
         || matches!(step, Step::Agents(tools) if tools.iter().any(|t| is_running(t)))
         || matches!(step, Step::Approvals(ids) if ids.iter().any(|id| message
             .approvals
@@ -475,7 +508,8 @@ pub fn action_of(tool: &ToolCall) -> Action {
         return Action::Agent;
     }
     let action = match tool.name.as_str() {
-        "Bash" | "BashOutput" | "Shell" | "run_command" => Action::Command,
+        "Bash" | "BashOutput" | "Shell" | "shell" | "run_command" | "execute_command"
+        | "exec_command" | "execute" => Action::Command,
         "Read" | "NotebookRead" | "view_file" => Action::Read,
         "Edit"
         | "Write"
@@ -689,8 +723,244 @@ pub fn command_result(tool: &ToolCall) -> Option<CommandResult> {
     code.parse().ok().map(CommandResult::Exit)
 }
 
+/// The address of a local dev server a shell command started, as it printed it, such as
+/// `http://localhost:5173/`; `None` for other commands and output that only mentions one.
+///
+/// Servers print their address on a line of its own or after a word such as "Local:"; an
+/// address in quotes or after `=` is a value in code or a config file, which a command that
+/// reads or searches files prints, and is not taken.
+#[must_use]
+pub fn local_url(tool: &ToolCall) -> Option<String> {
+    const READERS: [&str; 14] = [
+        "cat", "grep", "rg", "sed", "head", "tail", "less", "curl", "wget", "awk", "find", "git",
+        "echo", "printf",
+    ];
+    if action_of(tool) != Action::Command || tool.status == StepStatus::Error {
+        return None;
+    }
+    let output = tool.output.as_deref()?;
+    let first = tool
+        .summary
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    if READERS.contains(&first) {
+        return None;
+    }
+    output.lines().find_map(url_on_line)
+}
+
+/// The local address with a port on `line`, unless it is quoted or assigned.
+fn url_on_line(line: &str) -> Option<String> {
+    for scheme in ["http://", "https://"] {
+        let mut from = 0;
+        while let Some(at) = line[from..].find(scheme).map(|i| i + from) {
+            from = at + scheme.len();
+            let before = line[..at].trim_end();
+            // A Markdown link's target is text a command printed, not a server's address.
+            if before.ends_with("](")
+                || matches!(before.chars().last(), Some('"' | '\'' | '=' | '`'))
+            {
+                continue;
+            }
+            let url: String = line[at..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '`' | ')' | ','))
+                .collect();
+            let url = url.trim_end_matches(['.', ';', ':']);
+            let rest = &url[scheme.len()..];
+            let host_port = rest.split('/').next().unwrap_or_default();
+            let Some((host, port)) = host_port.rsplit_once(':') else {
+                continue;
+            };
+            let local = matches!(
+                host,
+                "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]" | "[::]"
+            );
+            if local && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+                return Some(url.replacen("0.0.0.0", "localhost", 1).replacen(
+                    "[::]",
+                    "localhost",
+                    1,
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// A reply that only says the goal was cleared reads as a notice, not a message.
 #[must_use]
 pub fn is_goal_cleared_reply(text: &str) -> bool {
     text.trim_start().starts_with("Goal cleared")
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::{Step, steps_of};
+    use patchwork_domain::chats::Message;
+
+    fn reply(tools: &[(&str, &str)]) -> Message {
+        let calls: Vec<serde_json::Value> = tools
+            .iter()
+            .map(|(id, name)| serde_json::json!({"id": id, "name": name, "summary": "", "status": "done"}))
+            .collect();
+        let parts: Vec<serde_json::Value> = tools
+            .iter()
+            .map(|(id, _)| serde_json::json!({"type": "tool", "id": id}))
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": "m1", "role": "assistant", "text": "", "createdAt": 0, "status": "complete",
+            "tools": calls, "parts": parts,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn card_tools_are_cards_with_or_without_notes() {
+        let m = reply(&[
+            ("a", "mcp__patchwork__send_user_file"),
+            ("b", "Bash"),
+            ("c", "mcp__patchwork__report_findings"),
+        ]);
+        for notes in [false, true] {
+            let steps = steps_of(&m, notes);
+            assert!(
+                matches!(steps.first(), Some(Step::Card(t)) if t.id == "a"),
+                "{steps:?}"
+            );
+            assert!(
+                matches!(steps.last(), Some(Step::Card(t)) if t.id == "c"),
+                "{steps:?}"
+            );
+            assert!(matches!(steps.get(1), Some(Step::Work(_))), "{steps:?}");
+        }
+    }
+
+    /// Codex names each MCP call `MCP`, and OpenCode's code returns the card of the tool it ran.
+    #[test]
+    fn other_agents_patchwork_cards_are_cards() {
+        let card = r#"{"card":"preview","title":"site","body":"python3 -m http.server 8000"}"#;
+        let mut m = reply(&[
+            ("a", "MCP"),
+            ("b", "Execute"),
+            ("c", "Execute"),
+            ("d", "patchwork_preview_start"),
+        ]);
+        m.tools[0].summary = "patchwork.preview_start".into();
+        m.tools[1].output = Some(card.into());
+        m.tools[2].output = Some(r#"{"items":[]}"#.into());
+        let steps = steps_of(&m, false);
+        let cards: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Card(t) => Some(t.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards, ["a", "b", "d"], "{steps:?}");
+    }
+
+    #[test]
+    fn other_patchwork_tools_stay_notes() {
+        let m = reply(&[("a", "mcp__patchwork__list_tasks")]);
+        assert!(matches!(steps_of(&m, true).first(), Some(Step::Note(_))));
+        assert!(!matches!(steps_of(&m, false).first(), Some(Step::Card(_))));
+    }
+}
+
+#[cfg(test)]
+mod local_url_tests {
+    use super::local_url;
+    use patchwork_domain::chats::ToolCall;
+
+    fn shell(name: &str, command: &str, output: &str) -> ToolCall {
+        serde_json::from_value(serde_json::json!({
+            "id": "t", "name": name, "summary": command, "status": "done", "output": output,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn finds_the_address_a_dev_server_prints() {
+        let vite = "  VITE v5.4.0  ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host to expose";
+        assert_eq!(
+            local_url(&shell("Bash", "npm run dev", vite)).as_deref(),
+            Some("http://localhost:5173/")
+        );
+        let next = "   ▲ Next.js 15.0.0\n   - Local:        http://0.0.0.0:3000";
+        assert_eq!(
+            local_url(&shell("Shell", "pnpm dev", next)).as_deref(),
+            Some("http://localhost:3000")
+        );
+        let python = "Serving at http://127.0.0.1:8000.";
+        assert_eq!(
+            local_url(&shell("run_command", "python3 serve.py", python)).as_deref(),
+            Some("http://127.0.0.1:8000")
+        );
+    }
+
+    /// Each agent's own name for its shell, with what Python's built-in server prints.
+    #[test]
+    fn finds_it_for_every_agent() {
+        let http = "Serving HTTP on 127.0.0.1 port 8000 (http://127.0.0.1:8000/) ...";
+        // Claude Code, Codex, OpenCode (renamed to Bash), Antigravity and ACP agents. OpenCode's
+        // own `Execute` runs code that calls tools, not a shell, so it is not among them.
+        for name in ["Bash", "Shell", "run_command", "execute", "exec_command"] {
+            assert_eq!(
+                local_url(&shell(name, "python3 -m http.server 8000", http)).as_deref(),
+                Some("http://127.0.0.1:8000/"),
+                "{name}"
+            );
+        }
+    }
+
+    /// Antigravity's `run_command` output as Patchwork records it, with the exit line first.
+    #[test]
+    fn finds_it_in_antigravity_output() {
+        let output = "Command exited with code 0.\n\nCommand output:\n\
+                      Serving HTTP on 127.0.0.1 port 8000 (http://127.0.0.1:8000/) ...";
+        assert_eq!(
+            local_url(&shell("run_command", "python3 -m http.server 8000", output)).as_deref(),
+            Some("http://127.0.0.1:8000/")
+        );
+    }
+
+    #[test]
+    fn leaves_out_addresses_in_code_and_other_tools() {
+        let code = r#"src/api.ts:3: const base = "http://localhost:4000/api";"#;
+        assert_eq!(local_url(&shell("Bash", "rg localhost src", code)), None);
+        assert_eq!(local_url(&shell("Bash", "node print.js", code)), None);
+        assert_eq!(
+            local_url(&shell("Bash", "env", "API_URL=http://localhost:4000")),
+            None
+        );
+        assert_eq!(
+            local_url(&shell("Read", "notes.md", "Local: http://localhost:5173/")),
+            None
+        );
+        assert_eq!(
+            local_url(&shell(
+                "Bash",
+                "npm run dev",
+                "see https://example.com:8443/"
+            )),
+            None
+        );
+        assert_eq!(
+            local_url(&shell("Bash", "npm run dev", "on http://localhost/")),
+            None
+        );
+        assert_eq!(
+            local_url(&shell(
+                "Bash",
+                "node docs.js",
+                "See [the app](http://localhost:3000/)"
+            )),
+            None
+        );
+    }
 }

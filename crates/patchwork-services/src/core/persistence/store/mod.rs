@@ -166,3 +166,18 @@ impl DerefMut for Held {
         &mut self.chat
     }
 }
+
+impl Store {
+    /// The database file, or None for one kept in memory.
+    pub(crate) fn database_path(&self) -> Option<std::path::PathBuf> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner
+            .conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
+    }
+}

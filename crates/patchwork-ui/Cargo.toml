@@ -19,6 +19,7 @@ patchwork-domain.workspace = true
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 gpui = { workspace = true, features = ["assets"] }
+image = { workspace = true, features = ["png"] }
 log = { workspace = true, default-features = true }
 lru = { workspace = true, default-features = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }

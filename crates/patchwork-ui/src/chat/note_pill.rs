@@ -6,14 +6,14 @@ use crate::icons::Spinner;
 use gpui::{Div, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::{Message, StepStatus, ToolCall};
 
-use crate::chat::turn_contents::{PATCHWORK_TOOL, is_running};
+use crate::chat::turn_contents::{is_running, patchwork_tool};
 use crate::icons::IconName;
 use crate::{Theme, fs_xs};
 use crate::icons::icon;
 
 /// The icon and the words a Patchwork tool's pill shows.
 fn note_of(tool: &ToolCall) -> (IconName, String) {
-    let id = tool.name.strip_prefix(PATCHWORK_TOOL).unwrap_or(&tool.name);
+    let id = patchwork_tool(tool).unwrap_or(&tool.name);
     let (glyph, label) = match id {
         "list_tasks" => (IconName::Eye, "Read tasks"),
         "list_chats" => (IconName::ListBullets, "Listed chats"),

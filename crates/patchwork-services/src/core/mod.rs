@@ -2,6 +2,7 @@
 //! agent events from them.
 
 pub mod accounts;
+pub mod agent_tools;
 pub mod backgrounds;
 pub mod board;
 pub mod checks;
@@ -196,6 +197,7 @@ impl Core {
         settings::unseal(&store)?;
         // Starts the MCP servers, which read their saved values: after the vault is open.
         mcp::init(&dirs.config);
+        mcp::bridge::apps::init(&dirs.data);
         for what in not_copied {
             log::warn!(what:% = what; "could not copy the released app's data: {{what}}");
         }

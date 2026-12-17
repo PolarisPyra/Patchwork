@@ -122,7 +122,7 @@ impl Runner {
     /// # Errors
     ///
     /// Returns why not when the person declines or the turn ends first.
-    pub(in crate::core::orchestration) fn confirm(
+    pub(crate) fn confirm(
         &self,
         core: &Core,
         chat_id: &str,

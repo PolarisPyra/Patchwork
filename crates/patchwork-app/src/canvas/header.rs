@@ -65,12 +65,27 @@ impl Canvas {
     }
 
     pub(super) fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let name = self
-            .path
-            .as_deref()
-            .map_or("No file selected", base_name)
-            .to_string();
-        let subtitle = self.path.as_deref().map(|path| {
+        let browsing = self.active_tab() == CanvasTab::Browser;
+        let page = self
+            .browser
+            .as_ref()
+            .filter(|_| browsing)
+            .map(|pane| pane.read(cx).page().clone())
+            .unwrap_or_default();
+        let name = if browsing {
+            if page.title.is_empty() {
+                "Browser".to_string()
+            } else {
+                page.title.clone()
+            }
+        } else {
+            self.path
+                .as_deref()
+                .map_or("No file selected", base_name)
+                .to_string()
+        };
+        // The page's address is in the browser's own field below.
+        let subtitle = self.path.as_deref().filter(|_| !browsing).map(|path| {
             let dir = dir_name(path);
             let mut parts: Vec<String> = Vec::new();
             if !dir.is_empty() {
@@ -133,6 +148,7 @@ impl Canvas {
                     })
                     .when(
                         self.path.is_some()
+                            && !browsing
                             && !patchwork_services::platform::ssh::is_remote(&self.root),
                         |d| {
                             let diff_snippet = (self.tab == CanvasTab::Diff)
@@ -330,7 +346,8 @@ impl Canvas {
 
 /// The canvas's tabs in order, each with its label and the count its badge shows: none with no
 /// file, only the preview for a file the canvas previews, Code for a file outside the project,
-/// else Code, Diff and History, with Markdown first for a Markdown file.
+/// else Code, Diff and History, with Markdown first for a Markdown file. Browser always ends
+/// the list.
 fn tab_list(
     has_file: bool,
     outside: bool,
@@ -350,7 +367,7 @@ fn tab_list(
         )
     };
     let markdown = markdown.then_some((CanvasTab::Markdown, "Markdown", 0));
-    match (has_file, preview) {
+    let mut tabs = match (has_file, preview) {
         (false, _) => Vec::new(),
         (true, Some(preview)) => vec![preview_tab(preview)],
         (true, None) if outside => markdown
@@ -365,5 +382,7 @@ fn tab_list(
                 (CanvasTab::History, "History", 0),
             ])
             .collect(),
-    }
+    };
+    tabs.push((CanvasTab::Browser, "Browser", 0));
+    tabs
 }

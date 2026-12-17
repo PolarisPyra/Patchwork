@@ -465,6 +465,12 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$version</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
+            <!-- The canvas's Browser tab opens any address, also a local server's plain http. -->
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+              <key>NSAllowsLocalNetworking</key><true/>
+            </dict>
             <key>NSMicrophoneUsageDescription</key><string>Voice mode transcribes your speech on this device and sends the text to your chat.</string>
           </dict>
           </plist>

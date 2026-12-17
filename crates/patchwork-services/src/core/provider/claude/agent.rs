@@ -55,9 +55,7 @@ impl AgentProvider for Claude {
             dispatches: true,
             custom_agents: true,
             shell: ShellChoice::BashOrZsh,
-            checklist_tool: Some(
-                "TaskCreate and TaskUpdate tools (TodoWrite if you have no TaskCreate)",
-            ),
+            checklist_tool: Some("TaskCreate and TaskUpdate tools"),
             skill_call: SkillCall::PluginCommand,
             restores_own_goal: true,
             relays_permissions: true,
@@ -79,9 +77,10 @@ impl AgentProvider for Claude {
                         AgentKind::Claude,
                     ),
                 ),
-                super::launch::settings_args(code_mode(
-                    &launch.settings.agent_vars(AgentKind::Claude),
-                )),
+                super::launch::settings_args(
+                    code_mode(&launch.settings.agent_vars(AgentKind::Claude)),
+                    launch.fast,
+                ),
                 super::launch::agents_args(launch.agents, launch.root),
             ]
             .concat()

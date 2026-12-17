@@ -226,14 +226,14 @@ pub const PERMISSION_TOOLS: &str =
 /// `code_mode` opts the run into Code Mode, which a run without a terminal takes only through
 /// `--settings`; see [`crate::providers::claude::env::code_mode`]. Empty when there is neither.
 #[must_use]
-pub fn settings_args(code_mode: bool) -> Vec<String> {
+pub fn settings_args(code_mode: bool, fast: bool) -> Vec<String> {
     let hook = crate::core::ipc::relay_endpoint().and_then(|_| {
         crate::core::provider::hooks::patchwork_command(
             AgentKind::Claude,
             &[crate::core::permissions::hook::HOOK_ARG, "claude"],
         )
     });
-    launch_settings(hook.as_deref(), code_mode)
+    launch_settings(hook.as_deref(), code_mode, fast)
         .map(|settings| vec!["--settings".into(), settings.to_string()])
         .unwrap_or_default()
 }
@@ -242,7 +242,8 @@ pub fn settings_args(code_mode: bool) -> Vec<String> {
 /// Mode when `code_mode` is set. None when it would set nothing.
 ///
 /// Claude Code takes one `--settings`, so both go in the same document.
-fn launch_settings(hook: Option<&str>, code_mode: bool) -> Option<serde_json::Value> {
+/// `fast` turns on Claude's fast mode, which the chat's agent asked for.
+fn launch_settings(hook: Option<&str>, code_mode: bool, fast: bool) -> Option<serde_json::Value> {
     use crate::providers::claude::env::CODE_MODE;
 
     let mut settings = serde_json::Map::new();
@@ -258,6 +259,9 @@ fn launch_settings(hook: Option<&str>, code_mode: bool) -> Option<serde_json::Va
     }
     if code_mode {
         settings.insert("env".into(), serde_json::json!({ CODE_MODE: "1" }));
+    }
+    if fast {
+        settings.insert("fastMode".into(), serde_json::Value::Bool(true));
     }
     (!settings.is_empty()).then_some(serde_json::Value::Object(settings))
 }

@@ -29,6 +29,8 @@ pub enum CanvasTab {
     Image,
     Video,
     Pdf,
+    /// The chat's browser, live.
+    Browser,
 }
 
 /// A load's result: the value, or the error it hit.
@@ -103,6 +105,12 @@ pub struct Canvas {
     pub(super) markdown: Option<super::markdown::MarkdownEditor>,
     /// When the file was last downloaded, to drop the download icon's arrow.
     pub(super) downloaded: Option<std::time::Instant>,
+    /// The Browser tab's view, while the tab is shown; dropping it takes the page off the window.
+    pub(super) browser: Option<Entity<super::browser::BrowserPane>>,
+    /// The address the Browser tab goes to when it next opens.
+    pub browser_url: Option<String>,
+    /// Redraws the header as the Browser tab's page changes.
+    pub(super) browser_events: Vec<Subscription>,
 }
 
 impl std::fmt::Debug for Canvas {
@@ -198,6 +206,9 @@ impl Canvas {
             focus: cx.focus_handle(),
             markdown: None,
             downloaded: None,
+            browser: None,
+            browser_url: None,
+            browser_events: Vec::new(),
         };
         // A Markdown file opens on its source to edit.
         if this.tab == CanvasTab::Code && this.is_markdown() {
@@ -397,6 +408,9 @@ impl Canvas {
     }
 
     pub(super) fn active_tab(&self) -> CanvasTab {
+        if self.tab == CanvasTab::Browser {
+            return CanvasTab::Browser;
+        }
         match (self.path.is_some(), self.preview()) {
             (false, _) => CanvasTab::Code,
             (true, Some(preview)) => preview,

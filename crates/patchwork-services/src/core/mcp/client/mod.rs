@@ -17,6 +17,6 @@ use config::{MAX_NAME, MAX_TOOLS, POLL, RETRY_AFTER, START_TIMEOUT, STDERR_TAIL}
 use http::HttpServer;
 #[doc(inline)]
 pub use pool::{call, probe, tool_budget, turn_tools};
-pub(crate) use pool::pool;
+pub(crate) use pool::{Conn, pool};
 use pool::{Answer, Notices, Waiters, announce, live_servers};
 use stdio::StdioServer;

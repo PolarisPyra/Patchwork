@@ -70,6 +70,31 @@ pub(crate) fn call_own(
         .and_then(|h| (h.tool)(chat_id, tool, args, stopped))
 }
 
+/// The largest picture a tool's answer carries to the agent.
+const MAX_PICTURE: u64 = 4 * 1024 * 1024;
+
+/// The picture of the card in a tool's answer, as an MCP image block, so the agent sees what
+/// the person sees: a screenshot, a chart or a file it sent.
+fn card_picture(text: &str) -> Option<Value> {
+    use base64::Engine as _;
+    let card = patchwork_domain::chats::ToolCard::parse(text)?;
+    let path = std::path::PathBuf::from(card.image?);
+    let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return None,
+    };
+    if std::fs::metadata(&path).ok()?.len() > MAX_PICTURE {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    Some(
+        json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mimeType": mime}),
+    )
+}
+
 pub(crate) fn handle_request(
     chat_id: &str,
     method: &str,
@@ -90,8 +115,42 @@ pub(crate) fn handle_request(
                 Ok(text) => (text, false),
                 Err(error) => (error.to_string(), true),
             };
-            Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
+            let mut content = vec![json!({"type": "text", "text": text})];
+            if !error && let Some(picture) = card_picture(&text) {
+                content.push(picture);
+            }
+            Ok(json!({"content": content, "isError": error}))
         }
         _ => Err(format!("Patchwork's own server does not answer {method}").into()),
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use patchwork_domain::chats::{CardKind, ToolCard};
+
+    #[test]
+    fn a_card_with_a_picture_sends_it_to_the_agent() {
+        let dir = std::env::temp_dir().join(format!("pw-card-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("shot.png");
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([10, 20, 30, 255]))
+            .save(&png)
+            .unwrap();
+        let card = ToolCard::new(CardKind::Image, "Shot")
+            .image(png.to_string_lossy())
+            .to_json();
+        let block = super::card_picture(&card).unwrap();
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["mimeType"], "image/png");
+        assert!(
+            block["data"].as_str().unwrap().starts_with("iVBORw0KGgo"),
+            "{block}"
+        );
+        assert!(super::card_picture("plain text").is_none());
+        let svg = ToolCard::new(CardKind::Image, "Svg")
+            .image("/tmp/x.svg")
+            .to_json();
+        assert!(super::card_picture(&svg).is_none());
     }
 }

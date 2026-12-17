@@ -100,7 +100,12 @@ pub(crate) fn serve_session(
                     .and_then(|conn| match method.as_str() {
                         "initialize" => Ok(conn.info.clone()),
                         "ping" => Ok(json!({})),
-                        "tools/call" => conn.request(&method, params, CALL_TIMEOUT, &stopped),
+                        "tools/call" => {
+                            let mut result =
+                                conn.request(&method, params.clone(), CALL_TIMEOUT, &stopped)?;
+                            super::apps::attach(&conn, &server, &params, &mut result);
+                            Ok(result)
+                        }
                         _ => conn.request(&method, params, REQUEST_TIMEOUT, &stopped),
                     }),
             };

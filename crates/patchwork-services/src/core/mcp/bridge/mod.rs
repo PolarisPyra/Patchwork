@@ -1,3 +1,4 @@
+pub(crate) mod apps;
 pub mod clis;
 pub(crate) mod export;
 pub(crate) mod launch;

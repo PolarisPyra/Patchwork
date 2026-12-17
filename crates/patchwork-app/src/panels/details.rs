@@ -102,5 +102,6 @@ impl Workspace {
         details.update(cx, |d, cx| d.show(content, cx));
         let wanted = !details.read(cx).is_empty();
         self.show_details_dock(wanted, window, cx);
+        self.fit_details(window, cx);
     }
 }

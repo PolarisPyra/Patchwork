@@ -5,11 +5,12 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _, WindowExt as _, button::ButtonVariants as _};
+use gpui::component::{Sizable as _, button::ButtonVariants as _};
 use gpui::component::attachment::{
     Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
 };
-use gpui::component::dialog::DialogEntrance;
+
+use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*, px};
 use crate::icons::{IconName, icon};
 use crate::{Theme, Toast, push_toast, radius, theme};
@@ -66,6 +67,33 @@ pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -
         )
 }
 
+/// An attachment shown over the workspace below its title bar.
+#[derive(Debug)]
+pub struct ImagePreview {
+    path: PathBuf,
+    name: String,
+    view: Rc<Cell<View>>,
+    focus: gpui::FocusHandle,
+    previous: Option<gpui::FocusHandle>,
+}
+
+type PreviewChange = Rc<dyn Fn(Option<ImagePreview>, &mut gpui::App)>;
+struct PreviewHost(PreviewChange);
+impl gpui::Global for PreviewHost {}
+
+/// Attach the image viewer to the workspace overlay.
+pub fn on_preview(
+    cx: &mut gpui::App,
+    change: impl Fn(Option<ImagePreview>, &mut gpui::App) + 'static,
+) {
+    cx.set_global(PreviewHost(Rc::new(change)));
+}
+
+fn show(preview: Option<ImagePreview>, cx: &mut gpui::App) {
+    let change = Rc::clone(&cx.global::<PreviewHost>().0);
+    change(preview, cx);
+}
+
 pub fn preview_image(
     a: &Attachment,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + use<> {
@@ -73,207 +101,313 @@ pub fn preview_image(
     let name = a.name.clone();
     move |_, window, cx| {
         cx.stop_propagation();
-        let path = path.clone();
-        let name = name.clone();
-        let view = Rc::new(Cell::new(View::FIT));
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let t = *theme(cx);
-            let viewport = window.viewport_size();
-            let (vw, vh) = (viewport.width.as_f32(), viewport.height.as_f32());
-            let cur = view.get();
-            let (w, h) = (vw * cur.scale, vh * cur.scale);
-            let image = img(path.clone())
-                .object_fit(ObjectFit::Contain)
-                .absolute()
-                .left(px((vw - w) / 2. + cur.x))
-                .top(px((vh - h) / 2. + cur.y))
-                .w(px(w))
-                .h(px(h))
-                .with_fallback(move || {
-                    div()
-                        .text_color(t.text_muted)
-                        .child("Image unavailable")
-                        .into_any_element()
-                });
-            let stage = div()
-                .id("image-preview-stage")
-                .absolute()
-                .inset_0()
-                .overflow_hidden()
-                .cursor(if cur.drag.is_some() {
-                    gpui::CursorStyle::ClosedHand
-                } else {
-                    gpui::CursorStyle::OpenHand
-                })
-                .on_mouse_down(gpui::MouseButton::Left, {
-                    let view = Rc::clone(&view);
-                    move |e, window, _| {
-                        let mut cur = view.get();
-                        cur.drag = Some((e.position.x.as_f32(), e.position.y.as_f32()));
-                        view.set(cur);
-                        window.refresh();
-                    }
-                })
-                .on_mouse_move({
-                    let view = Rc::clone(&view);
-                    move |e, window, _| {
-                        let mut cur = view.get();
-                        let Some((sx, sy)) = cur.drag else { return };
-                        if e.pressed_button == Some(gpui::MouseButton::Left) {
-                            let (px_, py_) = (e.position.x.as_f32(), e.position.y.as_f32());
-                            cur.x += px_ - sx;
-                            cur.y += py_ - sy;
-                            cur.drag = Some((px_, py_));
-                        } else {
-                            cur.drag = None;
+        let previous = window.focused(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        show(
+            Some(ImagePreview {
+                path: path.clone(),
+                name: name.clone(),
+                view: Rc::new(Cell::new(View::FIT)),
+                focus,
+                previous,
+            }),
+            cx,
+        );
+    }
+}
+
+impl ImagePreview {
+    /// Cover the content and status bar, leaving the window controls usable.
+    pub fn layer(&self, window: &mut gpui::Window, cx: &mut gpui::App) -> gpui::AnyElement {
+        let Self {
+            path,
+            name,
+            view,
+            focus,
+            previous,
+        } = self;
+        let previous = previous.clone();
+        let close = Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
+            if let Some(handle) = &previous {
+                window.focus(handle, cx);
+            }
+            show(None, cx);
+        });
+        let t = *theme(cx);
+        let viewport = window.viewport_size();
+        let padding = gpui::component::window_paddings(window);
+        let radii = gpui::component::window_corner_radii(window, cx);
+        let top = px(crate::TOOLBAR_H);
+        let vw = (viewport.width - padding.left - padding.right)
+            .as_f32()
+            .max(1.);
+        let vh = (viewport.height - padding.top - padding.bottom - top)
+            .as_f32()
+            .max(1.);
+        let center = (
+            padding.left.as_f32() + vw / 2.,
+            (padding.top + top).as_f32() + vh / 2.,
+        );
+        let decoded = window
+            .use_asset::<gpui::ImgResourceLoader>(&path.clone().into(), cx)
+            .and_then(Result::ok);
+        let natural = decoded.as_ref().map_or((vw, vh), |image| {
+            let size = image.size(0);
+            (size.width.0 as f32, size.height.0 as f32)
+        });
+        let frame = Frame::new(vw, vh, natural);
+        let cur = frame.clamp(view.get());
+        view.set(cur);
+        let (w, h) = (frame.w * cur.scale, frame.h * cur.scale);
+        let inside = move |pos: gpui::Point<gpui::Pixels>| {
+            (pos.x.as_f32() - center.0 - cur.x).abs() <= w / 2.
+                && (pos.y.as_f32() - center.1 - cur.y).abs() <= h / 2.
+        };
+        let image = div()
+            .absolute()
+            .left(px((vw - w) / 2. + cur.x))
+            .top(px((vh - h) / 2. + cur.y))
+            .w(px(w))
+            .h(px(h))
+            .child(
+                div()
+                    .size_full()
+                    .child(
+                        img(path.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .with_fallback(move || {
+                                div()
+                                    .text_color(t.text_muted)
+                                    .child("Image unavailable")
+                                    .into_any_element()
+                            }),
+                    )
+                    .context_menu({
+                        let path = path.clone();
+                        let name = name.clone();
+                        move |menu, _, _| {
+                            let path = path.clone();
+                            let name = name.clone();
+                            let decoded = decoded.clone();
+                            menu.item(
+                                image_menu_item("Copy Image", IconName::Copy, decoded.is_some())
+                                    .on_click(move |_, window, cx| {
+                                        if let Some(image) = &decoded {
+                                            copy_image(std::sync::Arc::clone(image), window, cx);
+                                        }
+                                    }),
+                            )
+                            .item(
+                                image_menu_item("Save As…", IconName::DownloadSimple, true)
+                                    .on_click(move |_, window, cx| {
+                                        save_image(path.clone(), &name, window, cx);
+                                    }),
+                            )
                         }
-                        view.set(cur);
-                        window.refresh();
-                    }
-                })
-                .on_mouse_up(gpui::MouseButton::Left, {
-                    let view = Rc::clone(&view);
-                    move |_, window, _| {
-                        let mut cur = view.get();
+                    }),
+            );
+        let stage = div()
+            .id("image-preview-stage")
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .cursor(if cur.drag.is_some() {
+                gpui::CursorStyle::ClosedHand
+            } else {
+                gpui::CursorStyle::Arrow
+            })
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let view = Rc::clone(view);
+                move |e, _, cx| {
+                    cx.stop_propagation();
+                    let mut cur = view.get();
+                    cur.drag = Some((e.position, cur.x, cur.y, inside(e.position)));
+                    view.set(cur);
+                }
+            })
+            .on_mouse_move({
+                let view = Rc::clone(view);
+                move |e, window, _| {
+                    let mut cur = view.get();
+                    let Some((start, origin_x, origin_y, true)) = cur.drag else {
+                        return;
+                    };
+                    if e.pressed_button == Some(gpui::MouseButton::Left) {
+                        cur.x = origin_x + (e.position.x - start.x).as_f32();
+                        cur.y = origin_y + (e.position.y - start.y).as_f32();
+                    } else {
                         cur.drag = None;
+                    }
+                    view.set(frame.clamp(cur));
+                    window.refresh();
+                }
+            })
+            .on_mouse_up_out(gpui::MouseButton::Left, {
+                let view = Rc::clone(view);
+                move |_, window, _| {
+                    let mut cur = view.get();
+                    if cur.drag.take().is_some() {
                         view.set(cur);
                         window.refresh();
                     }
-                })
-                .on_scroll({
-                    let view = Rc::clone(&view);
-                    move |e, window, _| {
-                        let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
-                        let cur = view.get();
-                        let scale = (cur.scale * (dy * 0.0025).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
-                        let cx_ = e.position.x.as_f32() - vw / 2.;
-                        let cy_ = e.position.y.as_f32() - vh / 2.;
-                        let ratio = scale / cur.scale;
-                        view.set(View {
-                            scale,
-                            x: cx_ - (cx_ - cur.x) * ratio,
-                            y: cy_ - (cy_ - cur.y) * ratio,
-                            drag: cur.drag,
-                        });
-                        window.refresh();
+                }
+            })
+            .on_mouse_up(gpui::MouseButton::Left, {
+                let close = Rc::clone(&close);
+                let view = Rc::clone(view);
+                move |e, window, cx| {
+                    let mut cur = view.get();
+                    let Some((start, _, _, on_image)) = cur.drag.take() else {
+                        return;
+                    };
+                    if !on_image
+                        && !inside(e.position)
+                        && (e.position.x - start.x)
+                            .as_f32()
+                            .hypot((e.position.y - start.y).as_f32())
+                            < 4.
+                    {
+                        close(window, cx);
+                        return;
                     }
-                })
-                .child(image);
-            let step = |id: &'static str, glyph: IconName, label: &'static str, by: f32| {
-                let view = Rc::clone(&view);
-                tool_button(id, glyph, label).on_click(move |_, window, _| {
-                    let cur = view.get();
-                    let scale = (cur.scale * by).clamp(MIN_ZOOM, MAX_ZOOM);
-                    let ratio = scale / cur.scale;
-                    view.set(View {
-                        scale,
-                        x: cur.x * ratio,
-                        y: cur.y * ratio,
-                        drag: None,
-                    });
+                    view.set(cur);
                     window.refresh();
-                })
-            };
-            dialog
-                .close_button(false)
-                .centered()
-                .entrance(DialogEntrance::Fade)
-                .w(viewport.width)
-                .h(viewport.height)
-                .p_0()
-                .bg(gpui::transparent_black())
-                .border_0()
-                .rounded_none()
-                .child(
-                    div().relative().size_full().child(stage).child(
+                }
+            })
+            .on_scroll({
+                let view = Rc::clone(view);
+                move |e, window, cx| {
+                    cx.stop_propagation();
+                    let dy = e.delta.pixel_delta(window.line_height()).y.as_f32();
+                    view.set(frame.zoom(
+                        view.get(),
+                        (dy * 0.0025).exp(),
+                        e.position.x.as_f32() - center.0,
+                        e.position.y.as_f32() - center.1,
+                    ));
+                    window.refresh();
+                }
+            })
+            .child(image);
+        let step = |id: &'static str, glyph: IconName, label: &'static str, by: f32| {
+            let view = Rc::clone(view);
+            tool_button(id, glyph, label).on_click(move |_, window, _| {
+                view.set(frame.zoom(view.get(), by, 0., 0.));
+                window.refresh();
+            })
+        };
+        div()
+            .id("image-preview")
+            .absolute()
+            .top(top)
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .track_focus(focus)
+            .on_key_down({
+                let close = Rc::clone(&close);
+                move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        close(window, cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .overflow_hidden()
+            .child(
+                crate::scrim(0.78)
+                    .rounded_bl(radii.bottom_left)
+                    .rounded_br(radii.bottom_right),
+            )
+            .child(stage)
+            .child(
+                div()
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .occlude()
+                    .child(
                         div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .p_1()
+                            .rounded(px(radius()))
+                            .bg(t.bg_elevated)
+                            .child(step(
+                                "image-preview-zoom-in",
+                                IconName::MagnifyingGlassPlus,
+                                "Zoom in",
+                                ZOOM_STEP,
+                            ))
+                            .child(step(
+                                "image-preview-zoom-out",
+                                IconName::MagnifyingGlassMinus,
+                                "Zoom out",
+                                1. / ZOOM_STEP,
+                            ))
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .p_1()
-                                    .rounded(px(radius()))
-                                    .bg(t.bg_elevated)
-                                    .child(step(
-                                        "image-preview-zoom-in",
-                                        IconName::MagnifyingGlassPlus,
-                                        "Zoom in",
-                                        ZOOM_STEP,
-                                    ))
-                                    .child(step(
-                                        "image-preview-zoom-out",
-                                        IconName::MagnifyingGlassMinus,
-                                        "Zoom out",
-                                        1. / ZOOM_STEP,
-                                    ))
-                                    .child(
-                                        tool_button(
-                                            "image-preview-reset",
-                                            IconName::ArrowCounterClockwise,
-                                            "Reset zoom",
-                                        )
-                                        .on_click({
-                                            let view = Rc::clone(&view);
-                                            move |_, window, _| {
-                                                view.set(View::FIT);
-                                                window.refresh();
-                                            }
-                                        }),
-                                    )
-                                    .child(
-                                        tool_button(
-                                            "image-preview-save",
-                                            IconName::DownloadSimple,
-                                            "Save",
-                                        )
-                                        .on_click({
-                                            let path = path.clone();
-                                            let name = name.clone();
-                                            move |_, window, cx| {
-                                                save_image(path.clone(), &name, window, cx);
-                                            }
-                                        }),
-                                    )
-                                    .child(
-                                        tool_button(
-                                            "image-preview-open",
-                                            IconName::ArrowSquareOut,
-                                            "Open in browser",
-                                        )
-                                        .on_click({
-                                            let path = path.clone();
-                                            move |_, _, cx| cx.open_url(&file_url(&path))
-                                        }),
-                                    ),
+                                tool_button(
+                                    "image-preview-reset",
+                                    IconName::ArrowCounterClockwise,
+                                    "Reset zoom",
+                                )
+                                .on_click({
+                                    let view = Rc::clone(view);
+                                    move |_, window, _| {
+                                        view.set(View::FIT);
+                                        window.refresh();
+                                    }
+                                }),
                             )
                             .child(
-                                div().p_1().rounded(px(radius())).bg(t.bg_elevated).child(
-                                    tool_button("close-image-preview", IconName::X, "Close")
-                                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                                ),
+                                tool_button("image-preview-save", IconName::DownloadSimple, "Save")
+                                    .on_click({
+                                        let path = path.clone();
+                                        let name = name.clone();
+                                        move |_, window, cx| {
+                                            save_image(path.clone(), &name, window, cx);
+                                        }
+                                    }),
+                            )
+                            .child(
+                                tool_button(
+                                    "image-preview-open",
+                                    IconName::ArrowSquareOut,
+                                    "Open in browser",
+                                )
+                                .on_click({
+                                    let path = path.clone();
+                                    move |_, _, cx| cx.open_url(&file_url(&path))
+                                }),
                             ),
+                    )
+                    .child(
+                        div().p_1().rounded(px(radius())).bg(t.bg_elevated).child(
+                            tool_button("close-image-preview", IconName::X, "Close")
+                                .on_click(move |_, window, cx| close(window, cx)),
+                        ),
                     ),
-                )
-        });
+            )
+            .into_any_element()
     }
 }
 
 const ZOOM_STEP: f32 = 1.25;
-const MIN_ZOOM: f32 = 0.25;
+const MIN_ZOOM: f32 = 1.;
 const MAX_ZOOM: f32 = 8.;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct View {
     scale: f32,
     x: f32,
     y: f32,
-    drag: Option<(f32, f32)>,
+    drag: Option<(gpui::Point<gpui::Pixels>, f32, f32, bool)>,
 }
 
 impl View {
@@ -285,6 +419,24 @@ impl View {
     };
 }
 
+fn image_menu_item(label: &'static str, glyph: IconName, enabled: bool) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .flex()
+            .items_center()
+            .min_w_40()
+            .when(enabled, Styled::cursor_pointer)
+            .h_9()
+            .px_2()
+            .gap_2p5()
+            .text_size(px(crate::fs_md()))
+            .child(icon(glyph, 16.).text_color(theme(cx).text_muted))
+            .child(label)
+    })
+    .accessibility_label(label)
+    .disabled(!enabled)
+}
+
 fn tool_button(
     id: &'static str,
     glyph: IconName,
@@ -292,7 +444,8 @@ fn tool_button(
 ) -> gpui::component::button::Button {
     crate::button(id)
         .ghost()
-        .small()
+        .with_size(gpui::component::Size::Size(px(crate::TOOLBAR_H * 0.85)))
+        .tooltip(label)
         .icon(glyph)
         .accessibility_label(label)
 }
@@ -314,6 +467,47 @@ fn file_url(path: &Path) -> String {
         }
     }
     url
+}
+
+fn clipboard_png(image: &gpui::RenderImage) -> Option<gpui::Image> {
+    use image::ImageEncoder as _;
+    let size = image.size(0);
+    let mut rgba = image.as_bytes(0)?.to_vec();
+    // GPUI stores decoded pixels in BGRA order.
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(
+            &rgba,
+            size.width.0.try_into().ok()?,
+            size.height.0.try_into().ok()?,
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes))
+}
+
+fn copy_image(
+    image: std::sync::Arc<gpui::RenderImage>,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let png = cx
+            .background_spawn(async move { clipboard_png(&image) })
+            .await;
+        if let Some(image) = png {
+            cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image)));
+        } else {
+            let _ = handle.update(cx, |_, window, cx| {
+                push_toast(Toast::error("Couldn't copy the image"), window, cx);
+            });
+        }
+    })
+    .detach();
 }
 
 fn save_image(source: PathBuf, name: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
@@ -350,4 +544,71 @@ fn save_image(source: PathBuf, name: &str, window: &mut gpui::Window, cx: &mut g
         }
     })
     .detach();
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    vw: f32,
+    vh: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Frame {
+    fn new(vw: f32, vh: f32, (w, h): (f32, f32)) -> Self {
+        let fit = (vw * 0.94 / w).min(vh * 0.86 / h).min(1.);
+        Self {
+            vw,
+            vh,
+            w: w * fit,
+            h: h * fit,
+        }
+    }
+
+    fn clamp(self, mut view: View) -> View {
+        let dx = ((self.w * view.scale - self.vw) / 2.).max(0.);
+        let dy = ((self.h * view.scale - self.vh) / 2.).max(0.);
+        view.x = view.x.clamp(-dx, dx);
+        view.y = view.y.clamp(-dy, dy);
+        view
+    }
+
+    fn zoom(self, view: View, factor: f32, x: f32, y: f32) -> View {
+        let scale = (view.scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let ratio = scale / view.scale;
+        self.clamp(View {
+            scale,
+            x: x - (x - view.x) * ratio,
+            y: y - (y - view.y) * ratio,
+            drag: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clipboard_preserves_color_and_alpha() {
+        let pixels = image::RgbaImage::from_pixel(2, 1, image::Rgba([11, 22, 33, 128]));
+        let rendered = gpui::RenderImage::new(vec![image::Frame::new(pixels)]);
+        let png = clipboard_png(&rendered).expect("encoded preview");
+        let decoded = image::load_from_memory(&png.bytes)
+            .expect("clipboard PNG")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(1, 0).0, [33, 22, 11, 128]);
+    }
+
+    #[test]
+    fn fit_and_zoom() {
+        let small = Frame::new(1500., 900., (1067., 389.));
+        assert_eq!((small.w, small.h), (1067., 389.));
+        let frame = Frame::new(1000., 800., (2000., 1000.));
+        assert_eq!((frame.w, frame.h), (940., 470.));
+        let zoom = frame.zoom(View::FIT, 2., 100., 0.);
+        assert_eq!((zoom.x, zoom.y), (-100., 0.));
+        let reset = frame.zoom(zoom, 0.1, 400., 300.);
+        assert_eq!((reset.x, reset.y, reset.scale), (0., 0., 1.));
+    }
 }
