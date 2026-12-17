@@ -27,7 +27,9 @@ impl Canvas {
             window.request_animation_frame();
         }
         // The agent may have edited the file while it was streaming.
-        let streaming = self.with_live_message(cx, Message::is_streaming).unwrap_or(false);
+        let streaming = self
+            .with_live_message(cx, Message::is_streaming)
+            .unwrap_or(false);
         if self.was_streaming && !streaming {
             self.load(cx);
         }

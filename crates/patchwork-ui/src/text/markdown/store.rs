@@ -125,9 +125,7 @@ pub fn found_in(
 pub fn is_parsing(key: &SharedString, cx: &App) -> bool {
     cx.try_global::<Texts>()
         .and_then(|texts| texts.slots.get(key))
-        .is_some_and(|slot| {
-            slot.has_content && slot.state.read(cx).rendered_text().is_empty()
-        })
+        .is_some_and(|slot| slot.has_content && slot.state.read(cx).rendered_text().is_empty())
 }
 
 /// Release rendered snapshots and match ranges once a search ends.

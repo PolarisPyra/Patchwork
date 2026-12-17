@@ -7,9 +7,7 @@ use gpui::{
 use patchwork_domain::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
 use gpui::component::input::{InputEvent, InputState, TextareaState};
-use patchwork_ui::text::{
-    highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file,
-};
+use patchwork_ui::text::{highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file};
 use crate::canvas::host::{CanvasEvent, CanvasHost};
 use super::diff;
 use std::rc::Rc;
@@ -305,7 +303,7 @@ impl Canvas {
             let lines = line_ends(text);
             let runs = if lines.len() <= MAX_HIGHLIGHT_LINES {
                 let display: Vec<_> = text.split_terminator('\n').map(display_line).collect();
-                let refs: Vec<&str> = display.iter().map(|line| line.as_ref()).collect();
+                let refs: Vec<&str> = display.iter().map(AsRef::as_ref).collect();
                 highlight_file(&path, &refs)
             } else {
                 Vec::new()
@@ -313,7 +311,11 @@ impl Canvas {
             let conflicts = file.as_deref().map(ws::conflicts_in).unwrap_or_default();
             let widest = text
                 .split_terminator('\n')
-                .map(|line| line.chars().map(|c| if c == '\t' { 2 } else { 1 }).sum::<usize>())
+                .map(|line| {
+                    line.chars()
+                        .map(|c| if c == '\t' { 2 } else { 1 })
+                        .sum::<usize>()
+                })
                 .enumerate()
                 .max_by_key(|&(_, width)| width)
                 // A conflict's first line also holds its buttons, which a file of short lines
@@ -466,7 +468,10 @@ fn indexed_lines_match_highlight_input() {
         let old = patchwork_ui::text::highlight::split_lines(text);
         assert_eq!(ends.len(), old.len());
         for (i, line) in old.iter().enumerate() {
-            assert_eq!(display_line(indexed_line(text, &ends, i)), line.replace('\t', "  "));
+            assert_eq!(
+                display_line(indexed_line(text, &ends, i)),
+                line.replace('\t', "  ")
+            );
         }
     }
 }
