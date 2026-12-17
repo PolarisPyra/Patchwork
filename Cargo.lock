@@ -6176,6 +6176,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "patchwork-domain",
  "pulldown-cmark",
+ "quilt-swatch",
  "rust-embed",
  "serde_json",
  "syntect",
@@ -6674,6 +6675,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quilt-swatch"
+version = "26.12.65"
+dependencies = [
+ "gpui-kit",
+ "patchwork-domain",
+ "serde_json",
 ]
 
 [[package]]

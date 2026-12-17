@@ -15,6 +15,7 @@ default = ["gpui/default"]
 
 [dependencies]
 patchwork-domain.workspace = true
+quilt-swatch.workspace = true
 
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
