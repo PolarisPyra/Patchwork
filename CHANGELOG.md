@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see docs/release.md.
 
+## [26.12.64] - 2026-12-17
+
+## What's Changed
+* feat: embed native browser previews and connect agent tools to chat by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/753
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.63...26.12.64
+
 ## [26.12.63] - 2026-12-16
 
 ## What's Changed
