@@ -30,6 +30,7 @@ enum Check {
 
 #[derive(Default)]
 struct Inner {
+    nightly: Option<bool>,
     shown: UpdateState,
     check: Check,
     /// Counts the checks started, which tells a check from the one after it.
@@ -79,6 +80,31 @@ impl Drop for Running<'_> {
 }
 
 impl Updates {
+    pub(crate) fn nightly(&self) -> bool {
+        *self.lock().nightly.get_or_insert_with(|| {
+            std::fs::read_to_string(crate::platform::dirs().config.join("update-channel"))
+                .map_or_else(
+                    |_| install::nightly() || crate::platform::VERSION.starts_with("99.0."),
+                    |s| s.trim() == "nightly",
+                )
+        })
+    }
+
+    pub(crate) fn select_channel(&self, nightly: bool) -> Result<(), String> {
+        let mut inner = self.lock();
+        if inner.check != Check::Idle || matches!(inner.shown, UpdateState::Ready { .. }) {
+            return Err("Finish the current update before switching channels.".into());
+        }
+        let path = crate::platform::dirs().config.join("update-channel");
+        std::fs::write(path, if nightly { "nightly" } else { "stable" })
+            .map_err(|e| e.to_string())?;
+        inner.nightly = Some(nightly);
+        inner.shown = UpdateState::Idle;
+        inner.notes = None;
+        inner.last_check = None;
+        Ok(())
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.locked()
     }
@@ -202,7 +228,8 @@ impl Updates {
             return;
         }
         let _running = Running(self, self.lock().run);
-        let release = match release::latest() {
+        let nightly = self.nightly();
+        let release = match release::latest(nightly) {
             Ok(release) => release,
             Err(e) => {
                 log::warn!(error:% = e; "update check failed: {{error}}");
@@ -239,6 +266,7 @@ impl Updates {
             progress(0, None);
             crate::platform::command(launcher)
                 .args(["update", "--expect", &version])
+                .arg(if nightly { "nightly" } else { "stable" })
                 .output()
                 .map_err(|e| crate::platform::Error::from(e.to_string()))
                 .and_then(|result| {

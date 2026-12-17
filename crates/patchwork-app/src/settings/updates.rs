@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::{AnyElement, App, ElementId, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::MessageStatus;
-use patchwork_client::local::core::updates::{RELEASES_URL, ReleaseNotes, UpdateState, UpdateStatus};
+use patchwork_client::local::core::updates::{ReleaseNotes, UpdateState, UpdateStatus};
 
 use patchwork_ui::text::markdown::markdown;
 use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
@@ -286,7 +286,27 @@ fn releases() -> &'static [Release] {
     })
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut gpui::Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
+    let nightly = d.core.nightly_updates();
+    let channel = d.select(
+        "update-channel",
+        "Update channel",
+        if nightly { "Nightly" } else { "Stable" },
+        vec![(false, "Stable".into()), (true, "Nightly".into())],
+        &nightly,
+        |d, selected, cx| {
+            if let Err(message) = d.core.select_update_channel(selected) {
+                patchwork_client::AppState::set_error(cx, Some(message));
+            }
+            cx.notify();
+        },
+        window,
+        cx,
+    );
     let t = *theme(cx);
     if d.updates.health.is_none() && !d.updates.health_loading {
         d.refresh_health(cx);
@@ -353,7 +373,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
         UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
             .label("Download")
-            .on_click(|_, _, cx| cx.open_url(RELEASES_URL)),
+            .on_click(cx.listener(|d, _, _, cx| cx.open_url(d.core.update_download_url()))),
         UpdateState::Idle
         | UpdateState::Checking
         | UpdateState::UpToDate
@@ -589,6 +609,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
                         )
                         .child(action),
                 )
+                .child(token_row("Update channel", &t).child(channel))
                 .child(
                     token_row("Check for updates every", &t).child(minutes_stepper(
                         "Check for updates every",

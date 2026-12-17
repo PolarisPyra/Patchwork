@@ -29,6 +29,7 @@ It re-exports `platform` and `harness` from the runtime, so engine code says `cr
 - `crates/patchwork-services/src/gateway/`: chat app connections, routing, replies and handoff.
 - `crates/patchwork-services/src/git/`, `vault/`, `sidecars/` (the integrated terminal),
   `lifecycle/` (signed updates, restarts, crash containment, logging).
+- Update channel selection: `core/updates.rs` and `lifecycle/updates/{manager,release}.rs`.
 - `crates/patchwork-storage/`: the schema and migrations. `crates/patchwork-socket/`: waiting on a
   websocket and other threads at once. `crates/patchwork-webview/`: browser pages in a window.
 

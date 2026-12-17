@@ -22,6 +22,30 @@ const INSTALL_WAIT: Duration = Duration::from_secs(30 * 60);
 const ANSWER_SENT: Duration = Duration::from_secs(2);
 
 impl Core {
+    /// Manual download page for the selected channel.
+    pub fn update_download_url(&self) -> &'static str {
+        if self.nightly_updates() {
+            "https://github.com/PolarisPyra/Patchwork/releases/tag/nightly"
+        } else {
+            RELEASES_URL
+        }
+    }
+
+    /// Whether the updater follows nightly releases.
+    pub fn nightly_updates(&self) -> bool {
+        self.updates.nightly()
+    }
+
+    /// Persist the channel and check its signed manifest.
+    ///
+    /// # Errors
+    /// Returns an error if an update is in progress or the choice cannot be saved.
+    pub fn select_update_channel(&self, nightly: bool) -> Result<(), String> {
+        self.updates.select_channel(nightly)?;
+        self.updates.spawn_check();
+        Ok(())
+    }
+
     /// Where updating stands.
     pub fn update_status(&self) -> UpdateStatus {
         self.updates.status()

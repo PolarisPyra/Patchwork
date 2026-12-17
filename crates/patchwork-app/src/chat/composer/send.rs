@@ -82,17 +82,22 @@ impl Composer {
         };
         let mut attachments = std::mem::take(&mut self.attachments);
         attachments.extend(self.chat_context(&text, cx));
-        self.host.send(
-            Outgoing {
-                text,
-                attachments,
-                new,
-                role: picks.role,
-                queue,
-            },
-            window,
-            cx,
-        );
+        // The first-task permissions dialog reads this composer. Release its GPUI
+        // update before dispatching the captured message on the same window.
+        let host = std::rc::Rc::clone(&self.host);
+        window.defer(cx, move |window, cx| {
+            host.send(
+                Outgoing {
+                    text,
+                    attachments,
+                    new,
+                    role: picks.role,
+                    queue,
+                },
+                window,
+                cx,
+            );
+        });
         self.editor.update(cx, |e, cx| e.clear(window, cx));
         self.queue_next = None;
         cx.notify();

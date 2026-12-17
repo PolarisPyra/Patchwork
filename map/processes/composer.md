@@ -17,6 +17,7 @@ behavior in the composer and client so other text fields stay independent.
 | Prompt recall and attachment restoration | `recall.rs` in the desktop composer |
 | Empty drafts and send, queue or steer intent | `crates/patchwork-client/src/composer.rs` |
 | Local commands, answers and queued overrides | Desktop composer `send.rs` |
+| First-message dispatch and permissions | Desktop composer `send.rs`, `screens/chat.rs` and `screens/granular.rs` |
 | Remote upload readiness and retry | `apps/android/guest/screens/chat/composer/send.rs` |
 | Remote turn dispatch | `crates/patchwork-client/src/ops/turns.rs` |
 

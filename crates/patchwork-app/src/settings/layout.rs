@@ -8,7 +8,7 @@ use gpui::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
 use gpui::component::{ActiveTheme as _, ThemeStyled as _};
 use gpui::{
     AnyElement, App, Entity, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
-    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, prelude::*, px,
+    SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_xl, fs_xs, radius_lg, theme};
@@ -89,7 +89,7 @@ impl SettingsDialog {
             ]),
             "vault" => security::render(self, window, cx),
             "logs" => logs::render(self, window, cx),
-            "about" => updates::render(self, cx),
+            "about" => updates::render(self, window, cx),
             _ => div().into_any_element(),
         }
     }
@@ -158,10 +158,8 @@ impl SettingsDialog {
 
 /// The open page as a view of its own, drawn from the dialog's state.
 ///
-/// GPUI redraws the view a scroll happens in and reuses the last frame of every other cached
-/// one. With the page in its own view, scrolling it leaves the list of pages and the header as
-/// they were drawn, and scrolling the list leaves the page. Every change to the dialog redraws
-/// the page too, since it draws from the dialog's state.
+/// The settings overlay already caches its scene. A nested cache can replay stale
+/// paint ranges when the dialog changes, so the page paints with its parent.
 pub(super) struct PageRegion {
     dialog: WeakEntity<SettingsDialog>,
     _changes: Subscription,
@@ -252,127 +250,132 @@ impl Render for SettingsDialog {
         let this = cx.entity().downgrade();
         // gpui-kit's dialog holds the focus and keeps Tab inside; Escape stays with `on_key`, which
         // closes a form or the search before the dialog.
-        let dialog =
-            Dialog::new(cx)
-                .focus_handle(self.focus.clone())
-                .accessibility_label("Settings")
-                .close_on_escape(false)
-                // The dialog draws over the rest and its backdrop takes every press, so the side
-                // buttons are caught on the popup and on the backdrop, not around the dialog.
-                .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
-                .on_cancel(move |_, _, cx| {
-                    let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
-                    false
-                })
-                .popup(side_buttons(
-                    div()
-                        .id("settings")
-                        .occlude()
-                        // A press on nothing that takes the focus leaves the control holding it, such
-                        // as a dropdown, for the dialog, as a press outside a field does on the web.
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|d, _: &MouseDownEvent, window, cx| {
-                                if !window.default_prevented() {
-                                    window.focus(&d.focus, cx);
-                                }
-                            }),
-                        )
-                        .popover_style(cx)
-                        .rounded(px(radius_lg()))
-                        .bg(t.bg_elevated)
-                        .text_color(t.text)
-                        .flex()
-                        .h(px(height))
-                        .w(px(width))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .id("settings-pages")
-                                .role(Role::Navigation)
-                                .aria_label("Settings pages")
-                                .track_focus(&nav_focus)
-                                .flex()
-                                .flex_col()
-                                .flex_none()
-                                .w(px(NAV_WIDTH))
-                                .border_r_1()
-                                .border_color(t.border)
-                                // The popup's `overflow_hidden` clips to a rectangle, so the column
-                                // rounds its own outer corners to match the popup's.
-                                .rounded_l(px(radius_lg()))
-                                .bg(t.bg_app)
-                                .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
-                                .child(
-                                    div()
-                                        .id("settings-page-list")
-                                        .flex()
-                                        .flex_col()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scrollbar()
-                                        // The scrollbar draws over the list's right edge, so the
-                                        // rows end before it.
-                                        .pl_2p5()
-                                        .pr_4()
-                                        .pt_1()
-                                        .pb_3()
-                                        .children(list),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_start()
-                                        .gap_3()
-                                        .px(px(PAGE_PAD))
-                                        .pt_6()
-                                        .pb_4()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(breadcrumb(group, title, inner, back, &t))
-                                                .child(
-                                                    div()
-                                                        .id("settings-title")
-                                                        .role(Role::Heading)
-                                                        .mt_0p5()
-                                                        .text_size(px(fs_xl()))
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(t.text)
-                                                        .child(title),
-                                                ),
-                                        )
-                                        .child(
-                                            // Pulled up and out so the X sits in the corner, as on the web.
-                                            div().mt(px(-4.)).mr(px(-12.)).child(
-                                                patchwork_ui::button("settings-close")
-                                                    .ghost()
-                                                    .small()
-                                                    .icon(IconName::X)
-                                                    .accessibility_label("Close")
-                                                    .on_click(cx.listener(|_, _, _, cx| {
-                                                        cx.emit(SettingsEvent::Closed);
-                                                    })),
+        let dialog = Dialog::new(cx)
+            .focus_handle(self.focus.clone())
+            .accessibility_label("Settings")
+            .close_on_escape(false)
+            // The dialog draws over the rest and its backdrop takes every press, so the side
+            // buttons are caught on the popup and on the backdrop, not around the dialog.
+            .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
+            .on_cancel(move |_, _, cx| {
+                let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
+                false
+            })
+            .popup(side_buttons(
+                div()
+                    .id("settings")
+                    .occlude()
+                    // A press on nothing that takes the focus leaves the control holding it, such
+                    // as a dropdown, for the dialog, as a press outside a field does on the web.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|d, _: &MouseDownEvent, window, cx| {
+                            if !window.default_prevented() {
+                                window.focus(&d.focus, cx);
+                            }
+                        }),
+                    )
+                    .popover_style(cx)
+                    .rounded(px(radius_lg()))
+                    .bg(t.bg_elevated)
+                    .text_color(t.text)
+                    .flex()
+                    .h(px(height))
+                    .w(px(width))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("settings-pages")
+                            .role(Role::Navigation)
+                            .aria_label("Settings pages")
+                            .track_focus(&nav_focus)
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(px(NAV_WIDTH))
+                            .border_r_1()
+                            .border_color(t.border)
+                            // The popup's `overflow_hidden` clips to a rectangle, so the column
+                            // rounds its own outer corners to match the popup's.
+                            .rounded_l(px(radius_lg()))
+                            .bg(t.bg_app)
+                            .child(div().flex_none().p_2p5().pr_4().pb_1().child(field))
+                            .child(
+                                div()
+                                    .id("settings-page-list")
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scrollbar()
+                                    // The scrollbar draws over the list's right edge, so the
+                                    // rows end before it.
+                                    .pl_2p5()
+                                    .pr_4()
+                                    .pt_1()
+                                    .pb_3()
+                                    .children(list),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_start()
+                                    .gap_3()
+                                    .px(px(PAGE_PAD))
+                                    .pt_6()
+                                    .pb_4()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(breadcrumb(group, title, inner, back, &t))
+                                            .child(
+                                                div()
+                                                    .id("settings-title")
+                                                    .role(Role::Heading)
+                                                    .mt_0p5()
+                                                    .text_size(px(fs_xl()))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(t.text)
+                                                    .child(title),
                                             ),
+                                    )
+                                    .child(
+                                        // Pulled up and out so the X sits in the corner, as on the web.
+                                        div().mt(px(-4.)).mr(px(-12.)).child(
+                                            patchwork_ui::button("settings-close")
+                                                .ghost()
+                                                .small()
+                                                .icon(IconName::X)
+                                                .accessibility_label("Close")
+                                                .on_click(cx.listener(|_, _, _, cx| {
+                                                    cx.emit(SettingsEvent::Closed);
+                                                })),
                                         ),
-                                )
-                                .child(page_region.cached(
-                                    StyleRefinement::default().flex_1().min_h_0().min_w_0(),
-                                )),
-                        ),
-                    cx,
-                ));
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .min_w_0()
+                                    .child(page_region),
+                            ),
+                    ),
+                cx,
+            ));
         div()
             .size_full()
             .key_context("Settings")

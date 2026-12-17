@@ -329,6 +329,7 @@ pub(super) const PAGES: &[Page] = &[
             "Health",
             "Database",
             "Updates",
+            "Update channel",
             "Check for updates every",
             "Release notes",
         ],

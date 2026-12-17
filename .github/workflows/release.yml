@@ -18,7 +18,7 @@ name: Release
 
 run-name: >-
   ${{
-    github.event_name == 'schedule' && 'Linux nightly'
+    github.event_name == 'schedule' && 'Desktop nightly'
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
     || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check'
       && (inputs.version != '' && format('Release {0}', inputs.version) || 'Release (next version)'))
@@ -61,6 +61,11 @@ concurrency:
   cancel-in-progress: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')) }}
 
 env:
+  # Avoid serial whole-program LLVM optimization on every release.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+  CARGO_INCREMENTAL: "0"
   RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
@@ -278,8 +283,8 @@ jobs:
           if-no-files-found: error
 
   nightly:
-    if: always() && github.event_name == 'schedule' && needs.linux.result == 'success' && needs.launcher.result == 'success'
-    needs: [linux, launcher]
+    if: always() && github.event_name == 'schedule' && needs.linux.result == 'success' && needs.launcher.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
+    needs: [linux, launcher, macos, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -289,7 +294,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: release-linux
+          pattern: release-*
+          merge-multiple: true
           path: release
       - run: |
           sudo apt-get update
@@ -308,24 +314,40 @@ jobs:
             base64 -d "$1.sig" > "$1.minisig"
             minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
           }
-          name=Patchwork_amd64.tar.xz
-          sign "$name"
-          jq -n --arg tag "$version" --arg name "$name" --rawfile sig "$name.minisig" \
-            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly/$name" \
-            --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
-            '{tag_name:$tag,channel:"nightly",assets:[{name:$name,signature:$sig,digest:$hash,browser_download_url:$url}]}' > latest.json
+          assets='[]'
+          for name in Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg; do
+            sign "$name"
+            assets=$(jq -c --arg name "$name" --rawfile sig "$name.minisig" \
+              --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly/$name" \
+              --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
+              '. + [{name:$name,signature:$sig,digest:$hash,browser_download_url:$url}]' <<< "$assets")
+          done
+          jq -n --arg tag "$version" --argjson assets "$assets" \
+            '{tag_name:$tag,channel:"nightly",assets:$assets}' > latest.json
           sign latest.json
       - name: Publish prerelease without changing the stable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --title Nightly --notes "Linux standalone nightly builds"
-          gh release upload nightly --clobber release/Patchwork_amd64.tar.xz release/latest.json release/latest.json.minisig
+          gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --title Nightly --notes "Desktop nightly builds"
+          cd release
+          gh release upload nightly --clobber Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg
+          gh release upload nightly --clobber latest.json latest.json.minisig
+      - name: Advance nightly to the tested source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nightly" --silent; then
+            gh api --method PATCH "$refs/heads/nightly" -f sha="$GITHUB_SHA" -F force=false
+          else
+            gh api --method POST "$refs" -f ref=refs/heads/nightly -f sha="$GITHUB_SHA"
+          fi
 
   windows:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ github.event_name != 'schedule' && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -360,6 +382,13 @@ jobs:
             rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
           fi
 
+      - name: Set nightly build version
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          version="99.0.$GITHUB_RUN_NUMBER"
+          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+
       - name: Build the exe
         shell: bash
         run: |
@@ -385,10 +414,10 @@ jobs:
             Patchwork_x64.msi
           if-no-files-found: error
 
-  macos:
+  mac-app:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ github.event_name != 'schedule' && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
     # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
     # Runner of type hosted even after multiple attempts". Nothing is published then, and
@@ -429,21 +458,89 @@ jobs:
             rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
           fi
 
-      # Both helpers build in one cargo run, which compiles their build scripts and proc macros
-      # once, beside the app's build. They use their own target dir, as two cargo runs on one
-      # would wait on each other's lock, and fill the cores the app's last crates leave idle.
-      #
-      # Building and packaging are separate steps so retry.yml can tell them apart: a failed build
-      # is the code's fault and is left for a person, a failed package is the runner's and is
-      # re-run. Keep this step's name in step with retry.yml.
+      - name: Set nightly build version
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          version="99.0.$GITHUB_RUN_NUMBER"
+          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+
       - name: Build the app
+        run: cargo build --release -p patchwork
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mac-app
+          compression-level: 0
+          path: |
+            target/release/patchwork
+            Cargo.toml
+
+  mac-helpers:
+    needs: notes
+    # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
+    # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
+    # Runner of type hosted even after multiple attempts". Nothing is published then, and
+    # retry.yml re-runs it. The wait doesn't count toward the timeout.
+    # A cold build takes about 17 minutes.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release's version and notes, from the notes job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.notes.result == 'success'
+        with:
+          name: notes
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          # The helpers for macOS SSH hosts on both architectures.
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      # Saved only by runs on main. A cache saved from a tag can be read by that tag alone, and each
+      # release's three filled the repository's 10 GB and pushed out the ones main had saved.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Set nightly build version
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          version="99.0.$GITHUB_RUN_NUMBER"
+          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+
+      - name: Build SSH helpers
         run: |
           cargo build --release -p patchwork-runtime --bin patchwork-remote \
-            --target-dir target/remote \
-            --target aarch64-apple-darwin --target x86_64-apple-darwin &
-          helpers=$!
-          cargo build --release -p patchwork
-          wait $helpers
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mac-helpers
+          path: target/*-apple-darwin/release/patchwork-remote
+
+  macos:
+    needs: [mac-app, mac-helpers]
+    if: always() && needs.mac-app.result == 'success' && needs.mac-helpers.result == 'success'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: mac-app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: mac-helpers
+          path: target/remote
+      - run: chmod +x target/release/patchwork target/remote/*/release/patchwork-remote
 
       # Patchwork.app holds the binary, its icon made from the logo, and the Info.plist naming
       # them. It is signed ad hoc, not with a developer certificate.
@@ -731,6 +828,12 @@ jobs:
           gh release edit "$TAG" --draft=false --latest="$([ "$newest" = "$TAG" ] && echo true || echo false)"
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "latest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Advance stable to the latest published source
+        if: steps.release.outputs.latest == 'true'
+        run: |
+          git -C main fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C main push origin "$GITHUB_SHA:refs/heads/stable"
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'

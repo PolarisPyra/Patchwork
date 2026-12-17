@@ -54,7 +54,9 @@ update() {
     if [ "$installing" = no ]; then
         now=$(version current)
         [ -z "${expected:-}" ] || [ "$expected" = "$next" ] || die "Release changed, check again"
-        if [ "$next" = "$now" ] || [ "$(printf '%s\n' "$now" "$next" | sort -V | tail -1)" != "$next" ]; then
+        if [ "$channel" = stable ] && [ "${now#99.0.}" != "$now" ]; then
+            : # Signed stable releases have lower versions than nightly builds.
+        elif [ "$next" = "$now" ] || [ "$(printf '%s\n' "$now" "$next" | sort -V | tail -1)" != "$next" ]; then
             [ -z "${expected:-}" ] || die "Already updated or newer"
             echo "Up to date ($now)"
             return
@@ -98,6 +100,8 @@ update() {
         (set -C; cat "$root/desktop" > "$desktop")
         ln -s "$root/current/launcher" "$link"
     else
+        jq --arg channel "$channel" '.channel=$channel' "$root/install.json" > "$tmp/receipt"
+        mv -T "$tmp/receipt" "$root/install.json"
         switch_to previous "$now"
         echo "$next" > "$tmp/pending"
         mv -T "$tmp/pending" "$root/pending"
@@ -136,6 +140,7 @@ main() {
             channel=$(jq -er 'select(.schema_version==1 and .managed_by=="patchwork" and .install_type=="standalone" and .architecture=="x86_64") | .channel' "$root/install.json")
             check=${2:-}
             expected=${3:-}
+            if [ "$check" = --expect ] && [ -n "${4:-}" ]; then channel=$4; fi
             update ;;
         rollback) lock; rollback ;;
         uninstall)

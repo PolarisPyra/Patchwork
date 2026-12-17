@@ -131,7 +131,11 @@ impl Release {
             (numbers(self.version()), numbers(current)),
             (Some(latest), Some(current)) if latest > current
         );
+        let returning_to_stable = current.starts_with("99.0.")
+            && self.channel.as_deref().unwrap_or("stable") == "stable"
+            && numbers(self.version()).is_some();
         newer
+            || returning_to_stable
             || self
                 .withdrawn
                 .iter()
@@ -197,7 +201,7 @@ pub(super) fn latest_tag() -> Option<String> {
 /// The signature covers the whole of latest.json: its version, the versions it withdraws, and
 /// each file's checksum. Without it, whoever could change that file could name an older signed
 /// build as the newest, or withdraw the running one.
-pub(super) fn latest() -> Result<Release, Error> {
+pub(super) fn latest(nightly: bool) -> Result<Release, Error> {
     let agent = agent(CHECK_TIMEOUT);
     let fetch = |url: &str| {
         agent
@@ -210,7 +214,7 @@ pub(super) fn latest() -> Result<Release, Error> {
             .read_to_vec()
             .map_err(|e| format!("The update server sent an unreadable release: {e}"))
     };
-    let url = if super::install::nightly() {
+    let url = if nightly {
         "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
     } else {
         LATEST_RELEASE
@@ -219,11 +223,7 @@ pub(super) fn latest() -> Result<Release, Error> {
     let signature = fetch(&format!("{url}.minisig"))
         .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;
     let release = read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)?;
-    let channel = if super::install::nightly() {
-        "nightly"
-    } else {
-        "stable"
-    };
+    let channel = if nightly { "nightly" } else { "stable" };
     if release.channel.as_deref().unwrap_or("stable") != channel {
         return Err("Unexpected update channel.".into());
     }
@@ -380,4 +380,15 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     key.verify(&bytes, &signature, false)
         .map_err(|_mismatch| format!("{name} is not signed with Patchwork's release key"))?;
     Ok(bytes)
+}
+
+#[test]
+fn only_stable_can_replace_a_higher_nightly_version() {
+    let stable: Release = serde_json::from_str(r#"{"tag_name":"26.12.65","assets":[]}"#).unwrap();
+    let nightly: Release =
+        serde_json::from_str(r#"{"tag_name":"99.0.7","channel":"nightly","assets":[]}"#).unwrap();
+    assert!(nightly.replaces("26.12.65"));
+    assert!(stable.replaces("99.0.7"));
+    assert!(!stable.replaces("26.12.66"));
+    assert!(!nightly.replaces("99.0.8"));
 }
