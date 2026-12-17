@@ -573,23 +573,47 @@ impl Agent {
     /// each time would wear the disk out. That happens only when messages already saved changed.
     pub(super) fn save(&mut self) -> Result<(), Error> {
         if let Some(new) = self.on_disk.and_then(|saved| self.messages.get(saved..)) {
-            let record = json!({"messages": new, "context": self.context});
-            if append_private(&self.session_file, &format!("\n{record}")).is_ok() {
+            let record = SessionRecord {
+                model: None,
+                messages: new,
+                context: self.context,
+            };
+            if append_private(&self.session_file, &record.encode()?).is_ok() {
                 self.on_disk = Some(self.messages.len());
                 return Ok(());
             }
         }
         // Also after a failed append, which may have left part of a record at the end.
         self.on_disk = None;
-        let text = serde_json::to_string(&json!({
-            "model": self.request.model,
-            "messages": self.messages,
-            "context": self.context,
-        }))
-        .map_err(|e| e.to_string())?;
+        let text = SessionRecord {
+            model: Some(&self.request.model),
+            messages: &self.messages,
+            context: self.context,
+        }
+        .encode()?;
         write_private(&self.session_file, &text)?;
         self.on_disk = Some(self.messages.len());
         Ok(())
+    }
+}
+
+/// Serialize directly from the live history without cloning its JSON tree.
+#[derive(serde::Serialize)]
+struct SessionRecord<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    messages: &'a [Value],
+    context: u64,
+}
+
+impl SessionRecord<'_> {
+    fn encode(&self) -> Result<String, Error> {
+        let mut bytes = Vec::new();
+        if self.model.is_none() {
+            bytes.push(b'\n');
+        }
+        serde_json::to_writer(&mut bytes, self).map_err(|e| e.to_string())?;
+        Ok(String::from_utf8(bytes).map_err(|e| e.to_string())?)
     }
 }
 
@@ -607,8 +631,12 @@ struct Saved {
 /// Reads a saved conversation: the whole of it as it last was written, then a record of the
 /// messages each later save added.
 fn load(path: &Path) -> Option<Saved> {
-    let bytes = std::fs::read(path).ok()?;
-    let mut records = serde_json::Deserializer::from_slice(&bytes).into_iter::<Value>();
+    let reader = BufReader::new(std::fs::File::open(path).ok()?);
+    read_session(reader)
+}
+
+fn read_session(reader: impl std::io::Read) -> Option<Saved> {
+    let mut records = serde_json::Deserializer::from_reader(reader).into_iter::<Value>();
     let mut first = records.next()?.ok()?;
     let Value::Array(mut messages) = first["messages"].take() else {
         return None;
@@ -617,6 +645,9 @@ fn load(path: &Path) -> Option<Saved> {
     let mut intact = true;
     for record in records {
         // A crash can cut the last record short: what came before it still counts.
+        if record.as_ref().is_err_and(serde_json::Error::is_io) {
+            return None;
+        }
         let Ok(mut record) = record else {
             intact = false;
             break;
@@ -717,4 +748,36 @@ pub(super) fn emit(v: &Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{v}");
     let _ = out.flush();
+}
+
+#[test]
+fn session_stream_recovers_complete_records() {
+    let messages = [
+        json!({"role":"user","content":"hello"}),
+        json!({"role":"assistant","content":"ok"}),
+    ];
+    let mut data = SessionRecord {
+        model: Some("test"),
+        messages: &messages[..1],
+        context: 1,
+    }
+    .encode()
+    .unwrap();
+    let delta = SessionRecord {
+        model: None,
+        messages: &messages[1..],
+        context: 2,
+    }
+    .encode()
+    .unwrap();
+    assert!(delta.starts_with('\n'));
+    data.push_str(&delta);
+    let saved = read_session(data.as_bytes()).unwrap();
+    assert_eq!(saved.messages, messages);
+    assert_eq!(saved.context, 2);
+    assert_eq!(saved.on_disk, Some(2));
+    data.push_str("\n{");
+    let recovered = read_session(data.as_bytes()).unwrap();
+    assert_eq!(recovered.messages, messages);
+    assert_eq!(recovered.on_disk, None);
 }

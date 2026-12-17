@@ -59,18 +59,18 @@ impl Store {
     ///
     /// The store stays free while the outputs load, so this is the way to open a chat from off
     /// the UI thread without the UI waiting on the store meanwhile.
-    pub fn read_outputs(&self, id: &str) {
+    pub fn read_outputs(&self, id: &str) -> Option<Chat> {
         let path = {
             let inner = self.lock();
-            match inner.chats.iter().find(|t| t.id == id) {
-                Some(held) if !held.outputs => inner.conn.path().map(std::path::PathBuf::from),
-                _ => None,
+            let held = inner.chats.iter().find(|t| t.id == id)?;
+            if held.outputs {
+                return Some(held.chat.clone());
             }
+            inner.conn.path().map(std::path::PathBuf::from)
         };
         // An in-memory database has no path, and is read through the store's own connection.
         let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
-            drop(self.chat(id));
-            return;
+            return self.chat(id);
         };
         let saved = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .and_then(|conn| read_outputs(&conn, id));
@@ -78,7 +78,7 @@ impl Store {
             Ok(saved) => saved,
             Err(e) => {
                 log::warn!(chat:% = id, error:% = e; "could not read the tool outputs of {{chat}}: {{error}}");
-                return;
+                return None;
             }
         };
         let mut inner = self.lock();
@@ -88,7 +88,19 @@ impl Store {
             // Only calls still without an output take one, so one set meanwhile is kept.
             fill_outputs(held, saved);
             held.outputs = true;
+            held.cached_outputs = true;
+            for other in &mut inner.chats {
+                if other.id != id {
+                    other.release_cached_outputs();
+                }
+            }
         }
+        // Pin the loaded messages until the receiving pane takes its own snapshot.
+        inner
+            .chats
+            .iter()
+            .find(|t| t.id == id)
+            .map(|held| held.chat.clone())
     }
 
     /// `(agent, session_id)` of every chat that has a session, for de-duplicating imports.
@@ -108,4 +120,141 @@ impl Store {
             .filter_map(|t| t.imported_from.clone())
             .collect()
     }
+}
+
+#[test]
+fn outputs_follow_open_chats_without_losing_changes() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    Store::open(dir.path())?.lock().conn.execute_batch(
+        r#"
+            INSERT INTO chats (id,title,agent,created_at,position,access_mode) VALUES
+            ('a','First','codex',1,0,'supervised'),('b','Second','codex',2,1,'supervised');
+            INSERT INTO messages (id,chat_id,position,role,text,created_at,status,tools,plan,files)
+            VALUES ('m','a',0,'assistant','reply',1,'complete',
+            '[{"id":"call","name":"test","summary":"example","status":"done"}]','[]','[]');
+            INSERT INTO tool_outputs (message_id,tool_id,output) VALUES ('m','call','saved');
+        "#,
+    )?;
+    let store = Store::open(dir.path())?;
+    store.update_chat_metadata("a", |chat| chat.unread = true)?;
+    let (cold, loaded) = store.chat_as_held("a").unwrap();
+    assert!(cold.unread);
+    assert!(!loaded);
+    assert!(cold.messages[0].tools[0].output.is_none());
+    drop(cold);
+    let first = store.read_outputs("a").unwrap();
+    store.update_chat_metadata("a", |chat| chat.unread = false)?;
+    assert!(!store.chat_as_held("a").unwrap().0.unread);
+    assert_eq!(first.messages[0].tools[0].output.as_deref(), Some("saved"));
+    drop(store.read_outputs("b"));
+    assert!(store.chat_as_held("a").unwrap().1);
+    drop(first);
+    store.lock().chats[0].release_cached_outputs();
+    let (cold, loaded) = store.chat_as_held("a").unwrap();
+    assert!(!loaded);
+    assert!(cold.messages[0].tools[0].output.is_none());
+    let reopened = store.chat("a").unwrap();
+    assert_eq!(
+        reopened.messages[0].tools[0].output.as_deref(),
+        Some("saved")
+    );
+    drop(reopened);
+    store.lock().chats[0].release_cached_outputs();
+    assert!(!store.chat_as_held("a").unwrap().1);
+    store.update_unsaved("a", |chat| {
+        Arc::make_mut(&mut chat.messages[0]).tools[0].output = Some("new".into());
+    });
+    store.lock().chats[0].release_cached_outputs();
+    assert_eq!(
+        store.chat("a").unwrap().messages[0].tools[0]
+            .output
+            .as_deref(),
+        Some("new")
+    );
+    Ok(())
+}
+
+#[test]
+fn visiting_thirty_chats_releases_previous_outputs() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    Store::open(dir.path())?.lock().conn.execute_batch(r#"
+            WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<30)
+            INSERT INTO chats (id,title,agent,created_at,position,access_mode)
+            SELECT 'c'||i,'Chat','codex',1,i,'supervised' FROM seq;
+            INSERT INTO messages (id,chat_id,position,role,text,created_at,status,tools,plan,files)
+            SELECT 'm'||id,id,0,'assistant','reply',1,'complete',
+            '[{"id":"call","name":"test","summary":"example","status":"done"}]','[]','[]' FROM chats;
+            INSERT INTO tool_outputs (message_id,tool_id,output)
+            SELECT id,'call',hex(zeroblob(16384)) FROM messages;
+        "#)?;
+    let store = Store::open(dir.path())?;
+    for i in 1..=30 {
+        let id = format!("c{i}");
+        store.update_chat_metadata(&id, |chat| chat.unread = true)?;
+        assert!(!store.chat_as_held(&id).unwrap().1);
+        let opened = store.read_outputs(&id).unwrap();
+        store.update_chat_metadata(&id, |chat| chat.unread = false)?;
+        assert_eq!(
+            opened.messages[0].tools[0].output.as_ref().unwrap().len(),
+            32768
+        );
+    }
+    let bytes: usize = store.with_chats(|chats| {
+        chats
+            .iter()
+            .flat_map(|chat| &chat.messages)
+            .flat_map(|message| &message.tools)
+            .filter_map(|tool| tool.output.as_ref())
+            .map(String::len)
+            .sum()
+    });
+    assert_eq!(bytes, 32768);
+    Ok(())
+}
+
+/// Run each path in a fresh test process, setting `COMPARE_FULL_CHAT` only for the old path.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "allocates a 90 MiB database to measure time and RSS"]
+fn measure_metadata_cost() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    Store::open(dir.path())?.lock().conn.execute_batch(r#"
+            WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<30)
+            INSERT INTO chats (id,title,agent,created_at,position,access_mode)
+            SELECT 'c'||i,'Chat','codex',1,i,'supervised' FROM seq;
+            WITH RECURSIVE turns(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM turns WHERE n<96)
+            INSERT INTO messages (id,chat_id,position,role,text,created_at,status,tools,plan,files)
+            SELECT 'm'||id||'-'||n,id,n,'assistant','reply',1,'complete',
+            '[{"id":"call","name":"test","summary":"example","status":"done"}]','[]','[]' FROM chats CROSS JOIN turns;
+            INSERT INTO tool_outputs (message_id,tool_id,output)
+            SELECT id,'call',hex(zeroblob(16384)) FROM messages;
+        "#)?;
+    let store = Store::open(dir.path())?;
+
+    let legacy = std::env::var_os("COMPARE_FULL_CHAT").is_some();
+    let rss = || {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .unwrap()
+            .to_owned()
+    };
+    let before = rss();
+    let start = std::time::Instant::now();
+    for i in 1..=30 {
+        let id = format!("c{i}");
+        if legacy {
+            drop(store.chat(&id).unwrap());
+            store.update_chat(&id, |t| t.unread = true)?;
+        } else {
+            store.update_chat_metadata(&id, |t| t.unread = true)?;
+        }
+    }
+    eprintln!(
+        "RESULT legacy={legacy} elapsed={:?} before={before} after={}",
+        start.elapsed(),
+        rss()
+    );
+    Ok(())
 }

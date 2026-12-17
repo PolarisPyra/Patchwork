@@ -106,13 +106,17 @@ impl Core {
         id: &str,
         mode: AccessMode,
     ) -> Result<(), Error> {
-        let chat = self.chat(id)?;
-        self.store.update_chat(id, |t| t.access_mode = mode)?;
-        if chat.access_mode != mode {
+        let (previous, session_id) = self.store.update_chat_metadata(id, |t| {
+            (
+                std::mem::replace(&mut t.access_mode, mode),
+                t.session_id.clone(),
+            )
+        })?;
+        if previous != mode {
             note(id, format!("{mode:?} access"));
             if !self.runner.set_access_mode(self, id, mode) {
-                if access_rank(mode) < access_rank(chat.access_mode) && self.runner.is_running(id) {
-                    self.runner.interrupt(id, chat.session_id.as_deref());
+                if access_rank(mode) < access_rank(previous) && self.runner.is_running(id) {
+                    self.runner.interrupt(id, session_id.as_deref());
                 } else {
                     self.runner.retire_idle(id);
                 }
@@ -156,17 +160,16 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
     pub fn set_chat_compact_window(&self, id: &str, window: Option<u64>) -> Result<(), Error> {
-        let chat = self.chat(id)?;
-        self.store.update_chat(id, |t| t.compact_window = window)?;
+        let (previous, agent) = self.store.update_chat_metadata(id, |t| {
+            (std::mem::replace(&mut t.compact_window, window), t.agent)
+        })?;
         // An idle agent was started with the old setting.
-        if chat.compact_window != window {
+        if previous != window {
             note(id, format!("compact window {window:?}"));
             self.runner.retire_idle(id);
             let tokens = self.store.settings().tokens;
-            self.runner.set_compact_window(
-                id,
-                window.unwrap_or_else(|| tokens.compact_window(chat.agent)),
-            );
+            self.runner
+                .set_compact_window(id, window.unwrap_or_else(|| tokens.compact_window(agent)));
         }
         Ok(())
     }
