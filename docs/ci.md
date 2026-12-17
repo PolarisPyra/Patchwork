@@ -6,11 +6,11 @@ fails, the caches and secrets they use, and how long they take.
 ## The pipeline
 
 ```text
-Pull request ──► CI (changes ─► fmt, clippy, clippy-android, android-host, workflows ─► check; deny)
+Pull request ──► CI (changes ─► fmt, clippy, clippy-windows, clippy-android, android-host, workflows ─► check; deny)
              ├─► PR Title (Conventional Commits check)
              └─► Site (when site/ changes: check pages)
 
-Push to main ──► CI (fmt, clippy, clippy-android, android-host, workflows ─► check; deny; prune-caches)
+Push to main ──► CI (fmt, clippy, clippy-windows, clippy-android, android-host, workflows ─► check; deny; prune-caches)
              └─► Site (when site/ changes: check, deploy to Cloudflare Pages)
 
 Push tag YY.M.N (or workflow_dispatch)
@@ -27,7 +27,7 @@ Push tag YY.M.N (or workflow_dispatch)
 
 | Workflow | Starts on | Jobs |
 | --- | --- | --- |
-| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `changes` classifies changed files, then runs `fmt`, `clippy` (workspace), `clippy-android` (`aarch64-linux-android`), `android-host` (Kotlin + R8 with cached Gradle) and `workflows` (`actionlint` + `zizmor`) in parallel, skipping untouched areas on PRs. `check` requires all of them. `deny` runs `cargo deny check` (advisories, licenses, bans, sources) without blocking merges. `prune-caches` keeps the cache footprint under 10 GiB on `main`. |
+| CI (`ci.yml`) | Every PR, every push to `main`, Mondays on `main`, by hand | `changes` classifies changed files, then runs `fmt`, `clippy` (workspace, Linux), `clippy-windows` (workspace, Windows), `clippy-android` (`aarch64-linux-android`), `android-host` (Kotlin + R8 with cached Gradle) and `workflows` (`actionlint` + `zizmor`) in parallel, skipping untouched areas on PRs. `check` requires all of them. `deny` runs `cargo deny check` (advisories, licenses, bans, sources) without blocking merges. `prune-caches` keeps the cache footprint under 10 GiB on `main`. |
 | PR Title (`pr-title.yml`) | PR opened, edited, synchronized or reopened | Checks that the PR title follows Conventional Commits. |
 | Site (`site.yml`) | A PR or a push to `main` that changes `site/`, `.github/deploy/` or the workflow | Checks the pages; on `main`, deploys `site/` to Cloudflare Pages and checks the deployed page. |
 | Release (`release.yml`), run "Release YY.M.N" | `gh workflow run release.yml` on `main`, or a pushed tag `YY.M.N` | `notes`, then `linux`, `windows`, `macos` and `android` side by side, then `publish` (signs, publishes, attests provenance, announces, commits) and `prune-caches` ([Releasing](release.md)). |
@@ -94,7 +94,7 @@ safe too, but rebuilds every app.
 
 ## Caches
 
-- CI restores two Rust caches (`shared-key: ci` for workspace `clippy` and `shared-key: ci-android`
+- CI restores three Rust caches (`shared-key: ci` for workspace `clippy`, `ci-windows` for `clippy-windows` and `ci-android`
   for `clippy-android`), saved only by runs on `main`. PRs read them.
 - Linux desktop jobs (`clippy` in CI, `linux` in Release) cache their apt packages with
   `cache-apt-pkgs-action`. `clippy-android` needs no desktop apt packages.
