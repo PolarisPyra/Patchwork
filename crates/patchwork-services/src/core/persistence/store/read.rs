@@ -125,10 +125,8 @@ impl Store {
 #[test]
 fn outputs_follow_open_chats_without_losing_changes() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    {
-        let store = Store::open(dir.path())?;
-        store.lock().conn.execute_batch(
-            r#"
+    Store::open(dir.path())?.lock().conn.execute_batch(
+        r#"
             INSERT INTO chats (id,title,agent,created_at,position,access_mode) VALUES
             ('a','First','codex',1,0,'supervised'),('b','Second','codex',2,1,'supervised');
             INSERT INTO messages (id,chat_id,position,role,text,created_at,status,tools,plan,files)
@@ -136,8 +134,7 @@ fn outputs_follow_open_chats_without_losing_changes() -> Result<(), Box<dyn std:
             '[{"id":"call","name":"test","summary":"example","status":"done"}]','[]','[]');
             INSERT INTO tool_outputs (message_id,tool_id,output) VALUES ('m','call','saved');
         "#,
-        )?;
-    }
+    )?;
     let store = Store::open(dir.path())?;
     store.update_chat_metadata("a", |chat| chat.unread = true)?;
     let (cold, loaded) = store.chat_as_held("a").unwrap();
@@ -180,9 +177,7 @@ fn outputs_follow_open_chats_without_losing_changes() -> Result<(), Box<dyn std:
 #[test]
 fn visiting_thirty_chats_releases_previous_outputs() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    {
-        let store = Store::open(dir.path())?;
-        store.lock().conn.execute_batch(r#"
+    Store::open(dir.path())?.lock().conn.execute_batch(r#"
             WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<30)
             INSERT INTO chats (id,title,agent,created_at,position,access_mode)
             SELECT 'c'||i,'Chat','codex',1,i,'supervised' FROM seq;
@@ -192,7 +187,6 @@ fn visiting_thirty_chats_releases_previous_outputs() -> Result<(), Box<dyn std::
             INSERT INTO tool_outputs (message_id,tool_id,output)
             SELECT id,'call',hex(zeroblob(16384)) FROM messages;
         "#)?;
-    }
     let store = Store::open(dir.path())?;
     for i in 1..=30 {
         let id = format!("c{i}");
@@ -218,15 +212,13 @@ fn visiting_thirty_chats_releases_previous_outputs() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// Run each path in a fresh test process, setting COMPARE_FULL_CHAT only for the old path.
+/// Run each path in a fresh test process, setting `COMPARE_FULL_CHAT` only for the old path.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "allocates a 90 MiB database to measure time and RSS"]
 fn measure_metadata_cost() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    {
-        let store = Store::open(dir.path())?;
-        store.lock().conn.execute_batch(r#"
+    Store::open(dir.path())?.lock().conn.execute_batch(r#"
             WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<30)
             INSERT INTO chats (id,title,agent,created_at,position,access_mode)
             SELECT 'c'||i,'Chat','codex',1,i,'supervised' FROM seq;
@@ -237,7 +229,6 @@ fn measure_metadata_cost() -> Result<(), Box<dyn std::error::Error>> {
             INSERT INTO tool_outputs (message_id,tool_id,output)
             SELECT id,'call',hex(zeroblob(16384)) FROM messages;
         "#)?;
-    }
     let store = Store::open(dir.path())?;
 
     let legacy = std::env::var_os("COMPARE_FULL_CHAT").is_some();
