@@ -38,7 +38,9 @@ pub(super) fn parse_option(label: &str, explicit_description: Option<&str>) -> P
 
 fn strip_recommended_prefix(s: &str) -> (bool, &str) {
     const TAG: &str = "(recommended)";
-    if s.len() >= TAG.len() && s[..TAG.len()].eq_ignore_ascii_case(TAG) {
+    if s.get(..TAG.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(TAG))
+    {
         let rest = s[TAG.len()..].trim_start();
         if !rest.is_empty() {
             return (true, rest);
@@ -80,7 +82,7 @@ pub(super) fn summarize_values(values: &[String]) -> String {
 pub(super) fn parse_choices(text: &str) -> Option<Vec<String>> {
     let start = text.rfind("```choices")?;
     let body = text[start + "```choices".len()..]
-        .trim_start_matches([' ', '\t'])
+        .trim_start_matches([' ', '\t', '\r'])
         .strip_prefix('\n')?;
     let end = body.find("\n```")?;
     let parsed: Vec<serde_json::Value> = serde_json::from_str(&body[..end]).ok()?;
@@ -91,4 +93,18 @@ pub(super) fn parse_choices(text: &str) -> Option<Vec<String>> {
         .take(MAX_CHOICES)
         .collect();
     (!options.is_empty()).then_some(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_and_fallback_choices() {
+        let options =
+            parse_choices("Choose one?\r\n```choices\r\n[\"123456789012界\",\"B\"]\r\n```")
+                .expect("choices");
+        assert_eq!(parse_option(&options[0], None).title, "123456789012界");
+        assert!(parse_option("(Recommended) A", None).recommended);
+    }
 }

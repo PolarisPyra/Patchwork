@@ -19,4 +19,4 @@ pub mod turn_contents;
 pub mod turns;
 pub mod usage;
 
-pub use attachments::{attachment_chip, preview_image};
+pub use attachments::{ImagePreview, attachment_chip, on_preview, preview_image};

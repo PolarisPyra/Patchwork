@@ -115,6 +115,9 @@ impl Canvas {
     pub(super) fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = *theme(cx);
         let active = self.active_tab();
+        if active == CanvasTab::Browser {
+            return self.browser_view(window, cx);
+        }
         let Some(path) = self.path.clone() else {
             return centered(div())
                 .child(empty_state("No file selected", &t))
@@ -320,6 +323,9 @@ impl Canvas {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         self.path.as_ref()?;
+        if self.active_tab() == CanvasTab::Browser {
+            return None;
+        }
         // A commit's changes, or a branch's, are not the file's to stage or reject.
         if (self.revision.is_some() || self.since.is_some()) && self.active_tab() == CanvasTab::Diff
         {

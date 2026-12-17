@@ -33,6 +33,7 @@ impl Default for BuiltinRegistry {
                 Box::new(ChatTools),
                 Box::new(BoardTools),
                 Box::new(DelegateTools),
+                Box::new(crate::core::agent_tools::AgentTools),
             ],
         }
     }
@@ -78,6 +79,7 @@ pub(crate) fn is_own_tool(tool: &str) -> bool {
         || board::is_tool(tool)
         || matches!(tool, chats::delegate::TOOL | chats::delegate::RESULT)
         || orchestration::capabilities::has_tool(tool)
+        || crate::core::agent_tools::is_tool(tool)
 }
 
 struct VaultTools;

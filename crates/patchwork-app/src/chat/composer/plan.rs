@@ -1,5 +1,4 @@
-//! The workspace row's tasks button: how far the turn's plan has got, and a popover with its
-//! steps.
+//! The workspace row toggles the task list below it inside the composer.
 //!
 //! The plan belongs to the turn, not to one reply. A turn the app's closing cut off keeps its
 //! plan while it waits to be resumed, and the replies that resume it show it until the agent
@@ -9,9 +8,8 @@ use std::time::Duration;
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::popover::Popover;
 use gpui::component::scroll::ScrollableElement as _;
-use gpui::{Anchor, AnyElement, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
@@ -22,17 +20,11 @@ use super::draft::Composer;
 
 /// How long a finished plan stays before it folds away.
 const FOLD_MS: u64 = 1200;
-/// The popover's width.
-const POPOVER_W: f32 = 420.;
-/// The popover's greatest height; more steps than fit scroll inside it.
-const POPOVER_MAX_H: f32 = 360.;
-/// The space between the button and the popover above it.
-const GAP: f32 = 8.;
 
 /// The tasks button's own state, kept on the composer.
 #[derive(Debug, Default)]
 pub(crate) struct PlanState {
-    /// The popover is open.
+    /// The user expanded the checklist.
     open: bool,
     /// The reply whose plan the button shows.
     shown: Option<String>,
@@ -132,17 +124,17 @@ impl Composer {
         steps
     }
 
-    /// The tasks button and its popover, while the turn has a plan.
-    pub(super) fn plan_chip(
+    /// The tasks button and inline checklist, while the turn has a plan.
+    pub(super) fn plan_parts(
         &mut self,
         plan: Option<TurnPlan>,
         t: &Theme,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
         let steps = self.plan_steps(plan, cx);
         if steps.is_empty() {
             self.plan.open = false;
-            return None;
+            return (None, None);
         }
         let pinned = AppState::get(cx).settings.keep_tasks_open;
         let open = self.plan.open || pinned;
@@ -167,28 +159,14 @@ impl Composer {
                     .child(icon(IconName::ListChecks, 13.).flex_none())
                     .child(format!("{done}/{}", steps.len())),
             );
-        let body = open.then(|| plan_body(&steps, t));
-        let composer = cx.entity().downgrade();
-        Some(
-            Popover::new("plan-popover")
-                .anchor(Anchor::BottomRight)
-                .offset(px(GAP))
-                .open(open)
-                .overlay_closable(!pinned)
-                .on_open_change(move |&open, _, cx| {
-                    _ = composer.update(cx, |c, cx| {
-                        c.plan.open = open;
-                        cx.notify();
-                    });
-                })
-                .trigger(button)
-                .w(px(POPOVER_W))
-                .p_0()
-                .overflow_hidden()
-                .text_color(t.text)
-                .children(body)
-                .into_any_element(),
-        )
+        let button = button.when(!pinned, |button| {
+            button.on_click(cx.listener(|this, _, _, cx| {
+                this.plan.open = !this.plan.open;
+                cx.notify();
+            }))
+        });
+        let body = open.then(|| plan_body(&steps, t).into_any_element());
+        (Some(button.into_any_element()), body)
     }
 }
 
@@ -220,7 +198,9 @@ fn plan_body(steps: &[PlanStep], t: &Theme) -> impl IntoElement + use<> {
         .gap_1p5()
         .px_3()
         .py_2p5()
-        .max_h(px(POPOVER_MAX_H))
+        .w_full()
+        .max_h_48()
+        .text_color(t.text)
         .overflow_y_scrollbar()
         .text_size(px(fs_sm()))
         .children(steps.iter().enumerate().map(|(i, step)| {

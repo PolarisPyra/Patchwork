@@ -25,6 +25,10 @@ use crate::dock::{Dock, DockEvent, DockPanel, DockTab, keep_height, kept_height}
 const DETAILS_WIDTH_KEY: &str = "patchwork-details-width";
 /// The narrowest the details start at, before the user has resized them.
 const DETAILS_DEFAULT_MIN: f32 = 420.;
+/// The narrowest the chat is drawn beside the details; a wider kept width gives way to it.
+const CHAT_MIN: f32 = 360.;
+/// The narrowest the details are drawn, even when that leaves the chat less than [`CHAT_MIN`].
+const DETAILS_LEAST: f32 = 280.;
 /// How long the sizes hold still before they are kept.
 const KEEP_SIZES_AFTER: Duration = Duration::from_millis(500);
 
@@ -39,6 +43,9 @@ pub(crate) struct ChatDock {
     stale: bool,
     /// The bottom dock's height and the right dock's width as last kept.
     kept: (Pixels, Pixels),
+    /// The narrower width the details are drawn at while the window is too narrow for the kept
+    /// one beside the chat. It is never kept, so the kept width comes back as the window widens.
+    fitted: Option<Pixels>,
     keep: Option<Task<()>>,
 }
 
@@ -85,6 +92,9 @@ impl ChatDock {
             area.toggle_dock(DockPlacement::Right, window, cx);
             // The details close when there is nothing to show, not by a drag of their edge.
             area.set_dock_collapsible(DockPlacement::Right, false, window, cx);
+            // A drag of their edge leaves the chat its room too.
+            let least = area.center_min_size();
+            area.set_center_min_size(gpui::size(px(CHAT_MIN), least.height), cx);
         });
         cx.subscribe_in(&area, window, |this, _, e: &kit::DockEvent, _, cx| {
             if matches!(e, kit::DockEvent::LayoutChanged) {
@@ -115,6 +125,7 @@ impl ChatDock {
             panels,
             stale: false,
             kept,
+            fitted: None,
             keep: None,
         }
     }
@@ -127,6 +138,12 @@ fn details_width(core: &Core, sidebar_width: f32, window: &Window) -> Pixels {
         f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W - sidebar_width;
     px(kept_width(core.state(DETAILS_WIDTH_KEY).as_deref())
         .unwrap_or_else(|| (body * 0.46).max(DETAILS_DEFAULT_MIN)))
+}
+
+/// The widest the details are drawn in an area `room` wide: what leaves the chat [`CHAT_MIN`],
+/// but never under [`DETAILS_LEAST`].
+fn details_most(room: f32) -> f32 {
+    (room - CHAT_MIN).max(DETAILS_LEAST)
 }
 
 /// A kept width, when one usable was kept.
@@ -343,6 +360,33 @@ impl Workspace {
         });
     }
 
+    /// Draws the details at their kept width when the chat keeps its room beside them, else as
+    /// wide as leaves the chat that room. Run each frame, so a narrower window or a width kept
+    /// on a wider screen never covers the chat.
+    pub(super) fn fit_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let area = self.chat_dock.area.read(cx);
+        let room = f32::from(area.bounds().size.width);
+        let Some(current) = area.dock_size(DockPlacement::Right) else {
+            return;
+        };
+        if room <= 0. {
+            return;
+        }
+        let wish = self.chat_dock.kept.1;
+        let target = wish.min(px(details_most(room)));
+        // Shrink what is too wide, and give back what was shrunk once there is room again. A
+        // width the user dragged to is theirs and is left alone.
+        let shrink = current > target;
+        let regrow = self.chat_dock.fitted == Some(current) && current != target;
+        if !shrink && !regrow {
+            return;
+        }
+        self.chat_dock.fitted = (target < wish).then_some(target);
+        self.chat_dock.area.update(cx, |area, cx| {
+            area.set_dock_size(DockPlacement::Right, target, window, cx);
+        });
+    }
+
     /// Keeps the docks' sizes once they hold still, as a drag of an edge changes them on every
     /// move.
     fn keep_dock_sizes_later(&mut self, cx: &mut Context<Self>) {
@@ -364,6 +408,13 @@ impl Workspace {
         if height != kept_height {
             keep_height(&self.core, f32::from(height));
         }
+        // A width drawn only to fit the window is not the user's, so it is not kept.
+        let width = if self.chat_dock.fitted == Some(width) {
+            kept_width
+        } else {
+            self.chat_dock.fitted = None;
+            width
+        };
         if width != kept_width {
             let width = f32::from(width).round().to_string();
             if let Err(e) = self.core.set_state(DETAILS_WIDTH_KEY, &width) {
@@ -371,5 +422,18 @@ impl Workspace {
             }
         }
         self.chat_dock.kept = (height, width);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chat_keeps_its_room_beside_the_details() {
+        // A width kept on a wide screen gives way in a narrower window.
+        assert_eq!(details_most(1303.), 1303. - CHAT_MIN);
+        // A window too narrow for both still shows the details at their least.
+        assert_eq!(details_most(500.), DETAILS_LEAST);
     }
 }

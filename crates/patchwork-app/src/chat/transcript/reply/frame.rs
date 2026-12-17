@@ -22,7 +22,7 @@ use patchwork_ui::icons::icon;
 use crate::chat::window::{ReplyNotice};
 use patchwork_ui::chat::{
     turn_contents::FoldSummary, turn_contents::fold_head_of, turn_contents::fold_layout_of,
-    turn_contents::steps_of,
+    turn_contents::local_url, turn_contents::steps_of,
 };
 use super::{approvals, changed_files, checks, review};
 use crate::chat::above_composer::interrupted_reply;
@@ -484,17 +484,26 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
         .chat
         .as_ref()
         .and_then(|chat| w.core.room_author(chat, &m.id));
+    // A dev server a shell command started, offered on the head line while the steps that
+    // show it are folded away.
+    let preview = (!streaming && !open)
+        .then(|| m.tools.iter().rev().find_map(local_url))
+        .flatten()
+        .map(|url| super::steps::preview_link(&m.id, url, t, cx));
     let head_box = |row: AnyElement| {
         div()
             // A row, so the fold's button takes its words' width and starts where "Working for"
             // did, not stretched across with its words in the middle.
             .flex()
+            .items_center()
+            .gap_3()
             .mb_1p5()
             .border_b_1()
             .border_color(t.border)
             .pt_1()
             .pb_2()
             .child(row)
+            .children(preview.map(|link| div().flex_1().min_w_0().flex().justify_end().child(link)))
     };
     if streaming {
         head_box(

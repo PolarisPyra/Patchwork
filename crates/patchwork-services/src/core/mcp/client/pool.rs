@@ -282,6 +282,8 @@ struct Tool {
     description: String,
     schema: Value,
     read_only: bool,
+    /// The `ui://` resource holding the tool's app view, when it has one.
+    ui: Option<String>,
 }
 
 pub(crate) struct Conn {
@@ -352,6 +354,7 @@ impl Conn {
                     description: t["description"].as_str().unwrap_or_default().into(),
                     schema,
                     read_only: t["annotations"]["readOnlyHint"] == true,
+                    ui: crate::core::mcp::bridge::apps::template_uri(&t["_meta"]).map(String::from),
                 });
             }
             cursor = page["nextCursor"].as_str().map(String::from);
@@ -370,6 +373,14 @@ impl Conn {
                 description: t.description.clone(),
             })
             .collect()
+    }
+
+    /// The resource holding the app view of the tool `name`, when it has one.
+    pub(crate) fn ui_template(&self, name: &str) -> Option<&str> {
+        self.tools
+            .iter()
+            .find(|t| t.name == name)
+            .and_then(|t| t.ui.as_deref())
     }
 
     pub(super) fn alive(&self) -> bool {

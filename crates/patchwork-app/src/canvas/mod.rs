@@ -14,6 +14,7 @@ pub(crate) struct Layout(pub DiffMode);
 impl gpui::Global for Layout {}
 
 mod body;
+mod browser;
 mod conflicts;
 mod diff;
 mod file_actions;

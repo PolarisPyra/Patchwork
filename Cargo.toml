@@ -15,6 +15,7 @@ members = [
   "crates/patchwork-client",
   "crates/patchwork-socket",
   "crates/patchwork-storage",
+  "crates/patchwork-webview",
 ]
 # A bare `cargo run` or `cargo build` is for the app.
 default-members = ["apps/desktop"]
@@ -44,6 +45,7 @@ patchwork-runtime = { path = "crates/patchwork-runtime" }
 patchwork-storage = { path = "crates/patchwork-storage" }
 patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
+patchwork-webview = { path = "crates/patchwork-webview" }
 patchwork-ui = { path = "crates/patchwork-ui", default-features = false }
 
 android_logger = { version = "0.15", default-features = false }
@@ -51,10 +53,13 @@ anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
 base64 = { version = "0.22", default-features = false }
+block2 = "0.6"
 bzip2 = "0.6"
 chacha20poly1305 = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false }
+cursor-icon = "1"
 dirs = { version = "6", default-features = false }
+dispatch2 = { version = "0.3", default-features = false }
 embed-resource = { version = "3", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
@@ -71,6 +76,7 @@ keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
 lru = { version = "0.18", default-features = false }
+memmap2 = "0.9"
 mimalloc = { version = "0.1", default-features = false }
 mio = { version = "1", default-features = false }
 miniz_oxide = { version = "0.8", default-features = false }
@@ -80,9 +86,14 @@ nix = { version = "0.31", default-features = false }
 oo7 = { version = "0.6", default-features = false }
 nnnoiseless = { version = "0.5.2", default-features = false }
 notify = { version = "8", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-foundation = { version = "0.3", default-features = false }
+objc2-web-kit = { version = "0.3", default-features = false }
 portable-pty = { version = "0.9", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 qrcodegen = { version = "1.8", default-features = false }
+raw-window-handle = "0.6"
 regex = { version = "1", default-features = false }
 resvg = { version = "0.46", default-features = false }
 region = { version = "3", default-features = false }
@@ -90,11 +101,13 @@ rodio = { version = "0.22", default-features = false }
 rqrr = { version = "0.11", default-features = false }
 rusqlite = { version = "0.41", default-features = false }
 rust-embed = { version = "8", default-features = false }
+rustix = { version = "1", default-features = false }
 serde = { version = "1.0", default-features = false }
 serde_json = { version = "1.0", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 sherpa-onnx = "1.13.8"
 similar = { version = "2", default-features = false }
+smithay = { version = "0.7", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
@@ -113,8 +126,15 @@ ureq = { version = "3", default-features = false }
 url = { version = "2", default-features = false }
 uuid = { version = "1", default-features = false }
 vt100 = { version = "0.16", default-features = false }
+wayland-backend = { version = "0.3", default-features = false }
+wayland-client = { version = "0.31", default-features = false }
+wayland-protocols = { version = "0.32", default-features = false }
+webview2-com = "0.39"
 win32job = { version = "2", default-features = false }
+# The release gpui builds, as the window hands its surfaces over as types of it.
+windows = { version = "0.62", default-features = false }
 winreg = { version = "0.56", default-features = false }
+x11rb = { version = "0.13", default-features = false }
 zbus = { version = "5", default-features = false }
 zeroize = { version = "1", default-features = false }
 zip = { version = "9", default-features = false }

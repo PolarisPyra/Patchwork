@@ -361,6 +361,14 @@ enum Content {
     Shell(Task<Result<Arc<Core>, patchwork_services::core::Error>>),
 }
 
+/// Lets browsers show their pages in `window`.
+#[expect(unsafe_code, reason = "shares the window system's connection")]
+fn share_window(window: &gpui::Window) {
+    // SAFETY: gpui keeps its connection for as long as the app runs, and quitting ends every
+    // browser before it lets go of it.
+    unsafe { patchwork_webview::connect(window) };
+}
+
 /// The kit's root with the workspace in it, once the data and fonts have loaded.
 fn open_workspace(
     core: &Arc<Core>,
@@ -553,6 +561,8 @@ pub fn run() -> i32 {
             },
             move |window, cx| {
                 mark(Event::Window);
+                // Browsers the agent starts from here on can be shown in the window.
+                share_window(window);
                 // Poll once. If startup is still pending, keep the same task alive
                 // and mount the workspace as soon as the window and data are ready.
                 let content = match (&mut loaded).now_or_never() {
@@ -635,6 +645,13 @@ pub fn run() -> i32 {
                         } else {
                             window.on_next_frame(|_, cx| prewarm_fonts(cx));
                         }
+                    });
+                });
+                patchwork_ui::chat::on_preview(cx, move |preview, cx| {
+                    cx.defer(move |cx| {
+                        let _ = with_workspace(window, cx, |workspace, _, cx| {
+                            workspace.dialogs_mut(cx, |dialogs| dialogs.preview = preview);
+                        });
                     });
                 });
                 // A click on a file a reply links opens it in the file panel. The click lands while the

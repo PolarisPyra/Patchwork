@@ -33,6 +33,8 @@ pub struct TurnLaunch<'a> {
     pub(crate) root: &'a str,
     pub(crate) dispatcher: bool,
     pub(crate) point: Option<&'a ResumePoint>,
+    /// The chat's agent asked for fast mode with `set_session_fast_mode`.
+    pub(crate) fast: bool,
 }
 
 /// One agent CLI, behind the interface every turn uses.
@@ -68,7 +70,13 @@ pub trait AgentProvider: Send + Sync + Debug {
 
     /// The instructions the turn's spec carries, given the skills a skill-less agent is told of.
     fn instructions(&self, settings: &Settings, _skills: &[Skill]) -> Option<String> {
-        crate::core::orchestration::system_prompt(settings, self.kind()).map(str::to_string)
+        let preview = crate::core::orchestration::PREVIEW_INSTRUCTIONS;
+        Some(
+            match crate::core::orchestration::system_prompt(settings, self.kind()) {
+                Some(prompt) => format!("{preview}\n\n{prompt}"),
+                None => preview.to_string(),
+            },
+        )
     }
 
     /// Clears a goal of the agent's own that session `session_id` would restore.
@@ -258,4 +266,30 @@ impl ProviderKind for AgentKind {
 /// Every provider, in [`DISPLAY_ORDER`].
 pub fn providers() -> impl Iterator<Item = &'static dyn AgentProvider> {
     DISPLAY_ORDER.into_iter().map(ProviderKind::provider)
+}
+
+#[cfg(test)]
+mod preview_instruction_tests {
+    use super::{AgentKind, DISPLAY_ORDER, ProviderKind};
+    use crate::core::orchestration::{PREVIEW_INSTRUCTIONS, agent_instructions};
+    use crate::core::settings::Settings;
+
+    /// Every agent Patchwork may instruct is told to show websites with `preview_start`.
+    #[test]
+    fn every_instructed_agent_is_told_about_previews() {
+        let settings = Settings::default();
+        for kind in DISPLAY_ORDER {
+            let text = match kind {
+                // Claude takes its instructions as launch arguments, built from these.
+                AgentKind::Claude => Some(agent_instructions(&settings, kind)),
+                // Google's terms for Antigravity do not allow changing its instructions.
+                AgentKind::Antigravity => continue,
+                _ => kind.provider().instructions(&settings, &[]),
+            };
+            assert!(
+                text.is_some_and(|t| t.contains(PREVIEW_INSTRUCTIONS)),
+                "{kind:?} is not told about previews"
+            );
+        }
+    }
 }

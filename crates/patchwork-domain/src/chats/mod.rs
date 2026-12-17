@@ -3,6 +3,7 @@
 mod chat;
 mod messages;
 mod standing;
+mod tool_card;
 
 #[doc(inline)]
 pub use chat::{
@@ -19,3 +20,7 @@ pub use messages::{
 };
 #[doc(inline)]
 pub use standing::{Ask, AskKind, ChatStatus, Standing, asks};
+#[doc(inline)]
+pub use tool_card::{
+    APP_VIEW, CARD_KEY, CARD_TOOLS, CardAction, CardKind, CardRow, ToolCard, app_view, shows_card,
+};

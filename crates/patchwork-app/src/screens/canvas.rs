@@ -36,6 +36,11 @@ impl CanvasHost for Host {
             .find(|c| c.path == path)
             .cloned()
     }
+
+    fn chat_id(&self, cx: &App) -> Option<String> {
+        let workspace = self.0.upgrade()?;
+        workspace.read(cx).chat.as_ref().map(|chat| chat.id.clone())
+    }
 }
 
 impl Workspace {
@@ -169,6 +174,42 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens the canvas on its Browser tab, the open chat's browser, at `url` when one is given.
+    /// A page already there is shown as it is, not loaded again.
+    pub fn open_browser(
+        &mut self,
+        url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.canvas_key(cx) else {
+            return;
+        };
+        if let Some(canvas) = self
+            .canvas
+            .as_ref()
+            .filter(|canvas| canvas.read(cx).project_id == id)
+        {
+            canvas.update(cx, |canvas, cx| canvas.show_browser(url, cx));
+            cx.notify();
+            return;
+        }
+        let root = match self.project(cx) {
+            Some(project) => self.chat_folder().unwrap_or_else(|| project.path.clone()),
+            None => self.scratch_folder().unwrap_or_default(),
+        };
+        let host: Rc<dyn CanvasHost> = Rc::new(Host(cx.entity().downgrade()));
+        let canvas = cx.new(|cx| {
+            let mut canvas =
+                Canvas::new(host, id, root, None, None, CanvasTab::Browser, window, cx);
+            canvas.browser_url = url;
+            canvas
+        });
+        cx.subscribe(&canvas, Self::on_canvas).detach();
+        self.canvas = Some(canvas);
+        cx.notify();
+    }
+
     /// Does what the canvas asks of the workspace.
     fn on_canvas(&mut self, _: gpui::Entity<Canvas>, event: &CanvasEvent, cx: &mut Context<Self>) {
         match event {
@@ -193,6 +234,15 @@ impl Workspace {
                 let snippet = snippet.clone();
                 self.composer
                     .update(cx, |c, cx| c.put_back(&snippet, Vec::new(), cx));
+            }
+            CanvasEvent::AddPage { text, picture } => {
+                let (text, picture) = (text.clone(), picture.clone());
+                self.composer.update(cx, |c, cx| {
+                    c.put_back(&text, Vec::new(), cx);
+                    if let Some(picture) = picture {
+                        c.attach_paths(&[picture], cx);
+                    }
+                });
             }
         }
     }

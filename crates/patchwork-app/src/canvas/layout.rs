@@ -33,6 +33,11 @@ impl Canvas {
             self.load(cx);
         }
         self.was_streaming = streaming;
+        // The browser is in the window only while its tab is shown.
+        if self.active_tab() != CanvasTab::Browser {
+            self.browser = None;
+            self.browser_events.clear();
+        }
         let header = self.header(&t, cx);
         let tabs = self.tabs(&t, cx);
         let body = self.body(window, cx);
@@ -41,7 +46,11 @@ impl Canvas {
         // The PDF's pages do too, under a scrollbar of their own.
         let scrolls = !matches!(
             self.active_tab(),
-            CanvasTab::Code | CanvasTab::Diff | CanvasTab::Pdf | CanvasTab::Markdown
+            CanvasTab::Code
+                | CanvasTab::Diff
+                | CanvasTab::Pdf
+                | CanvasTab::Markdown
+                | CanvasTab::Browser
         );
         div()
             .id("canvas")
