@@ -701,8 +701,8 @@ pub(crate) fn console(tab: &mut Tab, pattern: &str, clear: bool) -> Result<Strin
 
 /// The requests kept for `tab`, those whose address matches `pattern` when one is given.
 pub(crate) fn network(tab: &mut Tab, pattern: &str, clear: bool) -> Result<String, Error> {
-    sync_events(tab)?;
     use std::fmt::Write as _;
+    sync_events(tab)?;
     let mut output = String::new();
     for (_, request) in &tab.notes.requests {
         if !request.url.contains(pattern) {
@@ -1267,7 +1267,7 @@ mod live_tests {
     use super::cdp::Browser;
     use serde_json::json;
 
-    /// Run in separate processes with and without PATCHWORK_FULL_TEXT to compare peak RSS.
+    /// Run in separate processes with and without `PATCHWORK_FULL_TEXT` to compare peak RSS.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "starts the installed Chromium-family browser"]
