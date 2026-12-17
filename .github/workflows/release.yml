@@ -366,10 +366,23 @@ jobs:
           cargo build --release -p patchwork
           cp target/release/patchwork.exe Patchwork_x64.exe
 
+      # The installer, from packaging/windows/Patchwork.wxs: the same exe, installed for the user
+      # in %LOCALAPPDATA%\Programs\Patchwork with a Start menu entry and an uninstaller. WiX v5,
+      # as v6 and later ask each build to accept the Open Source Maintenance Fee EULA.
+      - name: Build the installer
+        shell: bash
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          wix build packaging/windows/Patchwork.wxs -arch x64 -d Version="$version" \
+            -d Exe=target/release/patchwork.exe -d Icon=assets/logo.ico -o Patchwork_x64.msi
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
-          path: Patchwork_x64.exe
+          path: |
+            Patchwork_x64.exe
+            Patchwork_x64.msi
           if-no-files-found: error
 
   macos:
@@ -653,7 +666,7 @@ jobs:
           [ "$(echo "$helpers" | wc -l)" = 5 ] \
             || { echo "::error::Expected 5 SSH host helpers, found: $helpers"; exit 1; }
           assets='[]'
-          for name in Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD Patchwork_x64.exe Patchwork_aarch64.dmg Patchwork_android.apk; do
+          for name in Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk; do
             sign "$name"
             assets=$(jq -c --arg name "$name" \
               --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$name" \
@@ -726,6 +739,7 @@ jobs:
             release/Patchwork_x86_64.flatpak
             release/PKGBUILD
             release/Patchwork_x64.exe
+            release/Patchwork_x64.msi
             release/Patchwork_aarch64.dmg
             release/Patchwork_android.apk
             release/patchwork-remote-linux-x86_64

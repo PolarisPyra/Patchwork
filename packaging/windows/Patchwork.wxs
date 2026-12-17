@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The Windows installer: Patchwork.exe in %LOCALAPPDATA%\Programs\Patchwork, a Start menu entry,
+  and an entry in Settings > Apps that uninstalls it. It installs for the current user only, so it
+  asks for no administrator rights, and the app's own updater can still replace the exe in place.
+
+  The release workflow builds it with WiX v5:
+
+    wix build packaging/windows/Patchwork.wxs -arch x64 -d Version=<YY.M.N>
+      -d Exe=target/release/patchwork.exe -d Icon=assets/logo.ico -o Patchwork_x64.msi
+
+  Installing a newer MSI over an older one replaces it; an older one over a newer one is refused.
+  The UpgradeCode ties every version together, so it never changes.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Patchwork"
+    Manufacturer="Patchwork"
+    Version="$(var.Version)"
+    UpgradeCode="718E9091-A770-400F-A128-6BC99061AFBF"
+    Scope="perUser"
+    Compressed="yes">
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of Patchwork is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="Patchwork.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Patchwork.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/PolarisPyra/Patchwork" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Patchwork" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!-- Files in the user's profile are kept track of by a registry value of the user's own. The
+         exe and that value share a component, so it needs a GUID of its own, which never changes. -->
+    <Component Id="App" Directory="INSTALLFOLDER" Guid="7BB72C12-6BC0-4551-9FEB-04B0471C25B9">
+      <File Id="PatchworkExe" Name="Patchwork.exe" Source="$(var.Exe)" />
+      <RegistryValue
+        Root="HKCU" Key="Software\Patchwork" Name="InstallFolder"
+        Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <!-- The exe an update renamed aside, which the next launch would have removed. -->
+      <RemoveFile Id="ReplacedExe" Directory="INSTALLFOLDER" Name="Patchwork.old" On="uninstall" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+    </Component>
+
+    <Component Id="StartMenu" Directory="ProgramMenuFolder">
+      <Shortcut
+        Id="StartMenuShortcut" Name="Patchwork" Target="[#PatchworkExe]"
+        WorkingDirectory="INSTALLFOLDER" Icon="Patchwork.ico" />
+      <RegistryValue
+        Root="HKCU" Key="Software\Patchwork" Name="StartMenuShortcut"
+        Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

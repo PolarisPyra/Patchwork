@@ -24,6 +24,11 @@ pub use embedded::{Display, Listener, Page, Speaker, Target, connect};
 #[cfg(target_os = "macos")]
 pub use embedded::Edit;
 
+#[cfg(target_os = "windows")]
+mod pane;
+#[cfg(target_os = "windows")]
+pub use pane::Pane;
+
 /// The room a page has: its size in logical pixels, and the device pixels to each.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
