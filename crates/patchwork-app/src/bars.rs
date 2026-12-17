@@ -16,7 +16,7 @@ use crate::nav::{Page, View};
 use crate::window::Workspace;
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::IconName;
-use patchwork_services::core::updates::{RELEASES_URL, UpdateState};
+use patchwork_services::core::updates::UpdateState;
 use patchwork_ui::{
     ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_xs, radius, STATUSBAR_H, TOOLBAR_H,
     theme,
@@ -316,7 +316,7 @@ impl Workspace {
                     if ready {
                         crate::updates::restart_to_update(&this.core, window, cx);
                     } else {
-                        cx.open_url(RELEASES_URL);
+                        cx.open_url(this.core.update_download_url());
                     }
                 })),
         )

@@ -19,6 +19,7 @@ Layers 6 and 7 on the desktop: the window, navigation and every screen, and the 
   `sidebar/`, `chat/`, `taskboard/` (the Board), `canvas/`, `dock/`, `source_control/`, `usage/`,
   `settings/`, `onboarding/`, `dialogs/`, `row_menu/`, and `search.rs`, `bars.rs`,
   `machines.rs`, `shortcuts.rs`, `updates.rs`, `title_bar.rs`, `tray.rs`, `background.rs`, `background_picker.rs`.
+- About update channel and downloads: `settings/updates.rs` and `bars.rs`.
 - `crates/patchwork-startup/`: startup timing shared with the renderer.
 
 ## Why this shape
