@@ -66,4 +66,6 @@ The script links the same objects twice. The configured linker produces the ordi
 
 Set `PATCHWORK_FRAME_TRACE=1` for a separate diagnostic run. The workspace reports time building its view tree. The surface renderer reports acquisition, encoding through queue submission, and the host call to present, in microseconds. These CPU wall times exclude display scanout and do not measure GPU completion. View renders and surface draws can occur at different rates. Leave this flag unset for launch benchmarks because it writes to stderr every frame.
 
+The same flag also redraws the whole window on every frame, the worst case, and reports once a second the frames drawn, the median and slowest gap between two, and how many gaps were over 8.3 ms, a 120 Hz frame (`crates/patchwork-app/src/frame_pacing.rs`). On a 144 Hz display a steady run reads `frames=144`; a gap under two refreshes (13.9 ms) is timing jitter, not a dropped frame.
+
 The sidebar creates Usage on first display. The renderer warms solid-border quads and leaves dashed borders and underlines to first use. A mixed batch keeps the complete border shader. Outside rounded groups the opaque depth pass handles solid square rectangles. The blended pass skips batches already covered by that pass and trims consecutive covered rectangles with identical bounds and masks without renumbering instances.

@@ -15,6 +15,7 @@ mod canvas;
 mod chat;
 mod dialogs;
 mod dock;
+mod frame_pacing;
 mod machines;
 mod nav;
 mod onboarding;
@@ -398,6 +399,7 @@ fn open_workspace(
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     mark(Event::Kit);
     let workspace = mount_workspace(Arc::clone(core), resident, window, cx);
+    frame_pacing::trace(window);
     remember_look(look_path, look, window, cx);
     Root::new(workspace, window, cx)
 }
