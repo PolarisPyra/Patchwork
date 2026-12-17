@@ -333,10 +333,16 @@ jobs:
           cd release
           gh release upload nightly --clobber Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg
           gh release upload nightly --clobber latest.json latest.json.minisig
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - run: git push origin HEAD:refs/heads/nightly
+      - name: Advance nightly to the tested source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nightly" --silent; then
+            gh api --method PATCH "$refs/heads/nightly" -f sha="$GITHUB_SHA" -F force=false
+          else
+            gh api --method POST "$refs" -f ref=refs/heads/nightly -f sha="$GITHUB_SHA"
+          fi
 
   windows:
     needs: notes
@@ -825,7 +831,9 @@ jobs:
 
       - name: Advance stable to the latest published source
         if: steps.release.outputs.latest == 'true'
-        run: git -C main push origin "$GITHUB_SHA:refs/heads/stable"
+        run: |
+          git -C main fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C main push origin "$GITHUB_SHA:refs/heads/stable"
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'
