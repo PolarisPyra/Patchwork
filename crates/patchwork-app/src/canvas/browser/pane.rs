@@ -1,4 +1,4 @@
-//! The page in a pane of its own in the window, on Windows.
+//! The page in a pane of its own in the window, on Windows and Linux.
 //!
 //! The browser draws into the pane, which the window places. The mouse over the page reaches the
 //! window, which passes it on.
@@ -62,6 +62,7 @@ impl Shown {
         display.attach(pane.target()?, move || {
             let _ = tell.unbounded_send(Heard::Changed);
         });
+        #[cfg(target_os = "windows")]
         pane.commit();
         Ok(Self {
             display: display.clone(),
@@ -78,7 +79,16 @@ impl Shown {
         drop(self);
     }
 
+    /// Lets the page paste what was copied elsewhere.
+    #[cfg(target_os = "linux")]
+    pub(super) fn offer_copied(&self, cx: &App) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|copied| copied.text()) {
+            self.display.offer(text);
+        }
+    }
+
     /// Puts what the browser changed in the pane on the screen.
+    #[cfg(target_os = "windows")]
     #[expect(
         clippy::unnecessary_wraps,
         reason = "showing another page can fail on other systems"
@@ -120,12 +130,13 @@ impl Frame {
     pub(super) fn place(mut self, page: Bounds<Pixels>, window: &mut Window, _: &mut App) -> Self {
         self.place.set(page);
         let bounds = device_bounds(page, window.scale_factor());
-        self.pane.place(
-            bounds.origin.x.0,
-            bounds.origin.y.0,
-            bounds.size.width.0,
-            bounds.size.height.0,
-        );
+        let (x, y) = (bounds.origin.x.0, bounds.origin.y.0);
+        let (width, height) = (bounds.size.width.0, bounds.size.height.0);
+        #[cfg(target_os = "windows")]
+        self.pane.place(x, y, width, height);
+        // A Wayland pane is placed in logical pixels, so it needs the display's scale.
+        #[cfg(target_os = "linux")]
+        self.pane.place(x, y, width, height, window.scale_factor());
         window.with_global_id("browser-pane".into(), |id, window| {
             window.with_element_state(id, |_: Option<Rc<Drawn>>, _| {
                 ((), Drawn::hold(&self.pane, &self.drawn))

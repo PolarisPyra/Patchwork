@@ -7,11 +7,7 @@
 // Rust guideline compliant 2026-10-09
 
 #[cfg_attr(target_os = "macos", path = "browser/view.rs")]
-#[cfg_attr(target_os = "windows", path = "browser/pane.rs")]
-#[cfg_attr(
-    not(any(target_os = "macos", target_os = "windows")),
-    path = "browser/surface.rs"
-)]
+#[cfg_attr(not(target_os = "macos"), path = "browser/pane.rs")]
 mod shown;
 #[cfg(not(target_os = "macos"))]
 #[path = "browser/input.rs"]

@@ -4,7 +4,7 @@
 //! moves at the display's own refresh rate and never passes through Patchwork's memory.
 //!
 //! On Linux a [`Display`] is a small private Wayland display that exactly one browser draws to.
-//! Its frames go straight to a surface inside Patchwork's window, on Wayland and on X11. It has
+//! Its frames go straight to a [`Pane`] inside Patchwork's window, on Wayland and on X11. It has
 //! room for one window at a time and shows the one in front, so a page's pop-up takes the place of
 //! the page until it closes.
 
@@ -15,7 +15,7 @@ pub use cursor_icon::CursorIcon as Cursor;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Display, Target, connect};
+pub use linux::{Display, Pane, Target, connect};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod embedded;
