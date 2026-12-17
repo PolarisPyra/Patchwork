@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to Patchwork are documented here, for the people who use it.
-Each release adds its notes at the top; see docs/release.md.
+Each release adds its notes at the top; see stages/04_release/references/release.md.
 
 ## [26.12.65] - 2026-12-17
 

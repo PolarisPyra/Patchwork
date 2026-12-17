@@ -10,7 +10,7 @@
   <a href="#download">Download</a> ·
   <a href="https://github.com/PolarisPyra/Patchwork/releases/latest">Latest release</a> ·
   <a href="LICENSE">MIT License</a> ·
-  <a href="docs/README.md">Docs</a> ·
+  <a href="AGENTS.md">Docs</a> ·
   <a href="https://ko-fi.com/polarispyra">Donate</a>
 </p>
 
@@ -111,17 +111,17 @@ that goes away with the chat.
 
 Tasks run right in your project folder. Settings live in `~/.config/patchwork` and app state in
 `~/.local/share/patchwork` (macOS and Windows use their own folders, see
-[Architecture](docs/architecture.md)). API keys, chat app tokens and other secrets are
+[Architecture](map/AGENTS.md)). API keys, chat app tokens and other secrets are
 encrypted in Patchwork's database; the key that opens them is in your system keychain. Set a password in
 Settings, under Vault, and they open only once you enter it after each start; without a
 keychain, Patchwork asks you to set one before it saves a secret. Patchwork gives you a recovery key with the password, for
 the day you lose it, and can lock the secrets by itself when you leave it alone, or when the screen locks or the computer sleeps (Linux). Values it holds
-are replaced with `[REDACTED]` in its logs and in the replies it saves. [Agent CLIs](docs/agent-clis.md) lists every file Patchwork reads from
+are replaced with `[REDACTED]` in its logs and in the replies it saves. [Agent CLIs](_shared/agent-clis.md) lists every file Patchwork reads from
 your agents.
 
 ## Contributing
 
-Bug reports and fixes are welcome. [Development](docs/development.md) covers building from source,
+Bug reports and fixes are welcome. [Development](stages/02_build/references/development.md) covers building from source,
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the rest, and the [changelog](CHANGELOG.md) has every
 release.
 

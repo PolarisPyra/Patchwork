@@ -10,7 +10,7 @@ name: Retry
 #   on Linux, Windows or Android, and a run with one is left alone for a person to read.
 #
 # A run is retried at most twice; GitHub re-runs only its failed jobs and the ones that depend on
-# them, so the other builds are kept and publish runs once the Mac is built. docs/release.md
+# them, so the other builds are kept and publish runs once the Mac is built. stages/04_release/references/release.md
 # explains it.
 
 on:

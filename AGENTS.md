@@ -1,69 +1,56 @@
 # Patchwork
 
-## Git
+A desktop and phone app for running coding agents, written in Rust on GPUI. Agents build it, and
+the repo is laid out for them (ICM): start here, follow one row, and read only what that row names.
+
+## Where things live
+
+| Folder | Holds |
+| --- | --- |
+| `apps/`, `crates/` | The code: the desktop and Android apps and the workspace crates |
+| `assets/`, `packaging/`, `site/` | Icons, fonts and themes; the installers; the website |
+| `map/` | The system map: what each part of the code is, and what a change to it hits |
+| `stages/` | The work, in order: `01_plan`, `02_build`, `03_verify`, `04_release` |
+| `_shared/` | Reference every stage may need: UI rules, agent CLIs, tools, Android, startup |
+| `_templates/` | Blank starters for a plan and a check |
+| `_tools/` | The scripts the stages run |
+
+`CONTEXT.md` shows the pipeline in one screen.
+
+## Route by what just happened
+
+| Situation | Read | Stop when |
+| --- | --- | --- |
+| A new bug, feature or question | `stages/01_plan/CONTEXT.md` | The plan is written |
+| A plan was approved | `stages/02_build/CONTEXT.md` | The change builds |
+| The code changed | `stages/03_verify/CONTEXT.md` | `check.md` says pass |
+| The user asks to push, open a PR or release | `stages/04_release/CONTEXT.md` | The PR or release is up |
+| PRs merged | `stages/04_release/references/git-sync.md` | Local `main` matches `origin/main` |
+| "Where is X?" or "What does a change to X hit?" | `map/AGENTS.md` | The card is found |
+| Anything the user sees will change | `_shared/ui.md`, before writing code | |
+
+## Rules for every task
 
 Run all Git commands from the repository root.
 
 - **Leave changes uncommitted until reviewed.** No commits, branches, worktrees, or pushes unless explicitly asked ("push", "push to git", "release").
-- **Every change reaches `main` through a squash-merged PR.** Branch every PR from fresh `origin/main`, never from another PR's branch or local `main`. One PR per change.- **Avoid destructive Git operations:** `reset --hard`, `checkout -- <file>`, `restore`, `stash`, `clean -f`, force-push, moving or deleting pushed tags, or rewriting pushed history.
+- **Every change reaches `main` through a squash-merged PR.** Branch every PR from fresh `origin/main`, never from another PR's branch or local `main`. One PR per change.
+- **Avoid destructive Git operations:** `reset --hard`, `checkout -- <file>`, `restore`, `stash`, `clean -f`, force-push, moving or deleting pushed tags, or rewriting pushed history.
 - **No AI attribution.** Never add `Co-Authored-By: Claude` or "Generated with" lines to commits or PRs.
 - **Don't watch GitHub Actions runs** unless explicitly asked.
-- **After PRs merge:** Follow [docs/git-sync.md](docs/git-sync.md) to sync local `main`.
+- **One home per fact.** Code is the source of truth. A map card cites it and never restates it; when they disagree, fix the card.
 
-## UI
+## An agent-owned ICM codebase
 
-Strip out generic AI-generated clutter and decorative chrome. Every element must earn its place.
+Agents build and maintain Patchwork, and the repo follows Interpretable Context Methodology (ICM).
+Every change keeps it that way:
 
-### Tokens, Color & Typography
+- Reference goes in a stage's `references/`, or `_shared/` when more than one stage reads it. Never a new `docs/` folder.
+- A reference file stays under 200 lines, a `CONTEXT.md` under 80; split by topic and add a routing row.
+- `CONTEXT.md` and `AGENTS.md` files route and hold no content of their own.
+- A new script goes in `_tools/` with a row in `_tools/CONTEXT.md`.
+- A change that adds, moves or removes a part of the code updates its `map/` card in the same change.
 
-- **Design tokens only.** Never hardcode colors or spacing values. Always use theme and design tokens.
-- **Strict color budget.** Never use more than 2 colors and 3 shades.
-- **Strict type budget.** Use at most 4 type scales and only Regular and Bold font weights.
-- **No cliché AI fonts.** Never use Inter, Instrument Serif, Geist, or monospace for standard UI text.
-- **No em dashes in UI copy.**
+## The one rule
 
-### Layout & Chrome
-
-- **One primary indicator per state.** Never stack multiple active/selected cues on the same element (e.g., do not combine a tinted background, a vertical left accent bar, and a filled checkmark/radio on one row). If a row already has a radio, checkbox, or checkmark, use at most a subtle surface tint; never add a decorative left accent bar.
-- **No gratuitous borders or nested chrome.** Use spacing and surface contrast instead of wrapping sections in `1px` borders or card-in-card containers.
-- **Dividers only between structural regions.** Keep the 1px `t.border` lines the app already draws: the activity bar and Settings nav edges, the title and tab bar bottom edge, panel edges, dialog headers and footers, and the resizable `patchwork_ui::divider()` handles. Don't add new divider lines inside content (lists, sections, cards, menus); separate those with whitespace and alignment.
-- **No pills.** Do not add pill badges or chips for plain metadata; use muted text instead.
-- **No micro text below UI components.** If a label is self-explanatory, do not add helper text or subtitles underneath it.
-- **Motion explains, never decorates.** Animate only to show what changed or where something went: screens, sheets and menus sliding in and out, rows collapsing when removed or archived, selection checks appearing. Keep it short and use the platform's easing. No looping, pulsing, glowing or attention-seeking motion.
-
-### Building blocks
-
-Match what the app already draws. Reuse these before writing anything new, and copy the nearest existing screen when unsure.
-
-- **Colors come from `theme(cx)`** (`patchwork_ui::Theme`), never `hsla(...)` or hex in app code.
-  - Surfaces: `bg_app` for the window and its bars, `bg_panel` for sidebars and panels, `bg_editor` for content, `bg_elevated` for popups and dialogs, `bg_input` for fields.
-  - Rows: `bg_hover` under the pointer and `bg_selected_muted` when picked; task rows use `tree_hover` and `tree_selected`.
-  - Text: `text` for primary text, `text_muted` for secondary text (the default for labels, metadata and resting controls), `text_subtle` for the faintest.
-  - Accent: `accent`, `accent_text` and `bg_accent_soft`, used sparingly. `success`, `warning` and `danger` (with their `_soft` fills) only for those states.
-  - Pages drawn over a backdrop, such as the Board, use `glass(alpha)` and `ink(alpha)` (`glass_over` / `ink_over`) instead of panel colors.
-- **Text sizes come from `fs_xs()` (11), `fs_sm()` (12), `fs_md()` (13, body), `fs_lg()` (15), `fs_xl()` (20) and `fs_xxl()` (28).** They follow the text size in Settings, so never write a raw `px(13.)` for text. Most UI is `fs_sm` and `fs_xs`; `fs_lg` and up are for page titles only. Counts and timers that change in place use `tabular_figures()`.
-- **Fonts:** `font_ui()` for interface text and `font_mono()` only for code, paths and terminals.
-- **Corners:** `radius()` for buttons and fields, `radius_sm()` for small things, `radius_lg()` for cards and dialogs, `radius_xl()` for large surfaces. They follow the scheme's corner setting, so never hardcode a radius.
-- **Spacing:** gpui's scale only (`gap_1`, `gap_1p5`, `gap_2`, `gap_3`, `px_2`, `px_3`, `py_1p5`, `py_2`...). Rows usually use `gap_1p5` or `gap_2`, sections `gap_3` or `gap_4`.
-- **Icons:** `patchwork_ui::icons::icon(IconName::…, size)` from `assets/icons/` (Phosphor). 12 to 14 inline with text, 16 in toolbar buttons, 20 in the activity bar. They take the text color around them; don't color them separately.
-- **Components:**
-  - Buttons: `patchwork_ui::button`, or `action_button` for dialog actions.
-  - Sidebar icons: `activity_button`.
-  - Fields and controls: `select_box`, `switch`, and `segmented` for two to five choices.
-  - Overlays and feedback: `popover_card` / `place_popover` for popovers, `modal_sheet` and `scrim` for sheets, `push_toast` / `undo_toast` for feedback, `text_tooltip` for tooltips. Tooltips sit below the control they describe, never above it; `patchwork_ui::button` places them there, so don't override it.
-  - Settings pages: the controls in `settings/controls` (`token_row`, `switch_row`, `section_heading`, `empty`, `alert`).
-- **Fixed chrome sizes:** `TOOLBAR_H`, `STATUSBAR_H` and `ACTIVITY_BAR_W`; don't change them.
-- **Light and dark:** every change must read correctly in both. Use tokens that already switch with the scheme instead of picking a color for one of them.
-
-### Interaction states
-
-- **Hover changes text, not surfaces.** Buttons, dropdowns, segmented switches and sidebar icons keep their resting background on hover and press; only the text or icon goes to full white (`ink(1.)` / `t.text`). No darkening, and no accent or blue fill when clicked or selected.
-- **Selected is shown by text color alone.** Active items use full text color; inactive ones use muted text. No selected fill on top.
-- **Rounded rectangles, not pills,** for dropdown triggers and buttons, matching the button radius.
-- **Cards and list rows may tint on hover** (`glass(0.85)` to `glass(1.)`); controls may not.
-- **Inputs:** a field's hover and focus fill must read as intentional, never lighter than the surface around it.
-
-### Motion
-
-- **Scrollbars appear only while the user scrolls,** never because content arrived or the view followed new output.
-- **Navigation icons animate individually on click,** as in Settings (`settings/nav_motion.rs`): only the clicked icon moves, for about 0.9s, and never with Reduce motion on.
+Nothing moves to the next stage until the last stage's check passes.

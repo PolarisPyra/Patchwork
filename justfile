@@ -25,11 +25,11 @@ check-crate crate:
 
 # Check formatting, clippy, and the remote helper without Android NDK
 check:
-    ./scripts/check.sh --no-android
+    ./_tools/check.sh --no-android
 
 # Run the full verification suite including Android targets
 check-all:
-    ./scripts/check.sh
+    ./_tools/check.sh
 
 # Check the SSH remote helper binary
 remote-helper:
@@ -41,11 +41,11 @@ build-desktop:
 
 # Build a single native Linux binary under 60 MB without local voice
 build-compact:
-    ./scripts/build-compact.sh
+    ./_tools/build-compact.sh
 
 # Build the Linux AppImage release artifact
 build-appimage:
-    ./scripts/build.sh
+    ./_tools/build.sh
 
 # Audit dependencies against deny.toml
 deny:

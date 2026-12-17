@@ -30,7 +30,7 @@ Because of the root links, look at them through a local server rather than by op
 The header, the footer and its list of pages are repeated in every page. When one changes, change
 it in all of them. A new page also goes in `sitemap.xml` and in each footer. Each page's FAQ is in
 its `<head>` as well, as data for search engines; keep the two the same. What a page says about an
-agent comes from `docs/agent-clis.md`.
+agent comes from `_shared/agent-clis.md`.
 
 ## Deploy to Cloudflare Pages
 

@@ -17,3 +17,6 @@ __pycache__/
 /apps/android/.gradle
 /apps/android/.kotlin
 /apps/android/local.properties
+# Each stage's working files. Only the folders are kept.
+/stages/*/output/*
+!/stages/*/output/.gitkeep
