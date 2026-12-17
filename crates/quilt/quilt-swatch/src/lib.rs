@@ -10,9 +10,7 @@ mod sizes;
 #[doc(inline)]
 pub use in_scheme::{InSchemeElement, in_scheme};
 #[doc(inline)]
-pub use palette::{
-    InScheme, Theme, applied, apply, border_focus, follow, glass_over, ink_over, theme,
-};
+pub use palette::{InScheme, Theme, applied, apply, border_focus, follow, glass_over, ink_over, theme};
 #[doc(inline)]
 pub use sizes::{
     ACTIVITY_BAR_W, FONT_MONO, FONT_UI, RADIUS_LG, STATUSBAR_H, TOOLBAR_H, font_mono, font_ui, fs,
