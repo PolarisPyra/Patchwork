@@ -120,10 +120,10 @@ pub(super) fn pass_on(
             }
             PlatformInput::MouseUp(e) => display.pointer(Pointer::Release(button(e.button))),
             PlatformInput::Scroll(e) => {
-                let (moved, wheel) = match e.delta {
-                    ScrollDelta::Pixels(moved) => (moved, false),
-                    lines @ ScrollDelta::Lines(_) => (lines.pixel_delta(px(LINE_PIXELS)), true),
-                };
+                // Anything but exact pixels is a wheel's notches: lines, or on Linux and macOS
+                // the pages gpui-fast reports too, which `pixel_delta` turns into pixels.
+                let wheel = !matches!(e.delta, ScrollDelta::Pixels(_));
+                let moved = e.delta.pixel_delta(px(LINE_PIXELS));
                 display.pointer(Pointer::Scroll {
                     x: f64::from(f32::from(moved.x)),
                     y: f64::from(f32::from(moved.y)),
