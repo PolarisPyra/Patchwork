@@ -4,8 +4,6 @@
 // Rust guideline compliant 2026-10-09
 
 use std::io::{BufRead, BufReader};
-#[cfg(unix)]
-use std::process::Command;
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
