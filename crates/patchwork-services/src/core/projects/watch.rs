@@ -193,7 +193,8 @@ impl ProjectWatcher {
     }
 
     /// Watches the project at `root` on an SSH host, which has no file events to send here, by
-    /// asking it every few seconds which files git sees changed and when each was written.
+    /// having the host tell which files git sees changed once some are
+    /// ([`crate::core::system::ssh::op::Watch`]).
     ///
     /// # Errors
     ///
@@ -203,33 +204,40 @@ impl ProjectWatcher {
         mut on_change: impl FnMut(Vec<Change>) + Send + 'static,
     ) -> Result<Self, Error> {
         let at = crate::core::system::ssh::split(root).ok_or("Not a remote project")?;
-        let (host, dir) = (at.host.to_string(), at.path.to_string());
+        let mut watch = crate::core::system::ssh::op::Watch::new(at.host, at.path);
         let alive = Arc::new(());
         let weak = Arc::downgrade(&alive);
         std::thread::Builder::new()
             .name("project-poll".into())
             .spawn(move || {
-                let mut last: Option<BTreeMap<String, String>> = None;
+                let mut failures = 0u32;
                 while weak.strong_count() > 0 {
-                    if let Some(now) = remote_state(&host, &dir) {
-                        if let Some(before) = &last {
+                    match watch.changes() {
+                        Ok(paths) => {
+                            failures = 0;
                             let at = Instant::now();
-                            let changed: Vec<Change> = before
-                                .iter()
-                                .filter(|(p, s)| now.get(*p) != Some(*s))
-                                .chain(now.iter().filter(|(p, _)| !before.contains_key(*p)))
-                                .map(|(path, _)| Change {
-                                    path: path.clone(),
-                                    at,
-                                })
+                            let changed: Vec<Change> = paths
+                                .into_iter()
+                                .map(|path| Change { path, at })
                                 .collect();
                             if !changed.is_empty() && weak.strong_count() > 0 {
                                 on_change(changed);
                             }
                         }
-                        last = Some(now);
+                        Err(e) => {
+                            // A host that cannot be reached is asked less often the longer it
+                            // stays so, rather than costing a login attempt every few seconds.
+                            if failures == 0 {
+                                log::info!(error:% = e; "could not ask the host what changed: {{error}}");
+                            }
+                            std::thread::sleep(
+                                POLL_RETRY
+                                    .saturating_mul(2u32.saturating_pow(failures))
+                                    .min(POLL_RETRY_MAX),
+                            );
+                            failures = failures.saturating_add(1);
+                        }
                     }
-                    std::thread::sleep(POLL);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -586,12 +594,7 @@ mod tree {
     }
 }
 
-/// How often a project on an SSH host is asked what changed.
-const POLL: Duration = Duration::from_secs(3);
-
-/// What git sees in the folder `dir` on `host`: each changed or new file with its time and size,
-/// and `.git/HEAD` and `.git/index` with theirs, so commits, staging and checkouts show too.
-/// None when the host cannot be reached.
-fn remote_state(host: &str, dir: &str) -> Option<BTreeMap<String, String>> {
-    crate::core::system::ssh::op::poll(host, dir).ok()
-}
+/// How long a project on an SSH host that could not be asked what changed waits before it is
+/// asked again. It doubles with each failure in a row, up to [`POLL_RETRY_MAX`].
+const POLL_RETRY: Duration = Duration::from_secs(3);
+const POLL_RETRY_MAX: Duration = Duration::from_secs(60);

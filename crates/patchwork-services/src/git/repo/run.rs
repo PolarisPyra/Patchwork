@@ -2,7 +2,7 @@
 
 use crate::platform::Locked;
 use crate::platform::Error;
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
@@ -11,7 +11,42 @@ pub(crate) const NETWORK_LIMIT: Duration = Duration::from_secs(600);
 
 /// How long any other git command may run before it is stopped, so a stuck lock or a hung
 /// filesystem fails the action instead of holding it forever.
-const LOCAL_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const LOCAL_LIMIT: Duration = Duration::from_secs(120);
+
+/// `git` for the folder `root`, before its arguments, as every git command Patchwork runs
+/// starts. It never stops to ask for anything on a terminal, and only one the user started and
+/// waits on asks them to sign in, in the app ([`super::askpass`]).
+pub(crate) fn git_command(root: &str) -> Command {
+    let mut cmd = crate::platform::host_command("git");
+    // Paths past Windows' 260 characters, as a worktree's deep `node_modules` has, work there
+    // too rather than fail with "Filename too long". Git elsewhere has no such limit, and
+    // ignores it.
+    cmd.args(["-c", "core.longpaths=true"])
+        .current_dir(root)
+        // There is no terminal to type a password in, so a push fails instead of waiting.
+        .env("GIT_TERMINAL_PROMPT", "0");
+    super::askpass::offer(&mut cmd, root);
+    cmd
+}
+
+/// Variables that make every git a program starts take paths past Windows' 260 characters too,
+/// for the git an agent runs itself in a worktree with a deep `node_modules`, without writing to
+/// the repository's config or the person's. None elsewhere. A count the environment already
+/// gives is kept, with this setting after its own.
+pub(crate) fn long_paths_env() -> Vec<(String, String)> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let index = std::env::var("GIT_CONFIG_COUNT")
+        .ok()
+        .and_then(|count| count.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    vec![
+        (format!("GIT_CONFIG_KEY_{index}"), "core.longpaths".into()),
+        (format!("GIT_CONFIG_VALUE_{index}"), "true".into()),
+        ("GIT_CONFIG_COUNT".into(), (index + 1).to_string()),
+    ]
+}
 
 /// Runs `git <args>` in `root` and returns its raw output.
 pub(crate) fn git_raw(root: &str, args: &[&str]) -> Result<Output, Error> {
@@ -31,22 +66,20 @@ pub(crate) fn git_output(root: &str, args: &[&str]) -> std::io::Result<Output> {
     loop {
         let trace = super::diagnostics::CommandLog::start(root, args, attempt);
         let result = (|| {
-            let mut cmd = crate::platform::host_command("git");
+            let mut cmd = git_command(root);
             cmd.args(args)
-                .current_dir(root)
                 // Reads such as `git status` would otherwise rewrite the index, which the project
                 // watcher would report as a change.
                 .env("GIT_OPTIONAL_LOCKS", "0")
                 // A file named like a pattern, such as `a[1].txt` or `*.rs`, names only itself.
                 .env("GIT_LITERAL_PATHSPECS", "1")
-                // There is no terminal to type a password in, so a push fails instead of waiting.
-                .env("GIT_TERMINAL_PROMPT", "0")
                 // Git's messages in English, which the checks of its errors read, such as "not a git
                 // repository"; file names keep the user's own character set.
                 .env_remove("LC_ALL")
                 .env("LC_MESSAGES", "C");
-            // One the user started asks in the app for what it needs to sign in.
-            super::askpass::offer(&mut cmd, root);
+            if let Some(out) = crate::platform::ssh::output(&cmd, None, limit(args)) {
+                return out;
+            }
             let cmd = crate::platform::ssh::prepare(cmd).map_err(std::io::Error::other)?;
             output_within(cmd, limit(args), &what)
         })();
@@ -239,6 +272,8 @@ const PLAIN: &[(&[&str], &str)] = &[
             "Permission denied",
             "could not read Username",
             "could not read Password",
+            "unable to get password",
+            "interactivity has been disabled",
         ],
         "The remote refused the sign-in. Check your git credentials or SSH key.",
     ),

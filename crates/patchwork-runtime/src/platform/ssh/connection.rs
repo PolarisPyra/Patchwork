@@ -65,7 +65,7 @@ const CONNECT_TIMEOUT: &str = "ConnectTimeout=10";
 
 /// How often a master asks a quiet host whether it is still there, in seconds. ssh ends the
 /// connection after three unanswered, which ends the commands waiting on it.
-const KEEP_ALIVE: &str = "ServerAliveInterval=10";
+pub(super) const KEEP_ALIVE: &str = "ServerAliveInterval=10";
 
 /// Tells new connections which port the relay listens on, so they tunnel it back.
 pub fn set_relay_port(port: u16) {

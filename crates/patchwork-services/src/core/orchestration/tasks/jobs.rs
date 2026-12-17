@@ -463,7 +463,8 @@ fn bash(
         &shell_file(&from.chat_id),
         keep,
     )?;
-    cmd.envs(core.worktree_env(&from.root));
+    cmd.envs(core.worktree_env(&from.root))
+        .envs(crate::git::long_paths_env());
     let (mut child, range) = contained::spawn(cmd, Stdio::null())
         .map_err(|e| format!("Failed to run the command: {e}"))?;
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {

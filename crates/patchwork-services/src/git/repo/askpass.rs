@@ -3,7 +3,8 @@
 //! A git command the user started names Patchwork's own program as the one git and ssh ask
 //! through. Started that way it passes the question to the running app over the relay, and
 //! prints the answer for git to read. A command nobody watches, such as the fetch on a timer,
-//! names none and fails instead of asking.
+//! names none, nor lets Git Credential Manager open its sign-in window, and fails instead of
+//! asking.
 
 use std::cell::Cell;
 use std::io::{BufRead, BufReader, Write};
@@ -91,9 +92,14 @@ pub(super) fn may_ask(root: &str) -> bool {
     ATTENDED.get() && PROMPTER.get().is_some() && !crate::platform::ssh::is_remote(root)
 }
 
-/// Names Patchwork's program as what git and ssh ask through, for a command that may ask.
+/// Names Patchwork's program as what git and ssh ask through, for a command that may ask, and
+/// keeps any other from asking at all. Called before the command's own arguments.
+///
+/// One the user started, such as a push, may also have Git Credential Manager open its sign-in
+/// window, since that is how it signs in to a host such as GitHub and the user waits on it.
 pub(super) fn offer(cmd: &mut Command, root: &str) {
     if !may_ask(root) {
+        never_ask(cmd);
         return;
     }
     let (Some(relay), Ok(program)) = (
@@ -107,6 +113,20 @@ pub(super) fn offer(cmd: &mut Command, root: &str) {
         .env("SSH_ASKPASS", &program)
         // ssh asks through the program even with no display to show a window on.
         .env("SSH_ASKPASS_REQUIRE", "force");
+}
+
+/// Keeps a git command nobody watches, such as the fetch on a timer, from asking anyone: it
+/// fails instead when it would need to sign in.
+fn never_ask(cmd: &mut Command) {
+    // Git Credential Manager opens its sign-in window when a saved token has expired otherwise.
+    // It reads the setting, and the variable ahead of it.
+    cmd.args(["-c", "credential.interactive=false"])
+        .env("GCM_INTERACTIVE", "never")
+        // Set but empty, so neither git nor ssh starts a helper the user's environment or git
+        // config names to ask, such as one that opens a window.
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never");
 }
 
 /// The kind of answer `prompt` takes, read from how git and ssh word their questions.

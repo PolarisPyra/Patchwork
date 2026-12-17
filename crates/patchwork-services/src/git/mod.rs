@@ -9,6 +9,7 @@ mod hunks;
 mod model;
 
 pub(crate) use repo::diagnostics::CommandLog;
+pub(crate) use repo::{LOCAL_LIMIT, git_command, long_paths_env};
 
 #[doc(inline)]
 pub use conflicts::{conflicts_in, resolve_conflict};

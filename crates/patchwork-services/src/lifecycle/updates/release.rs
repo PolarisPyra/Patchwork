@@ -78,6 +78,9 @@ pub(super) struct Release {
     #[serde(default)]
     withdrawn: Vec<String>,
     assets: Vec<Asset>,
+    /// The SSH host helpers, apart from `assets` so no app takes one for its own update.
+    #[serde(default)]
+    helpers: Vec<Asset>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,13 +108,7 @@ const MAX_MANIFEST: u64 = 1 << 20;
 const MAX_DOWNLOAD: u64 = 2 << 30;
 
 fn is_own_asset(name: &str) -> bool {
-    let kind = if cfg!(windows) {
-        "exe"
-    } else if cfg!(target_os = "macos") {
-        "dmg"
-    } else {
-        "AppImage"
-    };
+    let kind = super::install::asset_kind();
     Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(kind))
@@ -328,19 +325,20 @@ impl Download<'_> {
 /// The most bytes a helper download may have.
 const MAX_HELPER: u64 = 64 << 20;
 
-/// The helper `name` from this version's release, checked against the release key's signature
-/// beside it. Blocks.
+/// The helper `name` from this version's release, checked against the checksum and signature
+/// that release's signed latest.json gives for it. Blocks.
 ///
 /// A copy of Patchwork ships only the helpers for the systems it builds on; the others, such as
-/// the macOS ones on Linux, come from the release the first time a host needs one.
+/// the macOS ones on Linux, come from the release the first time a host needs one. latest.json
+/// holds every file's signature, so the release publishes no `.minisig` beside each file.
 ///
 /// # Errors
 ///
 /// Returns an error when the release has no such file, it cannot be downloaded, or its
-/// signature does not match.
+/// checksum or signature does not match.
 pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
-    let url = format!(
-        "https://github.com/PolarisPyra/Patchwork/releases/download/{}/{name}",
+    let release = format!(
+        "https://github.com/PolarisPyra/Patchwork/releases/download/{}",
         crate::platform::VERSION
     );
     let agent = agent(DOWNLOAD_TIMEOUT);
@@ -355,11 +353,30 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
             .read_to_vec()
             .map_err(|e| format!("Could not download {name}: {e}"))
     };
-    let bytes = fetch(&url, MAX_HELPER)?;
-    let signature = fetch(&format!("{url}.minisig"), MAX_MANIFEST)?;
-    let key = PublicKey::from_base64(SIGNING_KEY).map_err(|e| e.to_string())?;
-    let signature = Signature::decode(&String::from_utf8_lossy(&signature))
+    let manifest = fetch(&format!("{release}/latest.json"), MAX_MANIFEST)?;
+    let signed = fetch(&format!("{release}/latest.json.minisig"), MAX_MANIFEST)?;
+    let described = read_signed(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)?;
+    let asset = described
+        .helpers
+        .iter()
+        .find(|asset| asset.name == name)
+        .ok_or_else(|| format!("The release has no {name}"))?;
+    let signature = asset
+        .signature
+        .as_deref()
+        .ok_or_else(|| format!("The release does not publish {name}'s signature"))?;
+    let signature = Signature::decode(signature)
         .map_err(|e| format!("{name} has an unreadable signature: {e}"))?;
+    let bytes = fetch(&format!("{release}/{name}"), MAX_HELPER)?;
+    if let Some(sha256) = asset
+        .digest
+        .as_deref()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        && !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(sha256)
+    {
+        return Err(format!("{name} does not match its checksum").into());
+    }
+    let key = PublicKey::from_base64(SIGNING_KEY).map_err(|e| e.to_string())?;
     key.verify(&bytes, &signature, false)
         .map_err(|_mismatch| format!("{name} is not signed with Patchwork's release key"))?;
     Ok(bytes)

@@ -508,9 +508,7 @@ fn copy_image(
 }
 
 fn save_image(source: PathBuf, name: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
-    let downloads = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Downloads"))
-        .filter(|dir| dir.is_dir());
+    let downloads = dirs::download_dir().filter(|dir| dir.is_dir());
     let Some(dir) = downloads.or_else(|| source.parent().map(Path::to_path_buf)) else {
         push_toast(
             Toast::error("Couldn't find a folder to save to"),

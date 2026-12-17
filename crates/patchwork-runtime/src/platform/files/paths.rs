@@ -7,10 +7,11 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+/// The user's home folder. On Windows this is the profile folder the system reports, where the
+/// agent CLIs keep their settings, not a `HOME` that Git Bash or MSYS may have set elsewhere.
+#[must_use]
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    ::dirs::home_dir()
 }
 
 /// `path` resolved against the root, with `.` and `..` folded away.

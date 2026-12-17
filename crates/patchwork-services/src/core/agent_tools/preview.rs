@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::process::Command;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -185,6 +187,13 @@ fn kill_group(child: &mut Child) {
                 .status();
         }
     }
+    // The shell's job holds the server it started, which would otherwise keep running and hold
+    // its port.
+    #[cfg(windows)]
+    crate::platform::processes::running::signal_process_group(
+        child.id(),
+        crate::platform::processes::running::SIGKILL,
+    );
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -595,9 +604,11 @@ fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "Start a dev server?",
         &format!("{command}\nin {}", dir.display()),
     )?;
-    let mut shell = crate::platform::command("sh");
+    // The shell agents' commands run in: on Windows, which has no `sh`, Git Bash, PowerShell or
+    // cmd, any of which runs a package script such as `npm run dev`.
+    let mut shell = crate::platform::shell_command(&command)
+        .ok_or_else(|| format!("No shell was found to run {command} in"))?;
     shell
-        .args(["-c", &command])
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -618,8 +629,8 @@ fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         use std::os::unix::process::CommandExt;
         shell.process_group(0)
     };
-    let mut child = shell
-        .spawn()
+    // Tied to Patchwork, so the server ends with its shell when stopped, and with Patchwork.
+    let mut child = crate::platform::processes::tied::spawn(&mut shell)
         .map_err(|e| format!("Could not run {command}: {e}"))?;
     let log = Arc::new(Mutex::new(VecDeque::new()));
     if let Some(out) = child.stdout.take() {

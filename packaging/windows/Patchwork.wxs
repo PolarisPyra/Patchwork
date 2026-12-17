@@ -2,15 +2,20 @@
 <!--
   The Windows installer: Patchwork.exe in %LOCALAPPDATA%\Programs\Patchwork, a Start menu entry,
   and an entry in Settings > Apps that uninstalls it. It installs for the current user only, so it
-  asks for no administrator rights, and the app's own updater can still replace the exe in place.
+  asks for no administrator rights, and the app's own updater can run the next release's MSI
+  without a window.
 
   The release workflow builds it with WiX v5:
 
     wix build packaging/windows/Patchwork.wxs -arch x64 -d Version=<YY.M.N>
       -d Exe=target/release/patchwork.exe -d Icon=assets/logo.ico -o Patchwork_x64.msi
 
-  Installing a newer MSI over an older one replaces it; an older one over a newer one is refused.
-  The UpgradeCode ties every version together, so it never changes.
+  Installing any version over another replaces it, older ones included: the updater goes back to
+  an older release when the running one is withdrawn. The UpgradeCode ties every version
+  together, so it never changes.
+
+  The app tells it was installed by this MSI from the InstallFolder value below, so that value
+  keeps its name and place.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
@@ -21,9 +26,7 @@
     Scope="perUser"
     Compressed="yes">
 
-    <MajorUpgrade
-      AllowSameVersionUpgrades="yes"
-      DowngradeErrorMessage="A newer version of Patchwork is already installed." />
+    <MajorUpgrade AllowDowngrades="yes" />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="Patchwork.ico" SourceFile="$(var.Icon)" />
@@ -45,7 +48,8 @@
       <RegistryValue
         Root="HKCU" Key="Software\Patchwork" Name="InstallFolder"
         Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
-      <!-- The exe an update renamed aside, which the next launch would have removed. -->
+      <!-- The exe an update by older versions of the app renamed aside, which the next launch
+           would have removed. -->
       <RemoveFile Id="ReplacedExe" Directory="INSTALLFOLDER" Name="Patchwork.old" On="uninstall" />
       <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
       <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />

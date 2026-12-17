@@ -428,7 +428,8 @@ impl Runner {
             ))
             .current_dir(&root);
         if !remote {
-            cmd.envs(core.worktree_env(&root));
+            cmd.envs(core.worktree_env(&root))
+                .envs(crate::git::long_paths_env());
         }
         // Another provider's key is not this agent's to read, nor its commands'.
         let vision = spec

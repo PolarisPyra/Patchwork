@@ -6,7 +6,9 @@ use std::process::Stdio;
 
 use crate::platform::Error;
 
-use crate::git::repo::{accept_file, git, has_head, is_untracked, revert_file};
+use crate::git::repo::{
+    LOCAL_LIMIT, accept_file, git, git_command, has_head, is_untracked, revert_file,
+};
 use crate::git::model::HunkAction;
 
 /// A file's part of a diff: its header lines, and each change from its `@@` line on.
@@ -77,8 +79,11 @@ fn apply(top: &str, args: &[&str], patch: &str) -> Result<(), Error> {
     let trace = crate::git::CommandLog::start(top, &logged_args, 1);
     trace.context(&format!("stdin_bytes={}", patch.len()));
     let result: Result<_, Error> = (|| {
-        let mut cmd = crate::platform::host_command("git");
-        cmd.arg("apply").args(args).current_dir(top);
+        let mut cmd = git_command(top);
+        cmd.arg("apply").args(args);
+        if let Some(out) = crate::platform::ssh::output(&cmd, Some(patch.as_bytes()), LOCAL_LIMIT) {
+            return out.map_err(Error::from);
+        }
         let mut child = crate::platform::ssh::prepare(cmd)?
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

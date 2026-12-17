@@ -1,19 +1,21 @@
 //! Puts a checked download in place of the running copy, as each system allows: the AppImage
-//! file on Linux, the exe on Windows, the app bundle on macOS. The running copy keeps going on
-//! the files it opened, and the new one runs from the next start.
+//! file on Linux, the app bundle on macOS, and on Windows the release's MSI over a copy the MSI
+//! installed or the exe over one that runs on its own. The running copy keeps going on the files
+//! it opened, and the new one runs from the next start.
 
 use std::path::{Path, PathBuf};
 
 use crate::platform::Error;
 
 /// Whether this copy can replace itself: a release build that runs from an AppImage, a managed
-/// standalone installation, an app bundle, or the Windows exe.
+/// standalone installation, an app bundle, a Windows MSI installation, or a Windows exe in a
+/// folder the user can write to.
 pub(super) fn can_install() -> bool {
     if cfg!(debug_assertions) {
         return false;
     }
     if cfg!(windows) {
-        true
+        windows_target().is_some()
     } else if cfg!(target_os = "macos") {
         app_bundle().is_some()
     } else {
@@ -21,15 +23,107 @@ pub(super) fn can_install() -> bool {
     }
 }
 
+/// The extension of this system's file among a release's downloads.
+pub(super) fn asset_kind() -> &'static str {
+    if cfg!(windows) {
+        if matches!(windows_target(), Some(WindowsTarget::Msi(_))) {
+            "msi"
+        } else {
+            "exe"
+        }
+    } else if cfg!(target_os = "macos") {
+        "dmg"
+    } else {
+        "AppImage"
+    }
+}
+
 /// The file an update replaces and Patchwork restarts into, where that is not the running
 /// executable as the system reports it.
 pub(crate) fn restart_path() -> Option<PathBuf> {
-    if cfg!(any(windows, target_os = "macos")) {
+    if cfg!(windows) {
+        // An MSI update moves the running exe out of the install folder, so the installed one is
+        // named outright.
+        return match windows_target()? {
+            WindowsTarget::Msi(exe) => Some(exe.clone()),
+            WindowsTarget::Exe => None,
+        };
+    }
+    if cfg!(target_os = "macos") {
         return None;
     }
     linux_target().map(|target| match target {
         LinuxTarget::AppImage(path) | LinuxTarget::Binary(path, _) => path.clone(),
     })
+}
+
+/// How a Windows copy is updated.
+enum WindowsTarget {
+    /// Patchwork's MSI installed this exe, so the next release's MSI replaces it, and Settings >
+    /// Apps, repair and uninstall all know the version that runs.
+    Msi(PathBuf),
+    /// The exe runs on its own from a folder the user can write to, and the next release's exe
+    /// replaces it.
+    Exe,
+}
+
+/// How this copy is updated on Windows, read once, before an update moves the running exe. None
+/// elsewhere, and for an exe on its own in a folder the user cannot write to, such as Program
+/// Files, which only reports new versions.
+fn windows_target() -> Option<&'static WindowsTarget> {
+    static TARGET: std::sync::OnceLock<Option<WindowsTarget>> = std::sync::OnceLock::new();
+    TARGET
+        .get_or_init(|| {
+            if !cfg!(windows) {
+                return None;
+            }
+            let exe = std::env::current_exe().ok()?;
+            if msi_installed(&exe) {
+                return Some(WindowsTarget::Msi(exe));
+            }
+            writable(exe.parent()?).then_some(WindowsTarget::Exe)
+        })
+        .as_ref()
+}
+
+/// Whether Patchwork's MSI installed `exe`: it is in the folder the MSI records in
+/// `HKCU\Software\Patchwork`. The record is part of the exe's component, so uninstalling removes
+/// it with the exe.
+#[cfg(windows)]
+fn msi_installed(exe: &Path) -> bool {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let Ok(folder) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Patchwork")
+        .and_then(|key| key.get_value::<String, _>("InstallFolder"))
+    else {
+        return false;
+    };
+    let installed = Path::new(&folder).canonicalize();
+    let running = exe.canonicalize();
+    matches!(
+        (installed, running),
+        (Ok(installed), Ok(running)) if running.parent() == Some(installed.as_path())
+    )
+}
+
+#[cfg(not(windows))]
+fn msi_installed(_exe: &Path) -> bool {
+    false
+}
+
+/// Whether the user can make files in `folder`, found by making one and removing it.
+fn writable(folder: &Path) -> bool {
+    let probe = folder.join(format!(".patchwork-update-{}", std::process::id()));
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok();
+    if made {
+        let _ = std::fs::remove_file(&probe);
+    }
+    made
 }
 
 enum LinuxTarget {
@@ -155,17 +249,42 @@ fn replaced(exe: &Path) -> PathBuf {
     exe.with_extension("old")
 }
 
-/// Removes the exe the last update replaced.
+/// Where an MSI update moves the running exe: out of the install folder, so the installer finds
+/// none of its files in use, and on the same drive, so the move is a rename.
+#[cfg(windows)]
+fn moved_aside() -> PathBuf {
+    crate::platform::dirs()
+        .cache
+        .join("updates")
+        .join("previous.exe")
+}
+
+/// Removes the exe the last update replaced or moved aside.
 #[cfg(windows)]
 pub(super) fn sweep() {
+    // Read before an update can move the running exe.
+    let _ = windows_target();
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(replaced(&exe));
     }
+    let _ = std::fs::remove_file(moved_aside());
+}
+
+/// Installs the checked download the way this copy was installed.
+#[cfg(windows)]
+pub(super) fn install(file: &Path) -> Result<(), Error> {
+    let result = match windows_target() {
+        Some(WindowsTarget::Msi(exe)) => install_msi(file, exe),
+        Some(WindowsTarget::Exe) => replace_exe(file),
+        None => Err("This copy of Patchwork can't replace itself.".into()),
+    };
+    let _ = std::fs::remove_file(file);
+    result
 }
 
 /// Renames the running exe aside and puts the checked one in its place.
 #[cfg(windows)]
-pub(super) fn install(file: &Path) -> Result<(), Error> {
+fn replace_exe(file: &Path) -> Result<(), Error> {
     let exe = std::env::current_exe().map_err(|e| format!("Failed to find Patchwork: {e}"))?;
     let old = replaced(&exe);
     let _ = std::fs::remove_file(&old);
@@ -176,7 +295,54 @@ pub(super) fn install(file: &Path) -> Result<(), Error> {
     if result.is_err() {
         let _ = std::fs::rename(&old, &exe);
     }
-    let _ = std::fs::remove_file(file);
+    result.map_err(Error::from)
+}
+
+/// Runs the release's MSI over the installed one, without a window. Its major upgrade removes
+/// the installed version and installs the new one in its place.
+///
+/// The running exe is moved out of the install folder first. Windows lets a running exe be
+/// renamed but not replaced, and the installer would otherwise find it in use and close
+/// Patchwork or leave the new exe for after a reboot. It is put back when the install fails.
+#[cfg(windows)]
+fn install_msi(msi: &Path, exe: &Path) -> Result<(), Error> {
+    let aside = moved_aside();
+    let _ = std::fs::remove_file(&aside);
+    std::fs::rename(exe, &aside)
+        .map_err(|e| format!("Could not replace {}: {e}", exe.display()))?;
+    let log = msi.with_extension("log");
+    let system =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let ran = crate::platform::command(system.join(r"System32\msiexec.exe"))
+        .arg("/i")
+        .arg(msi)
+        // Without Restart Manager, a file still in use waits for a reboot rather than having the
+        // installer close whatever holds it, which could be Patchwork.
+        .args([
+            "/qn",
+            "/norestart",
+            "MSIRESTARTMANAGERCONTROL=Disable",
+            "/l*v",
+        ])
+        .arg(&log)
+        .stdin(std::process::Stdio::null())
+        .status();
+    // 3010: installed, and Windows asks for a restart it does not need for Patchwork.
+    let result = match ran {
+        Ok(status) if matches!(status.code(), Some(0 | 3010)) => {
+            let _ = std::fs::remove_file(&log);
+            Ok(())
+        }
+        Ok(status) => Err(format!(
+            "The installer stopped with code {}. Its log is {}",
+            status.code().unwrap_or(-1),
+            log.display()
+        )),
+        Err(e) => Err(format!("Could not start the installer: {e}")),
+    };
+    if result.is_err() && !exe.exists() {
+        let _ = std::fs::rename(&aside, exe);
+    }
     result.map_err(Error::from)
 }
 

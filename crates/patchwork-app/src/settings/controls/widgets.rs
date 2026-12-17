@@ -679,13 +679,15 @@ pub fn list_box(rows: Vec<AnyElement>, t: &Theme) -> Div {
 
 /// `~/…` for a path under the home folder.
 pub fn tildify(path: &str) -> String {
-    match std::env::var("HOME") {
+    let home = patchwork_services::platform::files::paths::home_dir()
+        .map(|home| home.to_string_lossy().into_owned());
+    match home {
         // Only at a folder's edge: `/home/ann` is not the start of `/home/anna`.
-        Ok(home)
+        Some(home)
             if !home.is_empty()
-                && path
-                    .strip_prefix(&home)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) =>
+                && path.strip_prefix(&home).is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with(std::path::is_separator)
+                }) =>
         {
             format!("~{}", &path[home.len()..])
         }

@@ -88,7 +88,7 @@ fn mac_bundle(program: &str) -> Option<PathBuf> {
         "idea" => &["IntelliJ IDEA.app", "IntelliJ IDEA CE.app"],
         _ => return None,
     };
-    let user = std::env::var_os("HOME").map(|home| Path::new(&home).join("Applications"));
+    let user = super::paths::home_dir().map(|home| home.join("Applications"));
     [Some(PathBuf::from("/Applications")), user]
         .into_iter()
         .flatten()

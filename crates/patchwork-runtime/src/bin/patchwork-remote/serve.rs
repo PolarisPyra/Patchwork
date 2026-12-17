@@ -65,10 +65,6 @@ pub fn run_inline() -> i32 {
     clippy::print_stderr,
     reason = "ssh carries the helper's stderr back to Patchwork; it has no log of its own"
 )]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
-)]
 fn start(bytes: &[u8]) -> i32 {
     let spec: Spec = match serde_json::from_slice(bytes) {
         Ok(spec) => spec,
@@ -77,13 +73,31 @@ fn start(bytes: &[u8]) -> i32 {
             return 2;
         }
     };
+    match command(&spec) {
+        Ok(cmd) => run(cmd),
+        Err((said, code)) => {
+            eprintln!("{said}");
+            code
+        }
+    }
+}
+
+/// The command `spec` describes, with the host's login environment, found where the user's
+/// shell would find it. When it cannot be found, what to say and the exit code a shell gives.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
+)]
+pub fn command(spec: &Spec) -> Result<Command, (String, i32)> {
     let program = if spec.program.contains(['/', '\\']) {
         PathBuf::from(&spec.program)
     } else if let Some(found) = patchwork_runtime::platform::find_program(&spec.program) {
         found
     } else {
-        eprintln!("{} is not installed on this machine", spec.program);
-        return 127;
+        return Err((
+            format!("{} is not installed on this machine", spec.program),
+            127,
+        ));
     };
     let mut cmd = Command::new(program);
     cmd.current_dir(&spec.cwd);
@@ -92,7 +106,7 @@ fn start(bytes: &[u8]) -> i32 {
         cmd.env(key, value);
     }
     cmd.envs(spec.env.iter().map(|(k, v)| (k, v)));
-    run(cmd)
+    Ok(cmd)
 }
 
 /// Gives `cmd` its arguments. On Windows, `cmd /d /s /c <line>` gets its line as written, since
@@ -193,7 +207,7 @@ fn run(mut cmd: Command) -> i32 {
 fn run(mut cmd: Command) -> i32 {
     // The helper joins a job of its own first, so the command and all it starts are in it, and
     // the job ends them all when the helper exits, however it does.
-    if let Some(job) = patchwork_runtime::platform::processes::contained::windows::Job::new()
+    if let Some(job) = patchwork_runtime::platform::processes::tied::Job::new()
         && job.assign_self()
     {
         // Closed by the helper's exit, not before.

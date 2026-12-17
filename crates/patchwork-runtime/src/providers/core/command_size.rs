@@ -154,7 +154,9 @@ impl fmt::Display for CommandSize {
     }
 }
 
-/// Starts `cmd` for `what`, such as "the Codex agent" or "the MCP server github".
+/// Starts `cmd` for `what`, such as "the Codex agent" or "the MCP server github", tied to
+/// Patchwork so it and what it starts end when Patchwork does (see
+/// [`crate::platform::processes::tied`]).
 ///
 /// On Windows a command past its limit is refused before it starts, with what makes it long. A
 /// command that fails to start is logged with its size and the system's error code, whose text
@@ -169,7 +171,7 @@ pub fn spawn(cmd: &mut Command, what: &str) -> std::io::Result<std::process::Chi
         log::warn!(what:% = what, size:% = size; "{{what}} has a command line too long for Windows: {{size}}");
         return Err(std::io::Error::other(size.refusal()));
     }
-    cmd.spawn().inspect_err(|e| log_failure(what, e, &size))
+    crate::platform::processes::tied::spawn(cmd).inspect_err(|e| log_failure(what, e, &size))
 }
 
 /// Logs that `what` could not start, with the error's code and what it means, and the size of the

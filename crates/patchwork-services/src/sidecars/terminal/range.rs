@@ -76,6 +76,15 @@ pub(super) fn kill(term: &Term) {
 pub(super) fn inspect(term: &Term) -> (Activity, u64) {
     let (shell, revision) = match (&term.activity, term.pid) {
         (Some(activity), Some(pid)) => activity.inspect(pid),
+        // A Windows shell records no prompt. One that has used no processor time since it was
+        // last seen sits at its prompt, as far as can be told, so its processor time stands in
+        // for the record: any use of it is a new one.
+        #[cfg(windows)]
+        (None, Some(_)) => term
+            .root
+            .as_ref()
+            .and_then(running::busy_time)
+            .map_or((Activity::Unknown, 0), |busy| (Activity::Idle, busy)),
         _ => (Activity::Unknown, 0),
     };
     let state = match (Snapshot::read(), term.pid) {
@@ -119,9 +128,11 @@ fn foreground(term: &Term, pid: i32, shell: Activity) -> Activity {
     }
 }
 
+/// Windows has no foreground process group: with nothing it started still running, the shell
+/// holds the screen.
 #[cfg(not(unix))]
-fn foreground(_term: &Term, _pid: i32, _shell: Activity) -> Activity {
-    Activity::Unknown
+fn foreground(_term: &Term, _pid: i32, shell: Activity) -> Activity {
+    shell
 }
 
 /// The same process: the same pid, started at the same time.
@@ -215,8 +226,13 @@ fn signal_all(members: &[Process], signal: Signal) {
     }
 }
 
+/// Windows has no signal that asks a console program to stop, so either ends it.
 #[cfg(not(unix))]
-fn signal_all(_members: &[Process], _signal: Signal) {}
+fn signal_all(members: &[Process], _signal: Signal) {
+    for member in members {
+        running::signal(member, running::SIGKILL);
+    }
+}
 
 /// Signals the shell as it was seen to start, or through the terminal when it was not seen.
 #[cfg(unix)]
@@ -231,18 +247,15 @@ fn signal_shell(term: &Term, signal: Signal) {
     }
 }
 
-/// On Windows the shell's whole tree goes with it, asked first, then forced.
+/// On Windows the shell ends at once with its job, which holds everything it started.
 #[cfg(not(unix))]
-fn signal_shell(term: &Term, signal: Signal) {
-    let Some(pid) = term.pid else {
-        let _ = term.killer.locked().kill();
-        return;
-    };
-    let mut cmd = crate::sidecars::system::host_command("taskkill");
-    if matches!(signal, Signal::Kill) {
-        cmd.arg("/F");
+fn signal_shell(term: &Term, _signal: Signal) {
+    match term.pid.and_then(|pid| u32::try_from(pid).ok()) {
+        Some(pid) => running::signal_process_group(pid, running::SIGKILL),
+        None => {
+            let _ = term.killer.locked().kill();
+        }
     }
-    let _ = cmd.args(["/T", "/PID", &pid.to_string()]).output();
 }
 
 #[cfg(unix)]

@@ -4,11 +4,14 @@ use patchwork_runtime::platform::Error;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::Serialize;
 
-use patchwork_runtime::platform::ssh::op::{Reply, Request, Survey};
+use patchwork_runtime::platform::ssh::Spec;
+use patchwork_runtime::platform::ssh::op::{Ran, Reply, Request, Survey};
 
 /// Answers the request on stdin with a reply on stdout, and returns the exit code.
 #[must_use]
@@ -29,7 +32,7 @@ pub fn answer() -> i32 {
 }
 
 /// Answers each line of stdin, a request, with a line on stdout, until stdin closes, and returns
-/// the exit code. Patchwork keeps one of these running per host .
+/// the exit code. Patchwork keeps a few of these running per host.
 #[must_use]
 pub fn answer_all() -> i32 {
     let mut out = std::io::stdout().lock();
@@ -103,6 +106,8 @@ fn handle(request: Request) -> Result<serde_json::Value, Error> {
             max,
         } => json(survey(&dir, &names, &programs, &read, max)),
         Request::Poll { dir } => json(poll(&dir)),
+        Request::Wait { dir, known, wait } => json(wait_for_change(&dir, known.as_ref(), wait)),
+        Request::Run { spec, input } => json(run(&spec, input.as_deref())?),
         Request::Snapshot { dir } => json(snapshot(&dir)?),
         Request::Prune => json(prune()?),
     }
@@ -297,7 +302,11 @@ fn survey(dir: &str, names: &[String], programs: &[String], read: &[String], max
 fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> {
     let program = patchwork_runtime::platform::find_program("git").ok_or("git is not installed")?;
     let mut cmd = patchwork_runtime::platform::host_command(program);
-    cmd.args(args).current_dir(dir);
+    // Paths past Windows' 260 characters, as deep `node_modules` folders have, work on a
+    // Windows host too. Git elsewhere has no such limit, and ignores it.
+    cmd.args(["-c", "core.longpaths=true"])
+        .args(args)
+        .current_dir(dir);
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index)
             .env("GIT_LITERAL_PATHSPECS", "1");
@@ -339,6 +348,76 @@ fn poll(dir: &str) -> BTreeMap<String, String> {
         state.insert(".git/HEAD@".to_string(), head.trim().to_string());
     }
     state
+}
+
+/// How often [`wait_for_change`] looks at the folder.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// The longest [`wait_for_change`] waits, whatever it is asked.
+const MOST_WAIT: u64 = 120;
+
+/// [`poll`] for `dir` once it differs from `known`, or after `wait` seconds; at once without
+/// `known`.
+fn wait_for_change(
+    dir: &str,
+    known: Option<&BTreeMap<String, String>>,
+    wait: u64,
+) -> BTreeMap<String, String> {
+    let until = Instant::now() + Duration::from_secs(wait.min(MOST_WAIT));
+    loop {
+        let now = poll(dir);
+        if known != Some(&now) || Instant::now() >= until {
+            return now;
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// Runs the command `spec` describes with `input`, base64, on its stdin, and returns how it
+/// ended and what it printed. Its stdin is never the helper's own, which carries the requests.
+fn run(spec: &Spec, input: Option<&str>) -> Result<Ran, Error> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let mut cmd = match crate::serve::command(spec) {
+        Ok(cmd) => cmd,
+        Err((said, code)) => {
+            return Ok(Ran {
+                code: Some(code),
+                stderr: engine.encode(said),
+                ..Ran::default()
+            });
+        }
+    };
+    let input = input
+        .map(|text| engine.decode(text))
+        .transpose()
+        .map_err(|e| format!("Unreadable input: {e}"))?;
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not run {}: {e}", spec.program))?;
+    // Written while the output is read: a command answers a long input as it reads it, and
+    // with both pipes full each side would wait on the other.
+    let out = std::thread::scope(|scope| {
+        if let (Some(input), Some(mut stdin)) = (input.as_deref(), child.stdin.take()) {
+            scope.spawn(move || {
+                // A command that stopped reading says why in its own output.
+                let _ = stdin.write_all(input);
+            });
+        }
+        child.wait_with_output()
+    })
+    .map_err(|e| format!("Could not run {}: {e}", spec.program))?;
+    Ok(Ran {
+        code: out.status.code(),
+        stdout: engine.encode(out.stdout),
+        stderr: engine.encode(out.stderr),
+    })
 }
 
 fn snapshot(dir: &str) -> Result<String, Error> {

@@ -13,14 +13,13 @@ A GitHub release tagged `YY.M.N` (CalVer: the next N this month, or 0 in a new m
 | `Patchwork_amd64.deb`, `Patchwork_x86_64.rpm` | Debian and RPM packages |
 | `Patchwork_x86_64.flatpak` | Flatpak bundle for Freedesktop 25.08 |
 | `PKGBUILD` | Arch package recipe pinned to this release's archive checksum |
-| `Patchwork_x64.exe` | Windows, the release build of the app, which the updater replaces in place |
-| `Patchwork_x64.msi` | Windows installer for that exe (`packaging/windows/Patchwork.wxs`): installs it for the user in `%LOCALAPPDATA%\Programs\Patchwork`, with a Start menu entry and an uninstaller in Settings → Apps |
+| `Patchwork_x64.exe` | Windows, the release build of the app, which the updater of a copy run on its own replaces in place |
+| `Patchwork_x64.msi` | Windows installer for that exe (`packaging/windows/Patchwork.wxs`): installs it for the user in `%LOCALAPPDATA%\Programs\Patchwork`, with a Start menu entry and an uninstaller in Settings → Apps. The updater of a copy it installed runs the next release's MSI instead of replacing the exe |
 | `Patchwork_aarch64.dmg` | macOS on Apple silicon, `Patchwork.app` signed ad hoc |
 | `Patchwork_android.apk` | Android (`arm64-v8a`), signed with the Android release key |
-| `latest.json` | The release's tag and notes, and each file's address, SHA-256 and signature, which the app's updater reads |
+| `latest.json` | The release's tag and notes, each app's address, SHA-256 and signature, which the app's updater reads, and each SSH helper's SHA-256 and signature, which the app checks before copying it to a host. The release publishes no other `.minisig` |
 | `latest.json.minisig` | The release key's signature over `latest.json` |
 | `patchwork-remote-*` (five) | The helpers the app copies to SSH hosts: Linux and macOS on x86_64 and aarch64, and Windows on x86_64 |
-| `patchwork-remote-*.minisig` | The release key's signature over each helper, which the app checks before copying it |
 
 Its notes are GitHub's generated notes for the commits since the previous tag. Each change is a
 squash-merged PR, one commit whose subject ends in "(#N)", or a commit pushed straight to `main`.

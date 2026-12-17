@@ -76,6 +76,12 @@ pub(super) fn start(launch: &Launch, cols: u16, rows: u16) -> Result<Started, Er
         .slave
         .spawn_command(cmd)
         .map_err(|e| format!("Could not start {}: {e}", launch.shell))?;
+    // The shell goes in a job as soon as it has started, so what it runs ends with the terminal
+    // or with Patchwork. The pseudo-terminal starts it running, so this is the earliest it can.
+    #[cfg(windows)]
+    if let (Some(pid), Some(handle)) = (child.process_id(), child.as_raw_handle()) {
+        crate::sidecars::system::processes::tied::tie(pid, handle);
+    }
     Ok((pair.master, child))
 }
 

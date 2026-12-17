@@ -48,10 +48,8 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
 
 /// Runs git in `dir`; its output, or an error with what it printed.
 fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = crate::platform::command("git")
+    let out = crate::git::git_command(&dir.to_string_lossy())
         .args(args)
-        .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .output()
         .map_err(|e| format!("Could not run git: {e}"))?;
