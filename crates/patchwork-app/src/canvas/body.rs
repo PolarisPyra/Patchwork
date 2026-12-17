@@ -264,7 +264,7 @@ impl Canvas {
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 range
                     .map(|i| {
-                        let line = this.lines[i].clone();
+                        let line = this.code_line(i);
                         let runs = this.runs.get(i).map_or_else(Vec::new, |runs| {
                             runs.iter()
                                 .map(|(range, token)| {

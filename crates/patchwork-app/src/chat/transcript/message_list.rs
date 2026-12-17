@@ -9,7 +9,7 @@ use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui::component::IconName;
 use patchwork_client::AppState;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -65,10 +65,10 @@ pub struct Row {
 /// The pieces a shown message was last cut into, and what they were cut from.
 pub struct Pieces {
     id: String,
-    /// The message they were cut from, kept so that one changed since is a different allocation.
+    /// Keep allocation identity for invalidation without retaining a closed chat’s message body.
     /// A reply still streaming keeps none: it changes in place, and is cut again once its plan
     /// no longer fits it.
-    of: Option<Arc<Message>>,
+    of: Option<Weak<Message>>,
     /// Whether the reply's steps were open.
     open: bool,
     toggles: u64,
@@ -224,7 +224,7 @@ fn sync_rows(w: &mut Workspace, cx: &gpui::App) {
             c.open == open
                 && c.toggles == w.transcript.work_toggles
                 && match &c.of {
-                    Some(of) => Arc::ptr_eq(of, m),
+                    Some(of) => std::ptr::eq(of.as_ptr(), Arc::as_ptr(m)),
                     None => {
                         live && c.id == m.id && c.plan.as_ref().is_some_and(|p| p.fits(m, notes))
                     }
@@ -242,7 +242,7 @@ fn sync_rows(w: &mut Workspace, cx: &gpui::App) {
         changed |= cut.get(i).is_none_or(|c| c.id != m.id || c.cut != pieces);
         let next = Pieces {
             id: m.id.clone(),
-            of: (!live).then(|| Arc::clone(m)),
+            of: (!live).then(|| Arc::downgrade(m)),
             open,
             toggles: w.transcript.work_toggles,
             cut: pieces,
