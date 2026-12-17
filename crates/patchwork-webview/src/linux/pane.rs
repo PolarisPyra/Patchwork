@@ -59,8 +59,8 @@ impl Pane {
                 Ok(Self(Kind::X11(X11Pane::new(parent.window.get())?)))
             }
             (System::X11, RawWindowHandle::Xlib(parent)) => {
-                let window = u32::try_from(parent.window)
-                    .map_err(|_| io::Error::other("not an X11 window"))?;
+                // X11 names a window with 32 bits, whatever Xlib keeps it in.
+                let window = u32::try_from(parent.window).map_err(io::Error::other)?;
                 Ok(Self(Kind::X11(X11Pane::new(window)?)))
             }
             _ => Err(io::Error::other(
