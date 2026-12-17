@@ -399,8 +399,10 @@ fn dependencies(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             &commands.join("\n"),
         )?;
         for command in commands {
-            let out = crate::platform::command("sh")
-                .args(["-c", command])
+            // An install command such as `npm install` reads the same in every shell, so it
+            // runs in the one agents' commands do; Windows has no `sh`.
+            let out = crate::platform::shell_command(command)
+                .ok_or_else(|| format!("No shell was found to run {command} in"))?
                 .current_dir(&dir)
                 .output()
                 .map_err(|e| format!("Could not run {command}: {e}"))?;

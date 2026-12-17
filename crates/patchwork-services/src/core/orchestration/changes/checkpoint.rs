@@ -47,12 +47,13 @@ pub(super) fn run(
         input.map_or(0, <[u8]>::len)
     ));
     let result: Result<_, Error> = (|| {
-        let mut cmd = crate::core::system::host_command("git");
-        cmd.args(args)
-            .current_dir(root)
-            .env("GIT_LITERAL_PATHSPECS", "1");
+        let mut cmd = crate::git::git_command(root);
+        cmd.args(args).env("GIT_LITERAL_PATHSPECS", "1");
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", index);
+        }
+        if let Some(out) = crate::core::system::ssh::output(&cmd, input, crate::git::LOCAL_LIMIT) {
+            return out.map_err(Error::from);
         }
         let mut child = crate::core::system::ssh::prepare(cmd)?
             .stdin(if input.is_some() {

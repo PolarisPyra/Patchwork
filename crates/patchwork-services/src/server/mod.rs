@@ -27,6 +27,7 @@ use std::sync::{Arc, LazyLock, Mutex, Once, Weak};
 use crate::platform::Locked;
 use patchwork_protocol::pushes::Push;
 
+use listener::NEARBY_PORTS;
 pub use listener::{DEFAULT_PORT, Options};
 pub use rpc::{CodeGrant, Touched};
 
@@ -106,6 +107,10 @@ pub fn qr_logo_space(size: usize) -> Option<std::ops::Range<usize>> {
 /// The variable that names a folder of web files to serve beside the API, such as the web app's
 /// build, so a browser that opens the server's address gets the app.
 const WEB_DIR_VAR: &str = "PATCHWORK_WEB_DIR";
+
+/// The saved port the system chose for the server when [`DEFAULT_PORT`] and the ones right after
+/// it could not be had.
+const FALLBACK_PORT_KEY: &str = "server-fallback-port";
 
 /// What a local client is handed each push with: one that runs in this process, without a
 /// socket between it and the core.
@@ -213,13 +218,28 @@ impl Core {
             return;
         }
         observe(self);
+        let fallback = self
+            .store()
+            .state(FALLBACK_PORT_KEY)
+            .and_then(|port| port.parse().ok());
         let options = Options {
             port: DEFAULT_PORT,
+            fallback,
             network: self.store().settings().devices_on_network,
             web_dir: std::env::var_os(WEB_DIR_VAR).map(PathBuf::from),
         };
         // The error is kept for Settings → Devices to show, and logged where it happened.
-        let _ = SERVER.start(Arc::downgrade(self), options);
+        let Ok(port) = SERVER.start(Arc::downgrade(self), options) else {
+            return;
+        };
+        // A port the system chose is kept for the next launch, which tries it before letting the
+        // system choose again.
+        if !(DEFAULT_PORT..=DEFAULT_PORT + NEARBY_PORTS).contains(&port)
+            && fallback != Some(port)
+            && let Err(e) = self.store().set_state(FALLBACK_PORT_KEY, &port.to_string())
+        {
+            log::warn!(error:% = e; "could not keep the server's port: {{error}}");
+        }
     }
 
     /// The running server's addresses and token.

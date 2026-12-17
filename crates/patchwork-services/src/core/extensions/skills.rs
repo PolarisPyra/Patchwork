@@ -21,6 +21,7 @@ use notify::{RecommendedWatcher, RecursiveMode};
 
 use crate::core::projects::watch::BURST;
 use crate::core::system::Locked;
+use crate::core::system::files::paths;
 use serde::Serialize;
 
 use crate::core::provider::{AgentKind, ProviderKind, SkillCall};
@@ -464,7 +465,8 @@ pub fn export(settings: &Settings) {
 
 /// Links `skills`, found in `dir`, into the CLIs' folders under `home`.
 fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
-    let Ok(dir) = std::fs::canonicalize(dir) else {
+    // Without the `\\?\` prefix Windows gives a resolved path, as a junction reads back.
+    let Ok(dir) = paths::canonicalize(dir) else {
         return;
     };
     for folder in EXPORT_TO.iter().filter_map(|s| s.home_folder()) {
@@ -478,14 +480,17 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
             continue;
         }
         // Patchwork's skills folder set to a CLI's own: the skills are there already.
-        if std::fs::canonicalize(&target).is_ok_and(|t| t == dir) {
+        if paths::canonicalize(&target).is_ok_and(|t| t == dir) {
             continue;
         }
         let wanted: Vec<&std::ffi::OsStr> = skills.iter().filter_map(Skill::folder_name).collect();
         for entry in std::fs::read_dir(&target).into_iter().flatten().flatten() {
             let path = entry.path();
-            if links_into(&path, &dir) && !wanted.contains(&entry.file_name().as_os_str()) {
-                let _ = std::fs::remove_file(&path);
+            if links_into(&path, &dir)
+                && !wanted.contains(&entry.file_name().as_os_str())
+                && let Err(e) = unlink(&path)
+            {
+                log::warn!(path:% = path.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
             }
         }
         for skill in skills {
@@ -498,7 +503,10 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
                 if link.exists() || !links_into(&link, &dir) {
                     continue;
                 }
-                let _ = std::fs::remove_file(&link);
+                if let Err(e) = unlink(&link) {
+                    log::warn!(path:% = link.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
+                    continue;
+                }
             }
             if let Err(e) = link_dir(&dir.join(name), &link) {
                 log::warn!(
@@ -510,11 +518,14 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
     }
 }
 
-/// Whether `path` is a link to somewhere inside `dir`.
+/// Whether `path` is a link to somewhere inside `dir`. A Windows symbolic link made earlier may
+/// read back with the `\\?\` prefix, which `dir` goes without.
 fn links_into(path: &Path, dir: &Path) -> bool {
     std::fs::read_link(path).is_ok_and(|to| {
         let to = path.parent().map_or(to.clone(), |p| p.join(&to));
-        to.starts_with(dir)
+        paths::without_verbatim(&to)
+            .map_or(to, PathBuf::from)
+            .starts_with(dir)
     })
 }
 
@@ -523,11 +534,24 @@ fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(from, link)
 }
 
-/// Windows lets a link be made without the privilege only in developer mode; without it the CLIs
-/// go without Patchwork's skills, as they did before.
+/// A directory junction, which Windows lets anyone make, where a symbolic link needs developer
+/// mode or an administrator.
 #[cfg(windows)]
 fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(from, link)
+    junction::create(from, link)
+}
+
+/// Removes the link at `path`, leaving what it points to.
+#[cfg(unix)]
+fn unlink(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path)
+}
+
+/// Removes the link at `path`, leaving what it points to. A link to a folder, a junction or a
+/// symbolic one made in developer mode, is removed as a folder.
+#[cfg(windows)]
+fn unlink(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path))
 }
 
 /// Watches the skills folders until dropped.

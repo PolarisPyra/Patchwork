@@ -409,15 +409,16 @@ pub fn gh(root: &str, args: &[&str]) -> Result<String, Error> {
         "gh {}",
         args.iter().take(2).copied().collect::<Vec<_>>().join(" ")
     );
-    let out =
-        output_within(crate::platform::ssh::prepare(cmd)?, NETWORK_LIMIT, &what).map_err(|e| {
-            match e.kind() {
-                std::io::ErrorKind::NotFound => Error::Message(
-                    "Pull requests need the GitHub CLI: install gh and run gh auth login".into(),
-                ),
-                _ => Error::Message(format!("Failed to run gh: {e}")),
-            }
-        })?;
+    let out = match crate::platform::ssh::output(&cmd, None, NETWORK_LIMIT) {
+        Some(out) => out,
+        None => output_within(crate::platform::ssh::prepare(cmd)?, NETWORK_LIMIT, &what),
+    }
+    .map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Error::Message(
+            "Pull requests need the GitHub CLI: install gh and run gh auth login".into(),
+        ),
+        _ => Error::Message(format!("Failed to run gh: {e}")),
+    })?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

@@ -3,7 +3,6 @@
 //! open socket.
 
 use std::collections::HashMap;
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -37,7 +36,7 @@ use requests::accept;
 pub const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 7704 } else { 7703 };
 
 /// How many ports after the wanted one are tried when it is taken.
-const NEARBY_PORTS: u16 = 16;
+pub(super) const NEARBY_PORTS: u16 = 16;
 
 /// The most connections served at once. Each has a thread; a client that opens more than this is
 /// misbehaving, and the extra ones are closed.
@@ -88,6 +87,10 @@ const UNAUTHORIZED: u16 = 4401;
 pub struct Options {
     /// The port to try first; `0` lets the system choose.
     pub port: u16,
+    /// The port the system chose at an earlier launch, when neither `port` nor those right after
+    /// it could be had. It is tried before the system chooses again, so devices paired then find
+    /// it again.
+    pub fallback: Option<u16>,
     /// Listen on every address, rather than only this machine's loopback interface.
     pub network: bool,
     /// A folder of web files to serve alongside the API.
@@ -234,15 +237,20 @@ impl Server {
             Ipv4Addr::LOCALHOST
         };
         let listener = match TcpListener::bind((ip, options.port)) {
-            Err(e) if e.kind() == io::ErrorKind::AddrInUse && options.port != 0 => {
+            // Taken by another program, or, on Windows, in a range the system keeps for Hyper-V,
+            // WSL or Docker, which refuses the bind with "access denied" rather than "in use".
+            Err(e) if options.port != 0 => {
                 log::warn!(
-                    port = options.port;
-                    "port {{port}} is taken, so the server listens on the next one free"
+                    port = options.port,
+                    error:% = e;
+                    "port {{port}} cannot be used ({{error}}), so the server listens on the next one free"
                 );
-                // The ports right after are tried in order, so a second Patchwork on this
-                // machine gets the same one each launch and its paired devices find it again.
+                // The ports right after are tried in order, then the one the system chose last
+                // time, so the server gets the same port each launch and paired devices find it
+                // again.
                 (1..=NEARBY_PORTS)
                     .filter_map(|step| options.port.checked_add(step))
+                    .chain(options.fallback.filter(|&port| port != 0))
                     .find_map(|port| TcpListener::bind((ip, port)).ok())
                     .map_or_else(|| TcpListener::bind((ip, 0)), Ok)
             }

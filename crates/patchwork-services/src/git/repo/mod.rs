@@ -49,7 +49,7 @@ pub use remote::{
 };
 #[doc(inline)]
 pub use run::{git, git_branch, own_commands, warning_message};
-pub(crate) use run::{has_head, is_untracked};
+pub(crate) use run::{LOCAL_LIMIT, git_command, has_head, is_untracked, long_paths_env};
 #[doc(inline)]
 pub use stash::{git_stashes, snapshot, stash, stash_apply, stash_drop};
 #[doc(inline)]

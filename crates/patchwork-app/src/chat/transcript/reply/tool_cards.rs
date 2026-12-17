@@ -566,11 +566,12 @@ fn save_as(path: &str, window: &mut Window, cx: &mut Context<Workspace>) {
     .detach();
 }
 
-/// The person's Downloads folder, when it exists.
+/// The person's Downloads folder wherever the system keeps it, also when moved to another drive
+/// or a cloud folder, or the home folder when there is none.
 fn dirs_downloads() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let downloads = home.join("Downloads");
-    downloads.is_dir().then_some(downloads).or(Some(home))
+    dirs::download_dir()
+        .filter(|dir| dir.is_dir())
+        .or_else(patchwork_services::platform::files::paths::home_dir)
 }
 
 /// Runs agent tool `tool` for the open chat, off the UI thread, and toasts what it did.

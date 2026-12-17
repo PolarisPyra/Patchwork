@@ -219,6 +219,98 @@ pub fn prepare(cmd: Command) -> Result<Command, Error> {
     Ok(remote)
 }
 
+/// `cmd` run on its host over one of the host's sessions, with `input` on its stdin, and what
+/// it printed; at most `limit` is waited for it. For short commands such as `git`, which a
+/// project runs many of.
+///
+/// None for a local folder, and when no session could take it; the caller then runs
+/// [`prepare`]'s command, which says what is wrong. That command logs in anew from Windows,
+/// whose ssh cannot share a connection, which this saves. On Linux and macOS it is always None,
+/// since there ssh shares one connection per host and [`prepare`]'s command costs only a round
+/// trip. A command that went out and was not answered is not run again, as it may have done
+/// its work: it fails, as timed out when it ran out of time.
+#[must_use]
+pub fn output(
+    cmd: &Command,
+    input: Option<&[u8]>,
+    limit: std::time::Duration,
+) -> Option<std::io::Result<Output>> {
+    use base64::Engine as _;
+    if cfg!(unix) {
+        return None;
+    }
+    let (host, path) = location(cmd)?;
+    let installed = super::upload::helper(&host).ok()?;
+    let program = program_name(cmd);
+    let request = super::op::Request::Run {
+        spec: Spec {
+            cwd: path,
+            program: program.clone(),
+            args: cmd.get_args().map(text).collect(),
+            env: env_of(cmd),
+        },
+        input: input.map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes)),
+    };
+    let body = serde_json::to_vec(&request).ok()?;
+    let started = std::time::Instant::now();
+    let line = match super::session::ask(&host, &installed, &body, limit) {
+        super::session::Asked::Reply(line) => line,
+        super::session::Asked::Unsent => return None,
+        super::session::Asked::Lost if started.elapsed() >= limit => {
+            return Some(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "{program} on {host} was still running after {} s and was stopped",
+                    limit.as_secs()
+                ),
+            )));
+        }
+        super::session::Asked::Lost => {
+            return Some(Err(std::io::Error::other(format!(
+                "The connection to {host} ended while {program} ran there"
+            ))));
+        }
+    };
+    Some(ran(&line).map_err(std::io::Error::other))
+}
+
+/// The output of a command [`output`] ran, from the helper's reply `line`.
+fn ran(line: &[u8]) -> Result<Output, String> {
+    use base64::Engine as _;
+    let ran: super::op::Ran = match serde_json::from_slice(line).map_err(|e| e.to_string())? {
+        super::op::Reply::Done(value) => {
+            serde_json::from_value(value).map_err(|e| e.to_string())?
+        }
+        super::op::Reply::Failed(reason) => return Err(reason),
+        super::op::Reply::Outside => return Err("The folder is outside the project".into()),
+    };
+    let bytes = |text: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|e| e.to_string())
+    };
+    Ok(Output {
+        status: exit_status(ran.code),
+        stdout: bytes(&ran.stdout)?,
+        stderr: bytes(&ran.stderr)?,
+    })
+}
+
+/// An exit status that reads as `code`, or as ended by a signal without one.
+fn exit_status(code: Option<i32>) -> std::process::ExitStatus {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(code.map_or(1, |c| u32::from_ne_bytes(c.to_ne_bytes())))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // A wait status: the code in the second byte, or the signal, here SIGKILL, in the first.
+        std::process::ExitStatus::from_raw(code.map_or(9, |c| (c & 0xff) << 8))
+    }
+}
+
 /// Keeps `spec` in a private file on `host` and returns its name, so what it carries never
 /// shows on a command line anyone there could read.
 fn stage(host: &str, spec: Spec) -> Result<String, Error> {

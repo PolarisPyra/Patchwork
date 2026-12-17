@@ -167,9 +167,11 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         )?;
     }
     let limit = Duration::from_secs(number(args, "timeout_seconds", 120).clamp(1, 600));
-    let mut shell = crate::platform::command("sh");
+    // The model wrote the command, so it runs in the shell the bash tool uses, which the agent is
+    // told about; Windows has no `sh`.
+    let mut shell = crate::platform::shell_command(command)
+        .ok_or_else(|| format!("No shell was found to run {command} in"))?;
     shell
-        .args(["-c", command])
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -179,8 +181,7 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         use std::os::unix::process::CommandExt;
         shell.process_group(0)
     };
-    let mut child = shell
-        .spawn()
+    let mut child = crate::platform::processes::tied::spawn(&mut shell)
         .map_err(|e| format!("Could not run {command}: {e}"))?;
     let (send, lines) = mpsc::channel::<String>();
     for out in [
@@ -245,6 +246,12 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
                 .args(["-TERM", &format!("-{pid}")])
                 .status();
         }
+        // The shell's job holds what the command started, which would otherwise keep running.
+        #[cfg(windows)]
+        crate::platform::processes::running::signal_process_group(
+            child.id(),
+            crate::platform::processes::running::SIGKILL,
+        );
         let _ = child.kill();
         let _ = child.wait();
     }

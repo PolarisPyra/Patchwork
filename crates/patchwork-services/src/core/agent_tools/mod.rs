@@ -118,7 +118,7 @@ impl Cx<'_> {
 
 /// The home folder, or the current one when there is none.
 pub(crate) fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from)
+    crate::core::system::files::paths::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// One tool's listing: its name, what it does and the arguments it takes.

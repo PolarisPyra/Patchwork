@@ -142,8 +142,15 @@ fn agent_exited(pid: u32) -> bool {
     })
 }
 
-/// Whether the agent `pid` has exited and waits to be reaped; only Linux is checked.
-#[cfg(not(target_os = "linux"))]
+/// Whether the agent `pid` has exited and waits to be reaped, as Patchwork holds its process
+/// until it reaps it.
+#[cfg(windows)]
+fn agent_exited(pid: u32) -> bool {
+    running::exited(pid)
+}
+
+/// Whether the agent `pid` has exited and waits to be reaped; only Linux and Windows are checked.
+#[cfg(not(any(target_os = "linux", windows)))]
 fn agent_exited(_pid: u32) -> bool {
     false
 }

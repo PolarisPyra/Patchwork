@@ -62,27 +62,12 @@ pub fn login_shell() -> Option<String> {
 }
 
 /// The shells installed on Windows, best for agents first: Git Bash, since models write commands
-/// for a POSIX shell, then PowerShell and cmd. The `bash.exe` in System32 is WSL's, which runs in
-/// another system, so Git's is found from `git` or where Git installs.
+/// for a POSIX shell, then PowerShell and cmd.
 fn windows_shells() -> Vec<String> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let find = |name: &str| crate::platform::processes::programs::find_in(name, path_var(), &cwd);
-    let mut git_bash: Vec<PathBuf> = find("git")
-        .and_then(|git| Some(git.parent()?.parent()?.join("bin").join("bash.exe")))
-        .into_iter()
-        .collect();
-    for var in ["ProgramFiles", "LOCALAPPDATA"] {
-        if let Some(dir) = std::env::var_os(var) {
-            let programs = if var == "LOCALAPPDATA" {
-                "Programs"
-            } else {
-                ""
-            };
-            git_bash.push(PathBuf::from(dir).join(programs).join(r"Git\bin\bash.exe"));
-        }
-    }
     let shells = [
-        git_bash.into_iter().find(|p| p.is_file()),
+        git_bash(),
         find("pwsh"),
         find("powershell"),
         std::env::var_os("ComSpec")
@@ -131,9 +116,113 @@ pub fn is_posix(shell: &str) -> bool {
 }
 
 /// The installed shell named `name`, from the PATH the user's shell sets up.
+///
+/// On Windows, `bash` is Git Bash. The `bash.exe` in System32, which the PATH finds first, starts
+/// WSL, another system with its own files and programs; WSL is started only by its own name,
+/// `wsl`.
 #[must_use]
 pub fn find_shell(name: &str) -> Option<String> {
+    let path = Path::new(name);
+    let bare_bash = path.components().count() == 1 && shell_name(name) == "bash";
+    if cfg!(windows) && (bare_bash || starts_wsl(path)) {
+        return git_bash().map(|path| path.to_string_lossy().into_owned());
+    }
     find_program(name).map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Whether `shell` is the `bash.exe` in Windows' system folder, which starts WSL.
+#[must_use]
+pub fn starts_wsl(shell: &Path) -> bool {
+    let in_system = shell
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|dir| dir.to_str())
+        .is_some_and(|dir| {
+            ["system32", "sysnative", "syswow64"].contains(&dir.to_ascii_lowercase().as_str())
+        });
+    cfg!(windows) && in_system && shell_name(&shell.to_string_lossy()) == "bash"
+}
+
+/// Git Bash, which Git for Windows installs.
+///
+/// It is looked for beside the `git` the PATH finds, where Git's installer records its folder, in
+/// the folders it installs to by default, and, for a copy that installs `git` as a shim, such as
+/// Scoop's, from the folder `git --exec-path` names.
+#[must_use]
+pub fn git_bash() -> Option<PathBuf> {
+    // Asked once: a Git without bash, such as MinGit, would otherwise start `git` at every look.
+    static ASKED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    if !cfg!(windows) {
+        return None;
+    }
+    // `<git>\cmd\git.exe`, `<git>\bin\git.exe` or `<git>\mingw64\bin\git.exe`, and
+    // `<git>\mingw64\libexec\git-core`.
+    let in_git = |found: &Path| {
+        found
+            .ancestors()
+            .skip(1)
+            .take(4)
+            .map(|dir| dir.join(r"bin\bash.exe"))
+            .find(|bash| bash.is_file())
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let on_path = crate::platform::processes::programs::find_in("git", path_var(), &cwd);
+    if let Some(bash) = on_path.as_deref().and_then(in_git) {
+        return Some(bash);
+    }
+    let installed = git_install_folders()
+        .into_iter()
+        .map(|dir| dir.join(r"bin\bash.exe"))
+        .find(|bash| bash.is_file());
+    if installed.is_some() {
+        return installed;
+    }
+    let git = on_path?;
+    ASKED
+        .get_or_init(|| {
+            let out = crate::platform::command(git)
+                .arg("--exec-path")
+                .output()
+                .ok()?;
+            let folder = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            // `<git>/mingw64/libexec/git-core`, whose ancestors `in_git` reads past its first.
+            (out.status.success() && !folder.is_empty())
+                .then(|| in_git(&Path::new(&folder).join("git")))
+                .flatten()
+        })
+        .clone()
+}
+
+/// The folders Git for Windows is installed in: the one its installer records for the machine and
+/// for the user, then its default ones.
+#[cfg(windows)]
+fn git_install_folders() -> Vec<PathBuf> {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let recorded = [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
+        .into_iter()
+        .filter_map(|root| {
+            RegKey::predef(root)
+                .open_subkey(r"SOFTWARE\GitForWindows")
+                .and_then(|key| key.get_value::<String, _>("InstallPath"))
+                .ok()
+                .map(PathBuf::from)
+        });
+    let defaults = [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")]
+        .into_iter()
+        .filter_map(|(var, under)| {
+            Some(
+                PathBuf::from(std::env::var_os(var)?)
+                    .join(under)
+                    .join("Git"),
+            )
+        });
+    recorded.chain(defaults).collect()
+}
+
+#[cfg(not(windows))]
+fn git_install_folders() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// The shell that runs commands a model, a hook or a check writes: bash, which they are written

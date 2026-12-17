@@ -3,7 +3,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -95,44 +94,46 @@ pub(super) fn clip(text: &str, limit: usize) -> String {
     }
 }
 
-/// The program and arguments that read (`write: false`) or write the clipboard here.
-fn clipboard_command(write: bool) -> Result<(&'static str, &'static [&'static str]), Error> {
-    if cfg!(target_os = "macos") {
-        return Ok(if write {
-            ("pbcopy", &[])
-        } else {
-            ("pbpaste", &[])
-        });
+/// The clipboard, opened once and kept for as long as Patchwork runs.
+///
+/// Read and written in-process on every desktop, so no pbcopy, xclip, wl-copy or PowerShell
+/// starts, and text in any script is kept as it is. On X11 the text copied is served only while
+/// the clipboard that copied it is open, so it is never closed; on Wayland and the other systems
+/// the copy outlives it anyway.
+fn clipboard() -> Result<std::sync::MutexGuard<'static, Option<arboard::Clipboard>>, Error> {
+    static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut kept = CLIPBOARD.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.is_none() {
+        let opened =
+            arboard::Clipboard::new().map_err(|e| format!("Could not open the clipboard: {e}"))?;
+        *kept = Some(opened);
     }
-    if cfg!(windows) {
-        return Ok(if write {
-            (
-                "powershell",
-                &["-NoProfile", "-Command", "$input | Set-Clipboard"],
-            )
-        } else {
-            (
-                "powershell",
-                &["-NoProfile", "-Command", "Get-Clipboard -Raw"],
-            )
-        });
+    Ok(kept)
+}
+
+/// The clipboard's text once `ask` agrees to reading it, or `None` when it holds no text.
+fn clipboard_text(ask: impl FnOnce() -> Result<(), Error>) -> Result<Option<String>, Error> {
+    ask()?;
+    let mut kept = clipboard()?;
+    let Some(clipboard) = kept.as_mut() else {
+        return Err("Could not open the clipboard".into());
+    };
+    match clipboard.get_text() {
+        Ok(text) => Ok(Some(text)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(e) => Err(format!("Could not read the clipboard: {e}").into()),
     }
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
-    if wayland && has("wl-copy") {
-        return Ok(if write {
-            ("wl-copy", &[])
-        } else {
-            ("wl-paste", &["--no-newline"])
-        });
-    }
-    if has("xclip") {
-        return Ok(if write {
-            ("xclip", &["-selection", "clipboard", "-i"])
-        } else {
-            ("xclip", &["-selection", "clipboard", "-o"])
-        });
-    }
-    Err("Reading the clipboard needs wl-clipboard on Wayland or xclip on X11".into())
+}
+
+/// Puts `text` on the clipboard.
+fn set_clipboard_text(text: &str) -> Result<(), Error> {
+    let mut kept = clipboard()?;
+    let Some(clipboard) = kept.as_mut() else {
+        return Err("Could not open the clipboard".into());
+    };
+    clipboard
+        .set_text(text)
+        .map_err(|e| format!("Could not copy: {e}").into())
 }
 
 /// Whether `program` is on PATH.
@@ -142,25 +143,19 @@ fn has(program: &str) -> bool {
 }
 
 fn read_clipboard(cx: &Cx<'_>) -> Result<String, Error> {
-    let (program, args) = clipboard_command(false)?;
-    cx.confirm(
-        "Read the clipboard",
-        "The agent wants to read the text you copied.",
-    )?;
-    let out = crate::platform::command(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not run {program}: {e}"))?;
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    if !out.status.success() && said.is_empty() {
-        // Both tools fail on an empty clipboard or one that holds no text.
+    let said = clipboard_text(|| {
+        cx.confirm(
+            "Read the clipboard",
+            "The agent wants to read the text you copied.",
+        )
+    })?;
+    let Some(said) = said else {
         return Ok(
             ToolCard::new(CardKind::Message, "The clipboard has no text")
                 .data(json!({"text": ""}))
                 .to_json(),
         );
-    }
+    };
     let lines = said.lines().count().max(1);
     Ok(ToolCard::new(
         CardKind::Message,
@@ -175,24 +170,7 @@ fn write_clipboard(args: &Value) -> Result<String, Error> {
     let Some(text) = args["text"].as_str().filter(|t| !t.is_empty()) else {
         return Err("Give text".into());
     };
-    let (program, flags) = clipboard_command(true)?;
-    // The X11 and Wayland tools stay behind to serve the paste, so nothing waits on their output.
-    let mut child = crate::platform::command(program)
-        .args(flags)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Could not run {program}: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|e| format!("Could not copy: {e}"))?;
-    }
-    let status = child.wait().map_err(|e| format!("Could not copy: {e}"))?;
-    if !status.success() {
-        return Err(format!("{program} could not copy").into());
-    }
+    set_clipboard_text(text)?;
     Ok(ToolCard::new(CardKind::Message, "Copied to the clipboard")
         .body(clip(text, SHOWN))
         .action(CardAction::Copy {

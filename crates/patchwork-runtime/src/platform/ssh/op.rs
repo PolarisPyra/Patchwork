@@ -6,11 +6,13 @@
 
 use crate::platform::Error;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::command::Spec;
+use super::session::{ANSWER_LIMIT, Asked, Session};
 
 /// The argument that answers the request on stdin.
 pub const OP_ARG: &str = "--remote-op";
@@ -54,6 +56,16 @@ pub enum Request {
     /// The modified time and size of each file git sees changed or new in `dir`, and of
     /// `.git/HEAD` and `.git/index`, with the commit HEAD names under `.git/HEAD@`.
     Poll { dir: String },
+    /// [`Request::Poll`] for `dir` once it differs from `known`, looked at on the host every
+    /// few seconds, or after `wait` seconds when it does not. Without `known`, at once.
+    Wait {
+        dir: String,
+        known: Option<BTreeMap<String, String>>,
+        wait: u64,
+    },
+    /// Runs the command `spec` describes, with `input`, base64, on its stdin, and answers with
+    /// what it printed and how it ended, as [`Ran`].
+    Run { spec: Spec, input: Option<String> },
     /// The tree `git add -A` would give `dir`, written without touching its index.
     Snapshot { dir: String },
     /// Marks the helper as in use and deletes copies of it no Patchwork has started lately.
@@ -78,6 +90,16 @@ pub struct Survey {
     pub programs: Vec<String>,
     /// The text of each file asked for, in order; None when it is not there.
     pub texts: Vec<Option<String>>,
+}
+
+/// How a command [`Request::Run`] ran ended.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Ran {
+    /// Its exit code; None when a signal ended it.
+    pub code: Option<i32>,
+    /// What it printed to stdout and stderr, base64.
+    pub stdout: String,
+    pub stderr: String,
 }
 
 /// Asks the helper on `host`, which is copied there first if it isn't yet.
@@ -118,8 +140,9 @@ enum Unanswered {
 
 /// The helper's reply to `body`: from the host's session, else from a helper started for it.
 fn ask(host: &str, installed: &super::upload::Installed, body: &[u8]) -> Result<Reply, Unanswered> {
-    if let Some(reply) = super::session::ask(host, installed, body)
-        .and_then(|line| serde_json::from_slice(&line).ok())
+    // One the session lost goes to a helper of its own too: none of these does harm twice.
+    if let Asked::Reply(line) = super::session::ask(host, installed, body, ANSWER_LIMIT)
+        && let Ok(reply) = serde_json::from_slice(&line)
     {
         return Ok(reply);
     }
@@ -146,6 +169,135 @@ fn ask(host: &str, installed: &super::upload::Installed, body: &[u8]) -> Result<
 /// Returns an error when the host cannot be reached.
 pub fn poll(host: &str, dir: &str) -> Result<BTreeMap<String, String>, Error> {
     call(host, &Request::Poll { dir: dir.into() })
+}
+
+/// How long the host holds a [`Request::Wait`] that sees nothing change, in seconds. Short
+/// enough that a [`Watch`] dropped meanwhile ends soon after.
+const WAIT: u64 = 25;
+
+/// How long past [`WAIT`] a [`Watch`] waits for the host's answer before it gives up on its
+/// session.
+const WAIT_SLACK: Duration = Duration::from_secs(60);
+
+/// How often a [`Watch`] without a session of its own asks.
+const POLL_EVERY: Duration = Duration::from_secs(3);
+
+/// How long a [`Watch`] whose session failed to start asks without one before it tries again.
+const WATCH_RETRY: Duration = Duration::from_secs(60);
+
+/// What git sees change in a folder on a host, for a project there, which has no file events
+/// to send here.
+///
+/// The watch keeps a session of its own, which the host holds until it sees a change: it looks
+/// every few seconds, which costs nothing over the network, so a project nobody edits costs a
+/// line each way every [`WAIT`] seconds and never a login. Without a session, as when the
+/// helper cannot keep one, it asks every few seconds instead.
+pub struct Watch {
+    host: String,
+    dir: String,
+    session: Option<Session>,
+    /// When its session last failed to start.
+    failed: Option<Instant>,
+    /// What the host said last.
+    known: Option<BTreeMap<String, String>>,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch")
+            .field("host", &self.host)
+            .field("dir", &self.dir)
+            .field("session", &self.session.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Watch {
+    #[must_use]
+    pub fn new(host: &str, dir: &str) -> Self {
+        Self {
+            host: host.to_string(),
+            dir: dir.to_string(),
+            session: None,
+            failed: None,
+            known: None,
+        }
+    }
+
+    /// The files, relative to the folder, that changed since the last call, once some did or
+    /// after about half a minute. The first call only learns how things stand, and returns
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the host cannot be reached.
+    pub fn changes(&mut self) -> Result<Vec<String>, Error> {
+        let now = self.next()?;
+        let changed = self.known.as_ref().map_or_else(Vec::new, |before| {
+            before
+                .iter()
+                .filter(|(path, state)| now.get(*path) != Some(*state))
+                .chain(now.iter().filter(|(path, _)| !before.contains_key(*path)))
+                .map(|(path, _)| path.clone())
+                .collect()
+        });
+        self.known = Some(now);
+        Ok(changed)
+    }
+
+    /// What the host says about the folder next.
+    fn next(&mut self) -> Result<BTreeMap<String, String>, Error> {
+        let request = Request::Wait {
+            dir: self.dir.clone(),
+            known: self.known.clone(),
+            wait: WAIT,
+        };
+        if let Some(state) = self.waited(&request)? {
+            return Ok(state);
+        }
+        if self.known.is_some() {
+            std::thread::sleep(POLL_EVERY);
+        }
+        poll(&self.host, &self.dir)
+    }
+
+    /// The answer to `request` over the watch's own session, started when it has none. None
+    /// without one.
+    fn waited(&mut self, request: &Request) -> Result<Option<BTreeMap<String, String>>, Error> {
+        if self.session.is_none() && self.failed.is_none_or(|at| at.elapsed() >= WATCH_RETRY) {
+            let installed = super::upload::helper(&self.host)?;
+            match Session::open(&self.host, &installed) {
+                Ok(session) => {
+                    self.session = Some(session);
+                    self.failed = None;
+                }
+                Err(e) => {
+                    log::debug!(host:% = self.host, error:% = e; "could not keep a session to watch a project on {{host}}: {{error}}");
+                    self.failed = Some(Instant::now());
+                }
+            }
+        }
+        let Some(session) = self.session.as_mut() else {
+            return Ok(None);
+        };
+        let body = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+        let Asked::Reply(line) = session.exchange(&body, Duration::from_secs(WAIT) + WAIT_SLACK)
+        else {
+            self.session = None;
+            return Ok(None);
+        };
+        match serde_json::from_slice(&line) {
+            Ok(Reply::Done(value)) => serde_json::from_value(value)
+                .map(Some)
+                .map_err(|e| e.to_string().into()),
+            Ok(Reply::Failed(reason)) => Err(reason.into()),
+            Ok(Reply::Outside) => Err(Error::OutsideProject),
+            Err(_) => {
+                self.session = None;
+                Ok(None)
+            }
+        }
+    }
 }
 
 /// [`Request::Survey`] for `dir` on `host`.

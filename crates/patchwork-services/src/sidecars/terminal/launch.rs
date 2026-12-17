@@ -35,16 +35,19 @@ const MINIMAL_ENV: [&str; 12] = [
     "SystemRoot",
 ];
 
-/// The shells offered after the user's own, each where the PATH finds it.
-const SHELL_CANDIDATES: [&str; 6] = ["zsh", "bash", "fish", "pwsh", "powershell", "cmd"];
+/// The shells offered after the user's own, each where the PATH finds it. On Windows, `bash` is
+/// Git Bash, and WSL is offered by its own name.
+const SHELL_CANDIDATES: [&str; 7] = ["zsh", "bash", "fish", "pwsh", "powershell", "cmd", "wsl"];
 
-/// The user's shell: SHELL, else the account's login shell, else `/bin/sh`; on Windows, the
-/// `ComSpec`, which is cmd.
+/// The user's shell: SHELL, else the account's login shell, else `/bin/sh`. On Windows, which has
+/// no login shell, PowerShell: `pwsh` when it is installed, else the `powershell` Windows comes
+/// with, else the `ComSpec`, which is cmd.
 fn default_shell() -> String {
     if cfg!(windows) {
-        return std::env::var("ComSpec")
-            .ok()
-            .filter(|s| !s.is_empty())
+        return ["pwsh", "powershell"]
+            .into_iter()
+            .find_map(find_shell)
+            .or_else(|| std::env::var("ComSpec").ok().filter(|s| !s.is_empty()))
             .unwrap_or_else(|| "cmd.exe".into());
     }
     crate::sidecars::system::login_var("SHELL")
@@ -52,10 +55,13 @@ fn default_shell() -> String {
         .unwrap_or_else(|| "/bin/sh".into())
 }
 
-/// Where `shell` is: the file it names, else the program by that name on the PATH.
+/// Where `shell` is: the file it names, else the program by that name on the PATH. The `bash.exe`
+/// in Windows' system folder, which starts WSL, is looked up as `bash`, which is Git Bash.
 fn find_shell(shell: &str) -> Option<String> {
     let path = Path::new(shell);
-    if path.components().count() > 1 {
+    if path.components().count() > 1
+        && !crate::sidecars::system::processes::shells::starts_wsl(path)
+    {
         return path.is_file().then(|| shell.to_string());
     }
     crate::sidecars::system::find_shell(shell)
@@ -110,7 +116,8 @@ pub fn launch(
     let wanted = shell.map_or_else(default_shell, str::to_string);
     let shell = find_shell(&wanted).ok_or_else(|| format!("{wanted} is not installed"))?;
     let args: Vec<String> = match crate::sidecars::system::shell_name(&shell).as_str() {
-        "cmd" => Vec::new(),
+        // WSL starts the distribution's own shell.
+        "cmd" | "wsl" => Vec::new(),
         "pwsh" | "powershell" => vec!["-NoLogo".into()],
         _ => vec!["-i".into()],
     };

@@ -636,10 +636,11 @@ jobs:
       # Each file is signed with the release key (the TAURI_SIGNING_PRIVATE_KEY secret and its
       # password), and its signature is checked against the key built into the app, as the app
       # will check it. latest.json names each app's address, SHA-256 and signature, which the
-      # updater reads, and is signed the same way as latest.json.minisig. The SSH host helpers and
-      # the Android APK are signed beside the apps; the app checks a helper before copying it to a
-      # host. The APK is listed in latest.json too: the Android app's update check reads it from there,
-      # and each desktop app picks out only its own file.
+      # updater reads, and is signed the same way as latest.json.minisig. The SSH host helpers are
+      # listed apart, under helpers, with their own checksums and signatures; the app checks a
+      # helper against them before copying it to a host. The APK is listed in latest.json too: the
+      # Android app's update check reads it from there, and each desktop app picks out only its
+      # own file.
       - name: Sign the files
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -675,10 +676,22 @@ jobs:
               '. + [{name: $name, browser_download_url: $url, digest: $digest, signature: $signature}]' \
               <<< "$assets")
           done
-          for name in $helpers; do sign "$name"; done
+          helper_assets='[]'
+          for name in $helpers; do
+            sign "$name"
+            helper_assets=$(jq -c --arg name "$name" \
+              --arg digest "sha256:$(sha256sum "$name" | cut -d' ' -f1)" \
+              --rawfile signature "$name.minisig" \
+              '. + [{name: $name, digest: $digest, signature: $signature}]' \
+              <<< "$helper_assets")
+          done
           jq -n --arg tag "$TAG" --rawfile body "$RUNNER_TEMP/notes/notes.md" --argjson assets "$assets" \
-            '{tag_name: $tag, body: $body, withdrawn: [], assets: $assets}' > latest.json
+            --argjson helpers "$helper_assets" \
+            '{tag_name: $tag, body: $body, withdrawn: [], assets: $assets, helpers: $helpers}' > latest.json
           sign latest.json
+          # Every file's signature is in latest.json, which the app checks against latest.json.minisig,
+          # so the release lists only that one signature beside its files.
+          find . -maxdepth 1 -name '*.minisig' ! -name latest.json.minisig -delete
 
       # The ruleset on main lets only this deploy key push without a PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked]

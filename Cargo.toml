@@ -58,6 +58,8 @@ android_logger = { version = "0.15", default-features = false }
 anyhow = { version = "1", default-features = false }
 async-io = { version = "2", default-features = false }
 argon2 = { version = "0.6", default-features = false }
+# The clipboard on every desktop, read and written in-process: no pbcopy, xclip or PowerShell.
+arboard = { version = "3", default-features = false }
 base64 = { version = "0.22", default-features = false }
 block2 = "0.6"
 bzip2 = "0.6"
@@ -78,6 +80,8 @@ ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 indexmap = "2.14"
 jni = { version = "0.21", default-features = false }
+# Directory junctions, links to a folder that Windows lets anyone make, unlike symlinks.
+junction = { version = "2", default-features = false }
 keyring = { version = "3", default-features = false }
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4", default-features = false, features = ["kv"] }
