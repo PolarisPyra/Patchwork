@@ -795,6 +795,8 @@ jobs:
         with:
           ref: main
           path: main
+          # A fast-forward to stable needs the ancestry between releases.
+          fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       # The tag is pushed over SSH with the deploy key, as GITHUB_TOKEN may not make a ref on a
@@ -810,7 +812,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! git -C main ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
-            git -C main fetch -q --depth 1 origin "$GITHUB_SHA"
+            git -C main fetch -q origin "$GITHUB_SHA"
             git -C main -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               tag -a "$TAG" "$GITHUB_SHA" -m "Made by release run $GITHUB_RUN_ID"
@@ -832,7 +834,7 @@ jobs:
       - name: Advance stable to the latest published source
         if: steps.release.outputs.latest == 'true'
         run: |
-          git -C main fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C main fetch -q origin "$GITHUB_SHA"
           git -C main push origin "$GITHUB_SHA:refs/heads/stable"
 
       - name: Refresh the website's release tag
