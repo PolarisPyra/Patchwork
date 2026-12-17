@@ -258,7 +258,13 @@ impl ChatView {
             Some(chat) if self.find.open && !needle.trim().is_empty() => {
                 matches(&mut self.find.searched, chat, notes, expanded, &needle, cx)
             }
-            _ => Vec::new(),
+            _ => {
+                if !self.find.searched.needle.is_empty() {
+                    self.find.searched = Searched::default();
+                    patchwork_ui::text::markdown::clear_search_cache(cx);
+                }
+                Vec::new()
+            }
         };
         if self.find.found.is_empty() {
             if self.find.marked {

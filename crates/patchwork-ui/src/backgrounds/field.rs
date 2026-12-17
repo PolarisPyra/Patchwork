@@ -215,8 +215,8 @@ pub(super) fn paint_layer(
         features: FontFeatures::disable_ligatures(),
         ..font(font_mono())
     };
-    let run = |ink: Ink| TextRun {
-        len: 0,
+    let run = |glyph: char, ink: Ink| TextRun {
+        len: glyph.len_utf8(),
         font: mono.clone(),
         color: ink.color(),
         background_color: None,
@@ -224,7 +224,7 @@ pub(super) fn paint_layer(
         strikethrough: None,
     };
     let mut glows = Vec::new();
-    let mut lines: Vec<(ShapedLine, Point<Pixels>)> = Vec::new();
+    let mut cells = Vec::new();
     for row in 0..grid.rows {
         let top = bounds.top() + px(row as f32 * grid.cell_h);
         let place = |col: usize, cells: usize| {
@@ -233,10 +233,6 @@ pub(super) fn paint_layer(
                 size(px(cells as f32 * grid.cell_w), px(grid.cell_h)),
             )
         };
-        let mut text = String::new();
-        let mut runs: Vec<TextRun> = Vec::new();
-        let mut first = 0;
-        let mut last_ink = None;
         // The run of bright characters being gathered under one halo: where it starts.
         let mut bright: Option<(usize, Ink)> = None;
         for (col, cell) in grid.row(row).iter().enumerate() {
@@ -268,24 +264,8 @@ pub(super) fn paint_layer(
                 }
                 _ => {}
             }
-            let Some((glyph, ink)) = sharp else {
-                // A gap inside the line is a space in the color before it.
-                if let Some(last) = runs.last_mut() {
-                    text.push(' ');
-                    last.len += 1;
-                }
-                continue;
-            };
-            if runs.is_empty() {
-                first = col;
-            }
-            if last_ink != Some(ink) {
-                runs.push(run(ink));
-                last_ink = Some(ink);
-            }
-            text.push(glyph);
-            if let Some(last) = runs.last_mut() {
-                last.len += glyph.len_utf8();
+            if let Some((glyph, ink)) = sharp {
+                cells.push((glyph, ink, place(col, 1).origin));
             }
         }
         if let Some((from, ink)) = bright {
@@ -295,20 +275,40 @@ pub(super) fn paint_layer(
                 blur: grid.cell_h,
             });
         }
-        if !runs.is_empty() {
-            let line = window
-                .text_system()
-                .shape_line(text.into(), px(font_size), &runs, None);
-            lines.push((line, place(first, 1).origin));
-        }
     }
     // The lights go under the characters of every line, not only their own.
     for glow in glows {
         glow.paint(window);
     }
-    for (line, origin) in lines {
-        if let Err(e) = line.paint(origin, px(grid.cell_h), TextAlign::Left, None, window, cx) {
-            log::debug!(error:% = e; "could not paint a line of the background: {{error}}");
+    // A sparse sky uses only a few different glyphs. Shape each ASCII character once
+    // per layer, independent of its color, without shaping the gaps between stars.
+    let mut glyphs = std::collections::HashMap::<char, ShapedLine>::new();
+    for (glyph, ink, origin) in cells {
+        let shape = || {
+            window.text_system().shape_line(
+                glyph.to_string().into(),
+                px(font_size),
+                &[run(glyph, ink)],
+                None,
+            )
+        };
+        if glyph.is_ascii_graphic() {
+            let line = glyphs.entry(glyph).or_insert_with(shape);
+            let baseline = (px(grid.cell_h) - line.ascent - line.descent) / 2. + line.ascent;
+            for run in &line.runs {
+                for g in &run.glyphs {
+                    let at = origin + point(g.position.x, baseline + g.position.y);
+                    if let Err(e) =
+                        window.paint_glyph(at, run.font_id, g.id, px(font_size), ink.color())
+                    {
+                        log::debug!(error:% = e; "could not paint a background glyph: {{error}}");
+                    }
+                }
+            }
+        } else if let Err(e) =
+            shape().paint(origin, px(grid.cell_h), TextAlign::Left, None, window, cx)
+        {
+            log::debug!(error:% = e; "could not paint a background character: {{error}}");
         }
     }
 }
@@ -455,7 +455,11 @@ pub fn butterfly_field(
             if !still {
                 next_frame(window, cx);
             }
-            let time = (now() * FRAMES_PER_SECOND).floor() / FRAMES_PER_SECOND;
+            let time = if still {
+                0.
+            } else {
+                (now() * FRAMES_PER_SECOND).floor() / FRAMES_PER_SECOND
+            };
             let mut flight = flight.borrow_mut();
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);

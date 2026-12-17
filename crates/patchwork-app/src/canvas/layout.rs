@@ -26,9 +26,10 @@ impl Canvas {
         if patchwork_ui::icons::download_progress(self.downloaded, cx).is_some() {
             window.request_animation_frame();
         }
-        let message = self.live_message(cx);
         // The agent may have edited the file while it was streaming.
-        let streaming = message.as_ref().is_some_and(Message::is_streaming);
+        let streaming = self
+            .with_live_message(cx, Message::is_streaming)
+            .unwrap_or(false);
         if self.was_streaming && !streaming {
             self.load(cx);
         }

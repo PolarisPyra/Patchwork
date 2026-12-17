@@ -123,7 +123,7 @@ impl Workspace {
             async move { core.read_chat_outputs(&id) }
         });
         cx.spawn(async move |this, cx| {
-            read.await;
+            let _loaded = read.await;
             this.update(cx, |this, cx| {
                 if this.outputs_loading.as_deref() == Some(id.as_str()) {
                     this.outputs_loading = None;

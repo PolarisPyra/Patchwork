@@ -155,12 +155,27 @@ fn forward<T: 'static>(
     apply: impl Fn(&mut Workspace, T, &mut Window, &mut Context<Workspace>) + 'static,
 ) {
     cx.spawn(async move |cx| {
-        while let Some(message) = received.next().await {
-            let applied = with_workspace(window, cx, |workspace, window, cx| {
-                apply(workspace, message, window, cx);
-            });
-            if applied.is_none() {
-                break;
+        while let Some(mut message) = received.next().await {
+            // A continuously ready channel never yields to the native event loop.
+            // Bound each burst so input and WM_PAINT can run between batches.
+            let mut start = std::time::Instant::now();
+            loop {
+                let applied = with_workspace(window, cx, |workspace, window, cx| {
+                    apply(workspace, message, window, cx);
+                });
+                if applied.is_none() {
+                    return;
+                }
+                let Ok(next) = received.try_recv() else {
+                    break;
+                };
+                message = next;
+                if start.elapsed() >= Duration::from_millis(4) {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1))
+                        .await;
+                    start = std::time::Instant::now();
+                }
             }
         }
     })

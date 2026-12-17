@@ -7,10 +7,7 @@ use gpui::{
 use patchwork_domain::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
 use gpui::component::input::{InputEvent, InputState, TextareaState};
-use patchwork_ui::text::{
-    highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file,
-    highlight::split_lines,
-};
+use patchwork_ui::text::{highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file};
 use crate::canvas::host::{CanvasEvent, CanvasHost};
 use super::diff;
 use std::rc::Rc;
@@ -49,8 +46,8 @@ pub struct Canvas {
     pub(super) message: Option<Message>,
     pub(super) tab: CanvasTab,
     pub(super) file: Loaded<SharedString>,
-    /// The file's lines as shown, tabs widened to two spaces, their colours, and the widest one.
-    pub(super) lines: Vec<SharedString>,
+    /// Byte ends in the original file, excluding each newline.
+    pub(super) lines: Vec<usize>,
     pub(super) runs: Vec<Vec<Run>>,
     pub(super) widest: Option<usize>,
     pub(super) diff: Loaded<SharedString>,
@@ -218,25 +215,33 @@ impl Canvas {
         this
     }
 
-    /// The reply as it is now.
-    pub(super) fn live_message(&self, cx: &Context<Self>) -> Option<Message> {
-        let id = &self.message.as_ref()?.id;
-        self.host
-            .message(id, cx)
-            .map(|m| m.as_ref().clone())
-            .or_else(|| self.message.clone())
+    pub(super) fn code_line(&self, i: usize) -> SharedString {
+        let Some(Ok(text)) = &self.file else {
+            return SharedString::default();
+        };
+        SharedString::new(display_line(indexed_line(text, &self.lines, i)))
+    }
+
+    pub(super) fn with_live_message<T>(
+        &self,
+        cx: &Context<Self>,
+        read: impl FnOnce(&Message) -> T,
+    ) -> Option<T> {
+        let saved = self.message.as_ref()?;
+        let live = self.host.message(&saved.id, cx);
+        Some(read(live.as_deref().unwrap_or(saved)))
     }
 
     /// A file the reply changed shows what its turn did, which stays after a commit.
     pub(super) fn turn(&self, cx: &Context<Self>) -> Option<TurnTrees> {
         let path = self.path.as_ref()?;
-        let message = self.live_message(cx)?;
-        message
-            .files
-            .iter()
-            .any(|f| f == path)
-            .then_some(message.turn)
-            .flatten()
+        self.with_live_message(cx, |message| {
+            if message.files.contains(path) {
+                message.turn.clone()
+            } else {
+                None
+            }
+        })?
     }
 
     /// The workspace opens and updates the canvas while it is itself being updated, and a load
@@ -294,33 +299,31 @@ impl Canvas {
             )
             .ok()
             .and_then(|m| m.into_iter().find(|m| m.path == path));
-            let lines: Vec<String> = file.as_deref().map_or_else(
-                |_| Vec::new(),
-                |text| {
-                    split_lines(text)
-                        .into_iter()
-                        .map(|l| l.replace('\t', "  "))
-                        .collect()
-                },
-            );
+            let text = file.as_deref().unwrap_or_default();
+            let lines = line_ends(text);
             let runs = if lines.len() <= MAX_HIGHLIGHT_LINES {
-                let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+                let display: Vec<_> = text.split_terminator('\n').map(display_line).collect();
+                let refs: Vec<&str> = display.iter().map(AsRef::as_ref).collect();
                 highlight_file(&path, &refs)
             } else {
                 Vec::new()
             };
             let conflicts = file.as_deref().map(ws::conflicts_in).unwrap_or_default();
-            let widest = lines
-                .iter()
+            let widest = text
+                .split_terminator('\n')
+                .map(|line| {
+                    line.chars()
+                        .map(|c| if c == '\t' { 2 } else { 1 })
+                        .sum::<usize>()
+                })
                 .enumerate()
-                .max_by_key(|(_, l)| l.chars().count())
+                .max_by_key(|&(_, width)| width)
                 // A conflict's first line also holds its buttons, which a file of short lines
                 // would otherwise cut off.
-                .map(|(i, l)| match conflicts.first() {
-                    Some(first) if l.chars().count() < CONFLICT_ROW_CHARS => first.opens,
+                .map(|(i, width)| match conflicts.first() {
+                    Some(first) if width < CONFLICT_ROW_CHARS => first.opens,
                     _ => i,
                 });
-            let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
             let pdf = media
                 .as_ref()
                 .filter(|m| m.kind == PreviewKind::Pdf)
@@ -433,5 +436,42 @@ impl Canvas {
 
     pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(CanvasEvent::Close);
+    }
+}
+
+fn line_ends(text: &str) -> Vec<usize> {
+    let mut ends: Vec<_> = text.match_indices('\n').map(|(i, _)| i).collect();
+    if !text.is_empty() && !text.ends_with('\n') {
+        ends.push(text.len());
+    }
+    ends.shrink_to_fit();
+    ends
+}
+
+fn indexed_line<'a>(text: &'a str, ends: &[usize], i: usize) -> &'a str {
+    let start = if i == 0 { 0 } else { ends[i - 1] + 1 };
+    &text[start..ends[i]]
+}
+
+fn display_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.contains('\t') {
+        line.replace('\t', "  ").into()
+    } else {
+        line.into()
+    }
+}
+
+#[test]
+fn indexed_lines_match_highlight_input() {
+    for text in ["", "\n", "\n\n", "a\nb", "a\r\n\n", "é\t字\n\t", "a\t\tb\n"] {
+        let ends = line_ends(text);
+        let old = patchwork_ui::text::highlight::split_lines(text);
+        assert_eq!(ends.len(), old.len());
+        for (i, line) in old.iter().enumerate() {
+            assert_eq!(
+                display_line(indexed_line(text, &ends, i)),
+                line.replace('\t', "  ")
+            );
+        }
     }
 }

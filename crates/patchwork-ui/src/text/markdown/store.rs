@@ -21,8 +21,7 @@ const KEPT_TEXTS: usize = 3072;
 struct Slot {
     state: Entity<TextViewState>,
     used: u64,
-    /// The source the state was last given, and whether it is a user message's.
-    source: (String, bool),
+    has_content: bool,
     /// The needle last searched for, the text it was searched in, and where it was found.
     searched: Option<(String, RenderedText, Vec<Range<usize>>)>,
     /// The matches marked, and the text they were marked on.
@@ -48,7 +47,7 @@ impl Global for Texts {}
 pub(super) fn state_for(
     key: &SharedString,
     raw: &str,
-    chips: bool,
+    _chips: bool,
     cx: &mut App,
 ) -> Entity<TextViewState> {
     let texts = cx.default_global::<Texts>();
@@ -56,18 +55,12 @@ pub(super) fn state_for(
     let tick = texts.tick;
     let existing = texts.slots.get_mut(key).map(|slot| {
         slot.used = tick;
-        let same = slot.source.1 == chips && slot.source.0 == raw;
-        if !same {
-            slot.source.0.clear();
-            slot.source.0.push_str(raw);
-            slot.source.1 = chips;
-        }
-        (slot.state.clone(), same)
+        slot.has_content = !raw.trim().is_empty();
+        slot.state.clone()
     });
-    if let Some((state, same)) = existing {
-        if !same {
-            state.update(cx, |s, cx| s.set_text(raw, cx));
-        }
+    if let Some(state) = existing {
+        // TextViewState owns the source and skips unchanged text in set_text.
+        state.update(cx, |s, cx| s.set_text(raw, cx));
         mark_all(key, cx);
         return state;
     }
@@ -78,7 +71,7 @@ pub(super) fn state_for(
         Slot {
             state: state.clone(),
             used: tick,
-            source: (raw.to_owned(), chips),
+            has_content: !raw.trim().is_empty(),
             searched: None,
             marked: None,
             all: None,
@@ -132,9 +125,14 @@ pub fn found_in(
 pub fn is_parsing(key: &SharedString, cx: &App) -> bool {
     cx.try_global::<Texts>()
         .and_then(|texts| texts.slots.get(key))
-        .is_some_and(|slot| {
-            !slot.source.0.trim().is_empty() && slot.state.read(cx).rendered_text().is_empty()
-        })
+        .is_some_and(|slot| slot.has_content && slot.state.read(cx).rendered_text().is_empty())
+}
+
+/// Release rendered snapshots and match ranges once a search ends.
+pub fn clear_search_cache(cx: &mut App) {
+    for slot in cx.default_global::<Texts>().slots.values_mut() {
+        slot.searched = None;
+    }
 }
 
 /// Marks `found` in each text by key, and unmarks every other text.

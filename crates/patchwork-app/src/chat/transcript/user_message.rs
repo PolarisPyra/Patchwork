@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img, prelude::*,
-    px, relative,
+    AnyElement, App, Div, FontWeight, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img,
+    prelude::*, px, relative,
 };
 use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
 
@@ -20,7 +20,7 @@ use patchwork_ui::text::display_title;
 use patchwork_ui::text::markdown::{plain_with_chips, user_markdown};
 use crate::chat::composer::sigil_menu::chats::context_name;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{fs_md, fs_xs, radius, radius_sm, Theme};
+use patchwork_ui::{font_ui, fs_md, fs_xs, radius, radius_sm, Theme};
 use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
 use gpui::component::message::MessageAlignment;
 use gpui::component::Sizable as _;
@@ -444,7 +444,9 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
             .when(full_len > 0, |d| {
                 d.child(bubble(
                     (t.bubble, t.text),
-                    user_markdown(text, user_text_key(&m.id)),
+                    user_markdown(text, user_text_key(&m.id))
+                        .font_family(font_ui())
+                        .font_weight(FontWeight::NORMAL),
                 ))
             })
             .children(toggle),

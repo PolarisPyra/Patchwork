@@ -25,7 +25,7 @@ pub use parts::parts_of;
 #[doc(inline)]
 pub use plain::plain_text;
 #[doc(inline)]
-pub use store::{found_in, is_parsing, mark_found, reveal};
+pub use store::{clear_search_cache, found_in, is_parsing, mark_found, reveal};
 pub(crate) use store::show_all_selected;
 #[doc(inline)]
 pub use view::{Markdown, code_label, markdown, markdown_part, user_markdown};
