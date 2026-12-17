@@ -438,11 +438,7 @@ fn image_menu_item(label: &'static str, glyph: IconName, enabled: bool) -> Popup
     .disabled(!enabled)
 }
 
-fn tool_button(
-    id: &'static str,
-    glyph: IconName,
-    label: &'static str,
-) -> quilt::button::Button {
+fn tool_button(id: &'static str, glyph: IconName, label: &'static str) -> quilt::button::Button {
     crate::button(id)
         .ghost()
         .with_size(gpui::component::Size::Size(px(crate::TOOLBAR_H * 0.85)))

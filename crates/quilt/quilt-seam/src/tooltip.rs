@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, Pixels, Task, Window, anchored, deferred,
-    div, point, prelude::*, px,
+    AnyElement, App, Bounds, ElementId, Entity, Pixels, Task, Window, anchored, deferred, div,
+    point, prelude::*, px,
 };
 
 /// How long the pointer rests on a control before its tooltip shows.

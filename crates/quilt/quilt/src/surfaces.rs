@@ -16,7 +16,9 @@ pub fn tooltip_box(
     cx: &mut App,
 ) -> AnyElement {
     let t = *theme(cx);
-    let key = action.and_then(|(action, context)| key_for(action.as_ref().as_ref(), context.as_deref(), window));
+    let key = action.and_then(|(action, context)| {
+        key_for(action.as_ref().as_ref(), context.as_deref(), window)
+    });
     div()
         .flex()
         .flex_row()
@@ -35,7 +37,13 @@ pub fn tooltip_box(
         .gap_3()
         .child(div().min_w_0().overflow_hidden().child(text))
         .when_some(key, |this, key| {
-            this.child(div().text_xs().flex_shrink_0().text_color(t.text_muted).child(key))
+            this.child(
+                div()
+                    .text_xs()
+                    .flex_shrink_0()
+                    .text_color(t.text_muted)
+                    .child(key),
+            )
         })
         .into_any_element()
 }

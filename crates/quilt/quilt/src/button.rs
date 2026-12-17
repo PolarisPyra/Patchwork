@@ -12,8 +12,8 @@ use gpui::base::{
 };
 use gpui::{
     Action, AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use quilt_seam::{TooltipContent, TooltipState};
@@ -421,7 +421,10 @@ impl Button {
 
     /// Runs `handler` on a click, or Enter or Space while the button has focus.
     #[must_use]
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
     }
@@ -497,7 +500,11 @@ impl Button {
     /// The name announced, and the description, from the explicit name, the label and the
     /// tooltip: an icon-only button is named by its tooltip.
     fn announced(&self) -> (Option<SharedString>, Option<SharedString>) {
-        match self.accessibility_label.clone().or_else(|| self.label.clone()) {
+        match self
+            .accessibility_label
+            .clone()
+            .or_else(|| self.label.clone())
+        {
             Some(label) => (Some(label), self.tooltip.clone()),
             None => (self.tooltip.clone(), None),
         }
@@ -661,33 +668,43 @@ impl RenderOnce for Button {
                 }
             })
             .rounded(rounding)
-            .when(matches!(variant, ButtonVariant::Default) || outline, Styled::border_1)
+            .when(
+                matches!(variant, ButtonVariant::Default) || outline,
+                Styled::border_1,
+            )
             .when(!disabled && !selected, |this| {
                 this.border_color(normal.border)
                     .bg(normal.bg)
                     .text_color(normal.fg)
                     .when(normal.underline, Styled::text_decoration_1)
             })
-            .when(interactive && (!selected || self.active_style.is_some()), |this| {
-                let caller = self.active_style.clone();
-                this.active(move |this| {
-                    let this = if selected {
-                        this
-                    } else {
-                        this.bg(pressed.bg).border_color(pressed.border).text_color(pressed.fg)
-                    };
-                    match &caller {
-                        Some(style) => this.refine_style(style),
-                        None => this,
-                    }
-                })
-            })
+            .when(
+                interactive && (!selected || self.active_style.is_some()),
+                |this| {
+                    let caller = self.active_style.clone();
+                    this.active(move |this| {
+                        let this = if selected {
+                            this
+                        } else {
+                            this.bg(pressed.bg)
+                                .border_color(pressed.border)
+                                .text_color(pressed.fg)
+                        };
+                        match &caller {
+                            Some(style) => this.refine_style(style),
+                            None => this,
+                        }
+                    })
+                },
+            )
             .hover(move |this| {
                 // Always registered: GPUI refreshes a cached hover only while one is present.
                 if !interactive || selected {
                     return this;
                 }
-                this.bg(hovered.bg).border_color(hovered.border).text_color(hovered.fg)
+                this.bg(hovered.bg)
+                    .border_color(hovered.border)
+                    .text_color(hovered.fg)
             })
             .line_height(relative(1.25))
             .refine_style(&instance_style);
@@ -719,7 +736,13 @@ impl RenderOnce for Button {
             })
             .when_some(icon, |this, icon| this.child(icon.sized(icon_size)))
             .when_some(self.label, |this, label| {
-                this.child(div().min_w_0().whitespace_nowrap().text_ellipsis().child(label))
+                this.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label),
+                )
             })
             .children(self.children)
             .when(self.dropdown_caret, |this| {
@@ -749,91 +772,97 @@ impl RenderOnce for Button {
             .and_then(|(state, content)| TooltipState::overlay(state, content, window, cx));
         let tooltip_state = tooltip.map(|(state, _)| state);
 
-        root.role(self.role.resolve(|| if variant.is_link() { Role::Link } else { Role::Button }))
-            .selected(selected)
-            .disabled(disabled)
-            // States layer over the builder chain, so the caller's own style is replayed inside
-            // each to stay the closest layer.
-            .styles(|styles| {
-                styles
-                    .selected(|style| {
-                        style
-                            .bg(picked.bg)
-                            .border_color(picked.border)
-                            .text_color(picked.fg)
-                            .refine_style(&instance_style)
-                    })
-                    .disabled(|style| {
-                        style
-                            .bg(faded.bg)
-                            .text_color(faded.fg)
-                            .border_color(faded.border)
-                            .shadow_none()
-                            .refine_style(&instance_style)
-                    })
-            })
-            .when_some(accessibility_label, gpui::base::Button::accessibility_label)
-            .when_some(description, gpui::base::Button::aria_description)
-            .when_some(self.toggled, |this, toggled| {
-                this.aria_toggled(if toggled {
-                    gpui::accesskit::Toggled::True
-                } else {
-                    gpui::accesskit::Toggled::False
+        root.role(self.role.resolve(|| {
+            if variant.is_link() {
+                Role::Link
+            } else {
+                Role::Button
+            }
+        }))
+        .selected(selected)
+        .disabled(disabled)
+        // States layer over the builder chain, so the caller's own style is replayed inside
+        // each to stay the closest layer.
+        .styles(|styles| {
+            styles
+                .selected(|style| {
+                    style
+                        .bg(picked.bg)
+                        .border_color(picked.border)
+                        .text_color(picked.fg)
+                        .refine_style(&instance_style)
                 })
-            })
-            .when_some(self.expanded, gpui::base::Button::aria_expanded)
-            .when_some(self.aria_selected, gpui::base::Button::aria_selected)
-            .track_focus(&focus_handle)
-            .tab_index(self.tab_index)
-            .tab_stop(self.tab_stop)
-            .child(content)
-            .children(overlay)
-            // Fade the whole button while loading, so every look dims alike.
-            .when(loading && !disabled, |this| this.opacity(0.8))
-            .when(!disabled, |this| {
-                let tooltip_state = tooltip_state.clone();
-                this.on_any_mouse_down(move |event, window, cx| {
-                    // A press with any mouse button must not focus the button.
-                    window.prevent_default();
-                    if let Some(state) = &tooltip_state {
-                        TooltipState::hide(state, cx);
-                    }
-                    if event.button != MouseButton::Left {
-                        return;
-                    }
-                    if loading {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    // Pressing a button must not start the window's text selection.
-                    GlobalState::suppress_text_selection(cx);
+                .disabled(|style| {
+                    style
+                        .bg(faded.bg)
+                        .text_color(faded.fg)
+                        .border_color(faded.border)
+                        .shadow_none()
+                        .refine_style(&instance_style)
                 })
+        })
+        .when_some(accessibility_label, gpui::base::Button::accessibility_label)
+        .when_some(description, gpui::base::Button::aria_description)
+        .when_some(self.toggled, |this, toggled| {
+            this.aria_toggled(if toggled {
+                gpui::accesskit::Toggled::True
+            } else {
+                gpui::accesskit::Toggled::False
             })
-            .when(on_click.is_some() || loading, |this| {
-                this.on_click(move |event, window, cx| {
-                    if loading {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if let Some(on_click) = &on_click {
-                        on_click(event, window, cx);
-                    }
-                })
+        })
+        .when_some(self.expanded, gpui::base::Button::aria_expanded)
+        .when_some(self.aria_selected, gpui::base::Button::aria_selected)
+        .track_focus(&focus_handle)
+        .tab_index(self.tab_index)
+        .tab_stop(self.tab_stop)
+        .child(content)
+        .children(overlay)
+        // Fade the whole button while loading, so every look dims alike.
+        .when(loading && !disabled, |this| this.opacity(0.8))
+        .when(!disabled, |this| {
+            let tooltip_state = tooltip_state.clone();
+            this.on_any_mouse_down(move |event, window, cx| {
+                // A press with any mouse button must not focus the button.
+                window.prevent_default();
+                if let Some(state) = &tooltip_state {
+                    TooltipState::hide(state, cx);
+                }
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                if loading {
+                    cx.stop_propagation();
+                    return;
+                }
+                // Pressing a button must not start the window's text selection.
+                GlobalState::suppress_text_selection(cx);
             })
-            .when(on_hover.is_some() || tooltip_state.is_some(), |this| {
-                this.on_hover(move |hovered, window, cx| {
-                    if let Some(state) = &tooltip_state {
-                        TooltipState::hover(state, *hovered, cx);
-                    }
-                    if let Some(on_hover) = &on_hover {
-                        on_hover(hovered, window, cx);
-                    }
-                })
+        })
+        .when(on_click.is_some() || loading, |this| {
+            this.on_click(move |event, window, cx| {
+                if loading {
+                    cx.stop_propagation();
+                    return;
+                }
+                if let Some(on_click) = &on_click {
+                    on_click(event, window, cx);
+                }
             })
-            .when(focus_visible && self.focus_ring_enabled, |this| {
-                this.border_color(border_focus())
-                    .child(quilt_seam::focus_ring(corner, border, border_focus()))
+        })
+        .when(on_hover.is_some() || tooltip_state.is_some(), |this| {
+            this.on_hover(move |hovered, window, cx| {
+                if let Some(state) = &tooltip_state {
+                    TooltipState::hover(state, *hovered, cx);
+                }
+                if let Some(on_hover) = &on_hover {
+                    on_hover(hovered, window, cx);
+                }
             })
+        })
+        .when(focus_visible && self.focus_ring_enabled, |this| {
+            this.border_color(border_focus())
+                .child(quilt_seam::focus_ring(corner, border, border_focus()))
+        })
     }
 }
 
@@ -1096,7 +1125,9 @@ mod tests {
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let button = Button::new("save").label("Save").accessibility_label("Save the draft");
+        let button = Button::new("save")
+            .label("Save")
+            .accessibility_label("Save the draft");
         assert_eq!(button.announced().0.as_deref(), Some("Save the draft"));
     }
 

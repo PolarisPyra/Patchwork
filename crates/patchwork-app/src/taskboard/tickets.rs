@@ -385,11 +385,7 @@ fn go(cx: &App) -> ButtonCustomVariant {
         .hover_foreground(bright)
 }
 
-fn small_button(
-    id: impl Into<gpui::ElementId>,
-    label: &str,
-    cx: &App,
-) -> quilt::button::Button {
+fn small_button(id: impl Into<gpui::ElementId>, label: &str, cx: &App) -> quilt::button::Button {
     patchwork_ui::button(id)
         .custom(quiet(cx))
         .accessibility_label(label.to_string())
