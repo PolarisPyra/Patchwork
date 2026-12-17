@@ -4,7 +4,6 @@
 // Rust guideline compliant 2026-10-09
 
 use std::path::Path;
-use std::process::Command;
 
 use patchwork_domain::chats::{CardAction, CardKind, CardRow, ToolCard};
 use serde_json::{Value, json};
@@ -400,7 +399,7 @@ fn dependencies(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             &commands.join("\n"),
         )?;
         for command in commands {
-            let out = Command::new("sh")
+            let out = crate::platform::command("sh")
                 .args(["-c", command])
                 .current_dir(&dir)
                 .output()

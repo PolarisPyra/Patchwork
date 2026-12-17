@@ -39,6 +39,13 @@ impl SignIn {
     /// # Errors
     ///
     /// Returns an error when Claude Code can't be started.
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::disallowed_methods,
+            reason = "the sign-in is meant to show its own console window, which the person types in"
+        )
+    )]
     pub fn open_in_console(&self) -> Result<bool, Error> {
         #[cfg(windows)]
         {

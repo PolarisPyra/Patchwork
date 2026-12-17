@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -95,7 +95,7 @@ fn spawn(profile: &Path, display: Option<&OsStr>) -> Result<Program, Error> {
     let program = find_browser().ok_or(
         "No Chromium-family browser was found. Install Chromium or Google Chrome, or set PATCHWORK_BROWSER to one.",
     )?;
-    let mut command = Command::new(&program);
+    let mut command = crate::platform::command(&program);
     command.args([
         "--remote-debugging-port=0",
         "--no-first-run",

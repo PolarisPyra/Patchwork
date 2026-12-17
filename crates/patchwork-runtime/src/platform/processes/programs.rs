@@ -57,8 +57,7 @@ impl<T: ?Sized> Locked<T> for std::sync::Mutex<T> {
 /// back. A copy restarted into an update inherits the previous copy's paths too, so entries in any
 /// AppImage mount (`/tmp/.mount_*`) are removed, not only the ones in `APPDIR`.
 pub fn host_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
-    hide_console(&mut cmd);
+    let mut cmd = command(program);
     for (key, value) in host_env_changes() {
         match value {
             Some(value) => cmd.env(key, value),
@@ -98,6 +97,21 @@ pub fn path_var() -> Option<std::ffi::OsString> {
     }
     #[cfg(not(windows))]
     std::env::var_os("PATH")
+}
+
+/// A command for `program` that starts without a console window on Windows.
+///
+/// It keeps Patchwork's own environment. Every process Patchwork starts is made here or in
+/// [`host_command`]: `std::process::Command::new` is disallowed elsewhere (see `clippy.toml`),
+/// since a console program started from Patchwork otherwise flashes a terminal window.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place a command is made, with the console hidden"
+)]
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    hide_console(&mut cmd);
+    cmd
 }
 
 /// Starts a Windows console program with a hidden console of its own.

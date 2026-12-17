@@ -135,7 +135,7 @@ pub fn shell_in(root: &str, line: &str) -> Option<Command> {
     let mut cmd = if let Some(at) = split(root) {
         // The helper on the host gives `sh` the login environment the user's shell would.
         let windows = probe(at.host).is_ok_and(|h| h.os == Os::Windows);
-        let mut cmd = Command::new(if windows { "cmd" } else { "sh" });
+        let mut cmd = crate::platform::command(if windows { "cmd" } else { "sh" });
         if windows {
             cmd.args(["/d", "/s", "/c", line]);
         } else {

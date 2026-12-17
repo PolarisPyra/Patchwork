@@ -5,7 +5,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use base64::Engine as _;
 use patchwork_domain::chats::{CardAction, CardKind, ToolCard};
@@ -519,7 +518,7 @@ catch (e) {{ document.getElementById('m').textContent = e.message; window.__done
 fn latex_document(dir: &Path, source: &str) -> Result<String, Error> {
     let (program, args) = compiler().ok_or("Typesetting a whole document needs a TeX compiler: install tectonic (pacman -S tectonic, brew install tectonic or apt install tectonic) or TeX Live")?;
     std::fs::write(dir.join("doc.tex"), source).map_err(|e| e.to_string())?;
-    let out = Command::new(program)
+    let out = crate::platform::command(program)
         .args(&args)
         .current_dir(dir)
         .output()
@@ -543,7 +542,7 @@ fn latex_document(dir: &Path, source: &str) -> Result<String, Error> {
         .into());
     }
     let page = dir.join("page");
-    let png: Option<PathBuf> = Command::new("pdftoppm")
+    let png: Option<PathBuf> = crate::platform::command("pdftoppm")
         .args(["-png", "-r", "110", "-singlefile", "-f", "1", "-l", "1"])
         .arg(&pdf)
         .arg(&page)
@@ -667,7 +666,7 @@ fn codex_image(
     );
     let log = dir.join(".codex-image.jsonl");
     let out = std::fs::File::create(&log).map_err(|e| format!("Could not start Codex: {e}"))?;
-    let mut child = Command::new(binary)
+    let mut child = crate::platform::command(binary)
         .args([
             "exec",
             "--json",

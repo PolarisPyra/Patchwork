@@ -39,7 +39,7 @@ fn build_slice() -> &'static str {
 /// in them. A scope stops as a whole when the kernel kills one of its processes for memory,
 /// and stopping it sends SIGKILL to whatever is left after `stop_after`.
 fn scope_command(run: &SystemdRun, unit: Option<&str>, stop_after: &str) -> Command {
-    let mut cmd = Command::new(&run.path);
+    let mut cmd = crate::platform::command(&run.path);
     cmd.args(["--user", "--scope", "--quiet", "--collect"])
         .args(run.literal.then_some(LITERAL_ARGV))
         .arg(format!("--slice={}", build_slice()))
@@ -328,7 +328,7 @@ fn carry_setup(from: &Command, to: &mut Command) {
 /// Everything the agent starts inherits the score.
 #[cfg(target_os = "linux")]
 fn raise_oom_score(cmd: &Command) -> Command {
-    let mut raised = Command::new("/bin/sh");
+    let mut raised = crate::platform::command("/bin/sh");
     raised
         .arg("-c")
         .arg("{ echo 800 >/proc/self/oom_score_adj; } 2>/dev/null; exec \"$0\" \"$@\"")

@@ -408,7 +408,7 @@ fn auto_merge(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "rebase" => "--rebase",
         _ => "--squash",
     };
-    let mut command = std::process::Command::new("gh");
+    let mut command = crate::platform::command("gh");
     command.current_dir(cx.workdir()).args(["pr", "merge", &pr]);
     if on {
         command.args(["--auto", method]);

@@ -147,7 +147,7 @@ fn read_clipboard(cx: &Cx<'_>) -> Result<String, Error> {
         "Read the clipboard",
         "The agent wants to read the text you copied.",
     )?;
-    let out = Command::new(program)
+    let out = crate::platform::command(program)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -177,7 +177,7 @@ fn write_clipboard(args: &Value) -> Result<String, Error> {
     };
     let (program, flags) = clipboard_command(true)?;
     // The X11 and Wayland tools stay behind to serve the paste, so nothing waits on their output.
-    let mut child = Command::new(program)
+    let mut child = crate::platform::command(program)
         .args(flags)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -215,7 +215,7 @@ fn awake() -> std::sync::MutexGuard<'static, Option<Child>> {
 fn end(child: &mut Child) {
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
-        let _ = Command::new("kill")
+        let _ = crate::platform::command("kill")
             .args(["-TERM", &format!("-{pid}")])
             .status();
     }
@@ -226,12 +226,12 @@ fn end(child: &mut Child) {
 /// The command that holds the computer awake for `seconds`.
 fn inhibitor(seconds: u64, reason: &str) -> Result<Command, Error> {
     if cfg!(target_os = "macos") {
-        let mut command = Command::new("caffeinate");
+        let mut command = crate::platform::command("caffeinate");
         command.args(["-dims", "-t", &seconds.to_string()]);
         return Ok(command);
     }
     if cfg!(target_os = "linux") && has("systemd-inhibit") {
-        let mut command = Command::new("systemd-inhibit");
+        let mut command = crate::platform::command("systemd-inhibit");
         command.args([
             "--what=idle:sleep",
             "--who=Patchwork",
@@ -576,7 +576,7 @@ fn open_app(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     };
     cx.confirm(&format!("Open {}", app.name), &detail)?;
     let mut command = if cfg!(target_os = "macos") {
-        let mut command = Command::new("open");
+        let mut command = crate::platform::command("open");
         command.args(["-a", &app.name]).args(&files);
         command
     } else {
@@ -584,7 +584,7 @@ fn open_app(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         let (program, rest) = words
             .split_first()
             .ok_or("The application has no command")?;
-        let mut command = Command::new(program);
+        let mut command = crate::platform::command(program);
         command.args(rest);
         command
     };

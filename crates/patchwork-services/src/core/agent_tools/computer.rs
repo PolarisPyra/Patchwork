@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::process::Command;
 
 use patchwork_domain::chats::{CardKind, ToolCard};
 use serde_json::{Value, json};
@@ -30,7 +29,7 @@ fn has(program: &str) -> bool {
 
 /// Runs `program` with `args`, failing with what it printed.
 fn run(program: &str, args: &[String]) -> Result<(), Error> {
-    let out = Command::new(program)
+    let out = crate::platform::command(program)
         .args(args)
         .output()
         .map_err(|e| format!("Could not run {program}: {e}"))?;
@@ -320,7 +319,7 @@ fn step(action: &Value) -> Result<String, Error> {
             if tool == "ydotool" {
                 return Err("ydotool cannot tell where the pointer is; install xdotool".into());
             }
-            let out = Command::new(tool)
+            let out = crate::platform::command(tool)
                 .args(["getmouselocation", "--shell"])
                 .output()
                 .map_err(|e| format!("Could not run {tool}: {e}"))?;

@@ -4,7 +4,6 @@
 // Rust guideline compliant 2026-10-09
 
 use std::path::Path;
-use std::process::Command;
 
 use patchwork_domain::chats::{CardAction, CardKind, CardRow, ToolCard};
 use serde_json::{Value, json};
@@ -49,7 +48,7 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
 
 /// Runs git in `dir`; its output, or an error with what it printed.
 fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = Command::new("git")
+    let out = crate::platform::command("git")
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")

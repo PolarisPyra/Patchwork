@@ -237,7 +237,7 @@ impl Updates {
         let folder = crate::platform::dirs().cache.join("updates");
         let installed = if let Some(launcher) = install::standalone() {
             progress(0, None);
-            std::process::Command::new(launcher)
+            crate::platform::command(launcher)
                 .args(["update", "--expect", &version])
                 .output()
                 .map_err(|e| crate::platform::Error::from(e.to_string()))

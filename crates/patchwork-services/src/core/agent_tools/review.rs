@@ -4,7 +4,7 @@
 // Rust guideline compliant 2026-10-09
 
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -167,7 +167,7 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         )?;
     }
     let limit = Duration::from_secs(number(args, "timeout_seconds", 120).clamp(1, 600));
-    let mut shell = Command::new("sh");
+    let mut shell = crate::platform::command("sh");
     shell
         .args(["-c", command])
         .current_dir(&dir)
@@ -241,7 +241,7 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     if outcome != "ended" {
         #[cfg(unix)]
         if let Ok(pid) = i32::try_from(child.id()) {
-            let _ = Command::new("kill")
+            let _ = crate::platform::command("kill")
                 .args(["-TERM", &format!("-{pid}")])
                 .status();
         }
