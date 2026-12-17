@@ -9,7 +9,7 @@ name: Release
 # everything, publishes the GitHub release (creating the tag if needed) with the latest.json the
 # app's update check reads, announces it on Discord and commits "Release YY.M.N" to main. Nothing
 # is published until every platform is built, so a release is never missing a download. A Mac
-# runner that never starts is re-run by retry.yml. docs/release.md explains it.
+# runner that never starts is re-run by retry.yml. stages/04_release/references/release.md explains it.
 #
 # A manual `mode=check` run is a "Release build check": it builds all four and publishes nothing,
 # to catch a broken release build or refresh the Rust caches after a dependency change.
@@ -189,7 +189,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y -o Acquire::Retries=3 minisign
-          scripts/test-standalone.sh
+          _tools/test-standalone.sh
 
   linux:
     needs: notes
@@ -261,8 +261,8 @@ jobs:
 
       - name: Build Linux distributions
         run: |
-          scripts/build.sh
-          scripts/package-linux.sh
+          _tools/build.sh
+          _tools/package-linux.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

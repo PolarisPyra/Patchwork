@@ -1,0 +1,18 @@
+# _tools - the scripts
+
+Run each from the repository root. `justfile` names the common ones (`just --list`).
+
+| Script | What it does | Stage |
+| --- | --- | --- |
+| `check.sh` | Format, clippy and the SSH helper; `--no-android` skips the NDK, `--package NAME` checks one crate | 03_verify |
+| `build-compact.sh` | One native Linux binary without the offline voice engine | 02_build |
+| `build.sh` | The Linux AppImage at `target/release/Patchwork_amd64.AppImage` | 04_release |
+| `package-linux.sh` | The `.deb`, `.rpm` and Arch packages, after `build.sh` | 04_release |
+| `test-standalone.sh` | The updater against real signatures in a disposable home | 03_verify |
+| `android-measure` | Cold start, scroll frames and memory on a connected phone | 03_verify |
+| `measure-startup.py` | First and populated frame on Linux, with an isolated home | 03_verify |
+| `build-ordered.sh` | An optional Linux build laid out in startup order | 04_release |
+| `startup_order.py` | The ELF page sampling and order file that `measure-startup.py --record-order` writes for `build-ordered.sh` | 04_release |
+| `measure-browser.html` | Browser frame timing, for comparison with the app | 03_verify |
+
+`_shared/startup.md` explains the startup measurements; `_shared/android.md` the phone's.

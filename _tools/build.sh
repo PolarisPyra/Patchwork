@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Builds the Linux AppImage at target/release/Patchwork_amd64.AppImage.
+#
+# It holds the app, whose libraries (X11, Wayland keyboard, D-Bus) are on every Linux desktop, and
+# the helpers Patchwork copies to SSH hosts: static Linux ones for x86_64 and aarch64, and the
+# Windows one. They are built with cargo-zigbuild, which needs zig and cargo-zigbuild on PATH and
+# the two musl targets and x86_64-pc-windows-gnu in rustup.
+# appimagetool comes from PATH, or is downloaded to target/ the first time, and so is the AppImage
+# runtime it puts at the front of the file.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Build all three SSH helpers in one cargo-zigbuild invocation in a separate target dir so build
+# scripts and proc macros compile once and run alongside the main app's build.
+cargo zigbuild --release -p patchwork-runtime --bin patchwork-remote \
+  --target-dir target/remote \
+  --target x86_64-unknown-linux-musl \
+  --target aarch64-unknown-linux-musl \
+  --target x86_64-pc-windows-gnu &
+helpers=$!
+cargo build --release -p patchwork
+wait "$helpers"
+
+app=target/release/Patchwork.AppDir
+rm -rf "$app"
+mkdir -p "$app/usr/bin"
+cp target/release/patchwork "$app/usr/bin/"
+for arch in x86_64 aarch64; do
+  cp "target/remote/$arch-unknown-linux-musl/release/patchwork-remote" "$app/usr/bin/patchwork-remote-linux-$arch"
+done
+cp target/remote/x86_64-pc-windows-gnu/release/patchwork-remote.exe "$app/usr/bin/patchwork-remote-windows-x86_64.exe"
+ln -s usr/bin/patchwork "$app/AppRun"
+sed 's|@EXEC@|patchwork|' packaging/patchwork.desktop > "$app/dev.patchwork.ade.desktop"
+cp assets/logo.png "$app/dev.patchwork.ade.png"
+
+# appimagetool 1.9.1 for x86_64, by its SHA-256. A new version needs its hash here too: download
+# it and run sha256sum on it.
+tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+tool=$(command -v appimagetool || echo target/appimagetool)
+if [[ ! -x $tool ]]; then
+  curl -fsSL --retry 5 --retry-all-errors -o "$tool" \
+    https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  chmod +x "$tool"
+fi
+# The downloaded copy builds what the release then signs, so it is run only when it is the file
+# that was pinned, each time. One found on PATH is the system's own to vouch for.
+if [[ $tool == target/appimagetool ]] &&
+  ! echo "$tool_sha256  $tool" | sha256sum --check --status; then
+  echo "$tool is not appimagetool 1.9.1 as pinned in _tools/build.sh; delete it and run again" >&2
+  exit 1
+fi
+# The AppImage runtime from type2-runtime's 20251108 release, by its SHA-256. Left to itself,
+# appimagetool downloads the newest runtime on every build, and that download fails now and then;
+# a pinned copy in target/ is fetched once, with retries, and checked like the tool.
+runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+runtime=target/runtime-x86_64
+if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status 2>/dev/null; then
+  curl -fsSL --retry 5 --retry-all-errors -o "$runtime" \
+    https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status; then
+    echo "$runtime is not the type2 runtime pinned in _tools/build.sh" >&2
+    exit 1
+  fi
+fi
+ARCH=x86_64 "$tool" --no-appstream --runtime-file "$runtime" "$app" \
+  target/release/Patchwork_amd64.AppImage
