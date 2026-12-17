@@ -3,6 +3,25 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.66] - 2026-12-17
+
+## What's Changed
+* fix(desktop): use the official GPUI on every platform, add a Windows MSI, and animate the Board backdrop by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/758
+* fix(windows): tell a laptop from a desktop without starting PowerShell by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/759
+* refactor(ui): move the design tokens into Quilt's quilt-swatch crate by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/760
+* fix(windows): start every child process without a console window by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/761
+* refactor(ui): add Quilt's quilt-seam and quilt crates and move buttons onto quilt::Button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/762
+* fix(windows): end child processes with the app, read the clipboard in-process, and sign helpers in latest.json by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/763
+* perf(ui): paint the Board backdrop's kept picture between its changes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/764
+* ci: lint the workspace on Windows too by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/765
+* perf(app): measure frame pacing from inside the app by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/766
+* docs: lay the repo out for agents (Interpretable Context Methodology) by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/767
+* fix(tools): make the moved scripts executable again by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/768
+* fix(desktop): prevent first-send crashes and add stable and nightly updates by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/769
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.65...26.12.66
+
 ## [26.12.65] - 2026-12-17
 
 ## What's Changed
