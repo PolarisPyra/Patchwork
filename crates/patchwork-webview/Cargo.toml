@@ -16,7 +16,8 @@ workspace = true
 [dependencies]
 cursor-icon = { workspace = true }
 log = { workspace = true }
-raw-window-handle = { workspace = true }
+# `std` makes its `HandleError` an `Error`, which `Pane::new` passes on.
+raw-window-handle = { workspace = true, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 memmap2 = { workspace = true }
