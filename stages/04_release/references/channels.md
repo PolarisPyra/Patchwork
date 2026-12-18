@@ -64,9 +64,9 @@ with no commits since the last tag stops in the workflow's first job, `notes`.
 ## Nightly
 
 The daily run builds `main`, replaces the files on the `nightly` prerelease and moves the
-`nightly` tag. When the tag already points at `main` it stops before building. A copy of Patchwork
-downloads the SSH host helpers for other systems from its own version's release; nightlies share
-one release, so a nightly can download them only while it is the newest nightly. To build one now:
+`nightly` tag. When the tag already points at `main` it stops before building. Each nightly's SSH host helpers,
+which a copy of Patchwork downloads for systems it does not bundle, are kept with its latest.json
+in that month's `nightly-helpers-YYYYMM` release, named after the version. To build one now:
 `gh workflow run release.yml -f mode=nightly`.
 
 ## Versions

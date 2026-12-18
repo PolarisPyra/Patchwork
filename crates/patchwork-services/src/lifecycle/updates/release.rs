@@ -348,8 +348,8 @@ const MAX_HELPER: u64 = 64 << 20;
 /// holds every file's signature, so the release publishes no `.minisig` beside each file.
 ///
 /// Stable releases and previews each have a release of their own. Nightlies share the `nightly`
-/// release, whose files are replaced every night, so a nightly finds its helpers only while it is
-/// the newest one.
+/// release, whose files are replaced every night, so each nightly's helpers and latest.json are
+/// kept in that month's `nightly-helpers-YYYYMM` release, their names prefixed by the version.
 ///
 /// # Errors
 ///
@@ -357,10 +357,8 @@ const MAX_HELPER: u64 = 64 << 20;
 /// signature does not match, or it holds another version's helpers.
 pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     let version = crate::platform::VERSION.trim_start_matches('v');
-    let release = format!(
-        "https://github.com/PolarisPyra/Patchwork/releases/download/{}",
-        helper_release(version)
-    );
+    let (release, prefix) = helper_files(version);
+    let release = format!("https://github.com/PolarisPyra/Patchwork/releases/download/{release}");
     let agent = agent(DOWNLOAD_TIMEOUT);
     let fetch = |url: &str, limit: u64| {
         agent
@@ -373,8 +371,11 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
             .read_to_vec()
             .map_err(|e| format!("Could not download {name}: {e}"))
     };
-    let manifest = fetch(&format!("{release}/latest.json"), MAX_MANIFEST)?;
-    let signed = fetch(&format!("{release}/latest.json.minisig"), MAX_MANIFEST)?;
+    let manifest = fetch(&format!("{release}/{prefix}latest.json"), MAX_MANIFEST)?;
+    let signed = fetch(
+        &format!("{release}/{prefix}latest.json.minisig"),
+        MAX_MANIFEST,
+    )?;
     let described = read_signed(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)?;
     if described.version() != version {
         return Err(format!(
@@ -394,7 +395,7 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
         .ok_or_else(|| format!("The release does not publish {name}'s signature"))?;
     let signature = Signature::decode(signature)
         .map_err(|e| format!("{name} has an unreadable signature: {e}"))?;
-    let bytes = fetch(&format!("{release}/{name}"), MAX_HELPER)?;
+    let bytes = fetch(&format!("{release}/{prefix}{name}"), MAX_HELPER)?;
     if let Some(sha256) = asset
         .digest
         .as_deref()
@@ -409,19 +410,39 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-/// The release that holds `version`'s helpers: its own, or `nightly` for a nightly.
-fn helper_release(version: &str) -> &str {
-    match channel_of(version) {
-        UpdateChannel::Nightly => "nightly",
-        UpdateChannel::Stable | UpdateChannel::Preview => version,
+/// The release that holds `version`'s helpers and latest.json, and the prefix of their names there.
+///
+/// A Stable release or a preview holds its own, unprefixed. A nightly
+/// `YY.M.N-nightly.YYYYMMDD.RUN` keeps them in `nightly-helpers-YYYYMM`, each name prefixed by
+/// `{version}-`.
+fn helper_files(version: &str) -> (String, String) {
+    let month = parse(version)
+        .filter(|parsed| UpdateChannel::of_version(parsed) == UpdateChannel::Nightly)
+        .and_then(|parsed| {
+            let date = parsed.pre.as_str().split('.').nth(1)?.get(..6)?.to_string();
+            date.bytes().all(|b| b.is_ascii_digit()).then_some(date)
+        });
+    match month {
+        Some(month) => (format!("nightly-helpers-{month}"), format!("{version}-")),
+        None => (version.to_string(), String::new()),
     }
 }
 
 #[test]
 fn helpers_come_from_the_release_of_their_version() {
-    assert_eq!(helper_release("26.12.66"), "26.12.66");
-    assert_eq!(helper_release("26.12.67-pre.2"), "26.12.67-pre.2");
-    assert_eq!(helper_release("26.12.67-nightly.20261218.560"), "nightly");
+    let files = |version| helper_files(version);
+    assert_eq!(files("26.12.66"), ("26.12.66".into(), String::new()));
+    assert_eq!(
+        files("26.12.67-pre.2"),
+        ("26.12.67-pre.2".into(), String::new())
+    );
+    assert_eq!(
+        files("26.12.67-nightly.20261218.560"),
+        (
+            "nightly-helpers-202612".into(),
+            "26.12.67-nightly.20261218.560-".into()
+        )
+    );
 }
 
 #[test]
