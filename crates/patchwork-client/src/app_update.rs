@@ -30,15 +30,26 @@ impl AppRelease {
     }
 }
 
-/// Whether `latest` is a later version than `current`, comparing their dotted numbers in turn.
+/// Whether `latest` is a later release than `current`, in semver order.
+///
+/// A prerelease, such as a desktop nightly, is never later: Android ships only releases, so there
+/// is no APK at that version to update to. Neither is a version that does not parse.
 #[must_use]
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let parts = |version: &str| -> Vec<u64> {
-        version
-            .trim_start_matches('v')
-            .split('.')
-            .map(|part| part.parse().unwrap_or(0))
-            .collect()
-    };
-    parts(latest) > parts(current)
+    let parse = |version: &str| semver::Version::parse(version.trim_start_matches('v')).ok();
+    match (parse(latest), parse(current)) {
+        (Some(latest), Some(current)) => latest.pre.is_empty() && latest > current,
+        _ => false,
+    }
+}
+
+#[test]
+fn only_a_later_release_is_newer() {
+    assert!(is_newer("26.12.66", "26.12.65"));
+    assert!(is_newer("26.12.10", "26.12.9"));
+    assert!(is_newer("27.1.0", "26.12.66"));
+    assert!(!is_newer("26.12.66", "26.12.66"));
+    assert!(!is_newer("26.12.65", "26.12.66"));
+    assert!(!is_newer("26.12.67-nightly.20261218.560", "26.12.66"));
+    assert!(!is_newer("not a version", "26.12.66"));
 }

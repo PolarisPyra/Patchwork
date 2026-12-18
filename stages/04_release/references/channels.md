@@ -18,18 +18,29 @@ release tags cannot be moved or deleted, the `nightly` tag moves only by the rel
 
 ## Nightly
 
-The run at 05:27 UTC builds `main` as Linux, Windows and macOS nightly versions numbered
-`99.0.<run number>`, signs them, replaces the files on the `nightly` prerelease and moves the
-`nightly` tag to that commit. When the tag already points at `main`, the run stops before
+The run at 05:27 UTC builds `main` for Linux, Windows and macOS, signs the builds, replaces the
+files on the `nightly` prerelease and moves the `nightly` tag to that commit. When the tag already points at `main`, the run stops before
 building. To build one now, after a fix merges:
 
 ```sh
 gh workflow run release.yml -f mode=nightly
 ```
 
-Android has no Nightly: a `99.0.N` APK would carry a versionCode that no Stable APK could install
-over. Nightly versions sort above every Stable one, so switching back to Stable is a downgrade the
-desktop updater and `site/install.sh` allow only for a signed Stable release.
+## Versions
+
+A nightly is a semver prerelease of the next Stable version: `YY.M.N-nightly.YYYYMMDD.RUN`, such as
+`26.12.67-nightly.20261218.560`. The notes job works it out once and every build sets it with
+`_tools/set-version.sh`. It sorts above `26.12.66` and below `26.12.67`, and the date and run
+number order nightlies among themselves. The desktop updater compares versions with the `semver`
+crate and `site/install.sh` with its `newer` function.
+
+A nightly can be ahead of the latest Stable release, so switching back to Stable installs that
+release even though its version is lower. Formats that take numbers only get the numeric part
+(`26.12.67`): the MSI version, the macOS bundle version and the Windows exe's VERSIONINFO. deb, rpm
+and PKGBUILD write `26.12.67~nightly.20261218.560`, which they sort below `26.12.67`.
+
+Android has no Nightly. Its versionCode is built from the three numbers, so two nightlies of the
+same release would share one.
 
 ## Promoting to Stable
 

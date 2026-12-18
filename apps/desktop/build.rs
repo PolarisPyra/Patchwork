@@ -39,7 +39,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let manifest = manifest.display().to_string().replace('\\', "/");
     // Explorer and security software read who made the exe and which version it is from here.
     let version = env::var("CARGO_PKG_VERSION")?;
-    let numbers = version.replace('.', ",");
+    // VERSIONINFO holds four numbers, so a nightly's prerelease part stays in the strings only.
+    let core = version
+        .split_once('-')
+        .map_or(version.as_str(), |(core, _)| core);
+    let numbers = core.replace('.', ",");
     fs::write(
         &rc,
         format!(

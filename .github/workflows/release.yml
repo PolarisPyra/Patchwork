@@ -99,6 +99,8 @@ jobs:
     outputs:
       version: ${{ steps.changes.outputs.version }}
       sha: ${{ steps.source.outputs.sha }}
+      # A nightly's version, such as 26.12.67-nightly.20261218.560; empty for a release.
+      nightly: ${{ steps.source.outputs.nightly }}
       skip: ${{ steps.origin.outputs.skip || steps.source.outputs.skip }}
     steps:
       # A release started by hand pushes its own tag (publish says why), and that push starts this
@@ -138,11 +140,18 @@ jobs:
         run: |
           sha=$GITHUB_SHA
           nightly=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          # The next Stable version: this month's next number, or .0 in a new month. A nightly is a
+          # semver prerelease of it, so it sorts below that release and above the one before.
+          ym=$(date -u +%y.%-m)
+          latest=$(git tag -l "${ym}.*" --sort=-v:refname | head -n 1)
+          if [ -n "$latest" ]; then next="${ym}.$(( ${latest##*.} + 1 ))"; else next="${ym}.0"; fi
+          echo "next=$next" >> "$GITHUB_OUTPUT"
           if [ "$NIGHTLY" = true ]; then
             if [ "$SCHEDULED" = true ] && [ "$nightly" = "$GITHUB_SHA" ]; then
               echo "::notice::The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
               echo "skip=true" >> "$GITHUB_OUTPUT"
             fi
+            echo "nightly=$next-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
             if [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = nightly ]; then
@@ -162,23 +171,14 @@ jobs:
         id: changes
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          NEXT: ${{ steps.source.outputs.next }}
           SHA: ${{ steps.source.outputs.sha }}
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             version=$GITHUB_REF_NAME
             previous_ref="$SHA^"
           else
-            if [ -n "$INPUT_VERSION" ]; then
-              version=$INPUT_VERSION
-            else
-              ym=$(date -u +%y.%-m)
-              latest=$(git tag -l "${ym}.*" --sort=-v:refname | head -n 1)
-              if [ -n "$latest" ]; then
-                version="${ym}.$(( ${latest##*.} + 1 ))"
-              else
-                version="${ym}.0"
-              fi
-            fi
+            version=${INPUT_VERSION:-$NEXT}
             if git rev-parse -q --verify "refs/tags/$version" > /dev/null; then
               echo "::error::Tag $version already exists"
               exit 1
@@ -311,10 +311,11 @@ jobs:
         run: pip install ziglang==0.15.2
 
       - name: Set nightly build version
-        if: (github.event_name == 'schedule' || inputs.mode == 'nightly')
-        run: |
-          version="99.0.$GITHUB_RUN_NUMBER"
-          sed -i "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+        if: needs.notes.outputs.nightly != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.notes.outputs.nightly }}
+        run: _tools/set-version.sh "$VERSION"
 
       - name: Build Linux distributions
         run: |
@@ -355,12 +356,13 @@ jobs:
           npm ci --prefix .github/signer --ignore-scripts --no-audit --no-fund
       - name: Sign the nightly archive and manifest
         env:
+          VERSION: ${{ needs.notes.outputs.nightly }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
           cd release
-          version="99.0.$GITHUB_RUN_NUMBER"
+          version=$VERSION
           sign() {
             ../.github/signer/node_modules/.bin/tauri signer sign --app-version "$version" "$1" >/dev/null
             base64 -d "$1.sig" > "$1.minisig"
@@ -439,11 +441,11 @@ jobs:
           fi
 
       - name: Set nightly build version
-        if: (github.event_name == 'schedule' || inputs.mode == 'nightly')
+        if: needs.notes.outputs.nightly != ''
         shell: bash
-        run: |
-          version="99.0.$GITHUB_RUN_NUMBER"
-          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+        env:
+          VERSION: ${{ needs.notes.outputs.nightly }}
+        run: _tools/set-version.sh "$VERSION"
 
       - name: Build the exe
         shell: bash
@@ -459,7 +461,8 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          wix build packaging/windows/Patchwork.wxs -arch x64 -d Version="$version" \
+          # MSI versions are numbers only, so a nightly installs as its release's number.
+          wix build packaging/windows/Patchwork.wxs -arch x64 -d Version="${version%%-*}" \
             -d Exe=target/release/patchwork.exe -d Icon=assets/logo.ico -o Patchwork_x64.msi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -516,11 +519,11 @@ jobs:
           fi
 
       - name: Set nightly build version
-        if: (github.event_name == 'schedule' || inputs.mode == 'nightly')
+        if: needs.notes.outputs.nightly != ''
         shell: bash
-        run: |
-          version="99.0.$GITHUB_RUN_NUMBER"
-          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+        env:
+          VERSION: ${{ needs.notes.outputs.nightly }}
+        run: _tools/set-version.sh "$VERSION"
 
       - name: Build the app
         run: cargo build --release -p patchwork
@@ -568,11 +571,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Set nightly build version
-        if: (github.event_name == 'schedule' || inputs.mode == 'nightly')
+        if: needs.notes.outputs.nightly != ''
         shell: bash
-        run: |
-          version="99.0.$GITHUB_RUN_NUMBER"
-          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+        env:
+          VERSION: ${{ needs.notes.outputs.nightly }}
+        run: _tools/set-version.sh "$VERSION"
 
       - name: Build SSH helpers
         run: |
@@ -606,6 +609,8 @@ jobs:
       - name: Package the disk image
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          # Bundle versions are numbers only, so a nightly is labelled as its release's number.
+          version=${version%%-*}
           app=dmg/Patchwork.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" icon.iconset
           cp target/release/patchwork "$app/Contents/MacOS/"

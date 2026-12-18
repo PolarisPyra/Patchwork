@@ -84,7 +84,7 @@ impl Updates {
         *self.lock().nightly.get_or_insert_with(|| {
             std::fs::read_to_string(crate::platform::dirs().config.join("update-channel"))
                 .map_or_else(
-                    |_| install::nightly() || crate::platform::VERSION.starts_with("99.0."),
+                    |_| install::nightly() || release::is_prerelease(crate::platform::VERSION),
                     |s| s.trim() == "nightly",
                 )
         })

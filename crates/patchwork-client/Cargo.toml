@@ -22,6 +22,8 @@ base64 = { workspace = true, default-features = true }
 futures = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
 rusqlite = { workspace = true, features = ["bundled"] }
+# Desktop versions, nightly prereleases among them, compared with the app's.
+semver = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive"] }
 # Answers and pushes stay as the text they came in until their own type reads them.
 serde_json = { workspace = true, default-features = true, features = ["raw_value"] }

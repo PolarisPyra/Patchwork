@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
+use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -114,9 +115,15 @@ fn is_own_asset(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(kind))
 }
 
-/// `26.11.32` as its numbers, which compare the way versions do.
-fn numbers(version: &str) -> Option<Vec<u64>> {
-    version.split('.').map(|part| part.parse().ok()).collect()
+/// `26.11.32` or `26.12.0-nightly.20261218.560`, ordered the way semver orders versions: a
+/// prerelease comes before the release it leads to.
+fn parse(version: &str) -> Option<Version> {
+    Version::parse(version.trim_start_matches('v')).ok()
+}
+
+/// Whether `version` is a prerelease, such as a nightly build.
+pub(super) fn is_prerelease(version: &str) -> bool {
+    parse(version).is_some_and(|version| !version.pre.is_empty())
 }
 
 impl Release {
@@ -124,16 +131,18 @@ impl Release {
         self.tag_name.trim_start_matches('v')
     }
 
-    /// Whether a copy running `current` should move to this release: it is newer, or `current`
-    /// was withdrawn.
+    /// Whether a copy running `current` should move to this release: it is newer, `current` is a
+    /// prerelease and this is a Stable release, or `current` was withdrawn.
+    ///
+    /// A nightly can be ahead of the latest Stable release, so a copy switched back to Stable takes
+    /// that release even though its version is lower.
     pub(super) fn replaces(&self, current: &str) -> bool {
-        let newer = matches!(
-            (numbers(self.version()), numbers(current)),
-            (Some(latest), Some(current)) if latest > current
-        );
-        let returning_to_stable = current.starts_with("99.0.")
-            && self.channel.as_deref().unwrap_or("stable") == "stable"
-            && numbers(self.version()).is_some();
+        let (latest, running) = (parse(self.version()), parse(current));
+        let newer =
+            matches!((&latest, &running), (Some(latest), Some(running)) if latest > running);
+        let returning_to_stable = self.channel.as_deref().unwrap_or("stable") == "stable"
+            && latest.is_some_and(|latest| latest.pre.is_empty())
+            && running.is_some_and(|running| !running.pre.is_empty());
         newer
             || returning_to_stable
             || self
@@ -383,12 +392,20 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
 }
 
 #[test]
-fn only_stable_can_replace_a_higher_nightly_version() {
-    let stable: Release = serde_json::from_str(r#"{"tag_name":"26.12.65","assets":[]}"#).unwrap();
-    let nightly: Release =
-        serde_json::from_str(r#"{"tag_name":"99.0.7","channel":"nightly","assets":[]}"#).unwrap();
-    assert!(nightly.replaces("26.12.65"));
-    assert!(stable.replaces("99.0.7"));
+fn nightlies_order_below_their_release_and_stable_replaces_any_nightly() {
+    let release = |json: &str| serde_json::from_str::<Release>(json).unwrap();
+    let stable = release(r#"{"tag_name":"26.12.66","assets":[]}"#);
+    let nightly =
+        release(r#"{"tag_name":"26.12.67-nightly.20261218.560","channel":"nightly","assets":[]}"#);
+    assert!(nightly.replaces("26.12.66"));
+    assert!(nightly.replaces("26.12.67-nightly.20261217.555"));
+    assert!(nightly.replaces("26.12.67-nightly.20261218.559"));
+    assert!(!nightly.replaces("26.12.67-nightly.20261218.560"));
+    assert!(!nightly.replaces("26.12.67"));
+    assert!(stable.replaces("26.12.67-nightly.20261218.560"));
+    assert!(stable.replaces("26.12.65"));
     assert!(!stable.replaces("26.12.66"));
-    assert!(!nightly.replaces("99.0.8"));
+    assert!(!stable.replaces("26.12.67"));
+    assert!(is_prerelease("26.12.67-nightly.20261218.560"));
+    assert!(!is_prerelease("26.12.66"));
 }
