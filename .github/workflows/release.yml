@@ -216,8 +216,7 @@ jobs:
             !done && /^## \[/ { printf "%s", section; done = 1 } { print }' \
             section.md CHANGELOG.md > "$RUNNER_TEMP/changelog"
           mv "$RUNNER_TEMP/changelog" CHANGELOG.md
-          sed -i "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
-          sed -i -E "/^name = \"(patchwork(-[a-z0-9_-]+)?|loom-[a-z0-9_-]+)\"$/{n;s/^version = \".*\"/version = \"$VERSION\"/}" Cargo.lock
+          _tools/set-version.sh "$VERSION"
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -952,8 +951,7 @@ jobs:
             !done && /^## \[/ { printf "%s", section; done = 1 } { print }' \
             "$RUNNER_TEMP/notes/section.md" CHANGELOG.md > "$RUNNER_TEMP/changelog"
           mv "$RUNNER_TEMP/changelog" CHANGELOG.md
-          sed -i "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
-          sed -i -E "/^name = \"(patchwork(-[a-z0-9_-]+)?|loom-[a-z0-9_-]+)\"$/{n;s/^version = \".*\"/version = \"$VERSION\"/}" Cargo.lock
+          _tools/set-version.sh "$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -m "Release $TAG" -- CHANGELOG.md Cargo.toml Cargo.lock
