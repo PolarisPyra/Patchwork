@@ -422,6 +422,10 @@ jobs:
           }
           # A preview's files stay in its own release; a nightly's are replaced each night.
           if [ "$CHANNEL" = preview ]; then release=$VERSION; else release=nightly; fi
+          find . -mindepth 2 -type f -name "patchwork-remote-*" -exec mv {} . \;
+          helpers=$(ls patchwork-remote-*)
+          [ "$(echo "$helpers" | wc -l)" = 5 ] \
+            || { echo "::error::Expected 5 SSH host helpers, found: $helpers"; exit 1; }
           assets='[]'
           for name in Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg; do
             sign "$name"
@@ -430,8 +434,18 @@ jobs:
               --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
               '. + [{name:$name,signature:$sig,digest:$hash,browser_download_url:$url}]' <<< "$assets")
           done
+          # The SSH host helpers, which the app fetches from this version's release (see helper in
+          # crates/patchwork-services/src/lifecycle/updates/release.rs).
+          helper_assets='[]'
+          for name in $helpers; do
+            sign "$name"
+            helper_assets=$(jq -c --arg name "$name" --rawfile sig "$name.minisig" \
+              --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
+              '. + [{name:$name,signature:$sig,digest:$hash}]' <<< "$helper_assets")
+          done
           jq -n --arg tag "$VERSION" --arg channel "$CHANNEL" --argjson assets "$assets" \
-            '{tag_name:$tag,channel:$channel,assets:$assets}' > latest.json
+            --argjson helpers "$helper_assets" \
+            '{tag_name:$tag,channel:$channel,assets:$assets,helpers:$helpers}' > latest.json
           sign latest.json
       # The tags are pushed with the release deploy key: the channel's tag moves, which its ruleset
       # lets only that key do, and a preview's own tag is made, which GITHUB_TOKEN may not do on a
@@ -456,12 +470,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg)
+          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg patchwork-remote-*)
           if [ "$CHANNEL" = preview ]; then
             gh release view "$VERSION" > /dev/null 2>&1 \
               || gh release create "$VERSION" --verify-tag --prerelease --latest=false --title "Patchwork $VERSION" \
                 --notes "Preview build of $SHA. Settings → About → Updates → Preview follows these builds."
-            gh release upload "$VERSION" --clobber "${files[@]}"
+            # Its own latest.json too, so the app finds this version's helpers after the channel moves on.
+            gh release upload "$VERSION" --clobber "${files[@]}" latest.json latest.json.minisig
           fi
           gh release view "$CHANNEL" > /dev/null 2>&1 \
             || gh release create "$CHANNEL" --verify-tag --prerelease --latest=false --title "${CHANNEL^}" \

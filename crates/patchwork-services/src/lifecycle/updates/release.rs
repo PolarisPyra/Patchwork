@@ -347,14 +347,19 @@ const MAX_HELPER: u64 = 64 << 20;
 /// the macOS ones on Linux, come from the release the first time a host needs one. latest.json
 /// holds every file's signature, so the release publishes no `.minisig` beside each file.
 ///
+/// Stable releases and previews each have a release of their own. Nightlies share the `nightly`
+/// release, whose files are replaced every night, so a nightly finds its helpers only while it is
+/// the newest one.
+///
 /// # Errors
 ///
-/// Returns an error when the release has no such file, it cannot be downloaded, or its
-/// checksum or signature does not match.
+/// Returns an error when the release has no such file, it cannot be downloaded, its checksum or
+/// signature does not match, or it holds another version's helpers.
 pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
+    let version = crate::platform::VERSION.trim_start_matches('v');
     let release = format!(
         "https://github.com/PolarisPyra/Patchwork/releases/download/{}",
-        crate::platform::VERSION
+        helper_release(version)
     );
     let agent = agent(DOWNLOAD_TIMEOUT);
     let fetch = |url: &str, limit: u64| {
@@ -371,6 +376,13 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     let manifest = fetch(&format!("{release}/latest.json"), MAX_MANIFEST)?;
     let signed = fetch(&format!("{release}/latest.json.minisig"), MAX_MANIFEST)?;
     let described = read_signed(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)?;
+    if described.version() != version {
+        return Err(format!(
+            "The release holds {name} for {}, not {version}. Update Patchwork to get it.",
+            described.version()
+        )
+        .into());
+    }
     let asset = described
         .helpers
         .iter()
@@ -395,6 +407,21 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     key.verify(&bytes, &signature, false)
         .map_err(|_mismatch| format!("{name} is not signed with Patchwork's release key"))?;
     Ok(bytes)
+}
+
+/// The release that holds `version`'s helpers: its own, or `nightly` for a nightly.
+fn helper_release(version: &str) -> &str {
+    match channel_of(version) {
+        UpdateChannel::Nightly => "nightly",
+        UpdateChannel::Stable | UpdateChannel::Preview => version,
+    }
+}
+
+#[test]
+fn helpers_come_from_the_release_of_their_version() {
+    assert_eq!(helper_release("26.12.66"), "26.12.66");
+    assert_eq!(helper_release("26.12.67-pre.2"), "26.12.67-pre.2");
+    assert_eq!(helper_release("26.12.67-nightly.20261218.560"), "nightly");
 }
 
 #[test]
