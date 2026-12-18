@@ -464,24 +464,47 @@ jobs:
               tag -a "$VERSION" "$SHA" -m "Made by release run $GITHUB_RUN_ID"
             git -C main push -q origin "refs/tags/$VERSION"
           fi
+          # A nightly's helpers are kept in that month's archive release, which needs a tag of its own.
+          if [ "$CHANNEL" = nightly ]; then
+            archive="nightly-helpers-$(sed -E 's/.*-nightly\.([0-9]{6}).*/\1/' <<< "$VERSION")"
+            if ! git -C main ls-remote --exit-code --tags origin "refs/tags/$archive" > /dev/null; then
+              git -C main push -q origin "$SHA:refs/tags/$archive"
+            fi
+          fi
           git -C main push --force origin "$SHA:refs/tags/$CHANNEL"
       - name: Publish the prerelease without changing the stable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg patchwork-remote-*)
+          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg)
+          # Every build keeps its SSH host helpers and a latest.json listing them for good, so any copy
+          # can fetch the helpers it was built with (helper in
+          # crates/patchwork-services/src/lifecycle/updates/release.rs). A preview keeps them in its
+          # own release. Nightlies replace the nightly release's files each night, so theirs go to the
+          # month's nightly-helpers-YYYYMM release, named after the version: a month of nightlies is
+          # 7 files a night, well under a release's 1000.
           if [ "$CHANNEL" = preview ]; then
             gh release view "$VERSION" > /dev/null 2>&1 \
               || gh release create "$VERSION" --verify-tag --prerelease --latest=false --title "Patchwork $VERSION" \
                 --notes "Preview build of $SHA. Settings → About → Updates → Preview follows these builds."
-            # Its own latest.json too, so the app finds this version's helpers after the channel moves on.
-            gh release upload "$VERSION" --clobber "${files[@]}" latest.json latest.json.minisig
+            gh release upload "$VERSION" --clobber "${files[@]}" patchwork-remote-* latest.json latest.json.minisig
+          else
+            archive="nightly-helpers-$(sed -E 's/.*-nightly\.([0-9]{6}).*/\1/' <<< "$VERSION")"
+            mkdir ../archive
+            for name in patchwork-remote-* latest.json latest.json.minisig; do
+              cp "$name" "../archive/$VERSION-$name"
+            done
+            gh release view "$archive" > /dev/null 2>&1 \
+              || gh release create "$archive" --verify-tag --prerelease --latest=false \
+                --title "Nightly helpers ${archive#nightly-helpers-}" \
+                --notes "The SSH host helpers of each nightly built this month, kept so every nightly can fetch its own."
+            gh release upload "$archive" --clobber ../archive/*
+            gh release upload nightly --clobber "${files[@]}"
           fi
           gh release view "$CHANNEL" > /dev/null 2>&1 \
             || gh release create "$CHANNEL" --verify-tag --prerelease --latest=false --title "${CHANNEL^}" \
               --notes "The ${CHANNEL^} channel's update manifest and the files it names."
-          [ "$CHANNEL" = preview ] || gh release upload nightly --clobber "${files[@]}"
           gh release upload "$CHANNEL" --clobber latest.json latest.json.minisig
           echo "Published $VERSION to the ${CHANNEL^} channel" >> "$GITHUB_STEP_SUMMARY"
 
