@@ -39,7 +39,7 @@ usual, then start a preview of `main`:
 gh workflow run release.yml -f mode=preview
 ```
 
-It builds Linux, Windows and macOS, tags the commit `YY.M.N-pre.K` (K counts the previews of that
+Its update notes are GitHub's generated notes for the changes since the previous preview. It builds Linux, Windows and macOS, tags the commit `YY.M.N-pre.K` (K counts the previews of that
 version), publishes them as their own prerelease, and points the `preview` release's signed
 latest.json at it. A preview of a commit that already has one stops before building.
 
@@ -63,16 +63,18 @@ with no commits since the last tag stops in the workflow's first job, `notes`.
 
 ## Nightly
 
-The daily run builds `main`, replaces the files on the `nightly` prerelease and moves the
-`nightly` tag. When the tag already points at `main` it stops before building. Each nightly's SSH host helpers,
+The daily run builds `main`, replaces the files on the `nightly` prerelease, with notes for the
+changes since the last nightly, and moves the `nightly` tag. When the tag already points at
+`main` it stops before building. Each nightly's SSH host helpers,
 which a copy of Patchwork downloads for systems it does not bundle, are kept with its latest.json
 in that month's `nightly-helpers-YYYYMM` release, named after the version. To build one now:
 `gh workflow run release.yml -f mode=nightly`.
 
 ## Versions
 
-The workflow's `mode` input picks the run: `release` (the default), `preview`, `nightly`, or
-`check`, which builds everything and publishes nothing.
+The workflow's `mode` input picks the run: `release` (the default), `preview`, `nightly`,
+`withdraw` (pulls a Stable release; see `operations.md`), or `check`, which builds everything and
+publishes nothing.
 
 Previews and nightlies are semver prereleases of the next Stable version, which the notes job
 works out once and every build sets with `_tools/set-version.sh`:

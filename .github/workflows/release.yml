@@ -23,6 +23,10 @@ name: Release
 # already points at main.
 # stages/04_release/references/channels.md explains the channels.
 #
+# A manual `mode=withdraw` run with `version` set pulls that Stable release: the release before it
+# becomes the latest again, its latest.json lists the pulled version as withdrawn, and copies
+# running the pulled version go back to it. Nothing is built.
+#
 # A manual `mode=check` run is a "Release build check": it builds all four and publishes nothing,
 # to catch a broken release build or refresh the Rust caches after a dependency change.
 #
@@ -32,6 +36,7 @@ run-name: >-
   ${{
     (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
     || inputs.mode == 'preview' && 'Desktop preview'
+    || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
     || github.event.schedule == '0 16 * * 2' && 'Weekly release'
     || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
@@ -58,6 +63,7 @@ on:
           - check
           - preview
           - nightly
+          - withdraw
       source:
         description: "What a release builds: the newest preview's commit, or the branch the run started on"
         required: false
@@ -67,7 +73,7 @@ on:
           - preview
           - branch
       version:
-        description: "Version override (YY.M.N). Blank picks the next version this month."
+        description: "Version override (YY.M.N). Blank picks the next version this month. For withdraw, the release to pull."
         required: false
         type: string
 
@@ -81,11 +87,11 @@ concurrency:
     release-${{
       (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' ||
       inputs.mode == 'preview' && 'preview' ||
-      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
+      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !(inputs.mode == 'preview' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
+  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -101,7 +107,7 @@ jobs:
   # which the app shows in Settings → Updates. A preview or nightly gets only the commit and its
 # version, or a skip.
   notes:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check' && inputs.mode != 'withdraw')
     runs-on: ubuntu-24.04
     permissions:
       # GitHub's generated notes need write access, though nothing is written.
@@ -279,7 +285,7 @@ jobs:
   # Jammy builds the binary for glibc compatibility. Noble packages Minisign.
   launcher:
     needs: notes
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -295,7 +301,7 @@ jobs:
   linux:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     # The oldest Ubuntu runner, so the AppImage links against an older glibc and runs on newer
     # distributions too.
     runs-on: ubuntu-22.04
@@ -412,8 +418,23 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
+          # The notes: GitHub's generated notes for what changed since the channel's last build (the
+          # newest other preview, or the nightly tag before it moves), or since the latest release
+          # when there is none. The app shows them as the update's notes, as it does a release's.
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/" --paginate --jq '.[].ref | ltrimstr("refs/tags/")')
+          if [ "$CHANNEL" = preview ]; then
+            previous=$(grep -E -- '-pre\.[0-9]+$' <<< "$tags" | grep -vxF "$VERSION" | sort -V | tail -n 1 || true)
+          else
+            previous=$(grep -xF nightly <<< "$tags" || true)
+          fi
+          [ -n "$previous" ] || previous=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -n 1 || true)
+          args=(-f "tag_name=$VERSION" -f "target_commitish=$SHA")
+          [ -z "$previous" ] || args+=(-f "previous_tag_name=$previous")
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
           cd release
           sign() {
             ../.github/signer/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$1" >/dev/null
@@ -444,8 +465,8 @@ jobs:
               '. + [{name:$name,signature:$sig,digest:$hash}]' <<< "$helper_assets")
           done
           jq -n --arg tag "$VERSION" --arg channel "$CHANNEL" --argjson assets "$assets" \
-            --argjson helpers "$helper_assets" \
-            '{tag_name:$tag,channel:$channel,assets:$assets,helpers:$helpers}' > latest.json
+            --argjson helpers "$helper_assets" --rawfile body "$RUNNER_TEMP/notes.md" \
+            '{tag_name:$tag,channel:$channel,body:$body,assets:$assets,helpers:$helpers}' > latest.json
           sign latest.json
       # The tags are pushed with the release deploy key: the channel's tag moves, which its ruleset
       # lets only that key do, and a preview's own tag is made, which GITHUB_TOKEN may not do on a
@@ -487,7 +508,7 @@ jobs:
           if [ "$CHANNEL" = preview ]; then
             gh release view "$VERSION" > /dev/null 2>&1 \
               || gh release create "$VERSION" --verify-tag --prerelease --latest=false --title "Patchwork $VERSION" \
-                --notes "Preview build of $SHA. Settings → About → Updates → Preview follows these builds."
+                --notes-file <(printf 'Preview build of %s. Settings → About → Updates → Preview follows these builds.\n\n' "$SHA"; cat "$RUNNER_TEMP/notes.md")
             gh release upload "$VERSION" --clobber "${files[@]}" patchwork-remote-* latest.json latest.json.minisig
           else
             archive="nightly-helpers-$(sed -E 's/.*-nightly\.([0-9]{6}).*/\1/' <<< "$VERSION")"
@@ -511,7 +532,7 @@ jobs:
   windows:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -583,7 +604,7 @@ jobs:
   mac-app:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
     # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
     # Runner of type hosted even after multiple attempts". Nothing is published then, and
@@ -645,7 +666,7 @@ jobs:
   mac-helpers:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
     # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
     # Runner of type hosted even after multiple attempts". Nothing is published then, and
@@ -783,7 +804,7 @@ jobs:
   android:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !((github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') || inputs.mode == 'preview') && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !((github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') || inputs.mode == 'preview' || inputs.mode == 'withdraw') && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # The runner image has the Android SDK, an NDK and a JDK, which the Gradle build in apps/android finds.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -862,6 +883,69 @@ jobs:
   # and the app's update check never name a file that is missing. Every step can run again: a
   # re-run replaces the files of a draft, leaves a published release as it is, announces only what
   # it published itself, and commits to main only when main does not have the release yet.
+  # mode=withdraw: pulls the Stable release named by `version`. The release before it becomes the
+  # latest again, with the pulled version added to its latest.json's withdrawn list and the
+  # manifest signed again, so desktop copies running the pulled version go back to it (the app's
+  # replaces and site/install.sh both read the list). Preview's latest.json is pointed back too
+  # when it named the pulled release. Android cannot go back to a lower version; the next release
+  # replaces it there.
+  withdraw:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'withdraw'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      PULLED: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y -o Acquire::Retries=3 minisign
+          npm ci --prefix .github/signer --ignore-scripts --no-audit --no-fund
+      - name: Withdraw the release
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [[ "$PULLED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::Set version to the Stable release to withdraw (YY.M.N)"; exit 1; }
+          latest=$(gh release view --json tagName --jq .tagName)
+          title=$(gh release view "$PULLED" --json name --jq .name)
+          # A re-run of a withdraw that failed partway finds the release already marked withdrawn.
+          [ "$latest" = "$PULLED" ] || [ "$title" = "Patchwork $PULLED (withdrawn)" ] \
+            || { echo "::error::$PULLED is not the latest release ($latest is). Copies on it already move to $latest."; exit 1; }
+          back=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$PULLED" | sort -V | tail -n 1)
+          [ -n "$back" ] || { echo "::error::There is no earlier release to go back to"; exit 1; }
+          key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
+          sign() {
+            .github/signer/node_modules/.bin/tauri signer sign --app-version "$back" "$1" > /dev/null
+            base64 -d "$1.sig" > "$1.minisig"
+            rm "$1.sig"
+            minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
+          }
+          mkdir -p withdraw/stable withdraw/preview
+          gh release download "$back" -p latest.json -D withdraw/stable
+          jq --arg pulled "$PULLED" '.withdrawn = ((.withdrawn // []) + [$pulled] | unique)' \
+            withdraw/stable/latest.json > withdraw/latest.json
+          mv withdraw/latest.json withdraw/stable/latest.json
+          (cd withdraw/stable && sign latest.json)
+          gh release upload "$back" --clobber withdraw/stable/latest.json withdraw/stable/latest.json.minisig
+          gh release edit "$back" --latest
+          gh release edit "$PULLED" --latest=false --prerelease --title "Patchwork $PULLED (withdrawn)"
+          echo "Withdrew $PULLED: Stable is $back again" >> "$GITHUB_STEP_SUMMARY"
+          if gh release download preview -p latest.json -D withdraw/preview 2> /dev/null \
+            && [ "$(jq -r .tag_name withdraw/preview/latest.json)" = "$PULLED" ]; then
+            jq '.channel = "preview"' withdraw/stable/latest.json > withdraw/preview/latest.json
+            (cd withdraw/preview && sign latest.json)
+            gh release upload preview --clobber withdraw/preview/latest.json withdraw/preview/latest.json.minisig
+            echo "Preview points at $back again" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   publish:
     needs: [notes, launcher, linux, windows, macos, android]
     runs-on: ubuntu-24.04
@@ -1103,7 +1187,7 @@ jobs:
 
   prune-caches:
     needs: [linux, windows, macos, android]
-    if: always() && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
