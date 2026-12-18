@@ -1,8 +1,8 @@
 //! The Costs pane's tiles, and the rows of its breakdowns.
 
 use patchwork_ui::logos::{agent_label, agent_logo};
-use gpui::component::Sizable as _;
-use gpui::component::progress::Progress;
+use quilt::Sizable as _;
+use quilt::Progress;
 use gpui::{AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::provider::AgentKind;
 use patchwork_client::local::core::costs::{ChatCost, CostFilter, ProviderCost, Tally};

@@ -2,8 +2,8 @@
 
 use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::empty::Empty;
-use gpui::component::kbd::Kbd;
+use quilt::Empty;
+use quilt::Kbd;
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, theme};
 

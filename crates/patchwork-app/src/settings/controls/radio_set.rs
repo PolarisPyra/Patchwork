@@ -5,7 +5,7 @@
 //! draws a dot before a label, which a card or a swatch has no place for. Neither group moves
 //! between its radios with the arrow keys, so the set does.
 
-use gpui::base::{Radio, RadioGroup};
+use quilt::{Radio, RadioGroup};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, KeyDownEvent, SharedString, StyleRefinement, Window,
     prelude::*,

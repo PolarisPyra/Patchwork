@@ -1,7 +1,7 @@
 //! The canvas drawn.
 
-use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::Sizable as _;
+use quilt::ScrollableElement as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{KeyDownEvent, Role, Window, div, prelude::*, px};
 use patchwork_ui::icons::IconName;

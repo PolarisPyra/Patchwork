@@ -1,7 +1,7 @@
 //! Color schemes read from the theme files other editors use: a base16 scheme, the JSON color
 //! theme many editors share, and a Zed theme family.
 //!
-//! Only the window's colors are read. Code is colored by gpui-kit's syntax theme, so the colors a
+//! Only the window's colors are read. Code is colored by quilt-base's syntax theme, so the colors a
 //! file gives code are left out.
 
 use std::collections::HashMap;

@@ -22,8 +22,8 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::Focusable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{Disableable as _, Sizable as _};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
+use quilt::{Disableable as _, Sizable as _};
 use gpui::{
     Bounds, Entity, FocusHandle, Pixels, Role, Subscription, Task, Window, canvas, div, prelude::*,
     px,
@@ -61,7 +61,7 @@ pub struct BrowserPane {
     shown_url: String,
     /// An address asked for before the browser was reached.
     pending: Option<String>,
-    address: Entity<InputState>,
+    address: Entity<TextArea>,
     focus: FocusHandle,
     /// The room the page was last given.
     sized: Rc<Cell<Option<View>>>,
@@ -89,8 +89,7 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter an address"));
+        let address = cx.new(|cx| TextArea::input(cx).placeholder("Search or enter an address"));
         let address_events = cx.subscribe_in(
             &address,
             window,

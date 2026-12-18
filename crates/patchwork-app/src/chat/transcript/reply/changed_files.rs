@@ -3,7 +3,7 @@
 
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use std::path::PathBuf;
 
 use gpui::{Div, ObjectFit, Role, SharedString, div, img, prelude::*, px};

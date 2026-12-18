@@ -1,4 +1,4 @@
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
 use patchwork_ui::icons::{IconName, icon};
@@ -81,16 +81,14 @@ fn composer_answering_strip(
                 ),
         )
         .child(
+            // Plain text, like the strip's own words, so it sits in the strip rather than on it.
             button("choices-back-to-options")
-                .accessibility_label("Back to options")
-                .h_6()
-                .px_2()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(t.border)
-                .bg(t.bg_panel)
-                .text_color(t.text)
-                .child(div().text_size(px(fs_xs())).child("Back to options"))
+                .text()
+                .flex_none()
+                .accessibility_label("Return to options")
+                .text_color(t.text_muted)
+                .hover(|s| s.text_color(t.text))
+                .child(div().text_size(px(fs_xs())).child("Return to options"))
                 .on_click(cx.listener(|w, _, _, cx| w.back_to_options(cx))),
         )
 }

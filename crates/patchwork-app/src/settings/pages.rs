@@ -8,7 +8,7 @@ pub(super) enum Glyph {
     Pool(IconName),
 }
 
-impl From<Glyph> for gpui::component::Icon {
+impl From<Glyph> for quilt::Icon {
     fn from(glyph: Glyph) -> Self {
         match glyph {
             Glyph::Pool(name) => name.into(),

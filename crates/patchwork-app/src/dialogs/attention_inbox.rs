@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Down, Up};
 use gpui::{
     App, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, ScrollHandle,
     Window, div, prelude::*, px,
@@ -106,7 +106,7 @@ pub(crate) struct AttentionInboxDialog {
     filtered: Vec<usize>,
     filter: FilterTab,
     selected: usize,
-    search: Entity<InputState>,
+    search: Entity<TextArea>,
     scroll: ScrollHandle,
 }
 
@@ -120,7 +120,7 @@ impl Focusable for AttentionInboxDialog {
 
 impl AttentionInboxDialog {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter attention items"));
+        let search = cx.new(|cx| TextArea::input(cx).placeholder("Filter attention items"));
         cx.subscribe_in(
             &search,
             window,
@@ -132,7 +132,6 @@ impl AttentionInboxDialog {
                 InputEvent::PressEnter { .. } => {
                     this.confirm_selected(cx);
                 }
-                _ => {}
             },
         )
         .detach();
@@ -513,11 +512,11 @@ impl Render for AttentionInboxDialog {
             .flex_col()
             .w_full()
             .bg(t.bg_elevated)
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+            .capture_action(cx.listener(|this, _: &Up, _, cx| {
                 this.step(-1, cx);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+            .capture_action(cx.listener(|this, _: &Down, _, cx| {
                 this.step(1, cx);
                 cx.stop_propagation();
             }))

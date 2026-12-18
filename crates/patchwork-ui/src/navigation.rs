@@ -1,6 +1,6 @@
-use gpui::component::Selectable as _;
+use quilt::Selectable as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::tag::Tag;
+use quilt::Tag;
 use gpui::{FontWeight, prelude::*, px};
 
 use crate::{Theme, radius, tabular_figures};

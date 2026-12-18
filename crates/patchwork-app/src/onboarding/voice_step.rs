@@ -1,7 +1,7 @@
 use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_ui::{Theme, fs_lg, fs_sm};
 

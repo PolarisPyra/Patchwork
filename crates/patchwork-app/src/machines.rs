@@ -2,8 +2,8 @@
 //! machine it is.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::Sizable as _;
+use quilt::ScrollableElement as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_services::platform::files::browse::{self, Machine};

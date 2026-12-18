@@ -1,12 +1,9 @@
 //! The transcript: the open chat's messages in a list that draws only what is in view.
 
 use crate::window::Workspace;
-use gpui::component::scroll::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::ActiveTheme as _;
-use gpui::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
-use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui::component::IconName;
+use quilt::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
+use quilt::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use patchwork_client::AppState;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -504,16 +501,38 @@ pub fn transcript(
     let theme = *t;
     let list = w.transcript.list.clone();
     let drag_scroll = w.transcript.drag_scroll.layer(list.clone());
-    let render = cx.processor(move |w, i: usize, _, cx| match pane {
-        None => transcript_row(w, i, &before, busy, &theme, cx),
-        Some(pane) => w
-            .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
-            .unwrap_or_else(|| gpui::Empty.into_any_element()),
+    // Each row is a section of the selection, so a selection across rows the list does not draw
+    // keeps its order and its ends, and copies those rows' text from here.
+    let sections = SharedString::from(format!("transcript-{pane:?}-{}", chat.id));
+    let texts = super::row_text::RowTexts::new(
+        &w.transcript.rows.1,
+        w.transcript
+            .shown
+            .iter()
+            .filter_map(|&at| chat.messages.get(at).cloned())
+            .collect(),
+        w.shows_notes(cx),
+    );
+    quilt_base::TextSelection::set_section_text(
+        sections.clone(),
+        move |i, _| texts.text(i),
+        window,
+        cx,
+    );
+    let render = cx.processor(move |w, i: usize, _, cx| {
+        let row = match pane {
+            None => transcript_row(w, i, &before, busy, &theme, cx),
+            Some(pane) => w
+                .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
+                .unwrap_or_else(|| gpui::Empty.into_any_element()),
+        };
+        quilt_base::TextSelection::section(sections.clone(), i, row).into_any_element()
     });
-    // The rail's strips reach 44px in from the edge when they widen, so the rows keep clear of
-    // them. The room is beside the list, not in it: a list measures its length from its rows.
+    // The rail's pill reaches 52px in from the edge, and the rows' own 24px of padding plus this
+    // leaves a 16px gap before it. The room is beside the list, not in it: a list measures its
+    // length from its rows.
     let room = if pane.is_none() && turn_rail::has_rail(w, &shown) {
-        px(28.)
+        px(44.)
     } else {
         px(0.)
     };
@@ -529,8 +548,10 @@ pub fn transcript(
         |_, (), _, _| {},
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full();
-    let rows = gpui::base::ScrollBounce::new(
+    let rows = quilt::ScrollWheel::new(
         if pane.is_none() {
             "transcript-rows"
         } else {
@@ -577,9 +598,7 @@ pub fn transcript(
                         // The whole chat, which Ctrl+A selects.
                         .child(patchwork_ui::text::selection::whole_chat()),
                 )
-                // The scrollbar sits at the transcript's edge and reads every row's measured
-                // height, so its thumb shows the chat's real length.
-                .vertical_scrollbar(&list)
+                // No scrollbar: the turn rail beside the transcript shows where the chat is.
                 .context_menu({
                     let composer = pane.is_none().then(|| w.composer.clone());
                     move |menu, window, cx| text_menu(menu, composer.clone(), window, cx)
@@ -609,17 +628,21 @@ fn jump_to_latest(
         jump_anim.set((true, next));
         next
     };
-    let tokens = cx.theme().semantic_tokens();
     let reduced = cx.reduce_motion();
     let button = patchwork_ui::button("transcript-jump-to-latest")
         .secondary()
         .icon(patchwork_ui::icons::IconName::ArrowDown)
         .accessibility_label("Jump to latest")
-        .rounded(cx.theme().radius_full())
+        // A pill, unless corners are set square.
+        .rounded(if patchwork_ui::radius() == 0. {
+            px(0.)
+        } else {
+            px(9999.)
+        })
         .border_1()
-        .border_color(tokens.colors.border)
-        .bg(tokens.colors.background)
-        .text_color(tokens.colors.foreground)
+        .border_color(patchwork_ui::theme(cx).border)
+        .bg(patchwork_ui::theme(cx).bg_app)
+        .text_color(patchwork_ui::theme(cx).text)
         .on_click(cx.listener(|w, _, _, cx| {
             w.transcript.list.jump_to_end();
             cx.notify();
@@ -658,15 +681,15 @@ fn text_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    use gpui::base::TextSelection;
+    use quilt_base::TextSelection;
     use patchwork_ui::text::selection::SelectAllText;
     let empty = !TextSelection::has_selection(window, cx);
     let menu = menu.item(
         PopupMenuItem::element(|_, _| {
-            kept_item("transcript-menu-copy", "Copy", Some(IconName::Copy))
+            kept_item("transcript-menu-copy", "Copy", Some("icons/copy.svg"))
         })
         .disabled(empty)
-        // What gpui-kit's root copies on Ctrl+C.
+        // What quilt-base's root copies on Ctrl+C.
         .on_click(|_, window, cx| {
             let text = TextSelection::selected_text(window, cx).trim().to_owned();
             if !text.is_empty() {
@@ -693,11 +716,15 @@ fn text_menu(
 }
 
 /// The menu's Copy row. A press anywhere else in the window drops the selection before the click
-/// runs, so the row keeps it, as gpui-kit's guide has a control that acts on the selection do.
+/// runs, so the row keeps it, as quilt-base's guide has a control that acts on the selection do.
 /// It reaches over the row's side padding, so a press anywhere on the row keeps it.
-fn kept_item(id: &'static str, label: &'static str, icon: Option<IconName>) -> impl IntoElement {
-    use gpui::base::ElementExt as _;
-    use gpui::component::Sizable as _;
+fn kept_item(
+    id: &'static str,
+    label: &'static str,
+    icon: Option<&'static str>,
+) -> impl IntoElement {
+    use quilt_base::ElementExt as _;
+    use quilt::Sizable as _;
     div()
         .flex()
         .flex_1()
@@ -707,7 +734,7 @@ fn kept_item(id: &'static str, label: &'static str, icon: Option<IconName>) -> i
         .mx(gpui::rems(-0.5))
         .px(gpui::rems(0.5))
         .keep_text_selection(id)
-        .children(icon.map(|icon| gpui::component::Icon::new(icon).xsmall()))
+        .children(icon.map(|icon| quilt::Icon::new(icon, None).xsmall()))
         .child(label)
 }
 

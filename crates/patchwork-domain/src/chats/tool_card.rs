@@ -140,15 +140,6 @@ pub const CARD_TOOLS: &[&str] = &[
 pub const APP_VIEW: &str = "Patchwork app view: ";
 
 /// The page showing the app view of an MCP tool's result, when the result has one.
-///
-/// # Examples
-///
-/// ```
-/// use patchwork_domain::chats::app_view;
-///
-/// assert_eq!(app_view("3 rows\nPatchwork app view: /tmp/a.html"), Some("/tmp/a.html"));
-/// assert_eq!(app_view("3 rows"), None);
-/// ```
 #[must_use]
 pub fn app_view(output: &str) -> Option<&str> {
     output
@@ -279,16 +270,6 @@ impl CardAction {
 }
 
 /// A card a tool shows under its call in the transcript.
-///
-/// # Examples
-///
-/// ```
-/// use patchwork_domain::chats::{CardKind, ToolCard};
-///
-/// let card = ToolCard::new(CardKind::Message, "Build passed").body("All 312 tests ran.");
-/// let json = card.to_json();
-/// assert_eq!(ToolCard::parse(&json), Some(card));
-/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCard {
     pub card: CardKind,

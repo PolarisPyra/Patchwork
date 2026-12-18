@@ -2,7 +2,7 @@
 
 // Rust guideline compliant 2026-10-09
 
-use gpui::component::input::{Editor, EditorState, InputEvent};
+use quilt_base::input::{Editor, EditorState, InputEvent};
 use gpui::{AnyElement, Entity, SharedString, Window, prelude::*, relative};
 
 use super::open_file::Canvas;
@@ -93,9 +93,11 @@ impl Canvas {
         let Some(editor) = &self.markdown else {
             return gpui::Empty.into_any_element();
         };
-        Editor::new(&editor.state)
-            .appearance(false)
-            .readonly(remote)
+        editor.state.update(cx, |s, cx| s.set_readonly(remote, cx));
+        gpui::div()
+            .id("markdown-editor")
+            .font_family(patchwork_ui::font_mono())
+            .child(Editor::new(&editor.state))
             .aria_label("Markdown source")
             .h(relative(1.))
             .into_any_element()

@@ -1,8 +1,7 @@
 //! The sidebar's tasks view: the projects and their chats.
 
-use gpui::component::scroll::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -411,7 +410,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             .when(!is_renaming, |row| {
                 row.on_drag(project_drag, |drag, _, _, cx| {
                     let name = drag.name.clone();
-                    cx.new(|_| ChatGhost(name))
+                    cx.new(|_| ChatGhost::new(name))
                 })
             });
         let row = w.with_menu(row, target, true, cx);
@@ -612,19 +611,14 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     w.picking.tree = rows;
 
     let tree = tree.w_full().h_auto().min_h_full().flex_none();
-    div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .child(
-            div()
-                .id("tasks-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&w.tree_scroll)
-                .child(tree),
-        )
-        .vertical_scrollbar(&w.tree_scroll)
+    div().relative().flex_1().min_h_0().child(
+        div()
+            .id("tasks-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&w.tree_scroll)
+            .child(tree),
+    )
 }
 
 fn hover_row(w: &mut Sidebar, over: bool, key: &str, cx: &mut Context<Sidebar>) {

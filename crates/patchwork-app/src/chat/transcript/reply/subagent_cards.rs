@@ -13,9 +13,7 @@ use crate::chat::top_right::subagent_list::{is_active, status_label, title_of};
 use patchwork_ui::chat::turn_contents::tool_label;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_xs, radius, radius_sm, Theme};
-use gpui::base::{Avatar, AvatarFallback};
-use gpui::component::badge::Badge;
-use gpui::component::collapsible::Collapsible;
+use quilt::Collapsible;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::text::full_elapsed;
 use patchwork_ui::icons::icon;
@@ -51,13 +49,13 @@ fn dot_of(status: StepStatus, t: &Theme) -> Hsla {
 /// The ringed disc of an avatar, holding `content` in its middle.
 ///
 /// The ring is the editor's color, so overlapping avatars stay apart.
-fn disc(content: AvatarFallback, t: &Theme) -> Avatar {
-    Avatar::new()
+fn disc(content: gpui::Div, t: &Theme) -> gpui::Div {
+    div()
         .flex_none()
         .rounded_full()
         .bg(t.bg_editor)
         .p_0p5()
-        .fallback(
+        .child(
             content
                 .h_6()
                 .min_w_6()
@@ -70,12 +68,9 @@ fn disc(content: AvatarFallback, t: &Theme) -> Avatar {
 }
 
 /// The agent's logo as a round avatar.
-///
-/// gpui-kit's styled avatar draws a picture across its whole disc, initials or one of its own
-/// icons, so the logo sits in the fallback slot of the base avatar instead.
-fn avatar(agent: AgentKind, t: &Theme) -> Avatar {
+fn avatar(agent: AgentKind, t: &Theme) -> gpui::Div {
     disc(
-        AvatarFallback::new()
+        div()
             .border_1()
             .border_color(t.border)
             .child(agent_logo(agent, None, 13.)),
@@ -84,14 +79,24 @@ fn avatar(agent: AgentKind, t: &Theme) -> Avatar {
 }
 
 /// The agent's avatar with a dot at its corner in the color of its subagent's status.
-fn status_avatar(agent: AgentKind, dot: Hsla, t: &Theme) -> Badge {
-    Badge::new().dot().color(dot).child(avatar(agent, t))
+fn status_avatar(agent: AgentKind, dot: Hsla, t: &Theme) -> gpui::Div {
+    div().relative().child(avatar(agent, t)).child(
+        div()
+            .absolute()
+            .right_0()
+            .top_0()
+            .size(px(8.))
+            .rounded_full()
+            .bg(dot)
+            .border_1()
+            .border_color(t.bg_editor),
+    )
 }
 
 /// The avatar that closes a row of them, saying how many more there are.
-fn more_avatar(more: usize, t: &Theme) -> Avatar {
+fn more_avatar(more: usize, t: &Theme) -> gpui::Div {
     disc(
-        AvatarFallback::new()
+        div()
             .px_1()
             .text_size(px(fs_xs()))
             .text_color(t.text_muted)

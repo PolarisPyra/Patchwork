@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{Task, AnyElement, Entity, Focusable, Subscription, WeakEntity, Window, div, prelude::*};
-use gpui::component::resizable::ResizableState;
+use quilt::split::ResizableState;
 use patchwork_services::core::Core;
 use patchwork_services::core::permissions::PermissionKind;
 use patchwork_services::core::projects::Project;
@@ -57,7 +57,7 @@ pub struct Workspace {
     pub(crate) outside_watch: crate::screens::outside::OutsideWatch,
     /// The file panel right of the chat.
     pub canvas: Option<Entity<Canvas>>,
-    /// gpui-kit's dock area the chat is drawn in, with the details beside it and the dock under it.
+    /// The split the chat is drawn in, with the details beside it and the dock under it.
     pub(crate) chat_dock: crate::panels::ChatDock,
     /// The terminal and Output panel under the chat, which keeps whether it shows and its height.
     pub(crate) dock: Entity<crate::dock::Dock>,
@@ -422,10 +422,10 @@ impl Workspace {
     pub(crate) fn context_menu(
         this: &Entity<Self>,
         target: crate::chat::MenuTarget,
-        menu: gpui::component::menu::PopupMenu,
+        menu: quilt::menu::PopupMenu,
         window: &mut Window,
-        cx: &mut Context<gpui::component::menu::PopupMenu>,
-    ) -> gpui::component::menu::PopupMenu {
+        cx: &mut Context<quilt::menu::PopupMenu>,
+    ) -> quilt::menu::PopupMenu {
         Workspace::fill_menu(this, target.into(), true, menu, window, cx)
     }
 

@@ -3,9 +3,9 @@
 
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
-use gpui::component::collapsible::Collapsible;
+use quilt::Collapsible;
 use patchwork_ui::logos::agent_label;
 use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, ReviewStatus, TurnReview};

@@ -1,7 +1,7 @@
 //! The steps that set up each chat app, with links to the pages they happen on.
 
 use patchwork_ui::Clipboard;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::platform::Platform;
 

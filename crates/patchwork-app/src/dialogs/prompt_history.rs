@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::scroll::ScrollableElement as _;
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
+use quilt::ScrollableElement as _;
 use gpui::{
     ClipboardItem, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     MouseButton, ScrollHandle, SharedString, Window, div, prelude::*, px,
@@ -30,7 +30,7 @@ pub(crate) enum PromptHistoryEvent {
 
 pub(crate) struct PromptHistoryDialog {
     entries: Vec<HistoryEntry>,
-    search: Entity<InputState>,
+    search: Entity<TextArea>,
     only_current: bool,
     selected: usize,
     scroll: ScrollHandle,
@@ -63,7 +63,7 @@ impl PromptHistoryDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let entries = collect_entries(current_chat_id, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search sent prompts…"));
+        let search = cx.new(|cx| TextArea::input(cx).placeholder("Search sent prompts…"));
         cx.subscribe_in(
             &search,
             window,
@@ -73,7 +73,6 @@ impl PromptHistoryDialog {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.confirm(false, cx),
-                InputEvent::Focus | InputEvent::Blur => {}
             },
         )
         .detach();

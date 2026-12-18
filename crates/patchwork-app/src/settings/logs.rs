@@ -1,6 +1,6 @@
 //! Settings → Logs: how much each log records, and the folder that holds them.
 
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use std::sync::Arc;
 
 use gpui::{AnyElement, SharedString, Window, div, prelude::*};

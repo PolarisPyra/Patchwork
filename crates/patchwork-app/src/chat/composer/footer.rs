@@ -6,14 +6,14 @@ use std::time::Duration;
 use patchwork_client::AppState;
 use patchwork_ui::logos::agent_logo;
 use patchwork_ui::chat::sigils::{Sigils, SigilKind};
-use gpui::base::Popup;
+use quilt::overlay::Popup;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, Role, Stateful, Window, div, ease_out_quint,
     prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_xs, tabular_figures};
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 

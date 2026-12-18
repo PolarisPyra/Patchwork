@@ -1,8 +1,8 @@
 //! Antigravity ACP sign-in (`agy acp --login`) and sign-out (`logout`) controls in Settings.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use std::sync::Arc;
 

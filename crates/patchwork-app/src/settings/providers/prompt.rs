@@ -1,7 +1,7 @@
 //! A provider's system prompt, and its editor.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use patchwork_ui::logos::agent_label;
 use gpui::{Div, Window, div, prelude::*};
 use patchwork_client::local::core::provider::api::{self, ApiProvider, KeyChange};

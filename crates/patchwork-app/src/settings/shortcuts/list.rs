@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui::component::list::ListItem;
-use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::separator::Separator;
-use gpui::component::tab::{Tab, TabBar};
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Down, Up};
+use quilt::ScrollableElement as _;
+use quilt::Separator;
+use quilt::tab::TabBar;
 use gpui::{
     AnyElement, Entity, FontWeight, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription,
     Window, div, prelude::*, px,
@@ -50,7 +49,7 @@ pub(super) enum Spot {
 
 pub struct ShortcutsState {
     pub(super) chip: Chip,
-    search: Option<Entity<InputState>>,
+    search: Option<Entity<TextArea>>,
     search_watch: Option<Subscription>,
     last_query: String,
     pub(super) overrides: Option<Overrides>,
@@ -411,11 +410,11 @@ pub fn render(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .capture_action(cx.listener(|d, _: &MoveUp, _, cx| {
+                        .capture_action(cx.listener(|d, _: &Up, _, cx| {
                             d.step_row(-1, cx);
                             cx.stop_propagation();
                         }))
-                        .capture_action(cx.listener(|d, _: &MoveDown, _, cx| {
+                        .capture_action(cx.listener(|d, _: &Down, _, cx| {
                             d.step_row(1, cx);
                             cx.stop_propagation();
                         }))
@@ -480,11 +479,11 @@ fn search_field(
     d: &mut SettingsDialog,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
-) -> Entity<InputState> {
+) -> Entity<TextArea> {
     if let Some(search) = &d.shortcuts.search {
         return search.clone();
     }
-    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+    let search = cx.new(|cx| TextArea::input(cx).placeholder("Search"));
     let watch = cx.subscribe_in(
         &search,
         window,
@@ -497,7 +496,6 @@ fn search_field(
                     d.record(id, None, window, cx);
                 }
             }
-            _ => {}
         },
     );
     d.shortcuts.search_watch = Some(watch);
@@ -539,13 +537,13 @@ fn chips(
     let dialog = cx.entity().downgrade();
     let bar = |id: &'static str, chips: Vec<(Chip, &'static str, Option<usize>)>| {
         let picked = chips.iter().position(|(c, _, _)| *c == chip);
-        let tabs = chips.iter().map(|&(c, label, count)| {
+        let tabs = chips.iter().enumerate().map(|(i, &(c, label, count))| {
             let warn = c == Chip::Conflicts && count.is_some_and(|n| n > 0);
-            Tab::new()
+            quilt::tab::tab(("filter", i))
                 .cursor_pointer()
-                .label(label)
+                .child(label)
                 .when_some(count, |tab, n| {
-                    tab.suffix(
+                    tab.child(
                         div()
                             .text_size(px(fs_xs()))
                             .text_color(if warn { t.warning } else { t.text_subtle })
@@ -714,9 +712,12 @@ fn row(
                 r.children(keys_or(&parts, t))
             }
         }));
-    ListItem::new(("shortcut-row", at))
-        .confirmed(selected)
-        .accessibility_label(SharedString::from(c.title))
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .id(("shortcut-row", at))
+        .aria_label(SharedString::from(c.title))
         .role(Role::ListItem)
         .aria_selected(selected)
         .tab_index(0)

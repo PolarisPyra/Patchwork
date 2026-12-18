@@ -1,12 +1,12 @@
-//! Where the active shell's view sits in the lines it keeps, as gpui-kit's scrollbar reads it.
+//! Where the active shell's view sits in the lines it keeps, as Quilt's scrollbar reads it.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::base::ScrollbarHandle;
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use quilt::ScrollbarHandle;
 
-/// The terminal's place in its kept lines, for gpui-kit's scrollbar to show and to move.
+/// The terminal's place in its kept lines, for Quilt's scrollbar to show and to move.
 ///
 /// The screen is drawn as rows of text rather than in a scroll area, so nothing in GPUI knows
 /// how long it is. This reports the length from the count of lines the screen keeps, which is

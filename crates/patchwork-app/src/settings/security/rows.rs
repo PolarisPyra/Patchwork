@@ -2,9 +2,8 @@
 //! its recovery key, the saved secrets, and what the chat apps had Patchwork do.
 
 use patchwork_ui::Clipboard;
-use gpui::component::Disableable as _;
-use gpui::component::ActiveTheme as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::logos::platform_logo;
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::gateway::ChatAppCall;
@@ -241,18 +240,17 @@ fn secret_field(
         None => "\u{2022}".repeat(16),
     };
     let name = name.to_string();
-    // A saved value to read, not to edit, drawn on the surface of gpui-kit's input.
-    let kit = cx.theme();
+    // A saved value to read, not to edit, drawn on the surface of an input.
     div()
         .flex()
         .items_center()
         .h_7()
         .min_w_0()
         .overflow_hidden()
-        .rounded(kit.radius)
+        .rounded(px(patchwork_ui::radius()))
         .border_1()
-        .border_color(kit.input)
-        .bg(kit.background)
+        .border_color(t.border_strong)
+        .bg(t.bg_app)
         .pl_2()
         .text_size(px(fs_sm()))
         .text_color(t.text)

@@ -1,9 +1,9 @@
 use std::sync::atomic::Ordering;
 use gpui::{Anchor, AnyElement, Focusable as _, div, prelude::*, px, relative};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::input::Input;
-use gpui::component::popover::Popover;
+use patchwork_ui::editor::Input;
+use quilt::overlay::Popover;
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs, radius, radius_lg, radius_sm, icons::IconName};
 use patchwork_client::AppState;
 use super::{Composer, Session, Phase};
@@ -295,14 +295,10 @@ struct LanguageRow {
     tint: gpui::Hsla,
 }
 
-impl gpui::component::Selectable for LanguageRow {
-    fn selected(mut self, selected: bool) -> Self {
-        self.open = selected;
+impl quilt::overlay::PopoverTrigger for LanguageRow {
+    fn popover_open(mut self, open: bool) -> Self {
+        self.open = self.open || open;
         self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.open
     }
 }
 
@@ -411,7 +407,7 @@ fn language_list(
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> gpui::Div {
-    let found = matching_languages(&picker.search.read(cx).value());
+    let found = matching_languages(picker.search.read(cx).value());
     let rows: Vec<_> = found
         .iter()
         .enumerate()
@@ -692,7 +688,7 @@ impl Composer {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+        use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
         let chosen = AppState::get(cx).settings.voice.microphone.clone();
         let mut options: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
         let inputs = self.voice.as_ref().map_or(&[][..], |v| &*v.inputs);

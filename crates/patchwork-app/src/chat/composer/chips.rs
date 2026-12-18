@@ -3,9 +3,9 @@
 
 use patchwork_client::AppState;
 use std::sync::Arc;
-use gpui::component::menu::PopupMenu;
-use gpui::component::progress::ProgressCircle;
-use gpui::base::Popup;
+use quilt::menu::PopupMenu;
+use quilt::ProgressCircle;
+use quilt::overlay::Popup;
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, Window, div, prelude::*, px,
 };
@@ -101,7 +101,7 @@ impl Composer {
         }
     }
 
-    /// Opens a chip's rows in gpui-kit's menu, with the keys on it. It closes itself after a
+    /// Opens a chip's rows in Quilt’s menu, with the keys on it. It closes itself after a
     /// pick, on Escape or on a press outside it.
     fn open_context_menu(
         &mut self,
@@ -306,7 +306,7 @@ impl Composer {
 
     /// A chip, with its menu open above it when it is the open one.
     ///
-    /// gpui-kit's `Popup` measures the chip and places the menu over it, kept inside the window.
+    /// Quilt's `Popup` measures the chip and places the menu over it, kept inside the window.
     /// The composer keeps the open state itself: a command opens the model menu with no press on
     /// its chip, and an open menu is built again when its rows change, neither of which the kit's
     /// `DropdownMenu` can do.
@@ -349,7 +349,7 @@ impl Composer {
     }
 }
 
-/// `chip` with `body`, its open menu, above it: gpui-kit's `Popup` measures the chip and keeps the
+/// `chip` with `body`, its open menu, above it: Quilt's `Popup` measures the chip and keeps the
 /// menu inside the window.
 fn over_chip(menu: Menu, chip: impl IntoElement, body: Option<impl IntoElement>) -> Popup {
     Popup::new(("composer-menu", menu as usize), chip)
@@ -475,7 +475,7 @@ impl Composer {
         save: impl Fn(Option<AgentPick>, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
-        use gpui::component::menu::DropdownMenu as _;
+        use quilt::menu::DropdownMenu as _;
         use std::rc::Rc;
         let c = entity.read(cx);
         let agent = current.agent;

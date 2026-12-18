@@ -3,16 +3,15 @@
 
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::input::Input;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use patchwork_ui::editor::Input;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Focusable, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::Core;
 
 use super::{Onboarding, OnboardingEvent};
-use gpui::component::Colorize as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_lg, fs_sm, radius, radius_lg, radius_sm, Theme};
 use patchwork_ui::icons::icon;
@@ -129,7 +128,7 @@ impl Onboarding {
 fn picked_button(button: Button, t: &Theme) -> Button {
     button
         .border_color(t.border_strong)
-        .bg(t.text.mix_oklab(t.bg_editor, 0.06))
+        .bg(patchwork_ui::mix_oklab(t.text, t.bg_editor, 0.06))
 }
 
 /// One of the projects step's two ways in: a large plain tile with an icon.

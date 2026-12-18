@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use gpui::{App, Entity, EventEmitter, FocusHandle, SharedString, Window, prelude::*, px};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{AgentPick, Attachment, Granular, Reserves};
@@ -88,7 +88,7 @@ pub struct GranularDialog {
     pub(super) agent_fixed: bool,
     pub(super) focus: FocusHandle,
     pub(super) first: Option<First>,
-    /// Whether the kit dialog that holds the card is still open.
+    /// Whether the dialog that holds the card is still open.
     pub(super) shown: bool,
     /// The project whose new chats the card can set what they start with: the card's own, or
     /// the project of a new chat when that project has nothing set yet.
@@ -230,8 +230,7 @@ impl GranularDialog {
         let card = dialog.clone();
         window.open_dialog(cx, move |d, _, cx| {
             let closed = card.clone();
-            d.close_button(false)
-                .title(patchwork_ui::dialog_title(card.read(cx).title.clone()))
+            d.title(patchwork_ui::dialog_title(card.read(cx).title.clone()))
                 .w(px(640.))
                 .child(card.clone())
                 // Escape, the close button and a press outside close it unsaved.
@@ -247,7 +246,7 @@ impl GranularDialog {
         Some(dialog)
     }
 
-    /// Whether the kit dialog that holds the card is still open, so its owner closes it.
+    /// Whether the dialog that holds the card is still open, so its owner closes it.
     #[must_use]
     pub fn is_shown(&self) -> bool {
         self.shown

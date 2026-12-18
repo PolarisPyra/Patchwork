@@ -1,6 +1,6 @@
 //! The Costs pane drawn.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_ui::logos::agent_label;
 use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};

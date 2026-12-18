@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::component::menu::PopupMenu;
+use quilt::menu::PopupMenu;
 use gpui::{AnyView, App, Context, EventEmitter, Window};
 use patchwork_client::local::core::worktree::WorktreeMark;
 

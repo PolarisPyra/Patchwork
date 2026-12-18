@@ -1,9 +1,9 @@
 //! Setup's second step: the conversations each agent saved on this computer,
 //! and importing the ones picked.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
-use gpui::component::tag::Tag;
+use quilt::Tag;
 use patchwork_ui::logos::agent_logo;
 use std::sync::Arc;
 

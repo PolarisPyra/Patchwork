@@ -8,3 +8,5 @@ mod toolbar;
 
 pub use review::{Review, review_message, Draft};
 pub(crate) use parse::{Parsed, parse};
+
+pub(super) mod view;

@@ -98,7 +98,7 @@ bash when it is fish or Nushell. The terminal panel always runs the chosen shell
 | Compaction | When a compact window is set, Patchwork stops the reply between tool calls via `session/cancel`, sends `/compact`, and resumes the reply. |
 | Goals | `/goal <objective>` is sent as the prompt. Clearing sends "Stop the current goal." |
 | Import | Conversations in `~/.gemini/antigravity-cli/conversation_summaries.db` (opened read-only) and transcripts under `brain/<id>/.system_generated/logs/transcript.jsonl`, plus earlier Gemini CLI chats under `~/.gemini/tmp/<project>/chats`. |
-| Usage limits | `agy -p /usage --output-format json`, only once the ACP probe says it is signed in: signed out, agy opens Google's sign-in page in the browser. |
+| Usage limits | `agy -p /usage --output-format json`. |
 
 ## OpenCode (`opencode`)
 

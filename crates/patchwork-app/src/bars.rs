@@ -1,10 +1,10 @@
 //! The bars around the window's content: the toolbar with the machine dropdown, the activity bar
 //! that picks the sidebar's view, and the status bar.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::status_bar::StatusBar;
-use gpui::component::toolbar::Toolbar;
+use quilt::StatusBar;
+use quilt::Toolbar;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
@@ -14,7 +14,7 @@ use patchwork_services::platform::machine::device::Kind;
 use crate::nav::{Page, View};
 
 use crate::window::Workspace;
-use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::IconName;
 use patchwork_services::core::updates::UpdateState;
 use patchwork_ui::{
@@ -151,7 +151,7 @@ impl Workspace {
         let menu_open = self.dialogs.read(cx).machine_menu_open;
         let items_of = cx.entity().downgrade();
         let open_of = items_of.clone();
-        // The banner holds gpui-kit's toolbar, whose arrow keys move between its controls.
+        // The banner holds Quilt's toolbar, whose arrow keys move between its controls.
         let controls = div()
             .size_full()
             .cursor_default()
@@ -249,7 +249,6 @@ impl Workspace {
                                     .items_center()
                                     .gap_1()
                                     .occlude()
-                                    .children(self.update_button(cx))
                                     .child(
                                         title_button(
                                             "title-bar-inbox",
@@ -268,7 +267,8 @@ impl Workspace {
                                         title_button("title-bar-help", "About", false, cx)
                                             .icon(IconName::Question)
                                             .on_click(|_, window, cx| open_about(window, cx)),
-                                    ),
+                                    )
+                                    .children(self.update_button(cx)),
                             ),
                     )
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
@@ -344,7 +344,7 @@ impl Workspace {
             .flex_none()
             .size(px(BAR_ICON))
             .children(parts.into_iter().map(|(path, moved)| {
-                gpui::component::Icon::empty()
+                quilt::Icon::empty()
                     .path(path)
                     .absolute()
                     .top_0()
@@ -483,7 +483,7 @@ impl Workspace {
 
     fn render_status_bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = *theme(cx);
-        let radii = gpui::component::window_corner_radii(window, cx);
+        let radii = quilt::window::window_corner_radii(window);
         let project = self.project(cx);
         let place = project.map_or_else(|| "No project".into(), |p| p.name.clone());
         // A segment: its mark, then its words, cut short past 280px.
@@ -521,7 +521,7 @@ impl Workspace {
                     cx.notify();
                 }))
         });
-        // gpui-kit's status bar, in the window's own colours and height, inside the landmark that
+        // Quilt's status bar, in the window's own colours and height, inside the landmark that
         // names it for screen readers.
         let bar = StatusBar::new()
             .size_full()
@@ -572,8 +572,8 @@ impl Workspace {
 }
 
 fn open_about(window: &mut Window, cx: &mut App) {
-    use gpui::component::WindowExt as _;
-    window.open_dialog(cx, |dialog: gpui::component::dialog::Dialog, _, cx| {
+    use quilt::overlay::DialogExt as _;
+    window.open_dialog(cx, |dialog: quilt::overlay::Dialog, _, cx| {
         let t = *theme(cx);
         let link = |id: &'static str, label: &'static str, url: &'static str| {
             div()
@@ -597,8 +597,7 @@ fn open_about(window: &mut Window, cx: &mut App) {
         };
         dialog
             .centered()
-            .entrance(gpui::component::dialog::DialogEntrance::Fade)
-            .close_button(false)
+            .entrance(quilt::overlay::DialogEntrance::Fade)
             .w(px(480.))
             .p_6()
             .bg(t.bg_elevated)
@@ -651,7 +650,7 @@ fn title_button(
 ) -> quilt::button::Button {
     bare_button(id, open, cx)
         .cursor_pointer()
-        .with_size(gpui::component::Size::Size(px(28.)))
+        .with_size(quilt::Size::Size(px(28.)))
         .accessibility_label(label)
 }
 

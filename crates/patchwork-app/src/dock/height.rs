@@ -1,4 +1,4 @@
-//! The dock's height as the user left it, kept between launches. gpui-kit's dock area holds the
+//! The dock's height as the user left it, kept between launches. The dock's split holds the
 //! height while the app runs, clamps it to the window and drags it by its edge.
 
 use patchwork_client::local::core::Core;

@@ -9,7 +9,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Style, TextRun,
     UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
 };
-use gpui::component::menu::ContextMenuExt as _;
+use quilt::menu::ContextMenuExt as _;
 use super::markdown;
 use super::field::{DrawnLine, TextArea};
 use crate::{font_mono, theme};
@@ -24,7 +24,11 @@ impl Render for TextArea {
             } else {
                 Role::MultilineTextInput
             })
-            .aria_label(self.label.clone())
+            .aria_label(if self.label.is_empty() {
+                self.placeholder.clone()
+            } else {
+                self.label.clone()
+            })
             .aria_placeholder(self.placeholder.clone())
             .key_context("TextArea")
             .track_focus(&self.focus)
@@ -75,7 +79,7 @@ impl Render for TextArea {
             .w_full()
             .child(TextElement {
                 area: cx.entity(),
-                theme: theme_colors(cx),
+                theme: theme_colors(self.form, cx),
                 chips: chip_colors(cx),
             })
             .context_menu({
@@ -97,9 +101,15 @@ struct TextElement {
 }
 
 /// The colors a field takes from the theme when its owner sets none.
-fn theme_colors(cx: &App) -> [Hsla; 3] {
+fn theme_colors(form: bool, cx: &App) -> [Hsla; 3] {
     let t = theme(cx);
-    [t.text, t.text_subtle, t.text_selection()]
+    if form {
+        // Form fields keep the look the app's other inputs have: a muted placeholder and the
+        // selected-row fill behind selected text.
+        [t.text, t.text_muted, t.bg_selected]
+    } else {
+        [t.text, t.text_subtle, t.text_selection()]
+    }
 }
 
 /// Each kind of chip's text and background, by its sigil.

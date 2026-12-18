@@ -21,7 +21,7 @@ use crate::chat::host::Mention;
 use patchwork_ui::chat::{sigils::SigilKind, sigils::Sigils};
 use patchwork_ui::Theme;
 use patchwork_ui::{Choice, fill_menu};
-use gpui::component::menu::PopupMenu;
+use quilt::menu::PopupMenu;
 use gpui::Focusable as _;
 
 impl Composer {
@@ -113,7 +113,7 @@ impl Composer {
         };
         self.sigil.highlight = self.sigil.highlight.min(items.len().saturating_sub(1));
         let items: Rc<[Item]> = items.into();
-        // gpui-kit's list draws the rows; the keys stay in the draft, which moves its highlight.
+        // Quilt's list draws the rows; the keys stay in the draft, which moves its highlight.
         let list = self.sigil_list(window, cx);
         let (kind, sigil) = (tk.kind, sigils.of(tk.kind));
         let highlight = self.sigil.highlight;
@@ -133,7 +133,7 @@ impl Composer {
 }
 
 impl Composer {
-    /// gpui-kit's menu over the chat box, listing the host's places for the `@` word `token`:
+    /// Quilt’s menu over the chat box, listing the host's places for the `@` word `token`:
     /// each with its own places in a menu beside it, or, once a name is typed, every place with
     /// it in its name or where it is.
     fn mention_menu(
@@ -179,7 +179,7 @@ impl Composer {
                 .left_0()
                 .bottom(relative(1.))
                 .pb_1p5()
-                .child(deferred(menu).with_priority(gpui::base::POPUP_PRIORITY))
+                .child(deferred(menu).with_priority(quilt::overlay::POPUP_PRIORITY))
                 .into_any_element(),
         )
     }

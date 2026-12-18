@@ -9,7 +9,7 @@ use patchwork_client::local::core::source_control::{GitBranch, GitStash, RepoAct
 
 use super::git_status::ChangesView;
 use super::header_menu::item;
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use quilt::menu::{PopupMenu, PopupMenuItem};
 
 /// What a branch or tag picked from a list is for.
 #[derive(Clone, Copy, PartialEq, Eq)]

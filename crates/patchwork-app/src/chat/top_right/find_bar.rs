@@ -1,6 +1,6 @@
 //! Find in chat: a search button over the chat that widens into a find field.
 //!
-//! It counts the matches in the chat's texts as the kit's text view renders them and steps
+//! It counts the matches in the chat's texts as quilt-base's text view renders them and steps
 //! through them with Enter, Shift+Enter or its arrows; the texts mark them and scroll to the
 //! current one. Ctrl+F opens it, and Esc closes it.
 
@@ -20,9 +20,9 @@ use crate::chat::ChatView;
 use crate::chat::transcript::message_list::text_key;
 use crate::chat::transcript::reply::pieces::{TEXT_PER_PIECE, clears_goal};
 use crate::chat::transcript::user_message::{shown_text, user_text_key};
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::markdown::{Found, found_in, is_parsing, mark_found, parts_of, reveal};
@@ -35,7 +35,7 @@ const NEWEST: usize = usize::MAX;
 
 #[derive(Default)]
 pub struct FindState {
-    field: Option<Entity<InputState>>,
+    field: Option<Entity<TextArea>>,
     open: bool,
     /// What had the keys when the field opened, which gets them back when it closes.
     came_from: Option<FocusHandle>,
@@ -188,7 +188,7 @@ impl ChatView {
         let field = if let Some(field) = &self.find.field {
             field.clone()
         } else {
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
+            let field = cx.new(|cx| TextArea::input(cx).placeholder("Find"));
             cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
                 // The newest match first, since a chat is read from its end.
                 InputEvent::Change => {
@@ -200,7 +200,6 @@ impl ChatView {
                 InputEvent::PressEnter { shift, .. } => {
                     this.step_find(if *shift { -1 } else { 1 }, cx);
                 }
-                _ => {}
             })
             .detach();
             self.find.field = Some(field.clone());
@@ -212,7 +211,7 @@ impl ChatView {
             self.find.came_from = window.focused(cx);
         }
         window.focus(&field.read(cx).focus_handle(cx), cx);
-        field.update(cx, |f, cx| f.select_all(window, cx));
+        field.update(cx, |f, cx| f.select_everything(window, cx));
         cx.notify();
     }
 

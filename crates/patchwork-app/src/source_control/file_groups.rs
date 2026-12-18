@@ -8,10 +8,10 @@ use patchwork_client::local::core::source_control::{DiffSide, FileChange, RepoAc
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, tabular_figures};
 use patchwork_ui::text::{base_name, dir_name};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::{Button, ButtonVariants as _};
 
-use gpui::component::menu::{ContextMenuExt as _, PopupMenu};
+use quilt::menu::{ContextMenuExt as _, PopupMenu};
 
 use patchwork_ui::icons::icon;
 use crate::source_control::host::SourceControlEvent;

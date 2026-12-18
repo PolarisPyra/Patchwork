@@ -1,4 +1,4 @@
-//! Patchwork's text: Markdown through gpui-kit's text view, syntax highlighting, selection, and
+//! Patchwork's text: Markdown through quilt-base's text view, syntax highlighting, selection, and
 //! how times, sizes and paths are written.
 
 pub mod format;

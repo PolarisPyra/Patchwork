@@ -27,6 +27,7 @@ voice = [
 ]
 
 [dependencies]
+similar = { workspace = true, features = ["text"] }
 quilt.workspace = true
 patchwork-startup.workspace = true
 patchwork-ui.workspace = true
@@ -50,8 +51,9 @@ base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 futures = { workspace = true, default-features = true }
-# The official GPUI on every platform (gpui-kit's `gpui-pre`), the backend the phone uses too.
-gpui = { workspace = true, features = ["x11", "gpui-pre"] }
+gpui.workspace = true
+gpui_platform.workspace = true
+quilt-base.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 indexmap.workspace = true
 log = { workspace = true, default-features = true }

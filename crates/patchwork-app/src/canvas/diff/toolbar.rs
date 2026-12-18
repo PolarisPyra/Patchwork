@@ -1,13 +1,12 @@
-//! The bar above the diff, laid out as gpui-kit's diff example: the previous and next change, a
+//! The bar above the diff, with: the previous and next change, a
 //! find field, and the viewer's options.
 
 use std::ops::Range;
 
-use gpui::component::button::ButtonGroup;
-use gpui::component::diff::{DiffInlineUnit, DiffMode, DiffState};
-use gpui::component::input::Input;
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui::component::Sizable as _;
+use super::view::{DiffInlineUnit, DiffMode};
+use patchwork_ui::editor::Input;
+use quilt::menu::{DropdownMenu as _, PopupMenuItem};
+use quilt::Sizable as _;
 use gpui::{AnyElement, Role, div, prelude::*, rems};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, tabular_figures};
@@ -44,29 +43,27 @@ impl Canvas {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let state = self.diff_state.read(cx);
-        let split = state.mode() == DiffMode::Split;
-        let (context, unit) = (state.context_lines(), state.inline_unit());
+        let state = &self.diff_state;
+        let split = state.mode == DiffMode::Split;
+        let (context, unit) = (state.context, state.unit);
         let (wrap, hover) = (self.diff_wrap, self.diff_hover);
         let searching = !self.diff_find.read(cx).value().trim().is_empty();
         let canvas = cx.entity().downgrade();
 
-        let nav = ButtonGroup::new("diff-nav")
-            .outline()
-            .small()
-            .child(
-                patchwork_ui::kit_button("previous-change")
+        let nav = quilt::button_group(
+            "diff-nav",
+            [
+                patchwork_ui::button("previous-change")
                     .icon(IconName::ArrowUp)
                     .accessibility_label("Previous change"),
-            )
-            .child(
-                patchwork_ui::kit_button("next-change")
+                patchwork_ui::button("next-change")
                     .icon(IconName::ArrowDown)
                     .accessibility_label("Next change"),
-            )
-            .on_click(cx.listener(|this, picked: &Vec<usize>, _, cx| {
-                this.jump_to_change(if picked.contains(&0) { -1 } else { 1 }, cx);
-            }));
+            ],
+            cx.listener(move |this, &index, _, cx| {
+                this.jump_to_change(if index == 0 { -1 } else { 1 }, cx);
+            }),
+        );
 
         let options = patchwork_ui::button("diff-options")
             .outline()
@@ -84,23 +81,25 @@ impl Canvas {
                     }
                 };
                 let context_menu = {
-                    let set_three = set(|this, cx| {
-                        this.diff_state
-                            .update(cx, |s, cx| s.set_context_lines(Some(CONTEXT_LINES), cx));
+                    let set_three = set(|this, _| {
+                        this.diff_state.context = Some(CONTEXT_LINES);
+                        this.diff_state.rebuild();
                     });
-                    let set_all = set(|this, cx| {
-                        this.diff_state
-                            .update(cx, |s, cx| s.set_context_lines(None, cx));
+                    let set_all = set(|this, _| {
+                        this.diff_state.context = None;
+                        this.diff_state.rebuild();
                     });
-                    let expand = set(|this, cx| {
-                        this.diff_state.update(cx, DiffState::expand_unchanged);
+                    let expand = set(|this, _| {
+                        this.diff_state.context = None;
+                        this.diff_state.rebuild();
                     });
-                    let collapse = set(|this, cx| {
-                        this.diff_state.update(cx, DiffState::collapse_unchanged);
+                    let collapse = set(|this, _| {
+                        this.diff_state.context = Some(CONTEXT_LINES);
+                        this.diff_state.rebuild();
                     });
-                    move |menu: gpui::component::menu::PopupMenu,
+                    move |menu: quilt::menu::PopupMenu,
                           _: &mut gpui::Window,
-                          _: &mut Context<gpui::component::menu::PopupMenu>| {
+                          _: &mut Context<quilt::menu::PopupMenu>| {
                         menu.item(
                             PopupMenuItem::new(format!("{CONTEXT_LINES} lines around changes"))
                                 .checked(context == Some(CONTEXT_LINES))
@@ -125,23 +124,18 @@ impl Canvas {
                     }
                 };
                 let inline_menu = {
-                    let words = set(|this, cx| {
-                        this.diff_state.update(cx, |s, cx| {
-                            s.set_inline_unit(Some(DiffInlineUnit::Word), cx);
-                        });
+                    let words = set(|this, _| {
+                        this.diff_state.unit = Some(DiffInlineUnit::Word);
                     });
-                    let chars = set(|this, cx| {
-                        this.diff_state.update(cx, |s, cx| {
-                            s.set_inline_unit(Some(DiffInlineUnit::Character), cx);
-                        });
+                    let chars = set(|this, _| {
+                        this.diff_state.unit = Some(DiffInlineUnit::Character);
                     });
-                    let lines = set(|this, cx| {
-                        this.diff_state
-                            .update(cx, |s, cx| s.set_inline_unit(None, cx));
+                    let lines = set(|this, _| {
+                        this.diff_state.unit = None;
                     });
-                    move |menu: gpui::component::menu::PopupMenu,
+                    move |menu: quilt::menu::PopupMenu,
                           _: &mut gpui::Window,
-                          _: &mut Context<gpui::component::menu::PopupMenu>| {
+                          _: &mut Context<quilt::menu::PopupMenu>| {
                         menu.item(
                             PopupMenuItem::new("Words")
                                 .checked(unit == Some(DiffInlineUnit::Word))
@@ -163,13 +157,13 @@ impl Canvas {
                     PopupMenuItem::new("Side by side")
                         .checked(split)
                         .on_click(set(|this, cx| {
-                            let mode = if this.diff_state.read(cx).mode() == DiffMode::Split {
+                            let mode = if this.diff_state.mode == DiffMode::Split {
                                 DiffMode::Unified
                             } else {
                                 DiffMode::Split
                             };
-                            this.diff_state
-                                .update(cx, |state, cx| state.set_mode(mode, cx));
+                            this.diff_state.mode = mode;
+                            this.diff_state.rebuild();
                             cx.set_global(crate::canvas::Layout(mode));
                             cx.emit(crate::canvas::CanvasEvent::LayoutChanged);
                         })),

@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Chat;
 use patchwork_client::AppState;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::text::display_title;
 use patchwork_ui::logos::{agent_label, agent_logo};
 use patchwork_ui::icons::{IconName, icon};

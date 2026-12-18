@@ -10,8 +10,8 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::field::{Changed, Copy, Cut, Paste, SelectAll, TextArea};
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use super::field::{Copy, Cut, Paste, SelectAll, TextArea};
+use quilt::menu::{PopupMenu, PopupMenuItem};
 use crate::text::{selection::Owner, selection::claim, selection::from_primary};
 use crate::icons::IconName;
 
@@ -209,7 +209,7 @@ impl TextArea {
         self.history.typing_at = None;
         self.reversed = false;
         self.marked = None;
-        cx.emit(Changed);
+        Self::changed(cx);
         window.notify_text_input_changed(&self.focus);
         self.settle(cx);
         cx.notify();
@@ -232,7 +232,7 @@ impl TextArea {
     }
 
     /// A right click: the caret moves there unless it is on the selection, and the field takes
-    /// focus. The kit's context menu on the field (or on a box around it) then opens
+    /// focus. The Quilt context menu on the field (or on a box around it) then opens
     /// [`TextArea::edit_menu`], which reads the selection as it stands after this.
     pub fn place_for_menu(
         &mut self,

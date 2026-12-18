@@ -4,8 +4,8 @@
 //!
 //! Checked when the model changes, when a reply ends, and after Find server.
 
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, Div, Role, Stateful, div, prelude::*, px};
 use patchwork_domain::provider::AgentKind;

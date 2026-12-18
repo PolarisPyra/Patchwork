@@ -4,12 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::base::{Radio, RadioGroup};
-use gpui::component::ActiveTheme as _;
-use gpui::component::Sizable as _;
-use gpui::component::ThemeStyled as _;
+use quilt::{Radio, RadioGroup};
+use quilt::Sizable as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::{
     AnyElement, ClipboardEntry, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
     ObjectFit, Role, SharedString, Window, canvas, div, img, prelude::*, px, relative,
@@ -423,7 +421,7 @@ fn swatch(
     fill: impl IntoElement,
     t: &Theme,
     window: &Window,
-    cx: &gpui::App,
+    _cx: &gpui::App,
 ) -> Radio {
     let hover = t.bg_hover;
     Radio::new(id)
@@ -432,7 +430,13 @@ fn swatch(
         .checked(checked)
         .track_focus(focus)
         .tab_stop(focus.tab_stop)
-        .when(focus.is_focused(window), |d| d.focus_ring_style(window, cx))
+        .when(quilt::is_focus_visible(focus, window), |d| {
+            d.relative().child(quilt::focus_ring(
+                px(radius()),
+                px(1.),
+                patchwork_ui::border_focus(),
+            ))
+        })
         .w(px(CARD))
         .flex_none()
         .flex()
@@ -602,7 +606,9 @@ impl Render for BackgroundPicker {
                         let (picker, file, name) =
                             (picker.clone(), menu_file.clone(), menu_name.clone());
                         let delete = PopupMenuItem::element(|_, cx| {
-                            div().text_color(cx.theme().danger).child("Remove")
+                            div()
+                                .text_color(patchwork_ui::theme(cx).danger)
+                                .child("Remove")
                         })
                         .icon(IconName::X)
                         .on_click(move |_, _, cx| {

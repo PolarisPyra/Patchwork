@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gpui::base::text::RangeHighlight;
+use quilt_base::text::RangeHighlight;
 use crate::Theme;
 
 /// Where `needle` is in `text`, ignoring ASCII case, without overlaps.

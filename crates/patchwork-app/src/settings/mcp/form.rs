@@ -2,7 +2,7 @@
 //! command line or URL, and its environment or headers. Pasted JSON imports every server in it.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use std::collections::BTreeMap;
 
 use gpui::{AnyElement, Window, div, prelude::*, px};

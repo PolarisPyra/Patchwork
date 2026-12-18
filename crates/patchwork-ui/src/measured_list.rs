@@ -5,11 +5,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::base::ScrollbarHandle;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, FollowMode, ListAlignment, ListOffset, ListState,
     Pixels, Point, Size, Window, point, px, size,
 };
+use quilt_seam::ScrollbarHandle;
 
 /// Where the scrollbar last showed the list: its offset, and how far the list could scroll.
 type Shown = (Point<Pixels>, Pixels);
@@ -25,7 +25,7 @@ pub type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 /// measure them all itself, but in one frame: three quarters of a second for a chat of 900 rows,
 /// on opening it and on every frame of a resize. So the heights are kept here. The rows the list
 /// draws report theirs, the others are laid out off screen a few milliseconds a frame until none
-/// is left, and the kit's scrollbar reads this, as its handle, in place of the list.
+/// is left, and Quilt's scrollbar reads this, as its handle, in place of the list.
 #[derive(Clone)]
 pub struct MeasuredList {
     state: ListState,
@@ -239,7 +239,7 @@ impl MeasuredList {
     }
 }
 
-/// The kit's scrollbar reads the list's length and place from the rows' recorded heights,
+/// Quilt's scrollbar reads the list's length and place from the rows' recorded heights,
 /// and a drag of its thumb scrolls the list to the row at that height.
 impl ScrollbarHandle for MeasuredList {
     fn viewport_bounds(&self) -> Bounds<Pixels> {

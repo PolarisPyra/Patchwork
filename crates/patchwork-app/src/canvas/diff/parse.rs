@@ -8,6 +8,7 @@ pub(crate) enum Kind {
     Ctx,
 }
 
+#[derive(Clone)]
 pub(crate) struct Row {
     pub(crate) kind: Kind,
     pub(super) text: String,

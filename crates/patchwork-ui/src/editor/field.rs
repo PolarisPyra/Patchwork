@@ -188,6 +188,11 @@ pub struct TextArea {
     pub markdown: bool,
     /// `/goal`, `$skill`, `&agent`, `@path` and the chats named with `#` are drawn as chips.
     pub chips: bool,
+    /// A form field, as [`TextArea::input`] and [`TextArea::textarea`] build: drawn in the form
+    /// colors, reporting [`InputEvent`](super::InputEvent)s and passing Enter on when it starts no line.
+    pub form: bool,
+    /// The rows a field with lines shows at the least and at the most, set by `auto_grow`.
+    pub(crate) rows: (usize, usize),
     /// A menu above the field has Up, Down and Tab, which go to the owner as [`Arrow`] and
     /// [`Tabbed`].
     pub menu_keys: bool,
@@ -262,6 +267,8 @@ impl TextArea {
             markdown: false,
             chips: false,
             menu_keys: false,
+            form: false,
+            rows: (1, 1),
             scroll: ScrollHandle::new(),
             revealed: (0, 0),
             scroll_x: px(0.),
@@ -305,7 +312,7 @@ impl TextArea {
     pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.record(&(0..self.content.len()), "");
         self.content.clear();
-        cx.emit(Changed);
+        Self::changed(cx);
         self.selected = 0..0;
         self.reversed = false;
         self.marked = None;
@@ -331,7 +338,7 @@ impl TextArea {
         self.content.insert_str(range.start, before);
         // Its range was measured before the text moved.
         self.marked = None;
-        cx.emit(Changed);
+        Self::changed(cx);
         self.selected = range.start + before.len()..range.end + before.len();
         self.reversed = false;
         window.notify_text_input_changed(&self.focus);
@@ -370,7 +377,7 @@ impl TextArea {
         self.content.replace_range(range, &text);
         // Its range was measured before the text moved.
         self.marked = None;
-        cx.emit(Changed);
+        Self::changed(cx);
         self.selected = if from == to {
             // One line: the caret keeps its place in the line's text.
             let at = if remove {
@@ -403,7 +410,7 @@ impl TextArea {
     ) {
         self.record(&range, text);
         self.content.replace_range(range.clone(), text);
-        cx.emit(Changed);
+        Self::changed(cx);
         let end = range.start + text.len();
         self.selected = end..end;
         self.reversed = false;

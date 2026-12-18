@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui::component::Root;
+use quilt_base::Root;
 use gpui::{App, AppContext, Global, WindowHandle};
 use patchwork_services::core::Core;
 use patchwork_ui::actions::{APP_TITLE, Quit};

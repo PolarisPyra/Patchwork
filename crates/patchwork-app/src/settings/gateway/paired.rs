@@ -1,7 +1,7 @@
 //! The pairing code sent to a bot, and the pairings it has made.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::platform::Platform;
 use patchwork_services::platform::now_ms;

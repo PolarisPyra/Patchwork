@@ -3,11 +3,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::io::Write;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
-use gpui::component::{
-    Sizable as _, WindowExt as _,
-    input::{Editor, EditorState},
-};
+use quilt_base::input::{Editor, EditorState};
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
+use quilt::overlay::DialogExt as _;
 use crate::{Toast, button, icons::IconName, push_toast};
 
 pub(super) fn expand(code: SharedString, language: SharedString, id: usize) -> impl IntoElement {
@@ -27,6 +26,7 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
             .searchable(true)
             .default_value(code.clone())
     });
+    state.update(cx, |state, cx| state.set_readonly(true, cx));
     let focus = state.focus_handle(cx);
     let wrap = Rc::new(Cell::new(false));
     let numbers = Rc::new(Cell::new(true));
@@ -39,7 +39,6 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
         let source = code.clone();
         let lang = language.clone();
         dialog
-            .close_button(false)
             .w(size.width * 0.9)
             .margin_top(size.height * 0.08)
             .title(
@@ -95,9 +94,10 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
                     ),
             )
             .child(
-                Editor::new(&state)
-                    .readonly(true)
-                    .appearance(false)
+                div()
+                    .id("inspector-source")
+                    .font_family(crate::font_mono())
+                    .child(Editor::new(&state))
                     .aria_label("Code preview")
                     .h(size.height * 0.68),
             )

@@ -2,8 +2,8 @@
 
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::logos::agent_label;
 use std::sync::Arc;
 
@@ -250,7 +250,7 @@ pub fn render(
         .flatten()
         .map(|task| {
             let open = d.scheduled.history.as_ref() == Some(&task.id);
-            gpui::component::collapsible::Collapsible::new()
+            quilt::Collapsible::new()
                 .open(open)
                 .child(task_card(task, d, cx))
                 .when(open, |section| {

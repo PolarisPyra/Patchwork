@@ -16,6 +16,6 @@ pub use login::{LoginSession, sign_out, start_login};
 #[doc(inline)]
 pub use models::{EFFORT_SUFFIXES, models, parse_acp_models, parse_models, strip_effort_suffix};
 #[doc(inline)]
-pub use probe::{auth, auth_required, client_info, configured_model, known_defaults, signed_in, tier};
+pub use probe::{auth, auth_required, client_info, configured_model, known_defaults, tier};
 #[doc(inline)]
 pub use tool_fields::{arg_str, tool_args, tool_output, tool_paths, tool_summary};

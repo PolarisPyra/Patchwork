@@ -4,25 +4,14 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::component::button::ButtonVariants as _;
-use gpui::component::{IconName as KitIconName, Sizable, Size};
 use gpui::{App, ClipboardItem, ElementId, SharedString, Window, prelude::*};
-use quilt::{Button, ButtonVariants as _};
+use quilt::{Button, ButtonVariants as _, Sizable, Size};
 
 use crate::icons::IconName;
 
 /// A button with the pointing-hand cursor. Its tooltip sits below it.
 pub fn button(id: impl Into<ElementId>) -> Button {
     Button::new(id).cursor_pointer()
-}
-
-/// gpui-component's button, drawn as [`button`] is, for the places that hold only its buttons:
-/// a `ButtonGroup`, until Quilt has one.
-pub fn kit_button(id: impl Into<ElementId>) -> gpui::component::button::Button {
-    // Tooltips sit below what they describe.
-    gpui::component::button::Button::new(id)
-        .cursor_pointer()
-        .tooltip_placement(gpui::component::Placement::Bottom)
 }
 
 pub const ACTION_MIN_W: f32 = 88.;
@@ -42,13 +31,13 @@ pub fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
         .child(
             gpui::div()
                 .flex_none()
-                .child(gpui::component::dialog::DialogClose::new().trigger(|btn| {
-                    btn.cursor_pointer()
+                .child(quilt::overlay::DialogAction::close(
+                    button("close")
                         .small()
                         .ghost()
-                        .icon(KitIconName::Close)
-                        .accessibility_label("Close")
-                })),
+                        .icon(quilt::Icon::new("icons/close.svg", None))
+                        .accessibility_label("Close"),
+                )),
         )
 }
 

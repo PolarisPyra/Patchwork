@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, IntoElement, Transformation, div, point, prelude::*, px};
+use gpui::{AnyElement, App, Transformation, div, point, prelude::*, px};
 
 use crate::icons::{IconName, icon};
 
@@ -46,7 +46,7 @@ pub fn download_icon(size: f32, progress: Option<f32>) -> AnyElement {
     };
     let give = (PI * span(p, 0.3, 0.6)).sin();
     let part = |path: &'static str, moved: Transformation| {
-        gpui::component::Icon::empty()
+        quilt::Icon::empty()
             .path(path)
             .absolute()
             .top_0()

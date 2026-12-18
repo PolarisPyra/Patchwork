@@ -9,7 +9,7 @@ use gpui::{
 };
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::settings::Settings;
-use gpui::component::input::InputState;
+use patchwork_ui::editor::TextArea;
 use patchwork_ui::theme;
 use super::controls::{Field, SelectSlot, center_when_drawn, seek};
 use super::pages::resolve;
@@ -77,7 +77,7 @@ pub struct SettingsDialog {
     scrolls: HashMap<String, Point<Pixels>>,
     pub(super) focus: FocusHandle,
     /// The list's search field, made when the list is first drawn.
-    pub(super) search: Option<Entity<InputState>>,
+    pub(super) search: Option<Entity<TextArea>>,
     /// The dialog's subscription to the search field.
     pub(super) search_watch: Option<Subscription>,
     /// The search result the arrow keys have highlighted.

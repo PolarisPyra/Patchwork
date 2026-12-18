@@ -306,8 +306,18 @@ impl Usage {
             patchwork_ui::tasks::off_thread(
                 cx,
                 move || {
-                    // Usage is asked only once the agent is signed in: a signed-out agy starts
-                    // its Google sign-in, opening the browser, when its `/usage` runs.
+                    // agy's `/usage` reports a missing sign-in itself, so it runs beside agy's
+                    // slow sign-in handshake rather than after it.
+                    if kind == AgentKind::Antigravity {
+                        let (status, usage) = std::thread::scope(|s| {
+                            let usage = s.spawn(|| core.usage.get(kind, refresh));
+                            (detect_agent(kind), usage.join())
+                        });
+                        return Entry {
+                            usage: usage.ok().filter(|_| status.installed && status.signed_in),
+                            status: Some(status),
+                        };
+                    }
                     let status = detect_agent(kind);
                     let usage = (status.installed && status.signed_in)
                         .then(|| core.usage.get(kind, refresh));

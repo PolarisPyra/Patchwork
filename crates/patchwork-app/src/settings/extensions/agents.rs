@@ -2,8 +2,8 @@
 //! to date as their folder changes.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};

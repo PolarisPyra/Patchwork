@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity, WeakEntity, Window, prelude::*};
 use patchwork_services::core::worktree::WorktreeMark;
-use gpui::component::menu::PopupMenu;
+use quilt::menu::PopupMenu;
 use crate::sidebar::{Row, Sidebar, SidebarEvent, SidebarHost, View};
 
 use crate::window::Workspace;

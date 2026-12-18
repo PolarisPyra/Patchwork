@@ -9,10 +9,10 @@ use patchwork_ui::switch;
 
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::Clipboard;
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui::component::tag::Tag;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::menu::{DropdownMenu as _, PopupMenuItem};
+use quilt::Tag;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
 use patchwork_ui::icons::{IconName, Spinner};

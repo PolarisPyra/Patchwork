@@ -8,9 +8,9 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Role, SharedString, StyledText, Task,
     UniformListScrollHandle, WeakEntity, Window, div, font, prelude::*, px, uniform_list,
 };
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::menu::PopupMenuItem;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::{Empty, EmptyHeader, EmptyTitle};
+use quilt::menu::PopupMenuItem;
+use quilt::ScrollableElement as _;
 use patchwork_domain::logging::{LogLevel, LoggingSettings};
 use patchwork_ui::{font_mono, fs_sm, Theme, theme};
 

@@ -1,4 +1,4 @@
-//! The chat's gpui-kit dock area: the dock under the chat with the terminals, the logs and the
+//! The chat's Quilt split panes: the dock under the chat with the terminals, the logs and the
 //! screen, the details beside it, the sizes the user leaves them at, and the keys that open,
 //! close and switch the dock.
 
@@ -7,10 +7,8 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
-use gpui::component::dock::{
-    self as kit, DockArea, DockLayout, DockPlacement, DockSkin, DockToggleEvent, PanelId,
-    panel_handle,
-};
+use quilt::split::{ResizableState, Split, ResizeHandleRenderer};
+use gpui::{Axis, AnyElement};
 use gpui::{App, Entity, Pixels, Task, Window, prelude::*, px};
 use patchwork_services::core::Core;
 use patchwork_services::core::settings::Settings;
@@ -19,7 +17,7 @@ use patchwork_services::platform::ssh::is_remote;
 use super::chat::ChatPanel;
 use super::details::DetailsPanel;
 use crate::window::Workspace;
-use crate::dock::{Dock, DockEvent, DockPanel, DockTab, keep_height, kept_height};
+use crate::dock::{Dock, DockEvent, DockTab, keep_height, kept_height};
 
 /// Where the width of the details beside the chat is kept.
 const DETAILS_WIDTH_KEY: &str = "patchwork-details-width";
@@ -34,22 +32,57 @@ const KEEP_SIZES_AFTER: Duration = Duration::from_millis(500);
 
 /// The chat's dock area and what the workspace keeps about it.
 pub(crate) struct ChatDock {
-    /// gpui-kit's dock area: the chat in the center, the details in the right dock and the
-    /// dock's views in the bottom dock.
-    pub(crate) area: Entity<DockArea>,
-    pub(crate) details: Entity<DetailsPanel>,
-    panels: [Entity<DockPanel>; 2],
-    /// The [`Dock`] was shown, hidden or switched since the area last followed it.
-    stale: bool,
-    /// The bottom dock's height and the right dock's width as last kept.
+    visibility: (bool, bool),
+    chat: Entity<ChatPanel>,
+    pub(super) details: Entity<DetailsPanel>,
+    bottom: Entity<ResizableState>,
+    right: Entity<ResizableState>,
     kept: (Pixels, Pixels),
-    /// The narrower width the details are drawn at while the window is too narrow for the kept
-    /// one beside the chat. It is never kept, so the kept width comes back as the window widens.
-    fitted: Option<Pixels>,
     keep: Option<Task<()>>,
 }
 
+fn edge(state: &Entity<ResizableState>) -> ResizeHandleRenderer {
+    let state = state.clone();
+    std::rc::Rc::new(move |axis, _, cx| {
+        Some(patchwork_ui::divider(
+            axis,
+            state.read(cx).highlighted(),
+            cx,
+        ))
+    })
+}
+
 impl ChatDock {
+    pub(super) fn layout(&self, dock: &Entity<Dock>, cx: &App) -> AnyElement {
+        let panel = dock.read(cx);
+        if panel.visible && panel.zoomed {
+            return dock.clone().into_any_element();
+        }
+        let body = Split {
+            state: self.bottom.clone(),
+            axis: Axis::Vertical,
+            leading: false,
+            initial: self.kept.0,
+            limits: px(96.)..Pixels::MAX,
+            flexible_min: px(120.),
+            handle: edge(&self.bottom),
+            fixed: panel.visible.then(|| dock.clone().into_any_element()),
+            flexible: self.chat.clone().into_any_element(),
+        };
+        Split {
+            state: self.right.clone(),
+            axis: Axis::Horizontal,
+            leading: false,
+            initial: self.kept.1,
+            limits: px(DETAILS_LEAST)..Pixels::MAX,
+            flexible_min: px(CHAT_MIN),
+            handle: edge(&self.right),
+            fixed: (!self.details.read(cx).is_empty())
+                .then(|| self.details.clone().into_any_element()),
+            flexible: body.into_any_element(),
+        }
+        .into_any_element()
+    }
     /// The area with the chat in its center, the details beside it and `dock`'s views under it,
     /// both docks closed at the sizes the user left them.
     pub(crate) fn new(
@@ -60,72 +93,33 @@ impl ChatDock {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Self {
-        let (area, skin) = DockSkin::dock_area("patchwork.chat", Some(1), window, cx);
-        // The dock opens from the status bar and its keys, so a closed one takes no room.
-        skin.set_collapsed_tab_bar_visible(false, cx);
-        let chat = cx.new(|_| chat);
-        let details = cx.new(DetailsPanel::new);
-        let panels = DockPanel::for_each_view(dock, cx);
-        let kept = (
-            px(kept_height(core)),
-            details_width(core, sidebar_width, window),
-        );
-        area.update(cx, |area, cx| {
-            area.set_center(
-                DockLayout::tabs().panel_view(panel_handle(chat), cx),
-                window,
-                cx,
-            );
-            area.set_dock(
-                DockPlacement::Right,
-                DockLayout::tabs().panel_view(panel_handle(details.clone()), cx),
-                window,
-                cx,
-            );
-            let views = panels.iter().fold(DockLayout::tabs(), |tabs, p| {
-                tabs.panel_view(panel_handle(p.clone()), cx)
-            });
-            area.set_dock(DockPlacement::Bottom, views.active_index(0), window, cx);
-            area.set_dock_size(DockPlacement::Bottom, kept.0, window, cx);
-            area.set_dock_size(DockPlacement::Right, kept.1, window, cx);
-            area.toggle_dock(DockPlacement::Bottom, window, cx);
-            area.toggle_dock(DockPlacement::Right, window, cx);
-            // The details close when there is nothing to show, not by a drag of their edge.
-            area.set_dock_collapsible(DockPlacement::Right, false, window, cx);
-            // A drag of their edge leaves the chat its room too.
-            let least = area.center_min_size();
-            area.set_center_min_size(gpui::size(px(CHAT_MIN), least.height), cx);
-        });
-        cx.subscribe_in(&area, window, |this, _, e: &kit::DockEvent, _, cx| {
-            if matches!(e, kit::DockEvent::LayoutChanged) {
+        let bottom = cx.new(|_| ResizableState::default());
+        let right = cx.new(|_| ResizableState::default());
+        for state in [&bottom, &right] {
+            cx.observe(state, |this, _, cx| {
                 this.keep_dock_sizes_later(cx);
+                cx.notify();
+            })
+            .detach();
+        }
+        cx.observe(dock, |this, dock, cx| {
+            let panel = dock.read(cx);
+            if this.chat_dock.visibility != (panel.visible, panel.zoomed) {
+                this.chat_dock.visibility = (panel.visible, panel.zoomed);
+                cx.notify();
             }
-        })
-        .detach();
-        // The dock's own collapse button closes the panel as its keys do.
-        cx.subscribe_in(&area, window, |this, _, e: &DockToggleEvent, window, cx| {
-            if e.placement() != DockPlacement::Bottom {
-                return;
-            }
-            if e.is_open() {
-                let tab = this.dock.read(cx).tab;
-                this.dock.update(cx, |d, cx| d.show(tab, cx));
-            } else {
-                this.dock.update(cx, Dock::hide);
-                if window.focused(cx).is_none() {
-                    window.focus(&this.focus, cx);
-                }
-            }
-            cx.notify();
         })
         .detach();
         Self {
-            area,
-            details,
-            panels,
-            stale: false,
-            kept,
-            fitted: None,
+            bottom,
+            right,
+            visibility: (false, false),
+            chat: cx.new(|_| chat),
+            details: cx.new(DetailsPanel::new),
+            kept: (
+                px(kept_height(core)),
+                details_width(core, sidebar_width, window),
+            ),
             keep: None,
         }
     }
@@ -138,12 +132,6 @@ fn details_width(core: &Core, sidebar_width: f32, window: &Window) -> Pixels {
         f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W - sidebar_width;
     px(kept_width(core.state(DETAILS_WIDTH_KEY).as_deref())
         .unwrap_or_else(|| (body * 0.46).max(DETAILS_DEFAULT_MIN)))
-}
-
-/// The widest the details are drawn in an area `room` wide: what leaves the chat [`CHAT_MIN`],
-/// but never under [`DETAILS_LEAST`].
-fn details_most(room: f32) -> f32 {
-    (room - CHAT_MIN).max(DETAILS_LEAST)
 }
 
 /// A kept width, when one usable was kept.
@@ -204,7 +192,6 @@ impl Workspace {
     pub(crate) fn open_panel(&mut self, tab: DockTab, cx: &mut Context<Self>) {
         self.sync_panel(cx);
         self.dock.update(cx, |p, cx| p.show(tab, cx));
-        self.chat_dock.stale = true;
         cx.notify();
     }
 
@@ -220,7 +207,6 @@ impl Workspace {
             p.open_terminal_tab(cx);
             p.run_named(launch, Some(name), cx);
         });
-        self.chat_dock.stale = true;
         cx.notify();
     }
 
@@ -230,7 +216,6 @@ impl Workspace {
         }
         let had_focus = self.dock.read(cx).contains_focus(window, cx);
         self.dock.update(cx, Dock::hide);
-        self.chat_dock.stale = true;
         if had_focus {
             window.focus(&self.focus, cx);
         }
@@ -260,7 +245,6 @@ impl Workspace {
             p.new_terminal(cx);
             p.focus_terminal(window, cx);
         });
-        self.chat_dock.stale = true;
         cx.notify();
     }
 
@@ -271,7 +255,6 @@ impl Workspace {
             p.new_terminal_in(cwd, cx);
             p.focus_terminal(window, cx);
         });
-        self.chat_dock.stale = true;
         cx.notify();
     }
 
@@ -321,72 +304,6 @@ impl Workspace {
         self.dock.read(cx).visible
     }
 
-    /// Has the dock area show the [`Dock`] as it is now: its bottom dock open while the dock is
-    /// shown, on the dock's tab.
-    pub(super) fn sync_dock_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.chat_dock.stale) {
-            return;
-        }
-        let (visible, tab) = {
-            let dock = self.dock.read(cx);
-            (dock.visible, dock.tab)
-        };
-        let panel = self
-            .chat_dock
-            .panels
-            .iter()
-            .find(|p| p.read(cx).tab() == tab)
-            .map(|p| PanelId::from(p.entity_id()));
-        self.chat_dock.area.update(cx, |area, cx| {
-            if visible && let Some(panel) = panel {
-                area.select_panel(panel, window, cx);
-            }
-            if area.is_dock_open(DockPlacement::Bottom) != visible {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
-    }
-
-    /// Opens or closes the details beside the chat. They may not be dragged shut, so they are
-    /// let close only here.
-    pub(super) fn show_details_dock(&self, open: bool, window: &mut Window, cx: &mut App) {
-        self.chat_dock.area.update(cx, |area, cx| {
-            if area.is_dock_open(DockPlacement::Right) == open {
-                return;
-            }
-            area.set_dock_collapsible(DockPlacement::Right, true, window, cx);
-            area.toggle_dock(DockPlacement::Right, window, cx);
-            area.set_dock_collapsible(DockPlacement::Right, false, window, cx);
-        });
-    }
-
-    /// Draws the details at their kept width when the chat keeps its room beside them, else as
-    /// wide as leaves the chat that room. Run each frame, so a narrower window or a width kept
-    /// on a wider screen never covers the chat.
-    pub(super) fn fit_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = self.chat_dock.area.read(cx);
-        let room = f32::from(area.bounds().size.width);
-        let Some(current) = area.dock_size(DockPlacement::Right) else {
-            return;
-        };
-        if room <= 0. {
-            return;
-        }
-        let wish = self.chat_dock.kept.1;
-        let target = wish.min(px(details_most(room)));
-        // Shrink what is too wide, and give back what was shrunk once there is room again. A
-        // width the user dragged to is theirs and is left alone.
-        let shrink = current > target;
-        let regrow = self.chat_dock.fitted == Some(current) && current != target;
-        if !shrink && !regrow {
-            return;
-        }
-        self.chat_dock.fitted = (target < wish).then_some(target);
-        self.chat_dock.area.update(cx, |area, cx| {
-            area.set_dock_size(DockPlacement::Right, target, window, cx);
-        });
-    }
-
     /// Keeps the docks' sizes once they hold still, as a drag of an edge changes them on every
     /// move.
     fn keep_dock_sizes_later(&mut self, cx: &mut Context<Self>) {
@@ -397,24 +314,12 @@ impl Workspace {
     }
 
     fn keep_dock_sizes(&mut self, cx: &mut Context<Self>) {
-        let area = self.chat_dock.area.read(cx);
-        let (Some(height), Some(width)) = (
-            area.dock_size(DockPlacement::Bottom),
-            area.dock_size(DockPlacement::Right),
-        ) else {
-            return;
-        };
         let (kept_height, kept_width) = self.chat_dock.kept;
+        let height = self.chat_dock.bottom.read(cx).preferred(kept_height);
+        let width = self.chat_dock.right.read(cx).preferred(kept_width);
         if height != kept_height {
             keep_height(&self.core, f32::from(height));
         }
-        // A width drawn only to fit the window is not the user's, so it is not kept.
-        let width = if self.chat_dock.fitted == Some(width) {
-            kept_width
-        } else {
-            self.chat_dock.fitted = None;
-            width
-        };
         if width != kept_width {
             let width = f32::from(width).round().to_string();
             if let Err(e) = self.core.set_state(DETAILS_WIDTH_KEY, &width) {

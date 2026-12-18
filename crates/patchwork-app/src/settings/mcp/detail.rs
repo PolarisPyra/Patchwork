@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::mcp::{self, McpServer, clis};
 

@@ -5,7 +5,7 @@ use super::commands::{Runs, runs_of};
 use super::rows;
 use std::ops::Range;
 use std::sync::Arc;
-use gpui::base::actions::{Confirm, SelectDown, SelectUp};
+use quilt::menu::{Confirm, SelectDown, SelectUp};
 use gpui::{Focusable as _, PromptLevel, Window, prelude::*};
 use crate::chat::composer::Composer;
 use crate::chat::composer::menus::Menu;
@@ -135,7 +135,7 @@ impl Composer {
         let action: Box<dyn gpui::Action> = match key {
             "up" => Box::new(SelectUp),
             "down" => Box::new(SelectDown),
-            "enter" | "tab" => Box::new(Confirm { secondary: false }),
+            "enter" | "tab" => Box::new(Confirm),
             _ => return false,
         };
         // The keys stay in the draft, so the menu is handed them where it was drawn.

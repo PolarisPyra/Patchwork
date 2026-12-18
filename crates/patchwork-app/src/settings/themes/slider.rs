@@ -1,7 +1,7 @@
 //! The hue, saturation and lightness sliders of the theme editor, as kit [`Slider`]s that set
 //! the color while they move.
 
-use gpui::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use quilt::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui::{App, Div, Entity, Hsla, Subscription, Window, div, hsla, prelude::*};
 
 use crate::settings::SettingsDialog;

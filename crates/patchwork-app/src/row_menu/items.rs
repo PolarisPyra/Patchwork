@@ -6,8 +6,8 @@ use super::target::Act;
 use super::target::Item;
 use super::target::Target;
 use super::target::grouped;
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
-use gpui::component::{ActiveTheme as _, h_flex};
+use quilt::menu::{PopupMenu, PopupMenuItem};
+use quilt::h_flex;
 use patchwork_ui::actions::{
     MaximizePane, ReopenTab, SplitPaneDown, SplitPaneRight, SwapPaneDown, SwapPaneLeft,
     SwapPaneRight, SwapPaneUp,
@@ -499,7 +499,9 @@ impl Workspace {
             let row = if item.danger {
                 let label = item.label.clone();
                 PopupMenuItem::element(move |_, cx| {
-                    h_flex().text_color(cx.theme().danger).child(label.clone())
+                    h_flex()
+                        .text_color(patchwork_ui::theme(cx).danger)
+                        .child(label.clone())
                 })
             } else {
                 PopupMenuItem::new(item.label)

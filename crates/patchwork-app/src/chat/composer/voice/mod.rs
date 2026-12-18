@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 use gpui::{App, AppContext as _, Context, Focusable as _, Task, Window};
-use gpui::component::input::{InputEvent, InputState};
+use patchwork_ui::editor::{InputEvent, TextArea};
 use patchwork_client::AppState;
 use patchwork_domain::chats::{Chat, MessageStatus, Role};
 use crate::chat::host::ChatEvent;
@@ -128,7 +128,7 @@ pub(super) struct DictationMenu {
 
 /// The open language list: its search field, the row the arrow keys are on, and its scroll.
 struct LanguagePicker {
-    search: gpui::Entity<InputState>,
+    search: gpui::Entity<TextArea>,
     highlight: usize,
     scroll: gpui::ScrollHandle,
     _edits: gpui::Subscription,
@@ -399,7 +399,7 @@ impl Composer {
         if self.dictation_menu.languages.is_some() {
             return;
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search languages"));
+        let search = cx.new(|cx| TextArea::input(cx).placeholder("Search languages"));
         let edits = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(picker) = this.dictation_menu.languages.as_mut()
@@ -453,7 +453,7 @@ impl Composer {
             return;
         };
         let query = picker.search.read(cx).value();
-        let found = view::matching_languages(&query);
+        let found = view::matching_languages(query);
         match key {
             "up" => picker.highlight = picker.highlight.saturating_sub(1),
             "down" => picker.highlight = (picker.highlight + 1).min(found.len().saturating_sub(1)),

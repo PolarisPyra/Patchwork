@@ -2,14 +2,14 @@
 //! side or both.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, Hsla, Role, ScrollStrategy, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{Conflict, Take, resolve_conflict};
 
 use super::open_file::Canvas;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, font_ui, fs_xs, radius_sm};
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 
 impl Canvas {
     /// The conflict line `i` is in, and its place among the file's conflicts.

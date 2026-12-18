@@ -1,10 +1,10 @@
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Local};
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::dialog::Dialog;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::overlay::Dialog;
+use quilt::ScrollableElement as _;
 use gpui::{ClipboardItem, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px};
 use patchwork_domain::chats::{CheckStatus, Message, Role};
 use patchwork_ui::text::display_title;
@@ -293,7 +293,6 @@ pub(crate) fn open_activity_replay(
         };
 
         dialog
-            .close_button(false)
             .title(patchwork_ui::dialog_title(format!(
                 "Activity timeline: {title}"
             )))

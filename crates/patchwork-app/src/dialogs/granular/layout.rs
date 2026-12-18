@@ -1,11 +1,11 @@
 //! Drawing the card: panels for the orchestrator and its executor, and the buttons under them.
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::menu::DropdownMenu as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::menu::DropdownMenu as _;
 use patchwork_ui::logos::{agent_label, agent_logo};
 use gpui::{AnyElement, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 

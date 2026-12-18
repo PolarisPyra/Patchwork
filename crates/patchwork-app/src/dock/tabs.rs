@@ -2,12 +2,11 @@
 
 use std::collections::HashMap;
 
-use gpui::component::ActiveTheme as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui::component::tab::{Tab, TabBar};
+use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use quilt::tab::{Tab, TabBar};
 use gpui::{AnyElement, MouseButton, WeakEntity, div, prelude::*, px};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{fs_md, radius_sm, theme};
@@ -200,7 +199,7 @@ impl Dock {
         }
     }
 
-    /// The terminals' tabs, gpui-kit's tab bar over the active one once there is more than one.
+    /// The terminals' tabs, Quilt's tab bar over the active one once there is more than one.
     pub(crate) fn shell_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = *theme(cx);
         let active = self.active_shell().map(|s| s.id);
@@ -229,7 +228,7 @@ impl Dock {
                         this.kill(id, cx);
                     }));
                 let weak = cx.entity().downgrade();
-                Tab::new()
+                quilt::tab::tab(("shell", id as usize))
                     .cursor_pointer()
                     .aria_label(label.clone())
                     .group("shell-tab")
@@ -245,7 +244,9 @@ impl Dock {
                                 let weak = weak.clone();
                                 menu.item(rename_item(weak.clone(), id)).item(
                                     PopupMenuItem::element(|_, cx| {
-                                        div().text_color(cx.theme().danger).child("Kill terminal")
+                                        div()
+                                            .text_color(patchwork_ui::theme(cx).danger)
+                                            .child("Kill terminal")
                                     })
                                     .icon(IconName::Trash)
                                     .on_click(
@@ -256,7 +257,7 @@ impl Dock {
                                 )
                             }),
                     )
-                    .suffix(close)
+                    .child(close)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.active = Some(id);
                         window.focus(&this.term_focus, cx);
@@ -359,11 +360,8 @@ fn numbered(seen: &mut HashMap<String, usize>, name: &str) -> String {
 }
 
 fn rename_item(dock: WeakEntity<Dock>, id: u32) -> PopupMenuItem {
-    use gpui::component::{
-        WindowExt as _,
-        dialog::DialogButtonProps,
-        input::{Input, InputState},
-    };
+    use patchwork_ui::editor::{Input, TextArea};
+    use quilt::overlay::{DialogButtonProps, DialogExt as _};
     PopupMenuItem::new("Rename terminal…").on_click(move |_, window, cx| {
         let Some(target) = dock.upgrade() else {
             return;
@@ -373,11 +371,7 @@ fn rename_item(dock: WeakEntity<Dock>, id: u32) -> PopupMenuItem {
         };
         let name = shell.default_name.clone();
         let value = shell.name.clone();
-        let field = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(name)
-                .default_value(value)
-        });
+        let field = cx.new(|cx| TextArea::input(cx).placeholder(name).default_value(value));
         let input = field.clone();
         let dock = dock.clone();
         window.open_alert_dialog(cx, move |dialog, _, _| {
@@ -412,7 +406,7 @@ fn rename_item(dock: WeakEntity<Dock>, id: u32) -> PopupMenuItem {
         });
         field.update(cx, |input, cx| {
             input.focus(window, cx);
-            input.select_all(window, cx);
+            input.select_everything(window, cx);
         });
     })
 }

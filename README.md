@@ -49,7 +49,7 @@ what you want done, pin a project with `@`, and it starts a task there while you
 ## Themes
 
 **Settings → Appearance** sets each part of the look in its own pane: Window theme, Orchestrator
-theme and Chat theme. Code is colored by gpui-kit's syntax theme, in its light or dark version.
+theme and Chat theme. Code is colored by quilt-base's syntax theme, in its light or dark version.
 
 - Pick a color scheme and an accent, or use one scheme for light and another for dark when
   matching the system.

@@ -1,4 +1,4 @@
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Div, FontWeight, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_ui::icons::{IconName, icon};

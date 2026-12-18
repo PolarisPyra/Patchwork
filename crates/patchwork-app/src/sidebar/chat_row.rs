@@ -11,7 +11,7 @@ use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use patchwork_ui::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use quilt::button::{Button, ButtonVariants as _};
-use gpui::component::shimmer::ShimmerText;
+use quilt::ShimmerText;
 use std::time::Duration;
 use patchwork_ui::text::{display_title, format_relative};
 use patchwork_ui::icons::{IconName, icon};
@@ -505,7 +505,7 @@ pub(crate) fn chat_row(
         .when_some(drag, |row, drag| {
             row.on_drag(drag, |drag, _, _, cx| {
                 let title = drag.title.clone();
-                cx.new(|_| ChatGhost(title))
+                cx.new(|_| ChatGhost::new(title))
             })
         })
         .on_hover(cx.listener(move |this, over: &bool, _, cx| {

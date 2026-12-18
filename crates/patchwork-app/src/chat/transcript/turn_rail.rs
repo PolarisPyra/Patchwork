@@ -1,4 +1,4 @@
-//! A strip per turn down the transcript's right edge, on gpui-kit's slider.
+//! A strip per turn down the transcript's right edge, on Quilt's slider.
 //!
 //! The rail is a vertical slider over the chat's turns: its value is the turn being read, so a
 //! click, a drag or an arrow key scrolls the transcript to a turn. The strips of the turns on
@@ -13,7 +13,7 @@ use crate::window::Workspace;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::base::slider::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
+use quilt::slider_base::{Slider, SliderEvent, SliderIndicator, SliderState, SliderThumb, SliderTrack};
 use gpui::{
     App, Axis, BoxShadow, Div, Entity, FocusHandle, FontWeight, Hsla, KeyDownEvent, ListOffset,
     Stateful, Window, deferred, div, point, prelude::*, px,

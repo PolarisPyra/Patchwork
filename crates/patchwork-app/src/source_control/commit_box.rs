@@ -1,14 +1,14 @@
 //! The commit box with its button and menu, and the pull request bar under it.
 
-use gpui::component::Sizable as _;
-use gpui::component::Disableable as _;
+use quilt::Sizable as _;
+use quilt::Disableable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::input::Textarea;
+use patchwork_ui::editor::Textarea;
 use patchwork_ui::icons::Spinner;
 use gpui::{ClickEvent, Div, Role, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{CommitOptions, PullRequest, RepoAction};
 
-use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, tabular_figures};
 

@@ -2,7 +2,7 @@
 //! whole chat, every other pane's tabs and live transcript, and the places a dragged tab can drop.
 
 use crate::window::Workspace;
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
+use quilt::{Empty, EmptyHeader, EmptyTitle};
 use gpui::{
     AnyElement, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*,
     px, relative,
@@ -314,7 +314,7 @@ fn other_pane(
         .into_any_element()
 }
 
-/// gpui-kit's [`Empty`] with `text` as a short muted line in the middle of an empty pane.
+/// Quilt's [`Empty`] with `text` as a short muted line in the middle of an empty pane.
 fn quiet(text: &'static str, t: &Theme) -> Empty {
     Empty::new().header(
         EmptyHeader::new().title(
@@ -327,16 +327,21 @@ fn quiet(text: &'static str, t: &Theme) -> Empty {
     )
 }
 
-/// Where a tab dragged over pane `id` can drop, under its tabs: each edge splits the pane there,
-/// and the middle joins its tabs. Each lights up while a tab is over it.
+/// How far below the tabs the places to dock a tab start, so a tab dragged along the strip to
+/// reorder it can stray under the strip without lighting them.
+const DOCK_CLEARANCE: f32 = 25.;
+
+/// Where a tab dragged over pane `id` can drop, clear of its tabs: each edge splits the pane
+/// there, and the middle joins its tabs. Each lights up while a tab is over it.
 fn drop_zones(id: PaneId, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let quarter = relative(0.25);
     div()
         .absolute()
-        .top(px(STRIP_HEIGHT))
-        .left_0()
-        .right_0()
-        .bottom_0()
+        .top(px(STRIP_HEIGHT + DOCK_CLEARANCE))
+        // The same band on the other three sides, so the places sit evenly in the pane.
+        .left(px(DOCK_CLEARANCE))
+        .right(px(DOCK_CLEARANCE))
+        .bottom(px(DOCK_CLEARANCE))
         .child(
             zone(id, Zone::Left, t, cx)
                 .top_0()

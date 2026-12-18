@@ -4,12 +4,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui::base::{
+use quilt_base::{
     Root, RootPlugin, Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
 };
 use quilt::button::{Button, ButtonVariants as _};
-use gpui::component::{Icon, IconName as KitIconName, IconNamed, Sizable as _};
+use quilt::{Icon, Sizable as _};
 use gpui::{
     Anchor, Animation, AnimationExt as _, App, ClickEvent, ElementId, Entity, EventEmitter,
     FocusHandle, SharedString, Subscription, Task, Window, div, ease_out_quint, prelude::*, px,
@@ -103,14 +103,14 @@ impl Toast {
     }
 
     #[must_use]
-    pub fn icon(mut self, icon: impl IconNamed) -> Self {
-        self.icon = Some((Icon::new(icon).small(), false));
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some((icon.into().small(), false));
         self
     }
 
     #[must_use]
     fn with_error_icon(mut self) -> Self {
-        self.icon = Some((Icon::new(KitIconName::CircleX).small(), true));
+        self.icon = Some((Icon::new("icons/circle-x.svg", None).small(), true));
         self
     }
 

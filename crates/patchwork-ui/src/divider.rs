@@ -1,47 +1,9 @@
-//! The look of a resize divider: a hairline that lights up blue under the pointer.
-
-use std::rc::Rc;
-use std::time::Duration;
-
-use gpui::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
-use gpui::component::ActiveTheme as _;
-use gpui::{AnyElement, App, Axis, Pixels, Window, deferred, div, prelude::*, px};
-
-/// How thick the highlight is across the hairline it covers.
+//! Hairline between Quilt panes.
+use gpui::{AnyElement, App, Axis, Pixels, div, prelude::*, px};
 const HIGHLIGHT_THICKNESS: Pixels = px(3.);
-/// How long the highlight takes to fade in or out.
-const FADE: Duration = Duration::from_millis(120);
 
-/// How strongly the highlight shows in `state`: not at all at rest, fully under the pointer.
-///
-/// The highlight is the same size in every state and only fades. A divider that changes size
-/// while it is dragged animates over the frames that resize the window, which come late and
-/// uneven, and it moves in visible steps.
-fn highlight(state: ResizeHandleState) -> f32 {
-    match state {
-        ResizeHandleState::Idle => 0.,
-        ResizeHandleState::Hovered | ResizeHandleState::Pressed | ResizeHandleState::Dragging => 1.,
-    }
-}
-
-/// A resize divider: the theme's hairline, covered by a blue band while it is hovered or dragged.
-#[must_use]
-pub fn divider() -> ResizeHandleRenderer {
-    Rc::new(|handle, window, cx| Some(render(handle, window, cx)))
-}
-
-fn render(handle: &ResizeHandleContext, window: &mut Window, cx: &mut App) -> AnyElement {
-    let axis = handle.axis();
-    // Sampled on every frame, so a fade cut short goes back from where it was.
-    let opacity = transition(
-        "divider-highlight",
-        highlight(handle.state()),
-        Transition::new(FADE),
-        window,
-        cx,
-    )
-    .clamp(0., 1.);
-    let theme = cx.theme();
+pub fn divider(axis: Axis, active: bool, cx: &App) -> AnyElement {
+    let theme = crate::theme(cx);
     div()
         .flex_none()
         .flex()
@@ -50,11 +12,10 @@ fn render(handle: &ResizeHandleContext, window: &mut Window, cx: &mut App) -> An
             Axis::Horizontal => line.w(px(1.)).h_full(),
             Axis::Vertical => line.h(px(1.)).w_full(),
         })
-        .when(opacity > 0.01, |line| {
+        .when(active, |line| {
             let band = div()
                 .flex_none()
-                .bg(theme.drag_border)
-                .opacity(opacity)
+                .bg(theme.accent)
                 // The band overhangs the hairline by a pixel on each side, centered on it.
                 .map(|band| match axis {
                     Axis::Horizontal => band
@@ -66,12 +27,7 @@ fn render(handle: &ResizeHandleContext, window: &mut Window, cx: &mut App) -> An
                         .h(HIGHLIGHT_THICKNESS)
                         .mt((HIGHLIGHT_THICKNESS - px(1.)) * -0.5),
                 });
-            // A handle on a container's edge would have the band's outer pixel clipped, so there
-            // it paints after the tree, as the kit's indicator does.
-            line.child(match handle.edge() {
-                Some(_) => deferred(band).into_any_element(),
-                None => band.into_any_element(),
-            })
+            line.child(band)
         })
         .into_any_element()
 }

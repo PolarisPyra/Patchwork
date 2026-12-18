@@ -1,10 +1,10 @@
 use crate::window::Workspace;
 use quilt::button::ButtonCustomVariant;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
-use gpui::component::group_box::{GroupBox, GroupBoxVariants as _};
-use gpui::component::tag::Tag;
-use gpui::component::toolbar::Toolbar;
+use quilt::Sizable as _;
+use quilt::{GroupBox, GroupBoxVariants as _};
+use quilt::Tag;
+use quilt::Toolbar;
 
 use gpui::{
     Anchor, ClipboardItem, FontWeight, Role, SharedString, Stateful, StyleRefinement, div,
@@ -15,8 +15,8 @@ use patchwork_client::local::core::merge_queue::MergeStage;
 
 use crate::chat::above_composer::goal_bar::strip_action;
 use patchwork_ui::{Choice, fill_menu};
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::menu::DropdownMenu as _;
+use quilt::ScrollableElement as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_sm, fs_xs, radius_sm};
 use patchwork_ui::icons::icon;

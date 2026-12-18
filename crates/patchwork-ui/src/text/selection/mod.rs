@@ -1,7 +1,7 @@
 //! Selecting text that is only read.
 //!
-//! The chat's Markdown is selected through gpui-kit's window-wide text selection: a drag marks
-//! text across messages, a double click a word and Ctrl+A the whole chat, and gpui-kit's root
+//! The chat's Markdown is selected through quilt-base's window-wide text selection: a drag marks
+//! text across messages, a double click a word and Ctrl+A the whole chat, and quilt-base's root
 //! copies what is marked on Ctrl+C.
 //!
 //! Only one selection is kept at a time across the chat, the text fields and the terminal:

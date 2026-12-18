@@ -5,13 +5,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::component::{Sizable as _};
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::attachment::{
-    Attachment as Chip, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle,
-};
-
-use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::{ElementId, ObjectFit, SharedString, div, img, prelude::*, px};
 use crate::icons::{IconName, icon};
 use crate::{Theme, Toast, push_toast, radius, theme};
@@ -34,13 +30,25 @@ fn drawable(path: &str) -> bool {
     })
 }
 
-/// A dropped file, folder, or image as gpui-kit's attachment chip, with its full path on hover.
+/// A dropped file, folder, or image as a compact chip, with its full path on hover.
 /// A picture shows its thumbnail, or its icon if it cannot be read.
-pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -> Chip {
+pub fn attachment_chip(
+    id: impl Into<SharedString>,
+    a: &Attachment,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
     let name = kind_name(a.kind);
     let muted = t.text_muted;
+    let thumbnail = div()
+        .flex()
+        .flex_none()
+        .size(px(28.))
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .overflow_hidden();
     let media = if a.kind == AttachmentKind::Image || drawable(&a.path) {
-        AttachmentMedia::new().child(
+        thumbnail.child(
             img(PathBuf::from(&a.path))
                 .size_full()
                 .object_fit(ObjectFit::Cover)
@@ -51,20 +59,38 @@ pub fn attachment_chip(id: impl Into<SharedString>, a: &Attachment, t: &Theme) -
                 }),
         )
     } else {
-        AttachmentMedia::new().child(icon(name, 13.).text_color(muted))
+        thumbnail.child(icon(name, 13.).text_color(muted))
     };
-    let mut chip = Chip::new();
-    if a.kind == AttachmentKind::Image || drawable(&a.path) {
-        chip = chip.cursor_pointer().on_click(preview_image(a));
-    }
-    chip.id(ElementId::Name(id.into()))
-        .small()
-        .tooltip(a.path.clone())
-        .media(media)
-        .content(
-            AttachmentContent::new()
-                .title(AttachmentTitle::new(a.name.clone()))
-                .description(AttachmentDescription::new(name.kebab_name().to_uppercase())),
+    quilt::h_flex()
+        .id(ElementId::Name(id.into()))
+        .gap_2()
+        .px_2()
+        .py_1()
+        .max_w(px(240.))
+        .rounded(px(radius()))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.bg_elevated)
+        .tooltip(crate::text_tooltip(a.path.clone()))
+        .when(a.kind == AttachmentKind::Image || drawable(&a.path), |el| {
+            el.cursor_pointer().on_click(preview_image(a))
+        })
+        .child(media)
+        .child(
+            quilt::v_flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(crate::fs_sm()))
+                        .child(a.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(crate::fs_xs()))
+                        .text_color(muted)
+                        .child(name.kebab_name().to_uppercase()),
+                ),
         )
 }
 
@@ -137,8 +163,8 @@ impl ImagePreview {
         });
         let t = *theme(cx);
         let viewport = window.viewport_size();
-        let padding = gpui::component::window_paddings(window);
-        let radii = gpui::component::window_corner_radii(window, cx);
+        let padding = quilt::window::window_paddings(window);
+        let radii = quilt::window::window_corner_radii(window);
         let top = px(crate::TOOLBAR_H);
         let vw = (viewport.width - padding.left - padding.right)
             .as_f32()
@@ -441,7 +467,7 @@ fn image_menu_item(label: &'static str, glyph: IconName, enabled: bool) -> Popup
 fn tool_button(id: &'static str, glyph: IconName, label: &'static str) -> quilt::button::Button {
     crate::button(id)
         .ghost()
-        .with_size(gpui::component::Size::Size(px(crate::TOOLBAR_H * 0.85)))
+        .with_size(quilt::Size::Size(px(crate::TOOLBAR_H * 0.85)))
         .tooltip(label)
         .icon(glyph)
         .accessibility_label(label)

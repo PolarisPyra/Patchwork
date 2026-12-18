@@ -1,128 +1,78 @@
-//! The dock's views as gpui-kit dock panels: one each for the terminal and the logs, both
-//! drawing from the one [`Dock`] that runs them.
-//!
-//! Selecting a panel's tab, or opening the dock area's bottom dock, shows that view in the
-//! [`Dock`]; the workspace hides the dock when the bottom dock closes.
-
-use gpui::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
-use gpui::{
-    AnyElement, App, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription,
-    Window, div, prelude::*,
+//! The dock header and the active view. The workspace owns the surrounding split.
+use gpui::{prelude::*, Window, div};
+use quilt::{
+    tab::{TabBar, tab},
+    button::ButtonVariants as _,
+    Sizable as _,
 };
-
-use crate::dock::open_tabs::{Dock, DockTab};
-use crate::dock::tabs::VIEW_TABS;
-
-/// One of the dock's views in gpui-kit's dock area.
-pub struct DockPanel {
-    dock: Entity<Dock>,
-    tab: DockTab,
-    _redraw: Subscription,
-}
-
-impl std::fmt::Debug for DockPanel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DockPanel")
-            .field("tab", &self.tab)
-            .finish_non_exhaustive()
-    }
-}
-
-impl DockPanel {
-    /// The panels for each of `dock`'s views, in the order their tabs are drawn.
-    pub fn for_each_view(dock: &Entity<Dock>, cx: &mut App) -> [Entity<Self>; 2] {
-        [DockTab::Terminal, DockTab::Output].map(|tab| {
-            let dock = dock.clone();
-            cx.new(|cx| Self {
-                _redraw: cx.observe(&dock, |_, _, cx| cx.notify()),
-                dock,
-                tab,
-            })
-        })
-    }
-
-    /// The view this panel shows.
-    #[must_use]
-    pub fn tab(&self) -> DockTab {
-        self.tab
-    }
-}
-
-/// The name a view's tab shows.
-fn label(tab: DockTab) -> &'static str {
-    VIEW_TABS
-        .iter()
-        .find_map(|(t, label)| (*t == tab).then_some(*label))
-        .unwrap_or("Panel")
-}
-
-impl EventEmitter<PanelEvent> for DockPanel {}
-
-impl Focusable for DockPanel {
-    /// The terminal takes the keys when its tab is picked; the other views take them on the
-    /// panel.
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        let dock = self.dock.read(cx);
-        match self.tab {
-            DockTab::Terminal => dock.term_focus.clone(),
-            DockTab::Output => dock.focus.clone(),
-        }
-    }
-}
-
-impl Render for DockPanel {
+use patchwork_ui::{button, icons::IconName, theme};
+use super::{Dock, DockEvent, tabs::VIEW_TABS};
+impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.tab;
-        self.dock
-            .update(cx, |dock, cx| dock.panel_body(tab, window, cx))
-    }
-}
-
-impl BasePanel for DockPanel {
-    fn panel_name(&self) -> &'static str {
-        match self.tab {
-            DockTab::Terminal => "patchwork.dock.terminal",
-            DockTab::Output => "patchwork.dock.output",
-        }
-    }
-
-    /// The views stay; the dock closes as a whole.
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    /// A picked tab shows its view. Closing the dock hides it, which the workspace hears from
-    /// the dock area, so a tab losing its place to another hides nothing.
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.tab;
-        self.dock.update(cx, |dock, cx| {
-            if active && !(dock.visible && dock.tab == tab) {
-                dock.show(tab, cx);
-            }
-        });
-    }
-}
-
-impl Panel for DockPanel {
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(label(self.tab).into())
-    }
-
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        label(self.tab)
-    }
-
-    /// The view's own tools: the terminal chooser and new terminal, or the log and its level.
-    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let tools: Vec<AnyElement> = self.dock.update(cx, Dock::header_tools);
-        (!tools.is_empty()).then(|| div().flex().items_center().gap_0p5().children(tools))
-    }
-
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        Some(PanelControl::Both)
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
+        let t = *theme(cx);
+        let active = VIEW_TABS
+            .iter()
+            .position(|(key, _)| *key == self.tab)
+            .unwrap_or_default();
+        let tools = quilt::h_flex()
+            .children(self.header_tools(cx))
+            .child(
+                button("zoom-dock")
+                    .small()
+                    .ghost()
+                    .accessibility_label(if self.zoomed {
+                        "Restore panel"
+                    } else {
+                        "Maximize panel"
+                    })
+                    .icon(if self.zoomed {
+                        IconName::ArrowsInSimple
+                    } else {
+                        IconName::ArrowsOutSimple
+                    })
+                    .on_click(cx.listener(|dock, _, _, cx| {
+                        dock.zoomed = !dock.zoomed;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("close-dock")
+                    .small()
+                    .ghost()
+                    .accessibility_label("Close panel")
+                    .icon(IconName::X)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DockEvent::Close))),
+            );
+        let tabs = TabBar::new("dock-views")
+            .children(
+                VIEW_TABS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, name))| tab(i).child(*name)),
+            )
+            .selected_index(active)
+            .suffix(tools)
+            .on_click(cx.listener(|dock, i: &usize, window, cx| {
+                let key = VIEW_TABS[*i].0;
+                if key != dock.tab {
+                    dock.show(key, cx);
+                }
+                if *i == 0 {
+                    window.focus(&dock.term_focus, cx);
+                } else {
+                    window.focus(&dock.focus, cx);
+                }
+            }));
+        quilt::v_flex()
+            .size_full()
+            .bg(t.bg_panel)
+            .child(tabs)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.panel_body(self.tab, window, cx)),
+            )
     }
 }

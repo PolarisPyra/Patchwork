@@ -2,8 +2,8 @@
 //!
 //! syntect reads each line with the language's Sublime Text grammar, from the grammars two-face
 //! bundles, and each scope it finds is sorted into a [`Token`]. A token takes its colour from
-//! gpui-kit's syntax theme only when it is drawn, so a change of theme does not read the code
-//! again. Diffs and chat code blocks are highlighted by gpui-kit itself.
+//! the Quilt palette only when it is drawn, so a change of theme does not read the code
+//! again. Diffs and chat code blocks are highlighted by quilt-base itself.
 
 use std::ops::Range;
 use std::str::FromStr;
@@ -13,13 +13,12 @@ use gpui::{FontStyle, HighlightStyle};
 use syntect::highlighting::ScopeSelectors;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
-use gpui::component::highlighter::SyntaxColors;
 use crate::Theme;
 
 /// Files longer than this are shown without highlighting.
 pub const MAX_HIGHLIGHT_LINES: usize = 5000;
 
-/// What a run of code is; gpui-kit's syntax theme picks its colour.
+/// What a run of code is; the Quilt palette picks its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
     Keyword,
@@ -35,44 +34,25 @@ pub enum Token {
 }
 
 impl Token {
-    /// The name gpui-kit's syntax theme gives the token, or none for a diff's added and removed
-    /// lines, which take the app's status colours.
+    /// Resolve colors at paint time so changing themes keeps the parsed spans.
     #[must_use]
-    pub const fn scope(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Keyword => "keyword",
-            Self::String => "string",
-            Self::Property => "property",
-            Self::Type => "type",
-            Self::Number => "number",
-            Self::Comment => "comment",
-            Self::Function => "function",
-            Self::Tag => "tag",
-            Self::Inserted | Self::Deleted => return None,
-        })
-    }
-
-    /// How the token is drawn: in `syntax`'s colours, gpui-kit's syntax theme, with a diff's
-    /// added and removed lines in `t`'s success and danger colours.
-    #[must_use]
-    pub fn style(self, t: &Theme, syntax: &SyntaxColors) -> HighlightStyle {
-        let status = |color| HighlightStyle {
-            color: Some(color),
-            ..Default::default()
+    pub fn style(self, t: &Theme) -> HighlightStyle {
+        let color = match self {
+            Self::Keyword => t.hues[0],
+            Self::String => t.hues[1],
+            Self::Property => t.hues[2],
+            Self::Type => t.hues[3],
+            Self::Number => t.hues[4],
+            Self::Comment => t.text_muted,
+            Self::Function => t.hues[5],
+            Self::Tag => t.hues[6],
+            Self::Inserted => t.success,
+            Self::Deleted => t.danger,
         };
-        match self {
-            Self::Inserted => status(t.success),
-            Self::Deleted => status(t.danger),
-            _ => {
-                let mut style = self
-                    .scope()
-                    .and_then(|name| syntax.style(name))
-                    .unwrap_or_default();
-                if self == Self::Comment && style.font_style.is_none() {
-                    style.font_style = Some(FontStyle::Italic);
-                }
-                style
-            }
+        HighlightStyle {
+            color: Some(color),
+            font_style: (self == Self::Comment).then_some(FontStyle::Italic),
+            ..Default::default()
         }
     }
 }

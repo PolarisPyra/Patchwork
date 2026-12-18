@@ -3,8 +3,8 @@
 
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::vault::{Method, Status, status};

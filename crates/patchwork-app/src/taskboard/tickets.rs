@@ -6,15 +6,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::Focusable as _;
-use gpui::component::Selectable as _;
-use gpui::component::Sizable as _;
-use gpui::component::WindowExt as _;
-use gpui::component::Colorize as _;
+use quilt::Selectable as _;
+use quilt::Sizable as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::dialog::Dialog;
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::overlay::Dialog;
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Textarea};
+use quilt::menu::{DropdownMenu as _, PopupMenuItem};
+use quilt::ScrollableElement as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, CursorStyle, Div, DragMoveEvent, Entity,
     Pixels, Role, SharedString, Subscription, WeakEntity, Window, canvas, div, ease_out_quint,
@@ -180,7 +179,7 @@ impl Render for TicketGhost {
 }
 
 fn start_button(key: &str, face: &Face, cx: &App) -> Button {
-    use gpui::component::Disableable as _;
+    use quilt::Disableable as _;
     patchwork_ui::button(SharedString::from(format!("ticket-start-{key}")))
         .custom(go(cx))
         .xsmall()
@@ -559,7 +558,6 @@ impl Orchestrator {
                         editor.save(cx);
                     });
                 })
-                .close_button(false)
                 .title(patchwork_ui::dialog_title(title))
                 .w(px(720.))
                 .child(editor.clone())
@@ -582,7 +580,7 @@ impl Orchestrator {
             ]
             .map(|(id, label, activity)| {
                 let active = self.showing_activity == activity;
-                let surface = glass(1.).mix_oklab(gpui::transparent_black(), 0.2);
+                let surface = patchwork_ui::mix_oklab(glass(1.), gpui::transparent_black(), 0.2);
                 let text = if active { ink(0.92) } else { ink(0.6) };
                 patchwork_ui::button(id)
                     .custom(
@@ -605,7 +603,7 @@ impl Orchestrator {
         );
         let where_ = self.board_name(cx);
         let theme = patchwork_ui::theme(cx);
-        let surface = glass(1.).mix_oklab(gpui::transparent_black(), 0.2);
+        let surface = patchwork_ui::mix_oklab(glass(1.), gpui::transparent_black(), 0.2);
         let project_icon = if current.is_empty() {
             IconName::ChatCircle
         } else {
@@ -654,7 +652,7 @@ impl Orchestrator {
                     .min_w(px(GHOST_WIDTH))
                     .max_h(px(420.))
                     .scrollable(true)
-                    .check_side(gpui::component::Side::Right)
+                    .check_side(quilt::menu::Side::Right)
                     .label("Switch project");
                 for (id, name) in projects
                     .iter()
@@ -810,10 +808,10 @@ impl Orchestrator {
     }
 
     fn rename_folder(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui::component::dialog::DialogButtonProps;
+        use quilt::overlay::DialogButtonProps;
         let project = self.board_key(cx);
         let old = name.to_owned();
-        let field = cx.new(|cx| InputState::new(window, cx).default_value(old.clone()));
+        let field = cx.new(|cx| TextArea::input(cx).default_value(old.clone()));
         let input = field.clone();
         let page = cx.weak_entity();
         let error = Rc::new(std::cell::RefCell::new(None::<String>));
@@ -841,7 +839,7 @@ impl Orchestrator {
                     let value = input.read(cx).value();
                     if let Err(e) = AppState::get(cx)
                         .core()
-                        .rename_task_folder(&project, &old, &value)
+                        .rename_task_folder(&project, &old, value)
                     {
                         *failure.borrow_mut() = Some(e.to_string());
                         window.refresh();
@@ -853,7 +851,7 @@ impl Orchestrator {
         });
         field.update(cx, |input, cx| {
             input.focus(window, cx);
-            input.select_all(window, cx);
+            input.select_everything(window, cx);
         });
     }
     fn group_folder(
@@ -1797,16 +1795,16 @@ impl Orchestrator {
     }
 }
 struct TicketEditor {
-    group: Entity<InputState>,
+    group: Entity<TextArea>,
     pick: Option<AgentPick>,
     page: WeakEntity<Orchestrator>,
     project: String,
     id: Option<String>,
     status: Status,
     known_title: String,
-    title: Entity<InputState>,
-    details: Entity<TextareaState>,
-    comment: Entity<InputState>,
+    title: Entity<TextArea>,
+    details: Entity<TextArea>,
+    comment: Entity<TextArea>,
     error: Option<SharedString>,
     edits: u64,
     saved: u64,
@@ -1825,27 +1823,27 @@ impl TicketEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let title = cx.new(|cx| {
-            let mut field = InputState::new(window, cx).placeholder("Title");
+            let mut field = TextArea::input(cx).placeholder("Title");
             if let Some(t) = &ticket {
                 field.set_value(t.title.clone(), window, cx);
             }
             field
         });
         let details = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).auto_grow(8, 20);
+            let mut state = TextArea::multi_line(cx).auto_grow(8, 20);
             if let Some(t) = &ticket {
                 state.set_value(&t.details, window, cx);
             }
             state
         });
         let group = cx.new(|cx| {
-            let mut field = InputState::new(window, cx).placeholder("Group name (optional)");
+            let mut field = TextArea::input(cx).placeholder("Group name (optional)");
             if let Some(t) = ticket {
                 field.set_value(t.group.clone(), window, cx);
             }
             field
         });
-        let comment = cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment"));
+        let comment = cx.new(|cx| TextArea::input(cx).placeholder("Add a comment"));
         let mut subscriptions = vec![
             cx.subscribe(&group, |this: &mut Self, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
@@ -1871,7 +1869,6 @@ impl TicketEditor {
                         window.focus(&focus, cx);
                     }
                     InputEvent::Change => this.save_soon(cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
             cx.subscribe_in(&details, window, |this, _, e: &InputEvent, _, cx| {
@@ -1951,7 +1948,7 @@ impl TicketEditor {
             self.id.as_deref(),
             (&title, &details),
             self.status,
-            &self.group.read(cx).value(),
+            self.group.read(cx).value(),
             self.pick.as_ref(),
         );
         let id = saved.map_err(|e| e.to_string())?;

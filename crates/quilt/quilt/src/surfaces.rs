@@ -5,6 +5,7 @@ use gpui::{
 };
 use quilt_seam::{POPOVER_PAD, POPOVER_WIDTH};
 
+use crate::Kbd;
 use crate::button::TooltipAction;
 use quilt_swatch::{Theme, font_ui, radius, theme};
 
@@ -48,16 +49,34 @@ pub fn tooltip_box(
         .into_any_element()
 }
 
-#[cfg(feature = "kit")]
+/// The key that runs `action` in `context`, as bare text, when one is bound.
 fn key_for(action: &dyn Action, context: Option<&str>, window: &Window) -> Option<AnyElement> {
-    gpui::component::kbd::Kbd::binding_for_action(action, context, window)
+    Kbd::binding_for_action(action, context, window)
         .map(|kbd| kbd.appearance(false).into_any_element())
 }
 
-/// Without gpui-component, a tooltip shows no key.
-#[cfg(not(feature = "kit"))]
-fn key_for(_: &dyn Action, _: Option<&str>, _: &Window) -> Option<AnyElement> {
-    None
+/// Draws `element` as a floating card: the popover color, a hairline ring and a soft shadow.
+///
+/// No border: the edge is the ring in the shadow, so the shadow shows through it.
+pub fn popover_surface<E: Styled>(element: E, t: &Theme) -> E {
+    // A hairline of text color at 10%, then two soft layers of black at 10%.
+    let ring = t.text.alpha(0.1);
+    let ink = gpui::hsla(0., 0., 0., 0.1);
+    element
+        .bg(t.bg_elevated)
+        .text_color(t.text)
+        .shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(0.), ring)
+                .blur_radius(px(0.))
+                .spread_radius(px(1.)),
+            gpui::BoxShadow::new(px(0.), px(4.), ink)
+                .blur_radius(px(3.))
+                .spread_radius(px(-1.)),
+            gpui::BoxShadow::new(px(0.), px(2.), ink)
+                .blur_radius(px(2.))
+                .spread_radius(px(-2.)),
+        ])
+        .rounded(px(radius()))
 }
 
 /// The card a menu beside a held row is drawn on, at `at`, with corners of `corner`.

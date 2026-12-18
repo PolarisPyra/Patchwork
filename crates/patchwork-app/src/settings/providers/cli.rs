@@ -4,19 +4,18 @@
 
 use std::ops::Range;
 
-use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::tab::{self, TabBar};
-use gpui::component::Disableable as _;
-use gpui::component::Selectable as _;
-use gpui::component::Sizable as _;
-use gpui::component::table::{TableBody, TableCell, TableRow};
+use quilt::ScrollableElement as _;
+use quilt::tab::{self, TabBar};
+use quilt::Disableable as _;
+use quilt::Selectable as _;
+use quilt::Sizable as _;
 use patchwork_client::local::core::provider::{AgentKind, ProviderKind};
 use patchwork_client::local::core::provider::cli_info::{
     CliPage, InfoCommand, CliFeature as Feature, CliRows as Rows, CliReading as Info,
 };
 use gpui::{
-    prelude::*, px, AnyElement, FontWeight, Length, Role, SharedString, TestSupportExt as _,
-    UniformListScrollHandle, Window, div, uniform_list,
+    prelude::*, px, AnyElement, FontWeight, Length, Role, SharedString, UniformListScrollHandle,
+    Window, div, uniform_list,
 };
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, font_mono, fs_sm, fs_xs, radius, radius_sm, theme};
@@ -424,13 +423,14 @@ pub fn render(
     let tabs = (offered.len() > 1).then(|| {
         TabBar::new("cli-tabs")
             .segmented()
-            .with_size(gpui::component::Size::Medium)
+            .with_size(quilt::Size::Medium)
             .mb_3()
             .selected_index(selected)
             .children(
                 offered
                     .iter()
-                    .map(|(_, label)| tab::Tab::new().label(*label).cursor_pointer()),
+                    .enumerate()
+                    .map(|(i, (_, label))| tab::tab(("section", i)).child(*label)),
             )
             .on_click(cx.listener(move |d, ix: &usize, _, cx| {
                 if let Some(&section) = picks.get(*ix) {
@@ -577,7 +577,7 @@ fn rows_section(
                     let row = feature_row(&f.name, &f.detail, f.enabled, &t)
                         .h(px(ROW_H))
                         .when(i > 0, gpui::Styled::border_t_1);
-                    Some(TableBody::new().small().child(row))
+                    Some(row)
                 })
                 .collect()
         }),
@@ -674,15 +674,25 @@ fn models_section(d: &SettingsDialog, t: &Theme) -> Option<AnyElement> {
 ///
 /// The kit's cells split a row evenly and pad themselves; these keep the name wide, the detail
 /// to its text and the state narrow, so the row sets the padding.
-fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> TableRow {
-    TableRow::new()
+fn feature_row(
+    name: &str,
+    detail: &str,
+    enabled: Option<bool>,
+    t: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .flex()
+        .w_full()
         .id(SharedString::from(format!("feature-{name}")))
+        .role(Role::Row)
         .items_center()
         .gap_2()
         .px_2()
         .py_1()
         .child(
-            TableCell::new()
+            div()
+                .id("name")
+                .role(Role::Cell)
                 .flex_1()
                 .min_w_0()
                 .p_0()
@@ -691,7 +701,9 @@ fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> Ta
                 .child(div().flex_1().min_w_0().truncate().child(name.to_string())),
         )
         .child(
-            TableCell::new()
+            div()
+                .id("detail")
+                .role(Role::Cell)
                 .flex_none()
                 .flex_basis(Length::Auto)
                 .min_w_0()
@@ -703,14 +715,15 @@ fn feature_row(name: &str, detail: &str, enabled: Option<bool>, t: &Theme) -> Ta
                 .child(
                     div()
                         .id(SharedString::from(format!("feature-detail-{name}")))
-                        .test_support()
                         .min_w_0()
                         .truncate()
                         .child(detail.to_string()),
                 ),
         )
         .child(
-            TableCell::new()
+            div()
+                .id("state")
+                .role(Role::Cell)
                 .text_right()
                 .flex_none()
                 .w(px(STATE))

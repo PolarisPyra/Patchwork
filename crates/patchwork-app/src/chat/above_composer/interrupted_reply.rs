@@ -8,7 +8,7 @@
 use crate::window::Workspace;
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use gpui::Anchor;
 use patchwork_client::local::core::provider::AgentKind;
 use patchwork_ui::Choice;

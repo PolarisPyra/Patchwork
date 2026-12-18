@@ -3,8 +3,8 @@
 //! Orchestrator and of chats), and the interface.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -24,14 +24,13 @@ rebuild only what changed.
 
 ## GPUI and icons
 
-- **GPUI** is `gpui-kit` from crates.io (`gpui = { package = "gpui-kit" }` in `Cargo.toml`), so
-  `use gpui::…` is the only import whose name differs from its package. Its
-  components draw in Patchwork's theme, which `crates/patchwork-ui/src/theme/component_theme.rs` copies
-  into gpui-component's on every theme change.
+- **GPUI** and `gpui_platform` come directly from crates.io; no third-party component kit is used.
+  `crates/quilt/quilt-base` (adapted from gpui-base) reads the theme that
+  `crates/patchwork-ui/src/theme/base_theme.rs` mirrors from Quilt's tokens.
 - **Icons** live as SVGs under `assets/icons/`. `crates/patchwork-ui/build.rs`
   packs and compresses them at build time into `icons.pack` and generates the typed `IconName` enum;
   in debug builds, icons are read from disk, so an edited icon shows on the next launch. `IconName`
-  implements gpui-component's `IconNamed`, so a kit button takes one as `.icon(IconName::X)`.
+  is what Quilt's buttons and menus take as `.icon(IconName::X)`.
 
 ## Build the compact Linux desktop
 

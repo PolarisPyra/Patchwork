@@ -3,11 +3,11 @@
 //! them with Enter, Shift+Enter or its arrows, scrolling the current one into view. Esc closes it.
 
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
-use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_xs, radius_sm, tabular_figures, theme};
 use quilt::button::{Button, ButtonVariants as _};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::icon;
 
 use super::select::{kept, top_line};
@@ -27,7 +27,7 @@ struct Match {
 /// The find field and what it found.
 #[derive(Default)]
 pub(crate) struct FindState {
-    field: Option<Entity<InputState>>,
+    field: Option<Entity<TextArea>>,
     pub(crate) open: bool,
     /// The shell the matches were found in, so another shell's are found when it shows.
     shell: Option<u32>,
@@ -143,7 +143,7 @@ impl Dock {
         let field = if let Some(field) = &self.find.field {
             field.clone()
         } else {
-            let field = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
+            let field = cx.new(|cx| TextArea::input(cx).placeholder("Find"));
             cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
                 // The newest match first, since a terminal is read from its end.
                 InputEvent::Change => {
@@ -156,7 +156,6 @@ impl Dock {
                 InputEvent::PressEnter { shift, .. } => {
                     this.step_find(if *shift { -1 } else { 1 }, cx);
                 }
-                _ => {}
             })
             .detach();
             self.find.field = Some(field.clone());
@@ -165,7 +164,7 @@ impl Dock {
         self.find.open = true;
         self.refresh_find(cx);
         window.focus(&field.read(cx).focus_handle(cx), cx);
-        field.update(cx, |f, cx| f.select_all(window, cx));
+        field.update(cx, |f, cx| f.select_everything(window, cx));
         cx.notify();
     }
 

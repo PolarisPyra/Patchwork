@@ -1,10 +1,10 @@
 //! The chat drawn: its transcript or its empty state, and what sits around the composer.
 
 use crate::window::Workspace;
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use quilt::button::{Button, ButtonCustomVariant};
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use patchwork_ui::logos::agent_logo;

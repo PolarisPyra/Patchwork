@@ -65,13 +65,10 @@ fn sort_efforts(efforts: &mut [String]) {
 /// The models the CLI offers, from `agy acp` (falling back to `agy models`).
 #[must_use]
 pub fn models() -> Vec<ModelOption> {
-    match probe_acp_cached() {
-        AcpProbe::SignedIn { models, .. } if !models.is_empty() => {
-            return distinct_labels(models);
-        }
-        // A signed-out agy has no models to list, and may start its Google sign-in if asked.
-        AcpProbe::AuthRequired => return Vec::new(),
-        _ => {}
+    if let AcpProbe::SignedIn { models, .. } = probe_acp_cached()
+        && !models.is_empty()
+    {
+        return distinct_labels(models);
     }
     let Some(listed) = antigravity_bin()
         .and_then(|bin| probe_at(&bin, &["models"]))

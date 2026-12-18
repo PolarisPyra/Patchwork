@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{ClipboardItem, Div, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Message, StepStatus, ToolCall};

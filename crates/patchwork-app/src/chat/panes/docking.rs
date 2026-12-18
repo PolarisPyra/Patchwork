@@ -111,12 +111,7 @@ impl Workspace {
             }
         };
         if let Some(pane) = layout.pane_mut(dest) {
-            let after = pane
-                .shown
-                .as_ref()
-                .and_then(|s| pane.tabs.iter().position(|t| t == s))
-                .map_or(pane.tabs.len(), |at| at + 1);
-            pane.tabs.insert(after, id.to_owned());
+            pane.tabs.push(id.to_owned());
             pane.shown = Some(id.to_owned());
             pane.view = moving;
         }
@@ -134,8 +129,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Moves chat `id`'s tab to just before chat `onto`'s, in `onto`'s pane.
-    pub(crate) fn drop_tab_before(&mut self, id: &str, onto: &str, cx: &mut Context<Self>) {
+    /// Moves chat `id`'s tab to just before chat `onto`'s, or just after it with `after`, in
+    /// `onto`'s pane.
+    pub(crate) fn drop_tab_beside(
+        &mut self,
+        id: &str,
+        onto: &str,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
         if id == onto {
             return;
         }
@@ -153,7 +155,10 @@ impl Workspace {
             return;
         };
         let moving = tabs.remove(from);
-        let to = tabs.iter().position(|t| t == onto).unwrap_or(tabs.len());
+        let to = tabs
+            .iter()
+            .position(|t| t == onto)
+            .map_or(tabs.len(), |at| at + usize::from(after));
         tabs.insert(to, moving);
         cx.notify();
     }

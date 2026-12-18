@@ -6,13 +6,13 @@ use super::commands::Token;
 use super::rows::SigilRows;
 use std::rc::Rc;
 use std::sync::Arc;
-use gpui::component::list::{ListEvent, ListState};
-use gpui::component::menu::PopupMenu;
+use super::rows::Picked;
+use quilt::menu::PopupMenu;
 use gpui::{DismissEvent, Entity, Subscription, Window, prelude::*};
 use crate::chat::composer::Composer;
 use patchwork_ui::chat::sigils::SigilKind;
 
-/// The host's places, in gpui-kit's menu: what it was made for, and the menu.
+/// The host's places, in Quilt’s menu: what it was made for, and the menu.
 pub(super) struct Mentions {
     /// The word typed after `@` and the ids listed, which make a new menu when they change.
     pub(super) made_for: (String, Vec<String>),
@@ -55,15 +55,15 @@ pub struct SigilMenu {
     pub(super) skills: Vec<(String, Option<String>)>,
     /// The word and entries of the open menu, as last drawn.
     pub(super) open: Option<(Token, Rc<[Item]>)>,
-    /// gpui-kit's list of the entries, made the first time a menu shows.
+    /// The list of the entries, made the first time a menu shows.
     pub(super) list: Option<Rows>,
     pub(super) chat_ids: Vec<(String, String)>,
     pub(super) picked_chats: Vec<(String, String)>,
 }
 
-/// gpui-kit's list of the open menu's entries, and the composer hearing a click on one.
+/// The list of the open menu's entries, and the composer hearing a click on one.
 pub(super) struct Rows {
-    pub(super) state: Entity<ListState<SigilRows>>,
+    pub(super) state: Entity<SigilRows>,
     _picked: Subscription,
 }
 
@@ -73,16 +73,14 @@ impl Composer {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<ListState<SigilRows>> {
+    ) -> Entity<SigilRows> {
         if let Some(rows) = &self.sigil.list {
             return rows.state.clone();
         }
-        let state = cx.new(|cx| ListState::new(SigilRows::new(), window, cx));
+        let state = cx.new(|_| SigilRows::new());
         // The list reports a click on a row as a pick; the keys never reach it.
-        let picked = cx.subscribe_in(&state, window, |this, _, event: &ListEvent, window, cx| {
-            if let ListEvent::Confirm(ix) = event {
-                this.sigil_select(ix.row, window, cx);
-            }
+        let picked = cx.subscribe_in(&state, window, |this, _, event: &Picked, window, cx| {
+            this.sigil_select(event.0, window, cx);
         });
         self.sigil.list = Some(Rows {
             state: state.clone(),

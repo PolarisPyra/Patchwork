@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use quilt::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::{Anchor, AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::import::{ImportScan, ImportSource};
 use patchwork_ui::logos::{agent_label, agent_logo};

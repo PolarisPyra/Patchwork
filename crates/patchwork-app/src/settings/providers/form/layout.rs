@@ -2,9 +2,9 @@
 
 use quilt::button::ButtonCustomVariant;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::collapsible::Collapsible;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::Collapsible;
 use gpui::{AnyElement, Div, FontWeight, Role, Window, div, prelude::*, px};
 use patchwork_domain::provider::api::KeyStore;
 

@@ -1,12 +1,12 @@
-//! The rows of the chat's menus as plain values, poured into gpui-kit's `PopupMenu`.
+//! The rows of the chat's menus as plain values, poured into Quilt's `PopupMenu`.
 //!
 //! They are built where the composer's state is in hand, compared to tell when a menu needs
 //! making again, and filled into the kit menu once it opens.
 
 use std::rc::Rc;
 
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
-use gpui::component::{ActiveTheme as _, h_flex};
+use quilt::menu::{PopupMenu, PopupMenuItem};
+use quilt::h_flex;
 use gpui::{AnyElement, App, SharedString, Window, div, prelude::*, px};
 use crate::icons::IconName;
 
@@ -167,7 +167,7 @@ pub fn fill(
                         .child(label.clone())
                         .child(
                             div()
-                                .text_color(cx.theme().muted_foreground)
+                                .text_color(crate::theme(cx).text_muted)
                                 .child(detail.clone()),
                         )
                 })

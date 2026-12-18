@@ -216,7 +216,7 @@ impl Workspace {
             CanvasEvent::Close => self.close_canvas(cx),
             CanvasEvent::LayoutChanged => {
                 let mode = cx.default_global::<crate::canvas::Layout>().0;
-                let value = if mode == gpui::component::diff::DiffMode::Split {
+                let value = if mode == crate::canvas::DiffMode::Split {
                     "split"
                 } else {
                     "unified"

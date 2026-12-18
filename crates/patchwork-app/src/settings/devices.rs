@@ -7,11 +7,11 @@
 use quilt::button::ButtonVariant;
 use patchwork_ui::switch;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::alert::Alert;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Alert;
+use quilt::Sizable as _;
 use patchwork_ui::Clipboard;
-use gpui::component::skeleton::Skeleton;
+use quilt::Skeleton;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, img, prelude::*, px};

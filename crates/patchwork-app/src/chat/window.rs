@@ -69,8 +69,9 @@ pub struct ChatUi {
     pub closed_tabs: Vec<String>,
     /// The tab a dragged tab is held over, waiting to show.
     pub spring_tab: Option<String>,
-    /// The tab a dragged tab would go before if dropped now.
-    pub tab_drop_before: Option<String>,
+    /// The tab a dragged tab would land beside if dropped now, and whether after it instead of
+    /// before.
+    pub tab_drop: Option<(String, bool)>,
     /// Whether each message sent also goes to the chat every other pane shows.
     pub broadcasting: bool,
     /// The layouts the user named, in the order they were saved.
@@ -142,7 +143,7 @@ impl ChatUi {
             saved_layouts: String::new(),
             closed_tabs: Vec::new(),
             spring_tab: None,
-            tab_drop_before: None,
+            tab_drop: None,
             broadcasting: false,
             named_layouts: Vec::new(),
             line_focus: HashMap::new(),

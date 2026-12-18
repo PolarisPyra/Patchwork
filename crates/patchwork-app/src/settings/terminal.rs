@@ -2,7 +2,7 @@
 //! behaves.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::settings::{
     CursorStyle, DetectLocale, RightClickBehavior, TerminalSettings,

@@ -1,16 +1,13 @@
 //! The text and number fields of a settings pane: what each holds, saving it, and the dropdown a pane has open.
 
 use std::rc::Rc;
-use gpui::component::input::{
-    Backspace, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
-};
+use patchwork_ui::editor::{Backspace, Input, InputEvent, TextArea, Down, Up, Textarea};
 use gpui::{
     AnyElement, App, Div, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
 use crate::settings::SettingsDialog;
-use gpui::component::Sizable as _;
-use gpui::component::ActiveTheme as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::font_mono;
 
@@ -26,22 +23,20 @@ pub(super) type Step = Rc<dyn Fn(&mut SettingsDialog, isize, &mut Context<Settin
 /// The kit editor behind a field: one line, or several.
 #[derive(Clone)]
 enum Area {
-    Line(Entity<InputState>),
-    Lines(Entity<TextareaState>),
+    Line(Entity<TextArea>),
+    Lines(Entity<TextArea>),
 }
 
 impl Area {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
-            Self::Line(e) => e.read(cx).focus_handle(cx),
-            Self::Lines(e) => e.read(cx).focus_handle(cx),
+            Self::Line(e) | Self::Lines(e) => e.read(cx).focus_handle(cx),
         }
     }
 
     fn text(&self, cx: &App) -> String {
         match self {
-            Self::Line(e) => e.read(cx).value().to_string(),
-            Self::Lines(e) => e.read(cx).value().to_string(),
+            Self::Line(e) | Self::Lines(e) => e.read(cx).value().to_string(),
         }
     }
 
@@ -208,7 +203,7 @@ impl SettingsDialog {
             let watch;
             let area = if kind.lines {
                 let e = cx.new(|cx| {
-                    TextareaState::new(window, cx)
+                    TextArea::multi_line(cx)
                         .auto_grow(3, 40)
                         .placeholder(placeholder.clone())
                 });
@@ -216,7 +211,7 @@ impl SettingsDialog {
                 Area::Lines(e)
             } else {
                 let e = cx.new(|cx| {
-                    InputState::new(window, cx)
+                    TextArea::input(cx)
                         .masked(kind.masked)
                         .placeholder(placeholder.clone())
                 });
@@ -264,7 +259,7 @@ impl SettingsDialog {
             Area::Line(e) if kind.search => Input::new(e)
                 .prefix(
                     div()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(patchwork_ui::theme(cx).text_muted)
                         .child(icon(IconName::MagnifyingGlass, 14.)),
                 )
                 .aria_label(label)
@@ -283,7 +278,7 @@ impl SettingsDialog {
                 div()
                     .flex_1()
                     .min_w_0()
-                    // The kit field passes Backspace on when it has nothing before the caret.
+                    // A form field passes Backspace on when it is empty.
                     .when(back, |d| {
                         d.on_action(cx.listener(move |d, _: &Backspace, _, cx| {
                             let field = d.fields.get(&k);
@@ -296,14 +291,14 @@ impl SettingsDialog {
                         }))
                     })
                     .when(step, |d| {
-                        d.capture_action(cx.listener(move |d, _: &MoveUp, _, cx| {
+                        d.capture_action(cx.listener(move |d, _: &Up, _, cx| {
                             if let Some(step) = d.fields.get(&up).and_then(|f| f.step.clone()) {
                                 step(d, -1, cx);
                                 cx.stop_propagation();
                             }
                         }))
                         .capture_action(cx.listener(
-                            move |d, _: &MoveDown, _, cx| {
+                            move |d, _: &Down, _, cx| {
                                 if let Some(step) = d.fields.get(&down).and_then(|f| f.step.clone())
                                 {
                                     step(d, 1, cx);

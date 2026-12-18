@@ -121,7 +121,7 @@ pub fn line_height(size: f32) -> f32 {
     (size * 1.45).round()
 }
 
-/// Digits of equal width (OpenType `tnum`), as gpui-kit's time field uses.
+/// Digits of equal width (OpenType `tnum`), as gpui-component's time field uses.
 ///
 /// For numbers that change in place, such as timers, counts, costs and token totals, so they keep
 /// their width instead of shifting with each digit.

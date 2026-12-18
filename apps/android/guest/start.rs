@@ -49,7 +49,8 @@ fn asset(path: &str) -> Option<Vec<u8>> {
 pub fn run(files: PathBuf) {
     let about = crate::device::about::this_phone();
     Application::with_platform(Rc::new(GuestPlatform::new(files.clone()))).run(move |cx| {
-        gpui::init(cx);
+        patchwork_ui::init_ui(cx);
+        patchwork_ui::init_menus(cx);
         Session::init(cx);
         Session::set_about(about, cx);
         crate::device::crashes::keep(&files);

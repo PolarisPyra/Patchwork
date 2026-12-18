@@ -6,7 +6,7 @@ use gpui::{
 };
 use patchwork_domain::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
-use gpui::component::input::{InputEvent, InputState, TextareaState};
+use patchwork_ui::editor::{InputEvent, TextArea};
 use patchwork_ui::text::{highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file};
 use crate::canvas::host::{CanvasEvent, CanvasHost};
 use super::diff;
@@ -80,17 +80,17 @@ pub struct Canvas {
     pub(super) code_scroll: UniformListScrollHandle,
     /// The diff read into rows once it loads, for its changes' text and the notes' lines.
     pub(super) diff_rows: Option<std::rc::Rc<diff::Parsed>>,
-    /// The same diff as gpui-kit's viewer shows it.
-    pub(super) diff_state: Entity<gpui::component::diff::DiffState>,
+    /// The virtual rows and view options.
+    pub(super) diff_state: diff::view::DiffState,
     pub(super) draft: Option<diff::Draft>,
     pub(super) editing: Option<usize>,
-    pub(super) note_input: Entity<TextareaState>,
+    pub(super) note_input: Entity<TextArea>,
     /// Ctrl+Enter in the note field, for as long as the canvas has the field.
     _note_events: Subscription,
     /// The placeholder the note field shows, so it is set only when it changes.
     pub(super) note_label: std::cell::RefCell<String>,
     /// The diff's find field; what it holds is marked in the diff.
-    pub(super) diff_find: Entity<InputState>,
+    pub(super) diff_find: Entity<TextArea>,
     /// Redraws the diff's marks as the find field changes.
     _find_events: Subscription,
     /// Whether the diff wraps its long lines rather than scrolling sideways.
@@ -135,7 +135,7 @@ impl Canvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let note_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12));
+        let note_input = cx.new(|cx| TextArea::multi_line(cx).auto_grow(2, 12));
         // Enter makes a new line; Ctrl+Enter saves the note.
         let note_events = cx.subscribe_in(
             &note_input,
@@ -149,7 +149,7 @@ impl Canvas {
                 }
             },
         );
-        let diff_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in the diff"));
+        let diff_find = cx.new(|cx| TextArea::input(cx).placeholder("Find in the diff"));
         let find_events = cx.subscribe(&diff_find, |_, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 cx.notify();
@@ -187,10 +187,7 @@ impl Canvas {
             body: ScrollHandle::new(),
             code_scroll: UniformListScrollHandle::new(),
             diff_rows: None,
-            diff_state: cx.new(|cx| {
-                let mode = cx.default_global::<super::Layout>().0;
-                gpui::component::diff::DiffState::new([], cx).with_mode(mode)
-            }),
+            diff_state: diff::view::DiffState::new(cx.default_global::<super::Layout>().0),
             draft: None,
             editing: None,
             note_input,
@@ -357,19 +354,7 @@ impl Canvas {
                         .as_ref()
                         .ok()
                         .map(|text| std::rc::Rc::new(diff::parse(text)));
-                    let files = diff
-                        .as_ref()
-                        .ok()
-                        .and_then(|text| {
-                            gpui::component::diff::DiffFile::parse_with(
-                                text,
-                                gpui::component::diff::DiffParseOptions::new()
-                                    .truncated_hunks(true),
-                            )
-                            .ok()
-                        })
-                        .unwrap_or_default();
-                    this.diff_state.update(cx, |s, cx| s.set_files(files, cx));
+                    this.diff_state.load(this.diff_rows.clone());
                 }
                 this.diff = Some(diff);
                 this.staged = staged;

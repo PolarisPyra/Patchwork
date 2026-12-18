@@ -1,13 +1,13 @@
 //! The steps of a reply: each tool call and what it did.
 
 use crate::window::Workspace;
-use gpui::component::Sizable as _;
-use gpui::component::collapsible::Collapsible;
+use quilt::Sizable as _;
+use quilt::Collapsible;
 use patchwork_ui::icons::Spinner;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use patchwork_client::AppState;
 use std::ops::Range;
-use gpui::base::SelectableText;
+use quilt_base::SelectableText;
 use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, StepStatus};
 use patchwork_ui::icons::IconName;

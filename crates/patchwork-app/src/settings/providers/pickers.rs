@@ -3,12 +3,12 @@
 use patchwork_ui::logos::{AGENT_KINDS, agent_label, api_provider_name};
 use gpui::{AnyElement, Div, Stateful, Window, div, prelude::*, px};
 use patchwork_domain::provider::{AgentKind, ModelOption};
-use gpui::component::menu::PopupMenuItem;
+use quilt::menu::PopupMenuItem;
 use patchwork_client::local::core::settings::VisionModel;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{choice, menu_of, submenu, tile, tile_grid};
 use patchwork_ui::select_box;
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use patchwork_ui::theme;
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::logos::provider_logo;
