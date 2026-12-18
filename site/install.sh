@@ -70,6 +70,8 @@ update() {
         [ -z "${expected:-}" ] || [ "$expected" = "$next" ] || die "Release changed, check again"
         if [ "$(steadiness "$now")" -gt "$(steadiness "$channel")" ]; then
             : # A nightly or preview can be ahead of a steadier channel; switching goes back to it.
+        elif jq -e --arg now "$now" '(.withdrawn // []) | map(ltrimstr("v")) | index($now)' "$tmp/json" >/dev/null; then
+            : # The running version was withdrawn, so this release replaces it even if it is older.
         elif ! newer "$next" "$now"; then
             [ -z "${expected:-}" ] || die "Already updated or newer"
             echo "Up to date ($now)"

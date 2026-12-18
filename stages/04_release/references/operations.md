@@ -1,7 +1,7 @@
 # Running releases
 
-Read `channels.md` first. This file is what a team taking over releases needs beyond it: the secrets, and what to do when a
-scheduled run fails or skips.
+Read `channels.md` first. This file is what a team taking over releases needs beyond it: the
+secrets, what to do when a scheduled run fails or skips, and how to pull a broken release.
 
 ## Secrets
 
@@ -34,14 +34,46 @@ Tuesday's run ships the newest preview that is at least 48 hours old. To hold it
 (`gh run cancel <id>`) or disable the workflow for the week (`gh workflow disable release.yml`,
 which stops Nightly and manual runs too; `gh workflow enable` turns it back on).
 
-A broken Stable release is fixed forward: land the fix, cut a preview, and release it by hand
-(`gh workflow run release.yml`), or take the hotfix route in `channels.md`. The app also honors
-a `withdrawn` list in latest.json, which moves copies off a listed version even to an older one;
-the workflow writes it empty, so using it means editing the publish step.
+## Pulling a broken release
+
+Withdraw a broken Stable release with the `withdraw` mode, passing the broken version as its tag
+reads (`26.12.67`, no `v`). It must be the current latest release (`gh release view --json
+tagName` prints it), and the run refuses any other: copies on an older release already update to
+the latest one.
+
+```sh
+gh workflow run release.yml -f mode=withdraw -f version=26.12.67
+```
+
+The run takes the highest-numbered Stable release other than the pulled one, skipping releases
+withdrawn before, and makes it the latest again.
+It adds the pulled version to that release's latest.json under `withdrawn` and signs the file
+again. The updater installs a release whose `withdrawn` list names the running version even when
+that release is older, so desktop copies on the pulled version, app and `site/install.sh`
+installs alike, move back to the earlier release on their next update check. When Preview's
+latest.json names the pulled version, the run points it at the same earlier release. The pulled
+release stays on GitHub as a prerelease titled "Patchwork 26.12.67 (withdrawn)", with its files.
+Nightly is left alone. To check the result, `gh release view` (the latest release) should show
+the earlier version, and `gh release download <earlier> -p latest.json -O - | jq .withdrawn`
+should list the pulled one. If the run fails partway, `gh run rerun <id> --failed` finishes it.
+The run stops without changing anything when no earlier Stable release exists.
+
+Android cannot install a lower version, so Android users keep the pulled build until a fixed
+release ships; make that release soon.
+
+Then release a fix: land it on `main`, cut a preview and release it by hand (`gh workflow run
+release.yml`), or take the hotfix route in `channels.md`. The fixed release gets a higher number
+than the pulled one, so every channel moves to it.
 
 ## Checks before handing over
 
-- `gh api repos/{owner}/{repo}/rulesets` lists "release tags", "preview tag", "nightly tag" and
-  "release branches", with the deploy key as the bypass where one is needed.
+- `gh api repos/{owner}/{repo}/rulesets` lists these, which the workflow relies on:
+
+  | Ruleset | Protects | Bypass |
+  | --- | --- | --- |
+  | release tags | `*.*.*` tags, previews included, from being moved or deleted | none |
+  | preview tag, nightly tag | the `preview` and `nightly` tags | the deploy key, which moves them |
+  | nightly helper tags | `nightly-helpers-*` tags of the monthly helper archives, from being moved or deleted | none |
+  | release branches | `release/*` branches from force-pushes | none |
 - `gh workflow run release.yml -f mode=check` builds Linux, Windows, macOS and Android and
   publishes nothing.
