@@ -6,6 +6,7 @@ One job: get a verified change onto `main`, or cut a release, only when the user
 
 - Working: `stages/03_verify/output/check.md`, starting with `pass`.
 - Reference: `stages/04_release/references/release.md` (versions, the changelog, the release workflow).
+- Reference: `stages/04_release/references/channels.md` (Stable, Nightly, promotion, hotfixes).
 - Reference: `stages/04_release/references/git-sync.md` (after PRs merge).
 - Reference: `stages/03_verify/references/ci.md` (what each workflow runs).
 - Do NOT load: `stages/02_build/references/`.
