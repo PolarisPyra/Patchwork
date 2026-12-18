@@ -7,7 +7,19 @@ desktop=$HOME/.local/share/applications/dev.patchwork.ade.standalone.desktop
 key='RWRXprrQ+eDX1VTXegp1CNjQ85EUGvB2gw6QQR/8pzPzVHjoIsayrxzc'
 repo=https://github.com/PolarisPyra/Patchwork/releases
 die() { echo "Patchwork: $*" >&2; exit 1; }
-valid() { case "$1" in *[!0-9.]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+'; }
+valid() { case "$1" in *[!0-9a-z.-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?'; }
+# Whether version $1 is newer than $2, in semver order: 26.12.67-nightly.20261218.560 comes after
+# 26.12.66 and before 26.12.67.
+newer() {
+    [ "$1" != "$2" ] || return 1
+    if [ "${1%%-*}" != "${2%%-*}" ]; then
+        set -- "${1%%-*}" "${2%%-*}"
+    else
+        case "$1" in *-*) ;; *) return 0 ;; esac
+        case "$2" in *-*) ;; *) return 1 ;; esac
+    fi
+    [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+}
 version() {
     target=$(readlink "$root/$1") || die "Missing $1"
     v=${target#versions/}
@@ -54,9 +66,9 @@ update() {
     if [ "$installing" = no ]; then
         now=$(version current)
         [ -z "${expected:-}" ] || [ "$expected" = "$next" ] || die "Release changed, check again"
-        if [ "$channel" = stable ] && [ "${now#99.0.}" != "$now" ]; then
-            : # Signed stable releases have lower versions than nightly builds.
-        elif [ "$next" = "$now" ] || [ "$(printf '%s\n' "$now" "$next" | sort -V | tail -1)" != "$next" ]; then
+        if [ "$channel" = stable ] && [ "${now%%-*}" != "$now" ]; then
+            : # A nightly can be ahead of the latest release; switching to Stable goes back to it.
+        elif ! newer "$next" "$now"; then
             [ -z "${expected:-}" ] || die "Already updated or newer"
             echo "Up to date ($now)"
             return

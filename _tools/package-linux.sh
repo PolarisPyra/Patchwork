@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 out=$PWD/target/release
-version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$ ]]
+# deb, rpm and pacman sort a version with ~ below the same one without, as semver sorts a
+# prerelease below its release, and none of them allows - in a version.
+package_version=${version/-/\~}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/archive"
@@ -13,7 +16,7 @@ sed 's/@EXEC@/patchwork/' packaging/patchwork.desktop > "$stage/archive/patchwor
 echo "$version" > "$stage/archive/version"
 archive=$out/Patchwork_amd64.tar.xz
 tar -C "$stage/archive" -cJf "$archive" .
-sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum < "$archive" | cut -d' ' -f1)/" packaging/PKGBUILD.in > "$out/PKGBUILD"
+sed -e "s/@VERSION@/$package_version/" -e "s/@SHA256@/$(sha256sum < "$archive" | cut -d' ' -f1)/" packaging/PKGBUILD.in > "$out/PKGBUILD"
 [[ ${1:-} != --archive-only ]] || exit 0
 
 prefix=$stage/deb/usr
@@ -24,7 +27,7 @@ install -Dm644 assets/logo.png "$prefix/share/icons/hicolor/512x512/apps/dev.pat
 install -Dm644 "$stage/archive/patchwork.desktop" "$prefix/share/applications/dev.patchwork.ade.desktop"
 cat > "$stage/deb/DEBIAN/control" <<CONTROL
 Package: patchwork-ade
-Version: $version
+Version: $package_version
 Architecture: amd64
 Maintainer: PolarisPyra <PolarisPyra@users.noreply.github.com>
 Depends: libc6 (>= 2.35), libasound2, libdbus-1-3, libfontconfig1, libwayland-client0, libxcb1, libxkbcommon-x11-0
@@ -33,7 +36,7 @@ CONTROL
 dpkg-deb --root-owner-group --build "$stage/deb" "$out/Patchwork_amd64.deb"
 cat > "$stage/package.spec" <<SPEC
 Name: patchwork-ade
-Version: $version
+Version: $package_version
 Release: 1
 Summary: Patchwork agentic development environment
 License: MIT

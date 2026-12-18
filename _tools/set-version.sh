@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Set the workspace version in Cargo.toml and every workspace member's entry in Cargo.lock.
-# Usage: _tools/set-version.sh YY.M.N
+# Usage: _tools/set-version.sh YY.M.N, or a nightly such as 26.12.67-nightly.20261218.560
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=${1:?usage: set-version.sh VERSION}
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$version is not a version (YY.M.N)" >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$ ]] \
+    || { echo "$version is not a version (YY.M.N or YY.M.N-nightly.DATE.RUN)" >&2; exit 1; }
 
 sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" Cargo.toml
 rm Cargo.toml.bak
