@@ -102,6 +102,13 @@ pub fn tier() -> Option<String> {
     }
 }
 
+/// Whether agy is signed in, by the cached ACP probe. Anything that runs agy outside ACP checks
+/// this first: a signed-out agy starts its Google sign-in, opening the browser, on its own.
+#[must_use]
+pub fn signed_in() -> bool {
+    matches!(probe_acp_cached(), AcpProbe::SignedIn { .. })
+}
+
 /// The CLI's default base model, as reported by `agy acp`.
 #[must_use]
 pub fn configured_model() -> Option<String> {

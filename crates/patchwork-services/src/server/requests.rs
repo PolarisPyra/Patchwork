@@ -522,19 +522,10 @@ fn usage(core: &Arc<Core>, params: &UsageParams) -> UsageSnapshot {
 
 /// Probes one agent's install/sign-in status and subscription usage limits.
 fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage {
-    let (status, usage) = if kind == AgentKind::Antigravity {
-        // agy's `/usage` runs beside its slow sign-in check, matching desktop.
-        let (status, usage) = std::thread::scope(|s| {
-            let usage = s.spawn(|| core.usage.get(kind, refresh));
-            (detect_agent(kind), usage.join().ok())
-        });
-        let ready = status.installed && status.signed_in;
-        (status, usage.filter(|_| ready))
-    } else {
-        let status = detect_agent(kind);
-        let usage = (status.installed && status.signed_in).then(|| core.usage.get(kind, refresh));
-        (status, usage)
-    };
+    // Usage is asked only once the agent is signed in: a signed-out agy starts its Google
+    // sign-in, opening the browser, when its `/usage` runs.
+    let status = detect_agent(kind);
+    let usage = (status.installed && status.signed_in).then(|| core.usage.get(kind, refresh));
     let status_detail = (!status.detail.is_empty()).then_some(status.detail);
     let (plan, windows, error, updated_at, retry_at) = match usage {
         Some(u) => (
