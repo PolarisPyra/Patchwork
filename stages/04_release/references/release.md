@@ -28,8 +28,8 @@ link to the release's page.
 
 ## Cutting one
 
-1. Merge the PRs the release should have. A release ships whatever is on `origin/main` when it
-   starts; a PR still waiting on its checks is not in it.
+1. Merge the PRs the release should have, and let a nightly build them. A release ships the
+   commit the `nightly` tag points at (`channels.md`); `-f source=branch` ships `origin/main` instead.
 2. Start the Release workflow on `main`. It picks the next `YY.M.N` version this month (or `0` in a
    new month), writes the notes, builds all four platforms, signs and publishes the release,
    creates the git tag on that commit, and commits `Release YY.M.N` to `main`:
@@ -174,8 +174,7 @@ so data migrations must remain backward compatible. See `update.log` in the inst
 directory for version switches. Quit the app before `patchwork uninstall`. It asks
 for confirmation and leaves application data in place.
 
-Scheduled runs at 05:27 UTC build Linux nightly versions numbered
-`99.0.<workflow run number>` and refresh the signed files on the nightly prerelease.
+Nightly builds and how a release promotes one to Stable are in `channels.md`.
 Stable releases use the regular CalVer tags. Keep the installer key in sync with
 the Rust key. Run `_tools/test-standalone.sh` to exercise signed fixtures offline.
 
