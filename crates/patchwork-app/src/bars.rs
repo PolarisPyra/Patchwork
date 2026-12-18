@@ -290,36 +290,34 @@ impl Workspace {
             .map_or_else(|| self.title.clone(), String::from)
     }
 
-    /// The title bar's update button, while a newer version is ready to restart into or out to
-    /// download.
+    /// The title bar's update button, while a newer version is out to download, downloading, or
+    /// ready to restart into. Updates download only when the user clicks it or asks in Settings.
     fn update_button(&self, cx: &mut Context<Self>) -> Option<quilt::button::Button> {
-        let ready = match self.core.update_status().state {
-            UpdateState::Ready { .. } => true,
-            UpdateState::Available { .. } => false,
+        let status = self.core.update_status();
+        let (label, step) = match status.state {
+            UpdateState::Ready { .. } => ("Restart to update", Some(UpdateStep::Restart)),
+            UpdateState::Available { .. } if status.can_install => {
+                ("Download update", Some(UpdateStep::Download))
+            }
+            UpdateState::Available { .. } => ("Download update", Some(UpdateStep::OpenPage)),
+            UpdateState::Downloading { .. } => ("Downloading update", None),
             UpdateState::Idle
             | UpdateState::Checking
             | UpdateState::UpToDate
-            | UpdateState::Downloading { .. }
             | UpdateState::Failed { .. } => return None,
         };
-        let label = if ready {
-            "Restart to update"
-        } else {
-            "Download update"
-        };
         let t = *theme(cx);
-        Some(
-            title_button("title-bar-update", label, false, cx)
-                .icon(IconName::DownloadSimple)
-                .text_color(t.success)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if ready {
-                        crate::updates::restart_to_update(&this.core, window, cx);
-                    } else {
-                        cx.open_url(this.core.update_download_url());
-                    }
-                })),
-        )
+        let button = title_button("title-bar-update", label, false, cx)
+            .icon(IconName::DownloadSimple)
+            .text_color(t.success);
+        Some(match step {
+            Some(step) => button.on_click(cx.listener(move |this, _, window, cx| match step {
+                UpdateStep::Restart => crate::updates::restart_to_update(&this.core, window, cx),
+                UpdateStep::Download => std::sync::Arc::clone(&this.core).check_for_updates(),
+                UpdateStep::OpenPage => cx.open_url(this.core.update_download_url()),
+            })),
+            None => button.loading(true),
+        })
     }
 
     /// Shows the orchestrator page, which never has the sidebar beside it.
@@ -635,6 +633,16 @@ fn open_about(window: &mut Window, cx: &mut App) {
 }
 
 /// A button of the title bar's right end, named by its accessibility label.
+/// What the title bar's update button does when clicked.
+#[derive(Debug, Clone, Copy)]
+enum UpdateStep {
+    Restart,
+    /// Downloads and installs the update, as a check the user asked for does.
+    Download,
+    /// Opens the release page, for a copy that cannot install updates itself.
+    OpenPage,
+}
+
 fn title_button(
     id: &'static str,
     label: &'static str,

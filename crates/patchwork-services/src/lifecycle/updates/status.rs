@@ -26,7 +26,8 @@ pub enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    /// A newer release this copy cannot install itself.
+    /// A newer release that is not downloaded: this copy cannot install it, or a background check
+    /// found it and it waits for the user to download it.
     Available {
         version: String,
     },
