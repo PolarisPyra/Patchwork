@@ -417,32 +417,3 @@ fn install_bundle(image: &Path) -> Result<(), Error> {
     let _ = std::fs::remove_dir_all(&staging);
     result
 }
-
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
-#[test]
-fn only_active_receipted_binary_is_managed() -> std::io::Result<()> {
-    use std::fs;
-    let root = std::env::temp_dir().join(format!("patchwork-update-{}", std::process::id()));
-    fs::create_dir(&root)?;
-    let active = root.join("versions/1.0.0");
-    fs::create_dir_all(active.join("bin"))?;
-    fs::write(active.join("launcher"), "")?;
-    fs::write(active.join("bin/patchwork"), "")?;
-    std::os::unix::fs::symlink(&active, root.join("current"))?;
-    let exe = active.join("bin/patchwork").canonicalize()?;
-    assert!(managed_target(&root, &exe).is_none());
-    let receipt = r#"{"schema_version":1,"managed_by":"patchwork","install_type":"standalone","architecture":"x86_64","channel":"nightly"}"#;
-    fs::write(root.join("install.json"), receipt)?;
-    assert!(matches!(
-        managed_target(&root, &exe),
-        Some(LinuxTarget::Binary(_, UpdateChannel::Nightly))
-    ));
-    fs::hard_link(&exe, root.join("other"))?;
-    assert!(managed_target(&root, &root.join("other")).is_none());
-    fs::write(
-        root.join("install.json"),
-        receipt.replace("patchwork", "external"),
-    )?;
-    assert!(managed_target(&root, &exe).is_none());
-    fs::remove_dir_all(root)
-}

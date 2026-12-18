@@ -31,6 +31,8 @@ the repo is laid out for them (ICM): start here, follow one row, and read only w
 
 ## Rules for every task
 
+- For now, never write, add, regenerate, or restore tests anywhere in this repository. Use build, lint, formatting, and manual checks until the user lifts this rule.
+
 Run all Git commands from the repository root.
 
 - **Leave changes uncommitted until reviewed.** No commits, branches, worktrees, or pushes unless explicitly asked ("push", "push to git", "release").

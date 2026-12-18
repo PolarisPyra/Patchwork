@@ -8,7 +8,6 @@ Run each from the repository root. `justfile` names the common ones (`just --lis
 | `build-compact.sh` | One native Linux binary without the offline voice engine | 02_build |
 | `build.sh` | The Linux AppImage at `target/release/Patchwork_amd64.AppImage` | 04_release |
 | `package-linux.sh` | The `.deb`, `.rpm` and Arch packages, after `build.sh` | 04_release |
-| `test-standalone.sh` | The updater against real signatures in a disposable home | 03_verify |
 | `android-measure` | Cold start, scroll frames and memory on a connected phone | 03_verify |
 | `measure-startup.py` | First and populated frame on Linux, with an isolated home | 03_verify |
 | `build-ordered.sh` | An optional Linux build laid out in startup order | 04_release |

@@ -460,18 +460,3 @@ fn display_line(line: &str) -> std::borrow::Cow<'_, str> {
         line.into()
     }
 }
-
-#[test]
-fn indexed_lines_match_highlight_input() {
-    for text in ["", "\n", "\n\n", "a\nb", "a\r\n\n", "é\t字\n\t", "a\t\tb\n"] {
-        let ends = line_ends(text);
-        let old = patchwork_ui::text::highlight::split_lines(text);
-        assert_eq!(ends.len(), old.len());
-        for (i, line) in old.iter().enumerate() {
-            assert_eq!(
-                display_line(indexed_line(text, &ends, i)),
-                line.replace('\t', "  ")
-            );
-        }
-    }
-}

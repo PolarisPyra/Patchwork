@@ -24,8 +24,5 @@ quilt-swatch.workspace = true
 gpui.workspace = true
 log = { workspace = true, default-features = true }
 
-[dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
-
 [lints]
 workspace = true

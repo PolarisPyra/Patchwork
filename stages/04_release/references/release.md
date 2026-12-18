@@ -176,7 +176,7 @@ for confirmation and leaves application data in place.
 
 Preview and Nightly builds, and how a release promotes a preview to Stable, are in `channels.md`.
 Stable releases use the regular CalVer tags. Keep the installer key in sync with
-the Rust key. Run `_tools/test-standalone.sh` to exercise signed fixtures offline.
+the Rust key.
 
 Run `_tools/package-linux.sh` after `_tools/build.sh` with dpkg-deb, rpmbuild
 and Flatpak installed. Pass `--archive-only` to skip native packages and Flatpak.

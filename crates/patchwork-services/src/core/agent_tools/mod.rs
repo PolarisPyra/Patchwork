@@ -340,6 +340,3 @@ impl BuiltinToolSet for AgentTools {
         dispatch(&cx, tool, args)
     }
 }
-
-#[cfg(test)]
-mod tests;

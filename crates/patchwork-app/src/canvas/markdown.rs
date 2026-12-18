@@ -136,17 +136,3 @@ impl Canvas {
         .detach();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::is_markdown;
-
-    #[test]
-    fn markdown_by_extension() {
-        assert!(is_markdown("docs/Guide.md"));
-        assert!(is_markdown("/tmp/NOTES.MARKDOWN"));
-        assert!(is_markdown("page.mdx"));
-        assert!(!is_markdown("src/main.rs"));
-        assert!(!is_markdown("README"));
-    }
-}

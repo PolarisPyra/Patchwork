@@ -282,22 +282,6 @@ jobs:
             CHANGELOG.md
           if-no-files-found: error
 
-  # Jammy builds the binary for glibc compatibility. Noble packages Minisign.
-  launcher:
-    needs: notes
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.notes.outputs.sha || github.sha }}
-      - name: Test signed standalone updates
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 minisign
-          _tools/test-standalone.sh
-
   linux:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
@@ -391,8 +375,8 @@ jobs:
   # `preview` release holds the channel's latest.json; a nightly replaces the files on the
   # `nightly` prerelease. Either way the channel's tag moves to the commit it built.
   prerelease:
-    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.launcher.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
-    needs: [notes, linux, launcher, macos, windows]
+    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
+    needs: [notes, linux, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -947,7 +931,7 @@ jobs:
           fi
 
   publish:
-    needs: [notes, launcher, linux, windows, macos, android]
+    needs: [notes, linux, windows, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

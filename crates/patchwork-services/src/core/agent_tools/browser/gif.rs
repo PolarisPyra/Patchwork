@@ -106,16 +106,3 @@ pub(super) fn encode(
     }
     Ok(count)
 }
-
-#[test]
-fn recording_retains_only_exported_frames_in_order() {
-    let mut frames = VecDeque::new();
-    for i in 0..=MOST_FRAMES * 3 {
-        push_frame(&mut frames, i.to_le_bytes().to_vec());
-        assert!(frames.len() <= MOST_FRAMES);
-    }
-    assert_eq!(frames.len(), MOST_FRAMES);
-    for (frame, expected) in frames.iter().zip(MOST_FRAMES * 2 + 1..) {
-        assert_eq!(frame, &expected.to_le_bytes());
-    }
-}

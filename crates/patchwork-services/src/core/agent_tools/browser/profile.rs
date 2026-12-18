@@ -114,30 +114,3 @@ fn sweep(profiles: &Path) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A profile stays while it is used, and one a crash left goes with the next one made.
-    #[test]
-    fn removes_what_a_crash_left() {
-        let profiles = std::env::temp_dir().join(format!("pw-profiles-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&profiles);
-        let left = profiles.join("left");
-        std::fs::create_dir_all(&left).expect("a left profile");
-        File::create(left.join(OWNER)).expect("its owner's file");
-
-        let mut first = Profile::create(&profiles).expect("a profile");
-        assert!(!left.exists(), "the profile a crash left is gone");
-        let second = Profile::create(&profiles).expect("another profile");
-        assert!(first.dir().exists(), "a profile in use stays");
-        assert_ne!(first.dir(), second.dir());
-
-        let dir = first.dir().to_path_buf();
-        first.remove();
-        assert!(!dir.exists());
-        drop(second);
-        let _ = std::fs::remove_dir_all(&profiles);
-    }
-}

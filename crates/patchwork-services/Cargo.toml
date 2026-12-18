@@ -64,9 +64,6 @@ zbus = { workspace = true, default-features = true }
 # Wayland compositors that offer data control serve the clipboard without the window in focus.
 arboard = { workspace = true, features = ["wayland-data-control"] }
 
-[dev-dependencies]
-tempfile.workspace = true
-
 [features]
 default = ["keychain"]
 keychain = ["patchwork-runtime/keychain"]

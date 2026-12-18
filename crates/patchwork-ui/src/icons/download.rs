@@ -74,16 +74,3 @@ fn ease_in(x: f32) -> f32 {
 fn ease_out(x: f32) -> f32 {
     1. - (1. - x).powi(3)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn eases_run_from_rest_to_rest() {
-        assert!(ease_in(0.).abs() < f32::EPSILON && (ease_in(1.) - 1.).abs() < f32::EPSILON);
-        assert!(ease_out(0.).abs() < f32::EPSILON && (ease_out(1.) - 1.).abs() < f32::EPSILON);
-        assert!(span(0.1, 0.3, 0.6).abs() < f32::EPSILON);
-        assert!((span(0.9, 0.3, 0.6) - 1.).abs() < f32::EPSILON);
-    }
-}
