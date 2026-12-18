@@ -1,6 +1,6 @@
 //! The Permissions pane.
 
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use super::rows::add_rule_row;
 use super::rows::rule_row;
 use super::rules::EFFECTS;

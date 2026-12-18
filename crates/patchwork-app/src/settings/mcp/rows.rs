@@ -1,7 +1,7 @@
 //! A server's row, with its client's logo.
 
 use patchwork_ui::logos::agent_logo;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
 use patchwork_domain::provider::AgentKind;

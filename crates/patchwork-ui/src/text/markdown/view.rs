@@ -1,13 +1,13 @@
-//! A Markdown text drawn by gpui-kit's text view, in Patchwork's look.
+//! A Markdown text drawn by quilt-base's text view, in Patchwork's look.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use gpui::base::text::{
+use quilt_base::text::{
     CodeBlock, InlineElement, InlineRenderContext, Link, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin, SelectionFormat, TextView, TextViewStyle, markdown_ast,
 };
-use gpui::component::{Sizable as _};
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use crate::Clipboard;
 use gpui::{
@@ -23,7 +23,7 @@ use crate::icons::{IconName, icon};
 use crate::text::links::{chat_link, clickable, open_link};
 use crate::text::selection::{Owner, claim};
 
-/// Markdown drawn by the kit's text view: selectable, its code highlighted, its links opening
+/// Markdown drawn by quilt-base's text view: selectable, its code highlighted, its links opening
 /// files in the file panel and addresses in the browser.
 ///
 /// The text's state is kept under its key, which find in chat searches and marks. Text takes the
@@ -146,7 +146,7 @@ fn kept_link(link: &Link) -> Option<Link> {
     clickable(&link.url).then(|| link.clone())
 }
 
-/// The kit's text style in Patchwork's look, its text in `color`.
+/// quilt-base's text style in Patchwork's look, its text in `color`.
 fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
     TextViewStyle::default()
         .with_foreground(color)
@@ -222,7 +222,7 @@ pub fn code_label(lang: Option<&str>) -> SharedString {
 }
 
 /// The blocks Patchwork draws itself: an `svg` block as its drawing, a tree such as a folder
-/// layout as gpui-kit's tree, a `choices` block as nothing (the choices show above the composer),
+/// layout as quilt-base's tree, a `choices` block as nothing (the choices show above the composer),
 /// the marker after a prose link to a file as its download icon, and in a user message each chip as a [`Chip`]. Made once, so a text is not parsed again every
 /// frame.
 struct Extensions {

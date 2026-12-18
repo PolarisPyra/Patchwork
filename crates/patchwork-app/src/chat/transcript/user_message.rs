@@ -21,9 +21,8 @@ use patchwork_ui::text::markdown::{plain_with_chips, user_markdown};
 use crate::chat::composer::sigil_menu::chats::context_name;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_ui, fs_md, fs_xs, radius, radius_sm, Theme};
-use gpui::component::bubble::{Bubble, BubbleContent, BubbleVariant};
-use gpui::component::message::MessageAlignment;
-use gpui::component::Sizable as _;
+
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::format_clock;
 use patchwork_ui::icons::icon;
@@ -296,25 +295,16 @@ fn cut_text(m: &Message, expanded: bool) -> String {
 /// shrink to its wrapped lines, which leaves it a fraction narrower than its widest line: that
 /// line then wraps once more, below the bubble's bottom, and is cut off.
 fn bubble((bg, fg): (Hsla, Hsla), text: impl IntoElement) -> Div {
-    div().w_full().flex().child(
-        Bubble::new()
-            .alignment(MessageAlignment::End)
-            .with_variant(BubbleVariant::Muted)
-            // At most the column's width, so a wide code block or table in the message scrolls
-            // inside the bubble instead of pushing it past the transcript's left edge. The kit
-            // stops at 80% of the row, but the column is already the message's width.
+    div().w_full().flex().justify_end().child(
+        div()
             .max_w_full()
-            .content(
-                BubbleContent::new()
-                    .rounded(px(16.))
-                    .border_0()
-                    .bg(bg)
-                    .text_color(fg)
-                    .px_4()
-                    .py_2p5()
-                    .text_size(px(fs_md()))
-                    .line_height(relative(1.55)),
-            )
+            .rounded(px(16.))
+            .bg(bg)
+            .text_color(fg)
+            .px_4()
+            .py_2p5()
+            .text_size(px(fs_md()))
+            .line_height(relative(1.55))
             .child(text),
     )
 }

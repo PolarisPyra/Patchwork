@@ -2,9 +2,8 @@
 //! which stays undimmed behind it to show each pick. Escape or a press outside closes it.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
-use gpui::base::Dialog;
-use gpui::component::ThemeStyled as _;
+use quilt::Sizable as _;
+use quilt::overlay::Modal;
 use gpui::{Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::background_picker::BackgroundPicker;
@@ -56,7 +55,7 @@ impl Render for BackgroundDialog {
         let t = *theme(cx);
         let viewport = window.viewport_size();
         let this = cx.entity().downgrade();
-        Dialog::new(cx)
+        Modal::new(cx)
             .focus_handle(self.focus.clone())
             .accessibility_label(format!("Background of {}", self.title))
             // Undimmed, so each pick shows on the chat behind.
@@ -69,7 +68,7 @@ impl Render for BackgroundDialog {
                 div()
                     .id("background-dialog")
                     .occlude()
-                    .popover_style(cx)
+                    .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
                     .rounded(px(radius_lg()))
                     .bg(t.bg_elevated)
                     .text_color(t.text)

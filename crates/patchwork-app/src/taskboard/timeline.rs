@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike as _, Local, TimeZone as _};
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use gpui::{AnyElement, App, Role, SharedString, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::board::{PERSON, Status};

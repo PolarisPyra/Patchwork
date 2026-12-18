@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use gpui::{
     AnyElement, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
     ScrollEvent, Window, canvas, div, prelude::*, px,
@@ -243,7 +243,7 @@ impl Dock {
             )
             .child(measure)
             .children(screen)
-            // gpui-kit's scrollbar, over the screen's right edge while lines are kept above it.
+            // Quilt's scrollbar, over the screen's right edge while lines are kept above it.
             .vertical_scrollbar(&self.term_scroll)
             .children(waiting)
             .into_any_element()

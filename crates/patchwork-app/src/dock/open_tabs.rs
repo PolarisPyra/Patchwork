@@ -35,6 +35,7 @@ pub struct Dock {
     pub tab: DockTab,
     /// Whether the window shows the panel now.
     pub visible: bool,
+    pub zoomed: bool,
     pub(crate) can_reply: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) term_focus: FocusHandle,
@@ -114,6 +115,7 @@ impl Dock {
             core,
             tab: DockTab::Terminal,
             visible: false,
+            zoomed: false,
             can_reply: false,
             focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
@@ -219,6 +221,7 @@ impl Dock {
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
+        self.zoomed = false;
         // Focus asked for while the shell starts is dropped with the panel, so it does not take
         // the keys from the composer later.
         self.focus_terminal = false;

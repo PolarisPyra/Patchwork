@@ -17,13 +17,7 @@ pub use icon::{icon, icon_by_name};
 pub use quilt::{Icon, mono_svg};
 pub use quilt::Spinner;
 
-/// gpui-component's menus and controls take the icon by name: `.icon(IconName::X)`.
-impl gpui::component::IconNamed for IconName {
-    fn path(self) -> gpui::SharedString {
-        self.asset_path().into()
-    }
-}
-
+/// Quilt's menus and controls take the icon by name: `.icon(IconName::X)`.
 use std::borrow::Cow;
 
 include!(concat!(env!("OUT_DIR"), "/icon_data.rs"));

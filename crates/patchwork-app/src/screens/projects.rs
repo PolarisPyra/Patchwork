@@ -1,7 +1,7 @@
 //! The open project: its git state, revealing a chat in the task tree, and adding projects from
 //! a folder picked or dropped.
 
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use std::path::PathBuf;
@@ -207,13 +207,12 @@ impl Workspace {
         let return_focus = window.focused(cx);
         let core = Arc::clone(&self.core);
         let dialog = cx.new(|cx| AddProject::new(core, host, window, cx));
-        // Whether the kit dialog holding it is still open, so closing from inside closes it too.
+        // Whether the dialog holding it is still open, so closing from inside closes it too.
         let kit_open = Rc::new(std::cell::Cell::new(true));
         let (card, closed_by_kit) = (dialog.clone(), Rc::clone(&kit_open));
         window.open_dialog(cx, move |d, _, _| {
             let (card, closed_by_kit) = (card.clone(), Rc::clone(&closed_by_kit));
-            d.close_button(false)
-                .title(patchwork_ui::dialog_title("Add a project"))
+            d.title(patchwork_ui::dialog_title("Add a project"))
                 .w(px(560.))
                 .child(card.clone())
                 .on_close(move |_, _, cx| {

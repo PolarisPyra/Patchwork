@@ -162,7 +162,7 @@ pub struct Composer {
     pub(super) roles_project: Option<String>,
     /// The open chip's menu, and the shape of the rows it was built with, so it is built again
     /// when they change, as when the models or agents are listed.
-    pub(super) context_menu: Option<(Entity<gpui::component::menu::PopupMenu>, String)>,
+    pub(super) context_menu: Option<(Entity<quilt::menu::PopupMenu>, String)>,
     /// Whether the next send while a turn runs queues rather than steers, when picked from the
     /// send menu. Each send, and each turn starting or ending, puts it back to the default.
     pub(super) queue_next: Option<bool>,

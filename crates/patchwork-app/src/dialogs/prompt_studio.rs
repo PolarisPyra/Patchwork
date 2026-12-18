@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::dialog::DialogFooter;
-use gpui::component::input::{Input, InputEvent, InputState};
+use quilt::overlay::DialogFooter;
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use gpui::{
     App, Entity, FontWeight, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
@@ -20,7 +20,7 @@ struct PromptStudioView {
     workspace: WeakEntity<Workspace>,
     project_name: String,
     selected: usize,
-    fields: Vec<(String, Entity<InputState>)>,
+    fields: Vec<(String, Entity<TextArea>)>,
     subs: Vec<Subscription>,
 }
 
@@ -61,7 +61,7 @@ impl PromptStudioView {
             };
             let placeholder = format!("Value for {key}");
             let input = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder(placeholder);
+                let mut state = TextArea::input(cx).placeholder(placeholder);
                 if !initial.is_empty() {
                     state.set_value(initial, window, cx);
                 }
@@ -207,7 +207,6 @@ pub(crate) fn open_prompt_studio(
     let view = cx.new(|cx| PromptStudioView::new(workspace, project_name, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
-            .close_button(false)
             .title(patchwork_ui::dialog_title("Prompt templates"))
             .w(px(DIALOG_W))
             .child(view.clone())

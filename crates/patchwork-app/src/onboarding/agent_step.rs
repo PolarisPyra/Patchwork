@@ -2,8 +2,8 @@
 //! connect, and which one new tasks start with.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_ui::logos::{agent_label, agent_logo};
 use std::sync::Arc;

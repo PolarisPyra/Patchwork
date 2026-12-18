@@ -2,7 +2,7 @@
 //! of each pane that generates them.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*};
@@ -10,8 +10,8 @@ use patchwork_client::local::core::chats::AgentPick;
 
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{choice, menu_of, submenu, token_row};
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::menu::PopupMenuItem;
+use quilt::menu::DropdownMenu as _;
+use quilt::menu::PopupMenuItem;
 use patchwork_ui::icons::IconName;
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_ui::Theme;

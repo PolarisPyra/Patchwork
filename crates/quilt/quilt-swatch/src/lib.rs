@@ -4,11 +4,14 @@
 //! Nothing here draws a component; `quilt` builds its components from these.
 
 mod in_scheme;
+mod oklab;
 mod palette;
 mod sizes;
 
 #[doc(inline)]
 pub use in_scheme::{InSchemeElement, in_scheme};
+#[doc(inline)]
+pub use oklab::mix_oklab;
 #[doc(inline)]
 pub use palette::{InScheme, Theme, applied, apply, border_focus, follow, glass_over, ink_over, theme};
 #[doc(inline)]

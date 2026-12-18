@@ -6,7 +6,7 @@ use patchwork_client::local::core::Core;
 use patchwork_client::local::core::projects::Project;
 use patchwork_services::platform::files::browse::{self, DirEntry, DirListing, Machine};
 use patchwork_services::platform::ssh;
-use gpui::component::input::{InputEvent, InputState};
+use patchwork_ui::editor::{InputEvent, TextArea};
 
 /// The dialog closed: with the project it added, or with none.
 #[derive(Debug)]
@@ -23,7 +23,7 @@ pub struct AddProject {
     /// The SSH host whose folders are shown, or none for this computer's.
     pub(super) host: Option<String>,
     pub(super) listing: Option<DirListing>,
-    pub(super) field: Entity<InputState>,
+    pub(super) field: Entity<TextArea>,
     /// Text the field takes on its next draw, set where no window is at hand.
     pub(super) next_text: Option<String>,
     /// The field's text before its last change: deleting the separator after the folder shown
@@ -117,7 +117,7 @@ impl AddProject {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = cx.new(|cx| InputState::new(window, cx));
+        let field = cx.new(TextArea::input);
         let typed = cx.subscribe_in(&field, window, |this, field, event: &InputEvent, _, cx| {
             match event {
                 InputEvent::Change => this.typed(field.read(cx).value().to_string(), cx),
@@ -126,7 +126,6 @@ impl AddProject {
                     secondary: true, ..
                 } => this.add(cx),
                 InputEvent::PressEnter { .. } => this.enter(cx),
-                _ => {}
             }
         });
         let focus = cx.focus_handle();

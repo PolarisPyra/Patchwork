@@ -1,6 +1,6 @@
 //! A shell this window shows: starting it, feeding its frames, sizing it and closing it.
 
-use gpui::component::menu::PopupMenuItem;
+use quilt::menu::PopupMenuItem;
 use std::sync::Arc;
 use std::time::Duration;
 

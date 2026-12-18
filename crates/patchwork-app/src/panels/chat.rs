@@ -1,24 +1,22 @@
-//! The chat's panel: gpui-kit's dock area with the chat in its center, the details in its right
+//! The chat's panel: Quilt split panes with the chat in its center, the details in its right
 //! dock and the terminals and logs in its bottom dock.
 
-use gpui::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui::{
-    AnyView, App, Div, EventEmitter, FocusHandle, Focusable, Stateful, StyleRefinement, Window,
-    div, prelude::*,
+    AnyView, App, Div, FocusHandle, Focusable, Stateful, StyleRefinement, Window, div, prelude::*,
 };
 
 use crate::window::Workspace;
 
 impl Workspace {
     /// The dock area holding the open chat, its details and the dock under it.
-    pub(super) fn chat_panel(&self) -> Stateful<Div> {
+    pub(super) fn chat_panel(&self, cx: &Context<Self>) -> Stateful<Div> {
         div()
             .id("panels.chat")
             .flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.chat_dock.area.clone())
+            .child(self.chat_dock.layout(&self.dock, cx))
     }
 }
 
@@ -53,8 +51,6 @@ impl ChatPanel {
     }
 }
 
-impl EventEmitter<PanelEvent> for ChatPanel {}
-
 impl Focusable for ChatPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -64,33 +60,5 @@ impl Focusable for ChatPanel {
 impl Render for ChatPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chat_layers(self.backdrop.clone(), self.chat.clone())
-    }
-}
-
-impl BasePanel for ChatPanel {
-    fn panel_name(&self) -> &'static str {
-        "patchwork.chat"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
-impl Panel for ChatPanel {
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn title_bar(&self, _: &App) -> bool {
-        false
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
     }
 }

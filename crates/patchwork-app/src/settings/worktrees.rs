@@ -5,7 +5,7 @@
 use quilt::button::ButtonVariants as _;
 use patchwork_services::core::worktree::CleanupCandidate;
 use patchwork_ui::switch;
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Div, Role, Stateful, Window, div, prelude::*, px};

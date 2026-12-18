@@ -3,9 +3,8 @@
 
 use quilt::button::ButtonCustomVariant;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
-use gpui::component::list::ListItem;
-use gpui::component::skeleton::Skeleton;
+use quilt::Sizable as _;
+use quilt::Skeleton;
 use std::rc::Rc;
 
 use gpui::{AnyElement, FontWeight, Role, SharedString, Stateful, div, prelude::*, px};
@@ -284,17 +283,22 @@ impl Canvas {
             let on = shown == Some(revision.hash.as_str());
             let date = format_date(revision.time);
             let open = revision.clone();
-            ListItem::new(SharedString::from(format!("revision-{}", revision.hash)))
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .id(SharedString::from(format!("revision-{}", revision.hash)))
                 .role(Role::ListItem)
                 .cursor_pointer()
-                .accessibility_label(format!(
+                .aria_label(format!(
                     "{}, {} by {}, {date}",
                     revision.subject,
                     short(&revision.hash),
                     revision.author
                 ))
                 .aria_selected(on)
-                .selected(on)
+                .when(on, |row| row.bg(t.bg_selected))
+                .when(!on, |row| row.hover(move |s| s.bg(hover)))
                 .tab_index(0)
                 .py_1p5()
                 .px_2p5()

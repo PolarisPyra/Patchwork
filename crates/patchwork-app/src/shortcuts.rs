@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use gpui::{Focusable as _, Window, prelude::*, px};
 use patchwork_services::core::permissions::PermissionScope;
 use crate::search::{Action, Palette, Picked};
@@ -46,7 +46,6 @@ impl Workspace {
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
                 // Escape with nothing typed, or a press outside: naming a layout goes back to
@@ -115,7 +114,6 @@ impl Workspace {
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
                 .on_close(move |_, _, cx| {
@@ -198,7 +196,6 @@ impl Workspace {
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
                 .on_close(move |_, _, cx| {
@@ -275,7 +272,6 @@ impl Workspace {
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
                 .on_close(move |_, _, cx| {
@@ -351,7 +347,6 @@ impl Workspace {
                 .p_0()
                 .overflow_hidden()
                 .margin_top(margin_top)
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
                 .on_close(move |_, _, cx| {
@@ -590,7 +585,6 @@ impl Workspace {
             d.w(px(680.))
                 .p_0()
                 .overflow_hidden()
-                .close_button(false)
                 .bg(theme(cx).bg_elevated)
                 .child(body.clone())
         });

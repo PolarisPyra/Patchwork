@@ -1,7 +1,7 @@
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::dialog::Dialog;
-use gpui::component::input::{Input, InputEvent, InputState};
+use quilt::overlay::Dialog;
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use gpui::{Entity, FontWeight, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px};
 use patchwork_domain::workflows::{BUILTIN_WORKFLOWS, WorkflowTemplate, render_workflow};
 use patchwork_ui::{fs_sm, fs_xs, radius, theme};
@@ -10,16 +10,15 @@ use crate::window::Workspace;
 
 struct WorkflowPicker {
     selected: usize,
-    objective: Entity<InputState>,
+    objective: Entity<TextArea>,
     workspace: WeakEntity<Workspace>,
     _sub: Subscription,
 }
 
 impl WorkflowPicker {
     fn new(workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let objective = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Describe the task objective (optional)")
-        });
+        let objective =
+            cx.new(|cx| TextArea::input(cx).placeholder("Describe the task objective (optional)"));
         let sub = cx.subscribe_in(
             &objective,
             window,
@@ -212,7 +211,6 @@ pub(crate) fn open_workflows(
     let view = cx.new(|cx| WorkflowPicker::new(workspace, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         dialog
-            .close_button(false)
             .title(patchwork_ui::dialog_title("Workflow templates"))
             .w(px(640.))
             .child(view.clone())

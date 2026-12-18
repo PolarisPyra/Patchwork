@@ -1,48 +1,27 @@
-//! The diff drawn with gpui-kit's viewer: its notes as the viewer's annotations, and each
+//! The diff drawn with a virtual list: its notes as the viewer's annotations, and each
 //! change's actions in a menu on the change's first line.
 
 use super::parse::{Kind, Parsed, Row};
 use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::diff::{
-    Diff, DiffAnnotation, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition, DiffSide,
-    DiffSpanHighlight,
-};
-use gpui::component::input::Textarea;
-use gpui::component::ActiveTheme as _;
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use super::view::{Line, cell, DiffMode};
+use patchwork_ui::editor::Textarea;
+use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use std::rc::Rc;
 
 use crate::canvas::Canvas;
 use gpui::{
-    AnyElement, App, ElementId, Focusable, FontWeight, Role, SharedString, WeakEntity, Window, div,
+    AnyElement, App, Focusable, FontWeight, Role, SharedString, WeakEntity, Window, div,
     prelude::*, px, relative,
 };
 use patchwork_client::local::core::source_control::HunkAction;
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, border_focus, font_ui, fs_sm, radius_sm, theme};
 
-/// What an annotation on the diff holds.
-#[derive(Clone)]
-enum Shown {
-    Note(ReviewNote),
-    Draft(String),
-}
-
-/// Where `row` is in the viewer: removed lines by their old number, the rest by their new one.
-fn position_of(path: &SharedString, row: &Row) -> Option<DiffLinePosition> {
-    let (side, line) = match row.kind {
-        Kind::Hunk => return None,
-        Kind::Del => (DiffSide::Original, row.old_no?),
-        Kind::Add | Kind::Ctx => (DiffSide::Modified, row.new_no?),
-    };
-    Some(DiffLinePosition::new(path.clone(), side, line as usize))
-}
-
 impl Canvas {
-    /// The diff of the open file in gpui-kit's viewer, which draws only the lines in view and
+    /// The diff of the open file in a virtual list, which draws only the lines in view and
     /// scrolls itself. Notes whose lines have left the diff show above it.
     pub(crate) fn diff_view(
         &mut self,
@@ -59,15 +38,6 @@ impl Canvas {
                 ))
                 .into_any_element();
         };
-        let Some(file) = self
-            .diff_state
-            .read(cx)
-            .files()
-            .first()
-            .map(|f| f.path().clone())
-        else {
-            return div().into_any_element();
-        };
         let rows = &parsed.rows;
         let notes = self.notes_on(path, cx);
         let orphans: Vec<AnyElement> = notes
@@ -76,116 +46,123 @@ impl Canvas {
             .map(|n| self.note_card(n, t, window, cx))
             .collect();
 
-        let mut shown: Vec<(ElementId, Shown)> = Vec::new();
-        let mut annotations = Vec::new();
-        for note in &notes {
-            let Some(pos) = rows
-                .iter()
-                .find(|r| anchored_at(note, r))
-                .and_then(|r| position_of(&file, r))
-            else {
-                continue;
-            };
-            let id = ElementId::from(SharedString::from(format!("note-{}", note.id)));
-            annotations.push(DiffAnnotation::line(id.clone(), pos));
-            shown.push((id, Shown::Note(note.clone())));
-        }
-        if let Some(draft) = &self.draft
-            && let Some(pos) = rows.get(draft.row).and_then(|r| position_of(&file, r))
-        {
-            let id = ElementId::from(SharedString::from("note-draft"));
-            annotations.push(DiffAnnotation::line(id.clone(), pos));
-            shown.push((id, Shown::Draft(draft.place.clone())));
-        }
-        let shown = Rc::new(shown);
-
-        // A commit's changes, or a branch's, are read, not staged, discarded or sent back for
-        // review.
+        let query = self.diff_find.read(cx).value().trim().to_owned();
+        let count = if query.is_empty() {
+            0
+        } else {
+            rows.iter()
+                .map(|r| super::toolbar::find_in(&r.text, &query).len())
+                .sum()
+        };
+        let toolbar = self.diff_toolbar(count, t, cx);
         let notable = self.revision.is_none() && self.since.is_none();
-        let canvas = cx.entity().downgrade();
-        // The find field's text, marked wherever it is in the diff's lines.
-        let query = self.diff_find.read(cx).value().trim().to_string();
-        let found: Vec<DiffSpanHighlight> = rows
-            .iter()
-            .filter_map(|r| Some((position_of(&file, r)?, r)))
-            .flat_map(|(pos, r)| {
-                super::toolbar::find_in(&r.text, &query)
-                    .into_iter()
-                    .map(move |span| DiffSpanHighlight::new(pos.clone(), span))
-            })
-            .collect();
-        let toolbar = self.diff_toolbar(found.len(), t, cx);
-        let mut viewer = Diff::new(&self.diff_state)
-            .soft_wrap(self.diff_wrap)
-            .hover_highlight(if self.diff_hover {
-                DiffHoverHighlight::Both
-            } else {
-                DiffHoverHighlight::None
-            })
-            .span_highlights(found)
-            .annotations(annotations)
-            .render_annotation({
-                let canvas = canvas.clone();
-                move |annotation, window, cx| {
-                    let Some((_, what)) = shown.iter().find(|(id, _)| id == annotation.id()) else {
-                        return div().into_any_element();
-                    };
-                    let what = what.clone();
-                    canvas
-                        .update(cx, |this, cx| {
-                            let t = *theme(cx);
-                            match &what {
-                                Shown::Note(note) => this.note_card(note, &t, window, cx),
-                                Shown::Draft(place) => {
-                                    this.note_editor(place, false, &t, window, cx)
-                                }
+        let viewer = gpui::list(
+            self.diff_state.list.clone(),
+            cx.processor(move |this, i: usize, window, cx| {
+                let state = &this.diff_state;
+                let Some(&line) = state.lines.get(i) else {
+                    return div().into_any_element();
+                };
+                let rows = &parsed.rows;
+                let t = *theme(cx);
+                let mut group = quilt::v_flex().w_full();
+                let mut cells = quilt::h_flex().items_start().w_full();
+                let mut anchors = Vec::new();
+                match line {
+                    Line::Fold(count) => {
+                        return patchwork_ui::button(("expand", i))
+                            .ghost()
+                            .label(format!("Show {count} unchanged lines"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_state.context = None;
+                                this.diff_state.rebuild();
+                                cx.notify();
+                            }))
+                            .into_any_element();
+                    }
+                    Line::Single(index, peer) => {
+                        let row = &rows[index];
+                        if row.kind == Kind::Hunk && notable {
+                            let h = row.hunk;
+                            cells = cells.child(hunk_menu(
+                                format!("Change {}", h + 1).into(),
+                                h,
+                                this.busy,
+                                this.staged.get(h).copied().unwrap_or(false),
+                                Rc::clone(&parsed),
+                                cx.weak_entity(),
+                            ));
+                        }
+                        let draw = || {
+                            cell(
+                                row,
+                                peer.map(|j| &rows[j]),
+                                state,
+                                &query,
+                                this.diff_wrap,
+                                &t,
+                            )
+                        };
+                        cells = cells.child(draw());
+                        if state.mode == DiffMode::Split && row.kind == Kind::Ctx {
+                            let mut old = div().flex_1().min_w_0().flex();
+                            old = old.child(cell(
+                                &Row {
+                                    new_no: row.old_no,
+                                    ..row.clone()
+                                },
+                                None,
+                                state,
+                                &query,
+                                this.diff_wrap,
+                                &t,
+                            ));
+                            cells = quilt::h_flex()
+                                .items_start()
+                                .w_full()
+                                .child(old)
+                                .child(draw());
+                        }
+                        anchors.push(index);
+                    }
+                    Line::Pair(left, right) => {
+                        for (index, peer) in [(left, right), (right, left)] {
+                            if let Some(index) = index {
+                                anchors.push(index);
+                                cells = cells.child(cell(
+                                    &rows[index],
+                                    peer.map(|j| &rows[j]),
+                                    state,
+                                    &query,
+                                    this.diff_wrap,
+                                    &t,
+                                ));
+                            } else {
+                                cells = cells.child(div().flex_1());
                             }
-                        })
-                        .unwrap_or_else(|_| div().into_any_element())
+                        }
+                    }
                 }
-            });
-        if notable {
-            let markers: Vec<DiffGutterMarker> = parsed
-                .hunks
-                .iter()
-                .enumerate()
-                .filter_map(|(h, _)| {
-                    let first = rows.iter().find(|r| r.hunk == h && r.kind != Kind::Hunk)?;
-                    let pos = position_of(&file, first)?;
-                    Some(
-                        DiffGutterMarker::new(SharedString::from(format!("hunk-{h}")), pos)
-                            .with_label(format!("Change {}", h + 1)),
-                    )
-                })
-                .collect();
-            let marker_parsed = Rc::clone(&parsed);
-            viewer = viewer
-                .gutter_markers(markers)
-                .render_gutter_marker(move |marker, _, cx| {
-                    let hunk = marker
-                        .id()
-                        .to_string()
-                        .rsplit('-')
-                        .next()
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    let (busy, staged) = canvas
-                        .read_with(cx, |this, _| {
-                            (this.busy, this.staged.get(hunk).copied().unwrap_or(false))
-                        })
-                        .unwrap_or((true, false));
-                    hunk_menu(
-                        marker.label().clone(),
-                        hunk,
-                        busy,
-                        staged,
-                        Rc::clone(&marker_parsed),
-                        canvas.clone(),
-                    )
-                });
-        }
-        // As gpui-kit's example lays it out: the bar, then the bordered viewer with the file's
-        // header, filling the rest.
+                group = group.child(
+                    div()
+                        .id(("diff-line", i))
+                        .when(this.diff_hover, |el| el.hover(move |el| el.opacity(0.82)))
+                        .child(cells),
+                );
+                for index in anchors {
+                    for note in notes.iter().filter(|note| anchored_at(note, &rows[index])) {
+                        group = group.child(this.note_card(note, &t, window, cx));
+                    }
+                    if let Some(draft) = &this.draft
+                        && draft.row == index
+                    {
+                        group = group.child(this.note_editor(&draft.place, false, &t, window, cx));
+                    }
+                }
+                group.into_any_element()
+            }),
+        )
+        .size_full();
         div()
             .size_full()
             .flex()
@@ -375,7 +352,9 @@ impl Canvas {
                 .separator()
                 .item(
                     PopupMenuItem::element(|_, cx| {
-                        div().text_color(cx.theme().danger).child("Delete note")
+                        div()
+                            .text_color(patchwork_ui::theme(cx).danger)
+                            .child("Delete note")
                     })
                     .icon(IconName::Trash)
                     .on_click(move |_, window, cx| {

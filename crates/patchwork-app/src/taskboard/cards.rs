@@ -1,4 +1,4 @@
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{AnyElement, Hsla, div, prelude::*};
 use patchwork_domain::chats::Standing;
 use patchwork_ui::icons::{IconName, Spinner, icon};

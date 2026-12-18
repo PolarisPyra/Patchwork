@@ -1,4 +1,4 @@
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{Div, SharedString, div, prelude::*, px};
 use crate::icons::Spinner;
 

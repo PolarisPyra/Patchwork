@@ -2,20 +2,20 @@
 
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Selectable as _;
-use gpui::component::Sizable as _;
-use gpui::component::tag::Tag;
-use gpui::component::alert::{Alert, AlertVariant};
-use gpui::component::button::ButtonGroup;
-use gpui::component::empty::{
+use quilt::Disableable as _;
+use quilt::Selectable as _;
+use quilt::Sizable as _;
+use quilt::Tag;
+use quilt::{Alert, AlertVariant};
+
+use quilt::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use std::rc::Rc;
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, div, prelude::*, px,
 };
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use quilt::menu::{PopupMenu, PopupMenuItem};
 use crate::settings::SettingsDialog;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_md, fs_sm, fs_xs, radius, radius_sm, theme, Theme};
@@ -109,7 +109,7 @@ pub fn section_heading(text: impl Into<SharedString>, first: bool, t: &Theme) ->
         .child(text)
 }
 
-/// A small mark on the one row of a list that is picked, in the accent color: gpui-kit's [`Tag`].
+/// A small mark on the one row of a list that is picked, in the accent color: Quilt's [`Tag`].
 pub fn accent_tag(text: impl Into<SharedString>, t: &Theme) -> Tag {
     Tag::custom(t.bg_accent_soft, t.accent_text, t.bg_accent_soft)
         .flex_none()
@@ -152,7 +152,7 @@ pub fn search_box(field: Div) -> Div {
     div().flex().items_center().ml_auto().child(field.w_full())
 }
 
-/// What a list shows when nothing is in it: gpui-kit's [`Empty`] with the reason as its title.
+/// What a list shows when nothing is in it: Quilt's [`Empty`] with the reason as its title.
 pub fn empty(text: impl Into<SharedString>, t: &Theme) -> Div {
     empty_frame(plain_header(text, t), None)
 }
@@ -340,7 +340,7 @@ pub fn share_with_clis(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> 
     ))
 }
 
-/// Two to five choices side by side, as the theme picker: gpui-kit's [`ButtonGroup`], one
+/// Two to five choices side by side, as the theme picker: Quilt buttons, one
 /// selected at a time. A click runs `pick` with the choice's value.
 pub fn segmented<T: Copy + PartialEq + 'static>(
     id: &str,
@@ -353,28 +353,23 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 ) -> Stateful<Div> {
     let values: Vec<T> = options.iter().map(|(option, _)| *option).collect();
     let (fg, muted) = (t.text, t.text_muted);
-    let group = ButtonGroup::new(SharedString::from(format!("{id}-buttons")))
-        .outline()
-        .small()
-        // Every choice as wide as the widest (`auto-cols-fr`).
-        .grid()
-        .grid_cols_min_content(options.len() as u16)
-        .children(options.iter().enumerate().map(|(i, (option, text))| {
+    let group = quilt::button_group(
+        SharedString::from(format!("{id}-buttons")),
+        options.iter().enumerate().map(|(i, (option, text))| {
             let text: SharedString = text.clone().into();
             let checked = *option == value;
-            patchwork_ui::kit_button(SharedString::from(format!("{id}-{i}")))
+            patchwork_ui::button(SharedString::from(format!("{id}-{i}")))
                 .label(text.clone())
                 .accessibility_label(text)
                 .selected(checked)
                 .px_4()
                 .text_size(px(fs_sm()))
                 .text_color(if checked { fg } else { muted })
-        }))
-        .on_click(cx.listener(move |d, picked: &Vec<usize>, _, cx| {
-            if let Some(&value) = picked.first().and_then(|&i| values.get(i)) {
-                pick(d, value, cx);
-            }
-        }));
+        }),
+        cx.listener(move |d, &i: &usize, _, cx| pick(d, values[i], cx)),
+    )
+    .grid()
+    .grid_cols_min_content(options.len() as u16);
     div()
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::RadioGroup)
@@ -571,7 +566,7 @@ pub fn minutes_stepper(
         )
 }
 
-/// What failed, under the thing that failed: gpui-kit's error [`Alert`] (`role="alert"`).
+/// What failed, under the thing that failed: Quilt’s error [`Alert`] (`role="alert"`).
 pub fn alert(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
     tone_alert(id, text, AlertVariant::Error)
 }

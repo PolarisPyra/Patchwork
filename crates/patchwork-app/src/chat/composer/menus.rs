@@ -1,8 +1,8 @@
 //! The composer's menus (`AddContext`, `EffortPicker`, `CompactPicker`, `AccessPicker`,
 //! `AgentPicker`, `ProjectSelector`): what each offers. Each opens up from its button in
-//! gpui-kit's menu.
+//! Quilt’s menu.
 
-use gpui::component::kbd::Kbd;
+use quilt::Kbd;
 use gpui::{AnyElement, App, Keystroke, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::extensions::agents::Agent;
 use patchwork_domain::provider::AgentKind;

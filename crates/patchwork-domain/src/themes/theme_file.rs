@@ -141,7 +141,7 @@ pub struct Overrides {
     pub warning: Option<Color>,
     /// The user's message bubble.
     pub bubble: Option<Color>,
-    /// The code colors a file written before code was colored by gpui-kit's syntax theme may
+    /// The code colors a file written before code was colored by quilt-base's syntax theme may
     /// still hold. They are read past, so such a file still loads, and never written.
     #[doc(hidden)]
     #[serde(skip_serializing, deserialize_with = "read_past")]

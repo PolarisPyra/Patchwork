@@ -1,9 +1,9 @@
 //! Setup's last step: what was chosen, and where tasks run.
 
 use patchwork_ui::logos::agent_label;
-use gpui::component::Sizable as _;
-use gpui::component::description_list::{DescriptionItem, DescriptionList};
-use gpui::base::{Radio, RadioGroup};
+use quilt::Sizable as _;
+use quilt::{DescriptionItem, DescriptionList};
+use quilt::{Radio, RadioGroup};
 use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{ImportResult, Onboarding};

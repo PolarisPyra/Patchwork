@@ -1,4 +1,4 @@
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
 use patchwork_ui::icons::IconName;

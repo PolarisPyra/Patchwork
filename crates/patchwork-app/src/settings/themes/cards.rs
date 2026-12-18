@@ -2,7 +2,7 @@
 
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use std::rc::Rc;
 
 use gpui::{AnyElement, Div, FontWeight, Hsla, SharedString, WeakEntity, div, prelude::*, px, rgb};
@@ -14,8 +14,7 @@ use crate::settings::SettingsDialog;
 use crate::settings::controls::{RadioItem, RadioSet, radio};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_lg, fs_sm, Theme as Colors, radius, radius_sm, theme};
-use gpui::component::ActiveTheme as _;
-use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use quilt::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::icon;
 
 /// The color schemes that are not files, in the order their cards come: the id each has in
@@ -193,7 +192,11 @@ impl Tool {
         let (act, dialog) = (Rc::clone(&self.act), dialog.clone());
         let title = self.title;
         let item = if title == DELETE {
-            PopupMenuItem::element(move |_, cx| div().text_color(cx.theme().danger).child(title))
+            PopupMenuItem::element(move |_, cx| {
+                div()
+                    .text_color(patchwork_ui::theme(cx).danger)
+                    .child(title)
+            })
         } else {
             PopupMenuItem::new(title)
         };

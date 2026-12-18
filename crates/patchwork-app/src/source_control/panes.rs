@@ -1,15 +1,14 @@
 //! Source Control drawn: its panes, with the commit box and the changed files in them.
 
 use patchwork_client::AppState;
-use gpui::component::collapsible::Collapsible;
+use quilt::Collapsible;
 use std::rc::Rc;
 
-use gpui::base::ResizeHandleRenderer;
-use gpui::component::resizable::{ResizablePanelGroup, ResizableState, resizable_panel, v_resizable};
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::split::{Split, ResizableState, ResizeHandleRenderer};
+use quilt::ScrollableElement as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, KeyDownEvent, Pixels, Role,
-    SharedString, Stateful, Window, div, list, prelude::*, px,
+    AnyElement, App, Div, ElementId, Entity, FontWeight, Hsla, KeyDownEvent, Role, SharedString,
+    Stateful, Window, div, list, prelude::*, px,
 };
 use patchwork_domain::chats::AccessMode;
 use patchwork_client::local::core::source_control::{DiffSide, FileChange};
@@ -19,15 +18,15 @@ use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_md, fs_sm, radius_sm, Theme, theme};
 use patchwork_ui::icons::icon;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use quilt::Disableable as _;
+use quilt::menu::DropdownMenu as _;
+use quilt::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 
 use super::file_list::{Entry, Group};
 use super::header_menu::{REPO_MENU, repo_menu};
 use super::git_status::{ChangesView, GRAPH_HEIGHT, PANE_MIN};
 
-/// Changes over Graph, with the kit's divider between them.
+/// Changes over Graph, with a Quilt divider between them.
 ///
 /// Graph keeps the height it was dragged to when the view grows or shrinks, and Changes takes
 /// the rest. Neither is dragged under [`PANE_MIN`].
@@ -36,36 +35,26 @@ fn split(
     keys: ResizeHandleRenderer,
     changes: impl IntoElement,
     graph: impl IntoElement,
-) -> ResizablePanelGroup {
-    let range = px(PANE_MIN)..Pixels::MAX;
-    v_resizable("panes")
-        .with_state(state)
-        .with_handle_appearance(keys)
-        .child(
-            resizable_panel()
-                .size_range(range.clone())
-                .flex_col()
-                .child(changes.into_any_element()),
-        )
-        .child(
-            resizable_panel()
-                .size(px(GRAPH_HEIGHT))
-                .size_range(range)
-                .fixed()
-                .flex_col()
-                .child(graph.into_any_element()),
-        )
+) -> Split {
+    Split {
+        state: state.clone(),
+        leading: false,
+        axis: gpui::Axis::Vertical,
+        initial: px(GRAPH_HEIGHT),
+        limits: px(PANE_MIN)..gpui::Pixels::MAX,
+        flexible_min: px(PANE_MIN),
+        handle: keys,
+        fixed: Some(graph.into_any_element()),
+        flexible: changes.into_any_element(),
+    }
 }
 
 /// The divider with the keyboard's part over it: a splitter the arrow keys move.
 ///
-/// The kit's group gives its divider the pointer alone. What it draws there is the caller's,
-/// so the layer that takes focus and the keys is drawn with it, over the same band.
 fn splitter(state: &Entity<ResizableState>, focused: Hsla) -> ResizeHandleRenderer {
-    let draw = patchwork_ui::divider();
     let state = state.clone();
-    Rc::new(move |handle, window, cx| {
-        let line = draw(handle, window, cx)?;
+    Rc::new(move |handle, _window, cx| {
+        let line = patchwork_ui::divider(handle, state.read(cx).highlighted(), cx);
         let height = graph_height(state.read(cx));
         let state = state.clone();
         let keys = div()
@@ -365,7 +354,7 @@ impl Render for ChangesView {
             .when(has_project, |pane| {
                 pane.child(
                     div().px_2().py_1().flex_none().child(
-                        gpui::component::input::Input::new(&self.log_search)
+                        patchwork_ui::editor::Input::new(&self.log_search)
                             .cleanable(true)
                             .aria_label("Search commit messages or use author:name"),
                     ),
@@ -487,16 +476,13 @@ impl Render for ChangesView {
 
 /// The Graph's height in `state`, or the one it starts at until the panes are measured.
 fn graph_height(state: &ResizableState) -> f32 {
-    match state.sizes().get(1) {
-        Some(height) if state.container_size() > px(0.) => f32::from(*height),
-        _ => GRAPH_HEIGHT,
-    }
+    f32::from(state.extent(px(GRAPH_HEIGHT)))
 }
 
 /// Makes the Graph in `state` `step` taller, as far as the panes' least heights allow.
-fn nudge(state: &Entity<ResizableState>, step: f32, window: &mut Window, cx: &mut App) {
+fn nudge(state: &Entity<ResizableState>, step: f32, _window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
         let height = px(graph_height(state) + step);
-        state.resize_panel(1, height, window, cx);
+        state.resize(height, cx);
     });
 }

@@ -1,13 +1,13 @@
 //! A commit in the graph: what its menu offers, and its message and files under its row.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{GitCommit, RepoAction};
 
 use super::header_menu::{Ask, item};
 use super::git_status::ChangesView;
-use gpui::component::menu::PopupMenuItem;
+use quilt::menu::PopupMenuItem;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_sm, tabular_figures};
 

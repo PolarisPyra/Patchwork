@@ -1,11 +1,11 @@
 //! The notice that asks before resuming the replies the last session cut off.
 //!
-//! Shown when Settings says a launch asks first, as a gpui-kit notification in the window's
+//! Shown when Settings says a launch asks first, as a Quilt notification in the window's
 //! corner: Resume carries the replies on; its close button, or Escape in the window, leaves them.
 
 use std::rc::Rc;
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{App, Window};
 use patchwork_ui::Toast;

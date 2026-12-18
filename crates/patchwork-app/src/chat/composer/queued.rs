@@ -3,11 +3,11 @@
 //! Each message can be edited in place, steer the running turn, or be dropped. With no turn
 //! running the list also sends them on.
 
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
-use gpui::component::scroll::ScrollableElement as _;
+use patchwork_ui::editor::{InputEvent, Textarea, TextArea};
+use quilt::ScrollableElement as _;
 use gpui::{
     AnyElement, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window,
     div, prelude::*, px, rems,
@@ -33,7 +33,7 @@ pub(super) struct Queued {
 
 pub(super) struct QueueEdit {
     id: String,
-    field: Entity<TextareaState>,
+    field: Entity<TextArea>,
     _enter: Subscription,
     _hold: patchwork_client::local::core::orchestration::QueueHold,
 }
@@ -72,7 +72,7 @@ impl Composer {
             return;
         };
         let field = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            TextArea::multi_line(cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .default_value(text.to_string())
@@ -156,7 +156,7 @@ impl Composer {
 fn queued_body(
     queued: &[Queued],
     working: bool,
-    editing: Option<&(String, Entity<TextareaState>)>,
+    editing: Option<&(String, Entity<TextArea>)>,
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> impl IntoElement + use<> {
@@ -236,7 +236,7 @@ fn row(id: &str) -> gpui::Stateful<gpui::Div> {
 
 fn editing_row(
     m: &Queued,
-    field: &Entity<TextareaState>,
+    field: &Entity<TextArea>,
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> AnyElement {

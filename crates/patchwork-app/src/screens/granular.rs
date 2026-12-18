@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::{Focusable, Window, prelude::*};
 use patchwork_services::core::chats::NewChat;
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use crate::dialogs::granular::{First, GranularDialog, GranularEvent, GranularScope};
 
 use crate::window::Workspace;

@@ -6,9 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};

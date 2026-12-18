@@ -11,7 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-# Built on its own, as in its tests, it needs a GPUI backend; the app picks its own.
+# Built on its own, it needs a GPUI backend; the app picks its own.
 default = ["gpui/default"]
 
 [dependencies]

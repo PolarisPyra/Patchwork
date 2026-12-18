@@ -1,21 +1,33 @@
 //! Quilt's spinner: a faint ring with a quarter arc running around it.
 
-use std::f32::consts::TAU;
-use std::sync::OnceLock;
-use std::time::Instant;
+// Rust guideline compliant 2026-10-09
+
+use std::time::Duration;
 
 use crate::{Sizable, Size};
-use gpui::{App, Hsla, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px};
+use gpui::{App, Hsla, Role, TimedTransformation, Transformation, Window, div, prelude::*, px, svg};
 
-/// How long the arc takes to run once around the ring, in seconds.
-const LAP: f32 = 0.8;
+/// How long the arc takes to run once around the ring.
+///
+/// Fast enough to read as busy, slow enough that the arc stays a clear quarter at 60 Hz.
+const LAP: Duration = Duration::from_millis(800);
 
-/// A steady loading spinner, used like gpui-kit's own:
+/// The full ring, a 9-unit circle with a 3-unit stroke in a 24-unit box, drawn faint under the arc.
+const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#000" stroke-width="3"/></svg>"##;
+
+/// A quarter of the ring, from the top to the right, with round caps.
+const ARC: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3A9 9 0 0 1 21 12" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/></svg>"##;
+
+/// How strongly the ring under the arc shows, against the arc's full colour.
+const RING_OPACITY: f32 = 0.25;
+
+/// A steady loading spinner, used like gpui-component's own:
 /// `Spinner::new().with_size(px(12.)).color(t.text_muted)`.
 ///
-/// Every spinner's lap counts from the app's start, so all of them turn in step however late
-/// each appears. Nothing rotates, so the ring keeps its pixels. With reduced motion on, the arc
-/// stands still and asks for no frames.
+/// The arc turns in the window's scene as a timed transformation: it is painted once, and later
+/// frames move it without rendering the view again. Every spinner follows the app's shared
+/// animation clock, so all of them turn in step however late each appears. With reduced motion
+/// on, the arc stands still at the top right and asks for no frames.
 #[derive(Debug, IntoElement)]
 pub struct Spinner {
     size: Size,
@@ -64,78 +76,32 @@ fn side(size: Size) -> f32 {
     }
 }
 
-/// How far round the ring the arc starts, `elapsed` seconds after the app's start.
-fn lap_at(elapsed: f32) -> f32 {
-    (elapsed / LAP).fract()
-}
-
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        static START: OnceLock<Instant> = OnceLock::new();
-        let start = *START.get_or_init(Instant::now);
-        let size = side(self.size);
+        let side = px(side(self.size));
         let color = self.color.unwrap_or_else(|| window.text_style().color);
-        let ring = canvas(
-            |_, _, _| {},
-            move |bounds, (), window: &mut Window, cx: &mut App| {
-                let still = cx.reduce_motion();
-                if !still {
-                    window.request_animation_frame();
-                }
-                let scale = size / 24.;
-                let radius = 9. * scale;
-                let center = bounds.center();
-                let at = |turn: f32| {
-                    let angle = turn * TAU;
-                    point(
-                        center.x + px(radius * angle.cos()),
-                        center.y + px(radius * angle.sin()),
-                    )
-                };
-                let r = point(px(radius), px(radius));
-                let width = px(3. * scale);
-                let mut ring = PathBuilder::stroke(width);
-                ring.move_to(at(0.));
-                ring.arc_to(r, px(0.), false, true, at(0.5));
-                ring.arc_to(r, px(0.), false, true, at(0.));
-                if let Ok(path) = ring.build() {
-                    window.paint_path(path, color.opacity(0.25));
-                }
-                let from = if still {
-                    0.75
-                } else {
-                    lap_at(start.elapsed().as_secs_f32())
-                };
-                let to = from + 0.25;
-                let mut arc = PathBuilder::stroke(width);
-                arc.move_to(at(from));
-                arc.arc_to(r, px(0.), false, true, at(to));
-                if let Ok(path) = arc.build() {
-                    window.paint_path(path, color);
-                }
-                for end in [at(from), at(to)] {
-                    paint_cap(end, px(1.5 * scale), color, window);
-                }
-            },
-        )
-        .size(px(size))
-        .flex_none();
+        let ring = svg()
+            .data(RING)
+            .absolute()
+            .size(side)
+            .text_color(color.opacity(RING_OPACITY));
+        let arc = svg()
+            .data(ARC)
+            .absolute()
+            .size(side)
+            .text_color(color)
+            .with_timed_transformation(TimedTransformation::rotation(
+                LAP,
+                Transformation::default(),
+            ));
         div()
             .id("spinner")
             .role(Role::ProgressIndicator)
             .aria_label("Loading")
+            .relative()
             .flex_none()
+            .size(side)
             .child(ring)
-    }
-}
-
-/// A round cap of radius `r` at `c`, closing one end of the arc.
-fn paint_cap(c: Point<Pixels>, r: Pixels, color: Hsla, window: &mut Window) {
-    let mut cap = PathBuilder::fill();
-    cap.move_to(point(c.x + r, c.y));
-    cap.arc_to(point(r, r), px(0.), false, true, point(c.x - r, c.y));
-    cap.arc_to(point(r, r), px(0.), false, true, point(c.x + r, c.y));
-    if let Ok(path) = cap.build() {
-        window.paint_path(path, color);
+            .child(arc)
     }
 }

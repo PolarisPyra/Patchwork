@@ -1,14 +1,14 @@
-//! A tree in a reply, such as a folder layout drawn with `├──` and `└──`, drawn as gpui-kit's
+//! A tree in a reply, such as a folder layout drawn with `├──` and `└──`, drawn as Quilt's
 //! tree: folders open and close, and each row shows its icon.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::list::ListItem;
-use gpui::component::menu::PopupMenuItem;
-use gpui::component::tree::{TreeItem, TreeState, tree};
-use gpui::component::{Sizable as _, h_flex, v_flex};
+use quilt::tree::{TreeItem, TreeState, tree};
+use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
+use quilt::{h_flex, v_flex};
+use quilt::Sizable as _;
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
     Subscription, Window, div, prelude::*, px,
@@ -309,9 +309,12 @@ fn build_items(
                 },
             );
             let children = build_items(&node.children, &id, &path, expanded, rows);
-            TreeItem::new(id, node.name.clone())
-                .expanded(expanded)
-                .children(children)
+            TreeItem {
+                id,
+                label: node.name.clone().into(),
+                expanded,
+                children,
+            }
         })
         .collect()
 }
@@ -341,7 +344,7 @@ impl TreeView {
     fn new(block: &TreeBlock, key: usize, cx: &mut Context<'_, Self>) -> Self {
         let mut rows = HashMap::new();
         let items = build_items(&block.roots, "", "", true, &mut rows);
-        let state = cx.new(|cx| TreeState::new(cx).items(items));
+        let state = cx.new(|_| TreeState::new(items));
         let observe = cx.observe(&state, |_, _, cx| cx.notify());
         Self {
             key,
@@ -358,8 +361,10 @@ impl TreeView {
         let mut rows = HashMap::new();
         let items = build_items(&self.roots, "", "", expanded, &mut rows);
         self.rows = Arc::new(rows);
-        self.state
-            .update(cx, |state, cx| state.set_items(items, cx));
+        self.state.update(cx, |state, cx| {
+            *state = TreeState::new(items);
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -524,7 +529,7 @@ impl Render for TreeView {
         let menu_rows = Arc::clone(&self.rows);
         let source = self.source.clone();
         let guide_color = t.border.opacity(0.65);
-        let list = tree(&self.state, move |ix, entry, selected, _, _| {
+        let list = tree(&self.state, cx, move |ix, entry, selected| {
             let row = rows.get(&entry.item().id);
             let folder = row.is_some_and(|r| r.folder);
             let has_children = entry.is_folder();
@@ -577,12 +582,20 @@ impl Render for TreeView {
                         .text_color(t.text_subtle),
                     )
                 });
-            ListItem::new(ix)
+            let path = menu_rows
+                .get(&entry.item().id)
+                .map_or_else(|| entry.item().label.clone(), |r| r.path.clone());
+            let name = entry.item().label.clone();
+            let source = source.clone();
+            div()
+                .id(("branch", ix))
+                .when(selected, |el| el.bg(t.accent.opacity(0.16)))
+                .hover(move |el| el.bg(t.accent.opacity(0.24)))
                 .cursor_pointer()
                 .h(ROW_H)
                 .px_1p5()
                 .rounded(px(radius_sm()))
-                .accessibility_label(entry.item().label.clone())
+                .aria_label(entry.item().label.clone())
                 .child(
                     h_flex()
                         .size_full()
@@ -633,35 +646,36 @@ impl Render for TreeView {
                                 })),
                         ),
                 )
-        })
-        .context_menu(move |_, entry, menu, _, _| {
-            let path = menu_rows
-                .get(&entry.item().id)
-                .map_or_else(|| entry.item().label.clone(), |r| r.path.clone());
-            let name = entry.item().label.clone();
-            let tree_source = source.clone();
-            menu.item(
-                PopupMenuItem::new("Copy path")
-                    .icon(IconName::Copy)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Copy name")
-                    .icon(IconName::File)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(name.to_string()));
-                    }),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::new("Copy tree")
-                    .icon(IconName::Code)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(tree_source.to_string()));
-                    }),
-            )
+                .context_menu(move |menu, _, _| {
+                    let path = path.clone();
+                    let name = name.clone();
+                    let tree_source = source.clone();
+                    menu.item(
+                        PopupMenuItem::new("Copy path")
+                            .icon(IconName::Copy)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Copy name")
+                            .icon(IconName::File)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(name.to_string()));
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Copy tree")
+                            .icon(IconName::Code)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    tree_source.to_string(),
+                                ));
+                            }),
+                    )
+                })
+                .into_any_element()
         })
         .h(ROW_H * shown as f32);
         v_flex()
@@ -686,7 +700,7 @@ impl Render for TreeView {
     }
 }
 
-/// `block` drawn as gpui-kit's tree, with a button that copies its text.
+/// `block` drawn as Quilt's tree, with a button that copies its text.
 pub(crate) fn draw(block: &TreeBlock, key: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let view = window.use_keyed_state(ElementId::from(("tree-view", key)), cx, |_, cx| {
         TreeView::new(block, key, cx)

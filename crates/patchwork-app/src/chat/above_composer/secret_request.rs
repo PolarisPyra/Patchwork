@@ -6,7 +6,7 @@
 
 use crate::window::Workspace;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use gpui::{
 use patchwork_client::local::core::vault::requests::SecretStatus;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus};
 
-use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_sm, radius, radius_sm, Theme};
 
@@ -26,7 +26,7 @@ use patchwork_ui::icons::icon;
 #[derive(Default)]
 pub struct SecretState {
     /// Each field, with its events held for as long as the field shows.
-    fields: HashMap<String, (Entity<InputState>, Subscription)>,
+    fields: HashMap<String, (Entity<TextArea>, Subscription)>,
     busy: HashSet<String>,
     errors: HashMap<String, String>,
 }
@@ -50,7 +50,7 @@ fn waiting(a: &Approval) -> bool {
 
 impl Workspace {
     /// Gives each secret the open chat waits on a field, and drops the fields of the answered.
-    pub(crate) fn sync_secret_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_secret_fields(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let pending: Vec<(String, Option<String>)> = self
             .chat
             .iter()
@@ -70,7 +70,7 @@ impl Workspace {
                 continue;
             }
             let field = cx.new(|cx| {
-                InputState::new(window, cx)
+                TextArea::input(cx)
                     .masked(true)
                     .placeholder(placeholder.unwrap_or_default())
             });
@@ -83,7 +83,6 @@ impl Workspace {
                     }
                 }
                 InputEvent::Change => cx.notify(),
-                InputEvent::Focus | InputEvent::Blur => {}
             });
             self.secrets.fields.insert(id, (field, events));
         }

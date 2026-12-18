@@ -1,7 +1,7 @@
 //! The canvas's header and tabs.
 
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::{Selectable as _, Sizable as _};
+use quilt::{Selectable as _, Sizable as _};
 
 use gpui::{FontWeight, SharedString, div, prelude::*, px};
 use patchwork_ui::text::highlight::file_label;
@@ -30,7 +30,7 @@ impl Canvas {
         let path = self.path.as_ref()?;
         let index = files.iter().position(|file| &file.path == path)?;
         let button = |id: &'static str, icon, label: &'static str, target: usize| {
-            use gpui::component::Disableable as _;
+            use quilt::Disableable as _;
             let destination = files[target].path.clone();
             patchwork_ui::button(id)
                 .ghost()
@@ -309,7 +309,7 @@ impl Canvas {
             .when(active == CanvasTab::Markdown, |d| {
                 let unsaved = self.markdown_unsaved(cx);
                 d.child(div().ml_auto().child({
-                    use gpui::component::Disableable as _;
+                    use quilt::Disableable as _;
                     patchwork_ui::button("save-markdown")
                         .small()
                         .accessibility_label("Save")

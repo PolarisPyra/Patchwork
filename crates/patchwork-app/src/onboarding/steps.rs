@@ -8,7 +8,7 @@ use patchwork_domain::import::{ImportScan, ImportSource};
 use patchwork_domain::provider::{AgentKind, AgentStatus};
 use patchwork_client::local::core::settings::Settings;
 use patchwork_services::platform::files::browse;
-use gpui::component::input::{InputEvent, InputState};
+use patchwork_ui::editor::{InputEvent, TextArea};
 
 /// The agent CLIs setup offers, in the order it lists them (`CLI_KINDS`).
 pub(super) const AGENT_KINDS: [AgentKind; 4] = [
@@ -130,7 +130,7 @@ pub struct Onboarding {
     pub(super) tally: Option<(u32, usize)>,
     pub(super) imported: Option<ImportResult>,
     pub(super) creating: bool,
-    pub(super) name: gpui::Entity<InputState>,
+    pub(super) name: gpui::Entity<TextArea>,
     /// The window the setup is in, so the name field can be emptied once a project is made.
     pub(super) window: gpui::AnyWindowHandle,
     pub(super) busy: bool,
@@ -165,11 +165,10 @@ impl EventEmitter<OnboardingEvent> for Onboarding {}
 
 impl Onboarding {
     pub fn new(core: Arc<Core>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
+        let name = cx.new(|cx| TextArea::input(cx).placeholder("my-project"));
         let name_typed = cx.subscribe(&name, |this, _, e: &InputEvent, cx| match e {
             InputEvent::Change => cx.notify(),
             InputEvent::PressEnter { .. } => this.create_in(cx),
-            InputEvent::Focus | InputEvent::Blur => {}
         });
         let settings = core.settings();
         let heading = cx.focus_handle();

@@ -2,11 +2,11 @@
 //! menu to disconnect the agent session or close the card.
 
 use crate::window::Workspace;
-use gpui::component::collapsible::Collapsible;
-use gpui::component::Sizable as _;
+use quilt::Collapsible;
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::Spinner;
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use patchwork_ui::{Choice, fill_menu};
 use patchwork_ui::logos::agent_logo;
 use patchwork_services::platform::now_ms;
@@ -21,7 +21,6 @@ use patchwork_client::local::core::chats::{Role as MessageRole, StepStatus, Chat
 
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, radius_lg, Theme};
-use gpui::component::ThemeStyled as _;
 use patchwork_ui::text::{compact_elapsed, full_elapsed};
 use patchwork_ui::icons::icon;
 use crate::chat::window::{is_working};
@@ -171,7 +170,7 @@ fn details_card(
         .flex()
         .flex_col()
         .gap_1p5()
-        .popover_style(cx)
+        .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
         .rounded(px(radius()))
         .border_1()
         .border_color(t.border)
@@ -528,7 +527,7 @@ pub fn lineage_card(
         .aria_label("Lineage")
         .block_mouse_except_scroll()
         .w(px(280.))
-        .popover_style(cx)
+        .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
         .rounded(px(radius_lg()))
         .border_1()
         .border_color(t.border)

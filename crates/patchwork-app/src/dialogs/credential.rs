@@ -2,13 +2,13 @@
 //! dots, or a yes or no, and hands the answer to the git command waiting on it. Escape declines.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use std::collections::VecDeque;
 
 use gpui::{Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{CredentialKind, CredentialRequest};
 
-use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::{font_mono, fs_md, theme};
 
 /// How wide the dialog is.
@@ -17,7 +17,7 @@ const WIDTH: f32 = 420.;
 /// The question shown, with the field its answer is typed in.
 struct Asked {
     request: CredentialRequest,
-    field: Entity<InputState>,
+    field: Entity<TextArea>,
     focus: FocusHandle,
     /// Enter and changes in the field.
     _typed: Subscription,
@@ -32,7 +32,7 @@ pub struct Answered;
 pub struct CredentialDialog {
     asked: Option<Asked>,
     waiting: VecDeque<CredentialRequest>,
-    /// Whether the kit dialog that shows the questions is open.
+    /// Whether the dialog that shows the questions is open.
     shown: bool,
 }
 
@@ -61,7 +61,7 @@ impl CredentialDialog {
             return self.waiting.push_back(request);
         }
         let secret = request.kind == CredentialKind::Secret;
-        let field = cx.new(|cx| InputState::new(window, cx).masked(secret));
+        let field = cx.new(|cx| TextArea::input(cx).masked(secret));
         let typed =
             cx.subscribe_in(
                 &field,
@@ -72,7 +72,6 @@ impl CredentialDialog {
                         this.answer(Some(value), window, cx);
                     }
                     InputEvent::Change => cx.notify(),
-                    InputEvent::Focus | InputEvent::Blur => {}
                 },
             );
         if !self.shown {
@@ -86,7 +85,6 @@ impl CredentialDialog {
                     .is_some_and(|a| a.request.kind == CredentialKind::Confirm);
                 let closed = this.clone();
                 dialog
-                    .close_button(false)
                     .title(patchwork_ui::dialog_title(if confirm {
                         "Trust this host?"
                     } else {

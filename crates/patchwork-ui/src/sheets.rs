@@ -1,20 +1,4 @@
-use gpui::base::Sheet;
-use gpui::{App, ClickEvent, Div, FocusHandle, Window, div, prelude::*};
-
-/// A sheet over the screen: `scrim` behind `surface`, holding `focus`, shut by `on_close`.
-pub fn modal_sheet(
-    focus: FocusHandle,
-    scrim: impl IntoElement,
-    surface: impl IntoElement,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &mut App,
-) -> Sheet {
-    Sheet::new(cx)
-        .focus_handle(focus)
-        .overlay(scrim)
-        .surface(surface)
-        .on_close(on_close)
-}
+use gpui::{Div, div, prelude::*};
 
 /// The dark layer behind a sheet, at `opacity`.
 #[must_use]

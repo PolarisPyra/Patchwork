@@ -6,11 +6,11 @@
 
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::collapsible::Collapsible;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::Collapsible;
 use patchwork_ui::icons::Spinner;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use patchwork_client::AppState;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

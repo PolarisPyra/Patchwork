@@ -1,7 +1,7 @@
 //! Whose selection is the latest, of the chat's, the text fields' and the terminal's, and the
 //! primary selection a middle click pastes.
 
-use gpui::base::TextSelection;
+use quilt_base::TextSelection;
 use gpui::{App, EntityId};
 
 /// Which selection is the latest: only one is kept at a time, so Ctrl+C copies the one last made.

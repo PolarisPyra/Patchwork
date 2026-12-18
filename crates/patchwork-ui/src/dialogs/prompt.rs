@@ -1,6 +1,6 @@
 //! The confirm dialog drawn for every `window.prompt`, in place of GPUI's plain fallback.
 //!
-//! It opens as a gpui-kit `Dialog`, which brings the scrim, the focus trap and Escape. GPUI's
+//! It opens as a Quilt `Dialog`, which brings the scrim, the focus trap and Escape. GPUI's
 //! prompt layer only holds an empty view that answers the caller. Cancel is the default: Enter,
 //! Escape and a press on the scrim all keep things as they are.
 
@@ -10,9 +10,9 @@ use gpui::{
     prelude::*, px,
 };
 
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::dialog::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
+use quilt::overlay::{DialogDescription, DialogFooter, DialogHeader, DialogTitle};
 
 /// The dialog's width, as the kit's alert dialog draws it.
 const WIDTH: f32 = 360.;
@@ -48,13 +48,12 @@ pub fn prompt_dialog(
         let host = host.downgrade();
         dialog
             .w(px(WIDTH))
-            .close_button(false)
             .child(confirm.clone())
             // Escape, Enter and a press on the scrim close it; any of them keeps things as they
             // are. A button already answered, and a second answer is dropped.
             .on_close(move |_, _, cx| answer(&host, cancel, cx))
     });
-    // The kit focuses its own layer; the dialog's content takes it back so its keys reach it.
+    // The dialog takes focus as it opens; its content takes it back so its keys reach it.
     window.focus(&focus, cx);
     renderable
 }
@@ -79,7 +78,7 @@ fn answer(host: &WeakEntity<Host>, ix: usize, cx: &mut App) {
     let _ = host.update(cx, |_, cx| cx.emit(PromptResponse(ix)));
 }
 
-/// What GPUI's prompt layer draws: nothing, so the kit's dialog beneath takes the input.
+/// What GPUI's prompt layer draws: nothing, so the Quilt dialog beneath takes the input.
 struct Host {
     focus: FocusHandle,
 }

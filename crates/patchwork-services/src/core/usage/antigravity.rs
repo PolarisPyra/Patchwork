@@ -16,10 +16,6 @@ use crate::core::usage::{ProviderUsage, UsageWindow};
 use super::types::SESSION_LABEL;
 
 pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
-    // A signed-out agy answers `/usage` by opening Google's sign-in page in the browser.
-    if !crate::providers::antigravity::signed_in() {
-        return Err("Sign in with Google to use Antigravity".into());
-    }
     // The CLI prints one JSON object and then keeps running, so stop once that object is complete.
     let p = probe_until(
         AgentKind::Antigravity,

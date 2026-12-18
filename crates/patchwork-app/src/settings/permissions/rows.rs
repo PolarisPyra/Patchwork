@@ -1,8 +1,8 @@
 //! A rule drawn as a row, and the row that adds one.
 
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use super::rules::ADD_FIELD;
 use super::rules::PERMISSION_KINDS;
 use super::rules::EFFECTS;
@@ -11,7 +11,7 @@ use gpui::{Div, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::permissions::{PermissionRule, PermissionScope};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, choice, segmented};
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, radius_sm, theme};
 

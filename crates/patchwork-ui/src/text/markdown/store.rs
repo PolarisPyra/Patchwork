@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gpui::base::text::{RangeHighlight, RenderedText, TextViewState};
+use quilt_base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use crate::theme;
 

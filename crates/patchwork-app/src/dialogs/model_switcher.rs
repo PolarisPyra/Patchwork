@@ -1,4 +1,4 @@
-use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Down, Up};
 use gpui::{
     App, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton, ScrollHandle,
     Window, div, prelude::*, px,
@@ -27,7 +27,7 @@ pub(crate) struct ModelSwitcherDialog {
     current_model: Option<String>,
     filtered: Vec<usize>,
     selected: usize,
-    search: Entity<InputState>,
+    search: Entity<TextArea>,
     scroll: ScrollHandle,
 }
 
@@ -48,7 +48,7 @@ impl ModelSwitcherDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
+        let search = cx.new(|cx| TextArea::input(cx).placeholder("Search models"));
         cx.subscribe_in(
             &search,
             window,
@@ -60,7 +60,6 @@ impl ModelSwitcherDialog {
                 InputEvent::PressEnter { .. } => {
                     this.confirm_selected(cx);
                 }
-                _ => {}
             },
         )
         .detach();
@@ -327,11 +326,11 @@ impl Render for ModelSwitcherDialog {
             .flex_col()
             .w_full()
             .bg(t.bg_elevated)
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+            .capture_action(cx.listener(|this, _: &Up, _, cx| {
                 this.step(-1, cx);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+            .capture_action(cx.listener(|this, _: &Down, _, cx| {
                 this.step(1, cx);
                 cx.stop_propagation();
             }))

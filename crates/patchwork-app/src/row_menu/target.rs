@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{Action, SharedString, Subscription, WeakEntity};
-use gpui::component::menu::PopupMenu;
+use quilt::menu::PopupMenu;
 use patchwork_services::core::gateway::Platform;
 use crate::sidebar::Row;
 use patchwork_ui::icons::IconName;

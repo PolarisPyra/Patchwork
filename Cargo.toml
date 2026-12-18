@@ -9,6 +9,7 @@ members = [
   "crates/quilt/quilt-swatch",
   "crates/quilt/quilt-seam",
   "crates/quilt/quilt",
+  "crates/quilt/quilt-base",
   "apps/android",
   "crates/loom/loom-android",
   "crates/patchwork-domain",
@@ -52,6 +53,7 @@ patchwork-webview = { path = "crates/patchwork-webview" }
 patchwork-ui = { path = "crates/patchwork-ui", default-features = false }
 quilt = { path = "crates/quilt/quilt", default-features = false }
 quilt-seam = { path = "crates/quilt/quilt-seam", default-features = false }
+quilt-base = { path = "crates/quilt/quilt-base" }
 quilt-swatch = { path = "crates/quilt/quilt-swatch", default-features = false }
 
 android_logger = { version = "0.15", default-features = false }
@@ -71,11 +73,8 @@ dispatch2 = { version = "0.3", default-features = false }
 embed-resource = { version = "3", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
-# GPUI through Longbridge's gpui-kit: GPUI itself (the official `gpui` crates) plus its base and component layers.
-# `use gpui::...` resolves to gpui-kit, which re-exports GPUI.
-# `syntect` turns on the kit's own syntax highlighting: diffs, code blocks and code editors are
-# coloured by its grammars, in its syntax theme.
-gpui = { package = "gpui-kit", version = "1.0", default-features = false, features = ["syntect"] }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders", "x11"] }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 indexmap = "2.14"
@@ -130,7 +129,7 @@ tracing = { version = "0.1", default-features = false }
 tray-icon = { version = "0.26", default-features = false }
 trash = { version = "5.4", default-features = false }
 tungstenite = { version = "0.30", default-features = false }
-# The release gpui-kit builds, so its grammars are compiled into the app once.
+# Syntax grammars used by the canvas.
 two-face = { version = "0.4", default-features = false }
 unicode-segmentation = { version = "1", default-features = false }
 ureq = { version = "3", default-features = false }

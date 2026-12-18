@@ -1,4 +1,4 @@
-use gpui::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Down, Up};
 use gpui::{
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, SharedString, Subscription, Window,
     div, prelude::*, px,
@@ -53,7 +53,7 @@ pub(crate) struct ChatOutlineDialog {
     items: Vec<OutlineItem>,
     filter: Filter,
     selected: usize,
-    search: Entity<InputState>,
+    search: Entity<TextArea>,
     _search_sub: Subscription,
     focus: FocusHandle,
 }
@@ -68,7 +68,7 @@ impl Focusable for ChatOutlineDialog {
 
 impl ChatOutlineDialog {
     pub(crate) fn new(chat: &Chat, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter turns…"));
+        let search = cx.new(|cx| TextArea::input(cx).placeholder("Filter turns…"));
         let search_sub =
             cx.subscribe_in(
                 &search,
@@ -81,7 +81,6 @@ impl ChatOutlineDialog {
                     InputEvent::PressEnter { .. } => {
                         this.confirm(cx);
                     }
-                    _ => {}
                 },
             );
         Self {
@@ -428,11 +427,11 @@ impl Render for ChatOutlineDialog {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+            .capture_action(cx.listener(|this, _: &Up, _, cx| {
                 this.step(-1, cx);
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+            .capture_action(cx.listener(|this, _: &Down, _, cx| {
                 this.step(1, cx);
                 cx.stop_propagation();
             }))

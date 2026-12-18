@@ -1,11 +1,11 @@
 //! Undo and redo: the text and its selection before each change, with a run of typing kept as one
 //! step.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{collections::VecDeque, ops::Range};
 
-use gpui::{Window, base::UndoHistory, prelude::*};
+use gpui::{Window, prelude::*};
 
-use super::field::{Changed, Redo, TextArea, Undo};
+use super::field::{Redo, TextArea, Undo};
 
 /// How many changes Undo can step back through.
 const LIMIT: usize = 200;
@@ -17,27 +17,12 @@ pub(crate) struct Snapshot {
     selected: Range<usize>,
 }
 
-/// One undo step: the state on the other side of the change.
-///
-/// Undoing or redoing swaps it with the state on screen, so the same step serves both directions.
-/// It is shared because the kit's history hands out clones of the steps it keeps.
-type Step = Rc<RefCell<Snapshot>>;
-
-/// The changes Undo and Redo step through.
-#[derive(Debug)]
+/// Snapshots move between stacks without cloning their strings.
+#[derive(Debug, Default)]
 pub(crate) struct History {
-    steps: UndoHistory<Step>,
-    /// Where the last typed character ended, while typing goes on: the next one joins its step.
+    undo: VecDeque<Snapshot>,
+    redo: Vec<Snapshot>,
     pub(crate) typing_at: Option<usize>,
-}
-
-impl Default for History {
-    fn default() -> Self {
-        Self {
-            steps: UndoHistory::new().max_undos(LIMIT),
-            typing_at: None,
-        }
-    }
 }
 
 impl History {
@@ -61,29 +46,24 @@ impl History {
         let joins = typing && self.typing_at == Some(range.start);
         self.typing_at = typing.then(|| range.start + text.len());
         if !joins {
-            self.steps.push(Rc::new(RefCell::new(now())));
+            self.redo.clear();
+            if self.undo.len() == LIMIT {
+                self.undo.pop_front();
+            }
+            self.undo.push_back(now());
         }
     }
 
-    /// Steps back from `now`, returning the state to show.
     fn undo(&mut self, now: Snapshot) -> Option<Snapshot> {
-        let step = self.steps.undo()?;
-        Some(Self::swap(&step, now))
+        let before = self.undo.pop_back()?;
+        self.redo.push(now);
+        Some(before)
     }
 
-    /// Steps forward from `now`, returning the state to show.
     fn redo(&mut self, now: Snapshot) -> Option<Snapshot> {
-        let step = self.steps.redo()?;
-        Some(Self::swap(&step, now))
-    }
-
-    /// Puts `now` into the single step of a transaction and returns what it held. Steps are never
-    /// grouped, so every transaction holds exactly one.
-    fn swap(transaction: &[Step], now: Snapshot) -> Snapshot {
-        let step = transaction
-            .first()
-            .expect("an undo transaction holds one step");
-        std::mem::replace(&mut *step.borrow_mut(), now)
+        let after = self.redo.pop()?;
+        self.undo.push_back(now);
+        Some(after)
     }
 }
 
@@ -139,7 +119,7 @@ impl TextArea {
         self.reversed = false;
         self.marked = None;
         self.history.typing_at = None;
-        cx.emit(Changed);
+        Self::changed(cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }

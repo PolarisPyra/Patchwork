@@ -6,10 +6,6 @@
 
 use std::rc::Rc;
 
-use gpui::base::{
-    Disableable, ElementExt as _, FocusableExt, GlobalState, RoleOverride, Selectable,
-    StyledExt as _,
-};
 use gpui::{
     Action, AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
     Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
@@ -19,7 +15,10 @@ use gpui::{
 use quilt_seam::{TooltipContent, TooltipState};
 use quilt_swatch::{Theme, border_focus, radius, theme};
 
-use crate::{Icon, Sizable, Size, Spinner, tooltip_box};
+use crate::{
+    Disableable, FocusableExt, Icon, Selectable, Sizable, Size, Spinner, StyledExt as _,
+    tooltip_box,
+};
 
 /// How round a button's corners are.
 #[derive(Debug, Default, Clone, Copy)]
@@ -253,7 +252,7 @@ type HoverHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 )]
 pub struct Button {
     id: ElementId,
-    base: gpui::base::Button,
+    base: gpui::Stateful<gpui::Div>,
     icon: Option<ButtonIcon>,
     label: Option<SharedString>,
     /// The announced name, when the visible content is not it.
@@ -266,7 +265,7 @@ pub struct Button {
     toggled: Option<bool>,
     expanded: Option<bool>,
     aria_selected: Option<bool>,
-    role: RoleOverride,
+    role: Option<Role>,
     variant: ButtonVariant,
     rounded: ButtonRounded,
     outline: bool,
@@ -306,7 +305,7 @@ impl Button {
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id = id.into();
         Self {
-            base: gpui::base::Button::new(id.clone()),
+            base: div().id(id.clone()),
             id,
             icon: None,
             label: None,
@@ -318,7 +317,7 @@ impl Button {
             toggled: None,
             expanded: None,
             aria_selected: None,
-            role: RoleOverride::default(),
+            role: None,
             variant: ButtonVariant::default(),
             rounded: ButtonRounded::Medium,
             outline: false,
@@ -340,7 +339,7 @@ impl Button {
 
     /// The accessibility role; a button's, or a link's for [`ButtonVariants::link`], by default.
     #[must_use]
-    pub fn role(mut self, role: impl Into<RoleOverride>) -> Self {
+    pub fn role(mut self, role: impl Into<Option<Role>>) -> Self {
         self.role = role.into();
         self
     }
@@ -549,6 +548,20 @@ impl Selectable for Button {
     }
 }
 
+impl crate::overlay::PopoverTrigger for Button {
+    fn popover_open(mut self, open: bool) -> Self {
+        self.open = self.open || open;
+        self
+    }
+}
+
+impl crate::menu::DropdownMenu for Button {
+    fn menu_open(mut self, open: bool) -> Self {
+        self.open = self.open || open;
+        self
+    }
+}
+
 impl Sizable for Button {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
         self.size = size.into();
@@ -634,7 +647,14 @@ impl RenderOnce for Button {
 
         let mut root = self
             .base
-            .cursor_default()
+            // Anything that acts on a click shows the hand.
+            .map(|this| {
+                if interactive {
+                    this.cursor_pointer()
+                } else {
+                    this.cursor_default()
+                }
+            })
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -760,49 +780,50 @@ impl RenderOnce for Button {
 
         let corner = quilt_seam::corner_of(root.style(), window);
         let border = quilt_seam::border_width(root.style(), window);
-        let on_click = self.on_click;
+        let on_click = self.on_click.filter(|_| interactive);
         let on_hover = self.on_hover.filter(|_| interactive);
 
         if let Some((state, _)) = &tooltip {
             let state = state.clone();
-            root = root.on_prepaint(move |bounds, _, cx| TooltipState::place(&state, bounds, cx));
+            root = root.relative().child(
+                gpui::canvas(
+                    move |bounds, _, cx| TooltipState::place(&state, bounds, cx),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
         }
         let overlay = tooltip
             .as_ref()
             .and_then(|(state, content)| TooltipState::overlay(state, content, window, cx));
         let tooltip_state = tooltip.map(|(state, _)| state);
 
-        root.role(self.role.resolve(|| {
-            if variant.is_link() {
-                Role::Link
-            } else {
-                Role::Button
-            }
+        root.role(self.role.unwrap_or(if variant.is_link() {
+            Role::Link
+        } else {
+            Role::Button
         }))
-        .selected(selected)
-        .disabled(disabled)
-        // States layer over the builder chain, so the caller's own style is replayed inside
-        // each to stay the closest layer.
-        .styles(|styles| {
-            styles
-                .selected(|style| {
-                    style
-                        .bg(picked.bg)
-                        .border_color(picked.border)
-                        .text_color(picked.fg)
-                        .refine_style(&instance_style)
-                })
-                .disabled(|style| {
-                    style
-                        .bg(faded.bg)
-                        .text_color(faded.fg)
-                        .border_color(faded.border)
-                        .shadow_none()
-                        .refine_style(&instance_style)
-                })
+        .when(selected, |el| {
+            el.bg(picked.bg)
+                .border_color(picked.border)
+                .text_color(picked.fg)
+                .refine_style(&instance_style)
         })
-        .when_some(accessibility_label, gpui::base::Button::accessibility_label)
-        .when_some(description, gpui::base::Button::aria_description)
+        .when(disabled, |el| {
+            el.bg(faded.bg)
+                .text_color(faded.fg)
+                .border_color(faded.border)
+                .shadow_none()
+                .refine_style(&instance_style)
+        })
+        .when_some(
+            accessibility_label,
+            gpui::StatefulInteractiveElement::aria_label,
+        )
+        .when_some(description, |el, description| {
+            el.aria_description(description)
+        })
         .when_some(self.toggled, |this, toggled| {
             this.aria_toggled(if toggled {
                 gpui::accesskit::Toggled::True
@@ -810,11 +831,17 @@ impl RenderOnce for Button {
                 gpui::accesskit::Toggled::False
             })
         })
-        .when_some(self.expanded, gpui::base::Button::aria_expanded)
-        .when_some(self.aria_selected, gpui::base::Button::aria_selected)
+        .when_some(
+            self.expanded,
+            gpui::StatefulInteractiveElement::aria_expanded,
+        )
+        .when_some(
+            self.aria_selected,
+            gpui::StatefulInteractiveElement::aria_selected,
+        )
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
-        .tab_stop(self.tab_stop)
+        .tab_stop(self.tab_stop && !disabled)
         .child(content)
         .children(overlay)
         // Fade the whole button while loading, so every look dims alike.
@@ -832,17 +859,13 @@ impl RenderOnce for Button {
                 }
                 if loading {
                     cx.stop_propagation();
-                    return;
                 }
-                // Pressing a button must not start the window's text selection.
-                GlobalState::suppress_text_selection(cx);
             })
         })
         .when(on_click.is_some() || loading, |this| {
             this.on_click(move |event, window, cx| {
                 if loading {
                     cx.stop_propagation();
-                    return;
                 }
                 if let Some(on_click) = &on_click {
                     on_click(event, window, cx);

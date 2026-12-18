@@ -134,11 +134,11 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
             MouseButton::Navigate(NavigationDirection::Forward),
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.go_forward(cx)),
         )
-        // gpui-kit's root copies the chat's selected text on Ctrl+C, and with none selected lets
+        // quilt-base's root copies the chat's selected text on Ctrl+C, and with none selected lets
         // the key through, to the terminal's own Ctrl+C, which copies or interrupts.
         .on_action(
-            cx.listener(|this, _: &gpui::base::input::Copy, window, cx| {
-                use gpui::base::TextSelection;
+            cx.listener(|this, _: &quilt_base::input::Copy, window, cx| {
+                use quilt_base::TextSelection;
                 // As the terminal does with its own, the copied text then lets go, so the next
                 // Ctrl+C interrupts.
                 if this.dock.read(cx).terminal_focused(window)

@@ -1,13 +1,13 @@
 //! Around every setup step: the header with the logo, the steps and the theme,
 //! the step's title, and the footer that moves between steps.
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
-use gpui::component::stepper::{Stepper, StepperItem};
+
 use gpui::{AnyElement, FontWeight, Role, Window, div, img, prelude::*, px, relative};
 
 use super::{
@@ -23,31 +23,23 @@ use patchwork_ui::icons::icon;
 fn stepper(this: &Onboarding, cx: &mut Context<Onboarding>) -> impl IntoElement {
     let reached = this.reached;
     let items = STEPS.iter().enumerate().map(|(i, step)| {
-        StepperItem::new()
+        patchwork_ui::button(("setup-step", i))
+            .label(step.label)
             .when(i < this.step, |item| item.icon(IconName::CheckBold))
             .disabled(!step_pickable(i, reached))
-            .when(step_pickable(i, reached), gpui::Styled::cursor_pointer)
-            .child(step.label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if step_pickable(i, this.reached) {
+                    this.go_to(i, window, cx);
+                }
+            }))
     });
-    let view = cx.entity().downgrade();
     div()
         .id("setup-steps")
         .role(Role::Navigation)
         .aria_label("Setup steps")
         .flex_none()
         .w_128()
-        .child(
-            Stepper::new("setup-step-list")
-                .small()
-                .text_center(true)
-                .selected_index(this.step)
-                .items(items)
-                .on_click(move |&index, window, cx| {
-                    if step_pickable(index, reached) {
-                        _ = view.update(cx, |this, cx| this.go_to(index, window, cx));
-                    }
-                }),
-        )
+        .child(quilt::stepper(this.step, items))
 }
 
 /// Whether the step at `index` can be picked: only steps already reached can.

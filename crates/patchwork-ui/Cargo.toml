@@ -14,7 +14,7 @@ categories.workspace = true
 default = ["gpui/default"]
 
 [dependencies]
-quilt = { workspace = true, features = ["kit"] }
+quilt.workspace = true
 quilt-seam.workspace = true
 patchwork-domain.workspace = true
 quilt-swatch.workspace = true
@@ -22,7 +22,8 @@ quilt-swatch.workspace = true
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
-gpui = { workspace = true, features = ["assets"] }
+gpui.workspace = true
+quilt-base.workspace = true
 image = { workspace = true, features = ["png"] }
 log = { workspace = true, default-features = true }
 lru = { workspace = true, default-features = true }

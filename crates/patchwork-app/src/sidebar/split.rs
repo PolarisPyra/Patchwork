@@ -3,12 +3,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::base::ResizeHandleRenderer;
-use gpui::component::resizable::{ResizablePanelGroup, ResizableState, h_resizable, resizable_panel};
-use gpui::{
-    AnyElement, App, ClickEvent, Entity, Hsla, KeyDownEvent, Pixels, Role, Window, div, prelude::*,
-    px,
-};
+use quilt::split::{Split, ResizableState, ResizeHandleRenderer};
+use gpui::{AnyElement, App, ClickEvent, Entity, Hsla, KeyDownEvent, Role, Window, div, prelude::*, px};
 
 use crate::sidebar::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH};
 
@@ -29,30 +25,23 @@ fn width_range(room: f32) -> Range<f32> {
 /// A narrow window draws the sidebar narrower than this; the width comes back as it widens.
 #[must_use]
 pub fn sidebar_width(state: &ResizableState) -> f32 {
-    match state.sizes().first() {
-        Some(width) if state.container_size() > px(0.) && *width > px(0.) => f32::from(*width),
-        _ => SIDEBAR_WIDTH,
-    }
+    f32::from(state.extent(px(SIDEBAR_WIDTH)))
 }
 
 /// Moves the sidebar's edge so the sidebar is `width` wide, as near as its limits allow.
-fn set_width(state: &Entity<ResizableState>, width: f32, window: &mut Window, cx: &mut App) {
+fn set_width(state: &Entity<ResizableState>, width: f32, _window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
-        state.resize_panel(0, px(width), window, cx);
+        state.resize(px(width), cx);
     });
 }
 
 /// The divider with the rest of a splitter over it: focus, the arrow keys, and a double
 /// click that gives the sidebar its first width back.
 ///
-/// The kit's group gives its divider the pointer's drag alone. What it draws there is the
-/// caller's, so the layer that takes focus, the keys and the clicks is drawn with it, over the
-/// same band.
 fn edge(state: &Entity<ResizableState>, room: f32, focused: Hsla) -> ResizeHandleRenderer {
-    let draw = patchwork_ui::divider();
     let state = state.clone();
-    Rc::new(move |handle, window, cx| {
-        let line = draw(handle, window, cx)?;
+    Rc::new(move |handle, _window, cx| {
+        let line = patchwork_ui::divider(handle, state.read(cx).highlighted(), cx);
         let range = width_range(room);
         let width = sidebar_width(state.read(cx)).clamp(range.start, range.end);
         let keys = div()
@@ -102,7 +91,7 @@ fn edge(state: &Entity<ResizableState>, room: f32, focused: Hsla) -> ResizeHandl
     })
 }
 
-/// The sidebar, when one is shown, beside `main`, with the kit's divider between them.
+/// The sidebar, when one is shown, beside `main`, with a Quilt divider between them.
 ///
 /// `state` keeps the sidebar's width: it starts at [`SIDEBAR_WIDTH`], a drag or the arrow keys
 /// move it between [`SIDEBAR_MIN`] and [`SIDEBAR_MAX`], and a double click on the edge puts it
@@ -115,24 +104,17 @@ pub fn sidebar_split(
     main: impl IntoIterator<Item = AnyElement>,
     room: f32,
     focused: Hsla,
-) -> ResizablePanelGroup {
+) -> Split {
     let range = width_range(room);
-    h_resizable("sidebar-split")
-        .with_state(state)
-        .with_handle_appearance(edge(state, room, focused))
-        .child(
-            resizable_panel()
-                .size(px(SIDEBAR_WIDTH))
-                .size_range(px(range.start)..px(range.end))
-                .fixed()
-                .visible(sidebar.is_some())
-                .min_h_0()
-                .children(sidebar),
-        )
-        .child(
-            resizable_panel()
-                .size_range(px(0.)..Pixels::MAX)
-                .min_h_0()
-                .children(main),
-        )
+    Split {
+        state: state.clone(),
+        leading: true,
+        axis: gpui::Axis::Horizontal,
+        initial: px(SIDEBAR_WIDTH),
+        limits: px(range.start)..px(range.end),
+        flexible_min: px(0.),
+        handle: edge(state, room, focused),
+        fixed: sidebar,
+        flexible: div().flex().size_full().children(main).into_any_element(),
+    }
 }

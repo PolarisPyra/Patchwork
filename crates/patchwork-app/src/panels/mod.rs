@@ -13,7 +13,7 @@ mod keys;
 
 use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_client::AppState;
 use patchwork_ui::text::display_title;
 use patchwork_ui::{STATUSBAR_H, Toast, font_ui, fs_md, push_toast, remove_toast, theme};
@@ -49,7 +49,7 @@ impl Workspace {
         self.sync_title(window);
         self.remember_place(cx);
         let t = *theme(cx);
-        let radii = gpui::component::window_corner_radii(window, cx);
+        let radii = quilt::window::window_corner_radii(window);
         let orchestrating = self.page == Page::Orchestrator;
         let chats = self.page == Page::Chats;
         // The sidebar shares the room beside the activity bar with the page. The kit's group
@@ -64,13 +64,12 @@ impl Workspace {
         });
         let chat_shown = chats;
         if chat_shown {
-            self.sync_details(window, cx);
-            self.sync_dock_area(window, cx);
+            self.sync_details(cx);
         }
         let page: Vec<AnyElement> = orchestrating
             .then(|| self.home_panel(cx).into_any_element())
             .into_iter()
-            .chain(chat_shown.then(|| self.chat_panel().into_any_element()))
+            .chain(chat_shown.then(|| self.chat_panel(cx).into_any_element()))
             .collect();
         let root = div()
             .id("workspace")

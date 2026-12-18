@@ -1,7 +1,7 @@
 //! The rows the setup steps share: headings and the choices to tick.
 
-use gpui::component::checkbox::Checkbox;
-use gpui::component::{Colorize as _, Disableable as _, Sizable as _};
+use quilt::Checkbox;
+use quilt::{Disableable as _, Sizable as _};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 use patchwork_ui::{fs_lg, fs_md, fs_sm, radius, Theme};
 
@@ -16,7 +16,7 @@ pub(super) fn heading(text: &'static str) -> Div {
 /// A picked setup choice: a plain, slightly lighter fill and a stronger border, no colour.
 pub(super) fn picked<E: Styled>(row: E, t: &Theme) -> E {
     row.border_color(t.border_strong)
-        .bg(t.text.mix_oklab(t.bg_editor, 0.06))
+        .bg(patchwork_ui::mix_oklab(t.text, t.bg_editor, 0.06))
 }
 
 /// A row to tick (`AgentRow`, and a provider to import from): a logo tile, a name with a line

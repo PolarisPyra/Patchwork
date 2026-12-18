@@ -1,6 +1,6 @@
 //! The dock's dropdown menus, filled from its state as they open.
 
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use quilt::menu::{PopupMenu, PopupMenuItem};
 use gpui::{Context, WeakEntity, Window};
 
 use super::open_tabs::Dock;

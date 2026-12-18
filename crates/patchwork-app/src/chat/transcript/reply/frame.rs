@@ -5,17 +5,17 @@ use patchwork_client::AppState;
 use patchwork_services::platform::now_ms;
 use super::pieces::is_open;
 use super::pieces::action_button;
-use gpui::component::Icon;
-use gpui::component::alert::Alert;
+use quilt::Icon;
+use quilt::Alert;
 use quilt::button::Button;
-use gpui::component::collapsible::Collapsible;
+use quilt::Collapsible;
 use patchwork_ui::Clipboard;
-use gpui::component::shimmer::ShimmerText;
+use quilt::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, Part, Role as MessageRole, Chat};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs};
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::{format_clock, full_elapsed};
 use patchwork_ui::icons::icon;
@@ -155,7 +155,7 @@ pub(super) fn foot(
                         .gap_1()
                         .text_size(px(fs_xs()))
                         .child(
-                            Icon::new(if reading {
+                            quilt::Icon::from(if reading {
                                 IconName::SpeakerSlash
                             } else {
                                 IconName::SpeakerHigh

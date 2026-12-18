@@ -1,8 +1,8 @@
 //! The overview's left side: the range's cost or tokens in full, then each provider's share.
 
 use patchwork_ui::logos::agent_label;
-use gpui::component::Sizable as _;
-use gpui::component::progress::Progress;
+use quilt::Sizable as _;
+use quilt::Progress;
 use gpui::{Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::costs::CostReport;
 

@@ -2,7 +2,7 @@
 //! a value, the user's own, and Restart CLI and Check, which apply them and say whether the
 //! processes that are up have them.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_ui::switch;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Role, SharedString, Window, div, prelude::*, px};

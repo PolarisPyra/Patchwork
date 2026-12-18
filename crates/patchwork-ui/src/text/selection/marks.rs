@@ -1,11 +1,11 @@
-//! Selecting all of and dropping the chat's selected text, through gpui-kit's window-wide text
-//! selection. Copying it is gpui-kit's too: its root copies the selection on Ctrl+C.
+//! Selecting all of and dropping the chat's selected text, through quilt-base's window-wide text
+//! selection. Copying it is quilt-base's too: its root copies the selection on Ctrl+C.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::base::{TextSelection, TextSelectionHandle, TextSelectionRegistration};
+use quilt_base::{TextSelection, TextSelectionHandle, TextSelectionRegistration};
 use gpui::{
     App, Bounds, Global, HitboxBehavior, IntoElement, KeyBinding, Styled as _, Window, WindowId,
     actions, canvas, point, px, size,
@@ -69,7 +69,7 @@ fn whole(window: &Window, cx: &mut App) -> Whole {
 }
 
 /// Takes part in the window's text selection as the whole chat, so Ctrl+A can select it. Drawn
-/// with the transcript, as gpui-kit forgets a part not drawn in a frame.
+/// with the transcript, as quilt-base forgets a part not drawn in a frame.
 ///
 /// It takes no room and no press: a drag selects the texts drawn, as before.
 #[must_use]

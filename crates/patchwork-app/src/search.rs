@@ -1,16 +1,19 @@
 //! Search: actions, then every chat and task by project, then the projects, filtered by what is
-//! typed. gpui-kit's command palette draws it inside a gpui-kit dialog, which the window opens:
-//! Up and Down move through the rows, Enter runs one, Escape clears what is typed and then closes
-//! it, and a press outside closes it.
+//! typed. The editor retains focus as the user moves through the results.
+use patchwork_ui::editor::{Input, InputEvent, TextArea, Up, Down};
+use gpui::{ListState, ListAlignment, list, AnyElement};
 
-use gpui::component::ActiveTheme as _;
-use gpui::component::IndexPath;
-use gpui::component::command::{Command, CommandGroup, CommandItem, CommandState};
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::kbd::Kbd;
+#[derive(Clone, Copy)]
+struct IndexPath {
+    section: usize,
+    row: usize,
+}
+
+use quilt::{Empty, EmptyHeader, EmptyTitle};
+use quilt::Kbd;
 use gpui::{
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Keystroke, WeakEntity, Window, div,
-    prelude::*, px,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Keystroke, Window, div, prelude::*,
+    px,
 };
 
 use patchwork_ui::{Theme, fs_md, fs_xs, theme};
@@ -114,7 +117,10 @@ pub struct Palette {
     items: Vec<Item>,
     /// The items' indexes by group, the groups in first-seen order, as the palette lists them.
     groups: Vec<(String, Vec<usize>)>,
-    state: Entity<CommandState>,
+    state: Entity<TextArea>,
+    visible: Vec<IndexPath>,
+    selected: usize,
+    results: ListState,
     /// The user picked "Save layout…" and is typing the name for it.
     naming_layout: bool,
 }
@@ -134,11 +140,25 @@ impl Palette {
     /// The palette over `items`. The window focuses it once its dialog is open, so the dialog
     /// keeps what had focus before to give back.
     pub fn new(items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = cx.new(|cx| CommandState::new(window, cx));
+        let state = cx.new(|cx| TextArea::input(cx).placeholder(SEARCH_PLACEHOLDER));
+        cx.subscribe_in(
+            &state,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.filter_files(&this.typed(cx), cx),
+                InputEvent::PressEnter { .. } => this.run_selected(window, cx),
+            },
+        )
+        .detach();
+        let groups = group_rows(&items);
+        let visible = filtered(&groups, &items, "");
         Self {
             files: None,
             matches: Vec::new(),
-            groups: group_rows(&items),
+            groups,
+            results: ListState::new(visible.len(), ListAlignment::Top, px(80.)),
+            visible,
+            selected: 0,
             items,
             state,
             naming_layout: false,
@@ -179,10 +199,46 @@ impl Palette {
     }
 
     fn filter_files(&mut self, query: &str, cx: &mut Context<Self>) {
-        if let Some(index) = &self.files {
-            self.matches = index.matching(query);
+        self.visible.clear();
+        self.matches.clear();
+        if self.naming_layout {
+            if !query.is_empty() {
+                self.visible.push(IndexPath { section: 0, row: 0 });
+            }
+        } else {
+            self.visible = filtered(&self.groups, &self.items, query);
+            if let Some(index) = &self.files {
+                self.matches = index.matching(query);
+                self.visible
+                    .extend((0..self.matches.len()).map(|row| IndexPath {
+                        section: self.groups.len(),
+                        row,
+                    }));
+            }
+        }
+        self.selected = 0;
+        self.results.reset(self.visible.len());
+        if !self.visible.is_empty() {
+            self.results.scroll_to_reveal_item(0);
+        }
+        cx.notify();
+    }
+
+    fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.naming_layout {
+            self.submit_layout_name(cx);
+        } else if let Some(&path) = self.visible.get(self.selected) {
+            self.confirm(path, window, cx);
+        }
+    }
+    fn step(&mut self, backward: bool, cx: &mut Context<Self>) {
+        let count = self.visible.len();
+        if count > 0 {
+            self.selected = (self.selected + if backward { count - 1 } else { 1 }) % count;
+            self.results.scroll_to_reveal_item(self.selected);
             cx.notify();
         }
+        cx.stop_propagation();
     }
 
     /// Runs the item at `path` in the palette's groups, or asks for a name when saving the
@@ -213,9 +269,18 @@ impl Palette {
     /// Switches the field between asking for the layout's name and searching the palette.
     fn set_naming_layout(&mut self, naming: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.naming_layout = naming;
-        self.matches.clear();
+        self.filter_files("", cx);
         self.state.update(cx, |state, cx| {
-            state.set_query("", window, cx);
+            state.set_placeholder(
+                if naming {
+                    NAME_LAYOUT_PLACEHOLDER
+                } else {
+                    SEARCH_PLACEHOLDER
+                },
+                window,
+                cx,
+            );
+            state.set_value("", window, cx);
             state.focus(window, cx);
         });
         cx.notify();
@@ -241,35 +306,88 @@ impl Palette {
 
     /// What is typed in the search field, trimmed.
     fn typed(&self, cx: &gpui::App) -> String {
-        self.state.read(cx).query(cx).trim().to_owned()
+        self.state.read(cx).value().trim().to_owned()
     }
 
-    /// The palette's groups as gpui-kit's, each row its label over the hint at its right.
-    fn command_groups(&self, t: &Theme) -> Vec<CommandGroup> {
-        self.groups
-            .iter()
-            .map(|(name, rows)| {
-                CommandGroup::new()
-                    .label(name.clone())
-                    .items(rows.iter().map(|&i| {
-                        let item = &self.items[i];
-                        let (label, hint) = (item.label.clone(), item.hint.clone());
-                        let muted = t.text_muted;
-                        CommandItem::new()
-                            .label(label.clone())
-                            .keywords(std::iter::once(name.clone()).chain(hint.clone()))
-                            .child(move |_, _| row(label.clone(), hint.clone(), muted))
-                    }))
+    fn result(&self, i: usize, cx: &Context<Self>) -> AnyElement {
+        let t = *theme(cx);
+        let Some(&path) = self.visible.get(i) else {
+            return div().into_any_element();
+        };
+        let (group, label, hint) = if self.naming_layout {
+            ("", format!("Save layout as “{}”", self.typed(cx)), None)
+        } else if let Some(index) = item_at(&self.groups, path) {
+            let item = &self.items[index];
+            (
+                self.groups[path.section].0.as_str(),
+                item.label.clone(),
+                item.hint.clone(),
+            )
+        } else if let Some(files) = &self.files {
+            let file = &files.paths[self.matches[path.row]].0;
+            (
+                "Files",
+                patchwork_ui::text::base_name(file).to_owned(),
+                Some(patchwork_ui::text::dir_name(file).to_owned()),
+            )
+        } else {
+            return div().into_any_element();
+        };
+        let header = !group.is_empty() && (i == 0 || self.visible[i - 1].section != path.section);
+        div()
+            .px_2()
+            .when(header, |el| {
+                el.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_muted)
+                        .child(group.to_owned()),
+                )
             })
-            .collect()
+            .child(
+                div()
+                    .id(i)
+                    .px_2()
+                    .h_8()
+                    .flex()
+                    .items_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(i == self.selected, |el| el.bg(t.accent.opacity(0.18)))
+                    .hover(move |el| el.bg(t.accent.opacity(0.24)))
+                    .child(row(label, hint, t.text_muted))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.selected = i;
+                        this.run_selected(window, cx);
+                    })),
+            )
+            .into_any_element()
     }
+}
 
-    /// The one row while naming a layout: saving it under what is typed.
-    fn save_row(&self, cx: &gpui::App) -> Option<CommandItem> {
-        let name = self.typed(cx);
-        (!name.is_empty())
-            .then(|| CommandItem::new().label(format!("Save layout as \u{201c}{name}\u{201d}")))
+fn filtered(groups: &[(String, Vec<usize>)], items: &[Item], query: &str) -> Vec<IndexPath> {
+    let query = query.to_lowercase();
+    let mut out = Vec::new();
+    for (section, (name, indices)) in groups.iter().enumerate() {
+        for (row, &index) in indices.iter().enumerate() {
+            let item = &items[index];
+            if !query.is_empty() {
+                let text = format!(
+                    "{name} {} {}",
+                    item.label,
+                    item.hint.as_deref().unwrap_or_default()
+                )
+                .to_lowercase();
+                if !query.split_whitespace().all(|term| text.contains(term)) {
+                    continue;
+                }
+            }
+            out.push(IndexPath { section, row });
+        }
     }
+    out
 }
 
 /// A row's label, with its hint, such as its shortcut, at its right.
@@ -330,59 +448,44 @@ impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let naming = self.naming_layout;
-        let this: WeakEntity<Self> = cx.entity().downgrade();
-        let command = if naming {
-            let then = this.clone();
-            Command::new(&self.state)
-                .filterable(false)
-                .placeholder(NAME_LAYOUT_PLACEHOLDER)
-                .items(self.save_row(cx))
-                .on_confirm(move |_, _, cx| {
-                    let _ = then.update(cx, |this, cx| this.submit_layout_name(cx));
-                })
-                .empty(|_, _, cx| empty("Type a name for this layout", theme(cx)))
+        let results = if self.visible.is_empty() {
+            empty(
+                if naming {
+                    "Type a name for this layout"
+                } else {
+                    "No matches"
+                },
+                &t,
+            )
+            .into_any_element()
         } else {
-            let then = this.clone();
-            let filter = this.clone();
-            let mut groups = self.command_groups(&t);
-            if let Some(index) = &self.files
-                && !self.matches.is_empty()
-            {
-                groups.push(
-                    CommandGroup::new()
-                        .label("Files")
-                        .items(self.matches.iter().map(|&i| {
-                            let path = &index.paths[i].0;
-                            let name = patchwork_ui::text::base_name(path).to_owned();
-                            let dir = patchwork_ui::text::dir_name(path).to_owned();
-                            CommandItem::new().label(path.clone()).child(move |_, _| {
-                                row(name.clone(), Some(dir.clone()), t.text_muted)
-                            })
-                        })),
-                );
-            }
-            groups
-                .into_iter()
-                .fold(Command::new(&self.state), Command::group)
-                .placeholder(SEARCH_PLACEHOLDER)
-                .on_query(move |query, _, cx| {
-                    let _ = filter.update(cx, |this, cx| this.filter_files(query, cx));
-                })
-                .on_confirm(move |path, window, cx| {
-                    let _ = then.update(cx, |this, cx| this.confirm(path, window, cx));
-                })
-                .empty(|_, _, cx| empty("No matches", theme(cx)))
+            let height = (self.visible.len() as f32 * 48.)
+                .min(f32::from(window.viewport_size().height) * 0.6 - 96.)
+                .max(48.);
+            list(
+                self.results.clone(),
+                cx.processor(|this, i, _, cx| this.result(i, cx)),
+            )
+            .w_full()
+            .h(px(height))
+            .into_any_element()
         };
-        let viewport = window.viewport_size();
-        let command = command
-            .bordered(false)
-            // The dialog rounds its corners but clips to a rectangle, so the palette rounds its own
-            // fill to match; its rows round concentric with it.
-            .rounded(cx.theme().radius_lg)
-            // The field and the footer take about this much of the palette's height.
-            .max_h(viewport.height * 0.6 - px(96.))
+        let command = div()
+            .flex()
+            .flex_col()
+            .rounded(px(patchwork_ui::radius_lg()))
             .bg(t.bg_elevated)
-            .footer(move |_, _, _| {
+            .capture_action(cx.listener(|this, _: &Up, _, cx| this.step(true, cx)))
+            .capture_action(cx.listener(|this, _: &Down, _, cx| this.step(false, cx)))
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && !this.typed(cx).is_empty() {
+                    this.state.update(cx, |s, cx| s.set_value("", window, cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .child(div().p_2().child(Input::new(&self.state)))
+            .child(results)
+            .child({
                 div()
                     .flex()
                     .flex_none()

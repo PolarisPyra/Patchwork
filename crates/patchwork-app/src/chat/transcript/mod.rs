@@ -4,6 +4,7 @@
 mod drag_scroll;
 pub mod message_list;
 pub mod reply;
+mod row_text;
 pub mod turn_rail;
 pub mod user_message;
 pub mod view_state;

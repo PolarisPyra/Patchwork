@@ -1,16 +1,7 @@
-//! The menu's rows, in gpui-kit's list: what each row shows, and the card around them.
-//!
-//! The list never takes the keys. They stay in the draft, and the composer moves the highlight
-//! and picks for it, as gpui-kit's own input does for the list under its field.
-
+//! Virtualized composer suggestions. Keyboard focus stays in the draft.
 use super::commands::Item;
-use gpui::component::IndexPath;
-use gpui::component::ThemeStyled as _;
-use gpui::component::list::{List, ListDelegate, ListItem, ListState};
-use gpui::{
-    App, Div, Entity, FontWeight, Point, Role, ScrollStrategy, Window, div, prelude::*, px,
-    relative,
-};
+use gpui::{uniform_list, UniformListScrollHandle, EventEmitter, Stateful};
+use gpui::{App, Div, Entity, FontWeight, Role, ScrollStrategy, Window, div, prelude::*, px, relative};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, font_mono, fs_xs, theme};
 use patchwork_ui::chat::sigils::SigilKind;
@@ -34,12 +25,14 @@ fn words(kind: SigilKind) -> (&'static str, &'static str, IconName) {
     }
 }
 
-/// The open menu's entries, as gpui-kit's list draws them.
+/// The open menu's entries, with their scroll position.
 pub(in crate::chat::composer) struct SigilRows {
     kind: SigilKind,
     /// The character the user types for `kind`, shown in place of the default one.
     sigil: char,
     items: Rc<[Item]>,
+    scroll: UniformListScrollHandle,
+    hot: usize,
 }
 
 impl SigilRows {
@@ -48,6 +41,8 @@ impl SigilRows {
             kind: SigilKind::Commands,
             sigil: '/',
             items: Rc::from([]),
+            scroll: UniformListScrollHandle::new(),
+            hot: 0,
         }
     }
 
@@ -61,20 +56,12 @@ impl SigilRows {
     }
 }
 
-impl ListDelegate for SigilRows {
-    type Item = ListItem;
+pub(super) struct Picked(pub usize);
+impl EventEmitter<Picked> for SigilRows {}
 
-    fn items_count(&self, _: usize, _: &App) -> usize {
-        self.items.len()
-    }
-
-    fn render_item(
-        &mut self,
-        ix: IndexPath,
-        _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> Option<ListItem> {
-        let item = self.items.get(ix.row)?;
+impl SigilRows {
+    fn render_item(&self, index: usize, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let item = self.items.get(index)?;
         let t = *theme(cx);
         let files = self.kind == SigilKind::Files;
         let shown = if self.kind == SigilKind::Chats {
@@ -144,9 +131,16 @@ impl ListDelegate for SigilRows {
             (shown, content)
         };
         Some(
-            ListItem::new(("sigil-item", ix.row))
+            div()
+                .id(("sigil-item", index))
+                .flex()
+                .items_center()
+                .role(Role::ListBoxOption)
+                .when(index == self.hot, |row| row.bg(t.accent.opacity(0.16)))
+                .hover(move |row| row.bg(t.accent.opacity(0.24)))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Picked(index))))
                 .cursor_pointer()
-                .accessibility_label(aria)
+                .aria_label(aria)
                 .h(px(if files { FILE_ROW_H } else { ROW_H }))
                 .px_2()
                 .py_0()
@@ -154,72 +148,76 @@ impl ListDelegate for SigilRows {
                 .child(content),
         )
     }
+}
 
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> impl IntoElement {
-        let (_, empty, _) = words(self.kind);
-        div()
-            .px_2()
-            .py_1p5()
-            .text_size(px(fs_xs()))
-            .text_color(theme(cx).text_muted)
-            .child(empty)
-    }
-
-    fn set_selected_index(
-        &mut self,
-        _: Option<IndexPath>,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) {
-        // The composer keeps the highlight, and hands it to the list each time it draws.
+impl Render for SigilRows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.items.is_empty() {
+            let (_, empty, _) = words(self.kind);
+            return div()
+                .px_2()
+                .py_1p5()
+                .text_size(px(fs_xs()))
+                .text_color(theme(cx).text_muted)
+                .child(empty)
+                .into_any_element();
+        }
+        let height = if self.kind == SigilKind::Files {
+            FILE_ROW_H
+        } else {
+            ROW_H
+        };
+        uniform_list(
+            "suggestions",
+            self.items.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| this.render_item(i, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .w_full()
+        .h(px((height * self.items.len() as f32).min(LIST_MAX_H)))
+        .into_any_element()
     }
 }
 
 /// Lists `items` for `kind` with row `highlight` highlighted, back at the top when they are not
 /// the ones already listed.
 pub(super) fn show(
-    list: &Entity<ListState<SigilRows>>,
+    list: &Entity<SigilRows>,
     kind: SigilKind,
     sigil: char,
     items: Rc<[Item]>,
     highlight: usize,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) {
-    list.update(cx, |list, cx| {
-        let selected = (!items.is_empty()).then(|| IndexPath::default().row(highlight));
-        if list.delegate_mut().set(kind, sigil, items) {
-            list.scroll_handle().set_offset(Point::default());
+    list.update(cx, |list, _| {
+        if list.set(kind, sigil, items) {
+            list.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        list.set_selected_index(selected, window, cx);
+        list.hot = highlight;
     });
 }
 
 /// Moves the highlight to `row`, scrolling just far enough to show it.
-pub(super) fn highlight(
-    list: &Entity<ListState<SigilRows>>,
-    row: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub(super) fn highlight(list: &Entity<SigilRows>, row: usize, _window: &mut Window, cx: &mut App) {
     list.update(cx, |list, cx| {
-        let ix = IndexPath::default().row(row);
-        list.set_selected_index(Some(ix), window, cx);
-        list.scroll_to_item(ix, ScrollStrategy::Nearest, window, cx);
+        list.hot = row;
+        list.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        cx.notify();
     });
 }
 
 /// The menu's card, as the web's slash and mention menus: a heading naming the list over
-/// gpui-kit's list of the rows.
+/// the suggestions.
 ///
 /// A press on it leaves the keys in the draft, so a click on a row picks it without the draft
 /// losing them.
-pub(super) fn card(list: &Entity<ListState<SigilRows>>, t: &Theme, cx: &App) -> Div {
-    let (label, _, _) = words(list.read(cx).delegate().kind);
+pub(super) fn card(list: &Entity<SigilRows>, t: &Theme, cx: &App) -> Div {
+    let (label, _, _) = words(list.read(cx).kind);
     // The heading sits outside the scrolled list, so the keys' row numbers stay the list's.
     div()
         .occlude()
@@ -227,7 +225,7 @@ pub(super) fn card(list: &Entity<ListState<SigilRows>>, t: &Theme, cx: &App) -> 
         .flex()
         .flex_col()
         .overflow_hidden()
-        .popover_style(cx)
+        .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
         .rounded(px(8.))
         .border_1()
         .border_color(t.border_strong)
@@ -250,6 +248,6 @@ pub(super) fn card(list: &Entity<ListState<SigilRows>>, t: &Theme, cx: &App) -> 
                 .flex()
                 .flex_col()
                 .min_h_0()
-                .child(List::new(list).max_h(px(LIST_MAX_H))),
+                .child(list.clone()),
         )
 }

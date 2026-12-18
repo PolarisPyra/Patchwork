@@ -14,6 +14,7 @@
 //!   pin a weight with `uvx --from fonttools fonttools varLib.instancer <out>.ttf wght=<weight>
 //!   --update-name-table -o <Family>-<weight>.ttf`. Each family's license is in
 //!   `_shared/font-licenses/`.
+//! - Lucide fallback icons in `assets/icons/` use the license in `assets/icons/LICENSE-LUCIDE`.
 //! - `assets/icons/`: one SVG per Phosphor icon the app draws, as `<kebab-name>.svg`
 //!   (regular), `-bold.svg` and `-fill.svg`, written from the `dist/defs/<Name>.es.js` files of
 //!   `@phosphor-icons/react` with their path data in a 256×256 `viewBox`. `twistie.svg` is the
@@ -38,6 +39,7 @@ use rust_embed::RustEmbed;
 #[derive(RustEmbed)]
 #[folder = "../../assets"]
 #[include = "fonts/*"]
+#[include = "icons/LICENSE-LUCIDE"]
 struct Own;
 
 #[derive(RustEmbed)]
@@ -61,9 +63,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let path = path.split_once('?').map_or(path, |(path, _)| path);
         if path.starts_with("icons/") {
-            // gpui-component's own icons, such as the spinner's, where Patchwork has none.
-            return Ok(crate::icons::load_icon_svg(path)
-                .or_else(|| gpui::assets::Assets.load(path).ok().flatten()));
+            return Ok(
+                crate::icons::load_icon_svg(path).or_else(|| Own::get(path).map(|file| file.data))
+            );
         }
         if let Some(name) = path.strip_prefix("app-icons/") {
             return Ok(Logos::get(&format!("logos/{name}")).map(|file| file.data));

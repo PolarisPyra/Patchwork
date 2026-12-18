@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Anchor, AnyElement, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px};
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use patchwork_ui::{Choice, fill_menu};
 use patchwork_client::local::core::permissions::{Effect, PermissionRule, PermissionScope, RuleRef};
 use patchwork_services::platform::new_id;

@@ -1,11 +1,9 @@
 //! The Settings dialog drawn: the list at the left, and the open page with its header.
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
-use gpui::base::Dialog;
-use gpui::component::breadcrumb::{Breadcrumb, BreadcrumbItem};
-use gpui::component::{ActiveTheme as _, ThemeStyled as _};
+use quilt::Sizable as _;
+use quilt::overlay::Modal;
 use gpui::{
     AnyElement, App, Entity, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
     SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -131,7 +129,7 @@ impl SettingsDialog {
                         }
                     })
                     .track_scroll(&self.scroll)
-                    // The same padding whether the page scrolls or not: the kit's scrollbar
+                    // The same padding whether the page scrolls or not: Quilt's scrollbar
                     // floats over the content and takes no room, and a page only knows it
                     // overflows after its first draw.
                     .px(px(PAGE_PAD))
@@ -213,17 +211,27 @@ fn breadcrumb(
     inner: Option<String>,
     back: impl Fn(&mut App) + 'static,
     t: &Theme,
-) -> Breadcrumb {
-    let item = |label: SharedString| BreadcrumbItem::new(label).text_color(t.text_subtle);
-    let crumbs = Breadcrumb::new()
+) -> gpui::Div {
+    let item = |label: SharedString| div().child(label).text_color(t.text_subtle);
+    let crumbs = div()
+        .flex()
+        .items_center()
+        .text_color(t.text_subtle)
         .gap_1()
         .min_w_0()
         .text_size(px(fs_xs()))
-        .child(item(group.into()));
+        .child(item(group.into()))
+        .child("/");
     match inner {
         None => crumbs.child(item(title.into())),
         Some(inner) => crumbs
-            .child(item(title.into()).on_click(move |_, _, cx| back(cx)))
+            .child(
+                item(title.into())
+                    .id("settings-parent")
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| back(cx)),
+            )
+            .child("/")
             .child(item(inner.into()).min_w_0().truncate()),
     }
 }
@@ -248,15 +256,18 @@ impl Render for SettingsDialog {
         let page_region = self.page_region(cx);
         let (width, height) = dialog_size(window);
         let this = cx.entity().downgrade();
-        // gpui-kit's dialog holds the focus and keeps Tab inside; Escape stays with `on_key`, which
+        // Quilt's modal holds the focus and keeps Tab inside; Escape stays with `on_key`, which
         // closes a form or the search before the dialog.
-        let dialog = Dialog::new(cx)
+        let dialog = Modal::new(cx)
             .focus_handle(self.focus.clone())
             .accessibility_label("Settings")
             .close_on_escape(false)
             // The dialog draws over the rest and its backdrop takes every press, so the side
             // buttons are caught on the popup and on the backdrop, not around the dialog.
-            .backdrop(side_buttons(div().size_full().bg(cx.theme().overlay), cx))
+            .backdrop(side_buttons(
+                div().size_full().bg(patchwork_ui::theme(cx).shadow),
+                cx,
+            ))
             .on_cancel(move |_, _, cx| {
                 let _ = this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
                 false
@@ -275,7 +286,7 @@ impl Render for SettingsDialog {
                             }
                         }),
                     )
-                    .popover_style(cx)
+                    .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
                     .rounded(px(radius_lg()))
                     .bg(t.bg_elevated)
                     .text_color(t.text)

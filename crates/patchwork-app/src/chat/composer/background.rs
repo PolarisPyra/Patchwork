@@ -7,11 +7,11 @@
 
 use std::time::Duration;
 
-use gpui::component::Icon;
-use gpui::component::Sizable as _;
+use quilt::Icon;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::popover::Popover;
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::overlay::Popover;
+use quilt::ScrollableElement as _;
 use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px, relative};
 use patchwork_client::local::core::chats::{
     ApprovalStatus, BackgroundTask, Chat, Part, StepStatus, TaskStatus,

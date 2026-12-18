@@ -1,16 +1,17 @@
 //! The editor of Settings → Themes: the colors of one color scheme's file, changed with a
-//! kit color picker or three sliders, and written to the file as they change.
+//! color picker or three sliders, and written to the file as they change.
 //!
 //! The file is watched, so the app is drawn in the new colors while the scheme is the one
 //! showing. What is hard to read in it is listed under the sliders.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use std::sync::Arc;
 
-use gpui::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
+use patchwork_ui::editor::{TextArea, Input, InputEvent};
 use gpui::{
-    AnyElement, Entity, Hsla, Rgba, Role, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Focusable, Entity, Hsla, Rgba, Role, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
 use patchwork_domain::themes::{Color, ThemeFile};
 
@@ -99,9 +100,9 @@ pub(super) struct Editing {
     controls: Option<Controls>,
 }
 
-/// The editor's kit controls: the color picker and the three sliders.
+/// The editor's controls: the color picker and the three sliders.
 struct Controls {
-    picker: Entity<ColorPickerState>,
+    picker: Entity<TextArea>,
     sliders: Sliders,
     _picked: Subscription,
 }
@@ -307,11 +308,12 @@ pub(super) fn editor(
     }
     let controls = editing.controls.as_ref()?;
     // Bring the controls up to a color changed elsewhere, as by another token picked.
-    let in_picker = controls.picker.read(cx).value().map(code);
-    if in_picker != Some(code(shown)) {
+    let hex = format!("#{:06X}", code(shown).0);
+    let input = controls.picker.read(cx);
+    if !input.focus_handle(cx).is_focused(window) && !input.value().eq_ignore_ascii_case(&hex) {
         controls
             .picker
-            .update(cx, |p, cx| p.set_value(shown, window, cx));
+            .update(cx, |p, cx| p.set_value(hex, window, cx));
     }
     controls.sliders.show(slides, window, cx);
     let mixed = (!entry.anchor && named.is_some()).then(|| {
@@ -328,10 +330,18 @@ pub(super) fn editor(
     let color = token_row(entry.name, &t)
         .child(
             div().w_40().child(
-                ColorSelect::new(&controls.picker)
-                    .small()
-                    .cursor_pointer()
-                    .accessibility_label(format!("{} color", entry.name)),
+                Input::new(&controls.picker)
+                    .suffix(
+                        quilt::overlay::Popover::new("color-palette")
+                            .trigger(
+                                patchwork_ui::button("color-swatch")
+                                    .ghost()
+                                    .accessibility_label("Choose color")
+                                    .child(div().size(px(16.)).rounded_sm().bg(shown)),
+                            )
+                            .child(color_grid(cx)),
+                    )
+                    .aria_label(format!("{} color", entry.name)),
             ),
         )
         .children(mixed);
@@ -392,12 +402,22 @@ fn make_controls(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Controls {
-    let picker = cx.new(|cx| ColorPickerState::new(window, cx).default_value(shown));
-    let on_pick = cx.subscribe(&picker, |d, _, event: &ColorPickerEvent, cx| {
-        let ColorPickerEvent::Change(Some(color)) = event else {
+    let picker = cx.new(|cx| TextArea::input(cx).placeholder("#RRGGBB"));
+    picker.update(cx, |p, cx| {
+        p.set_value(format!("#{:06X}", code(shown).0), window, cx);
+    });
+    let on_pick = cx.subscribe(&picker, |d, input, event: &InputEvent, cx| {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        let text = input.read(cx).value().trim().trim_start_matches('#');
+        if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return;
+        }
+        let Ok(rgb) = u32::from_str_radix(text, 16) else {
             return;
         };
-        d.set_token(Some(code(*color)), cx);
+        d.set_token(Some(Color(rgb)), cx);
         if let Some(editing) = &mut d.themes.editing {
             editing.read_slides();
         }
@@ -419,4 +439,28 @@ fn make_controls(
         sliders: three,
         _picked: on_pick,
     }
+}
+
+fn color_grid(cx: &Context<SettingsDialog>) -> impl IntoElement + use<> {
+    quilt::v_flex().gap_1().children((0usize..7).map(|y| {
+        quilt::h_flex().gap_1().children((0..12).map(|x| {
+            let color = if y == 0 {
+                gpui::hsla(0., 0., x as f32 / 11., 1.)
+            } else {
+                gpui::hsla(x as f32 / 12., 0.8, 0.96 - y as f32 * 0.13, 1.)
+            };
+            let value = code(color);
+            patchwork_ui::button(("palette-color", y * 12 + x))
+                .ghost()
+                .with_size(quilt::Size::Size(px(18.)))
+                .accessibility_label(format!("#{:06X}", value.0))
+                .child(div().size(px(16.)).rounded_sm().bg(color))
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    d.set_token(Some(value), cx);
+                    if let Some(editing) = &mut d.themes.editing {
+                        editing.read_slides();
+                    }
+                }))
+        }))
+    }))
 }

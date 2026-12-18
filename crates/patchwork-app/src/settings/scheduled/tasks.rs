@@ -11,7 +11,7 @@ use patchwork_domain::chats::AccessMode;
 
 use crate::settings::{SettingsDialog, SettingsEvent};
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use patchwork_client::AppState;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_xs, Theme};

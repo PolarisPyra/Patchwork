@@ -4,7 +4,7 @@
 
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::switch;
-use gpui::component::collapsible::Collapsible;
+use quilt::Collapsible;
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::extensions::hooks::{self, HookEvent, Bundle, Hook, HookHandler};

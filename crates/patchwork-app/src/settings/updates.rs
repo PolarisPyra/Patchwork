@@ -2,12 +2,12 @@
 //! stands and the action that moves it on, how often to look for a new version, and the notes of
 //! the newest releases.
 
-use gpui::component::accordion::Accordion;
+use patchwork_ui::icons::{icon, IconName};
 use patchwork_ui::Clipboard;
-use gpui::component::description_list::DescriptionList;
+use quilt::DescriptionList;
 use quilt::button::{Button, ButtonVariants as _};
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -170,19 +170,6 @@ fn about_label(name: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// The versions of the releases at `opened`, places in the list of releases.
-fn open_versions(opened: &[usize]) -> HashSet<String> {
-    versions_at(releases(), opened)
-}
-
-/// The versions of `all` at the places `opened`; a place past the end is skipped.
-fn versions_at(all: &[Release], opened: &[usize]) -> HashSet<String> {
-    opened
-        .iter()
-        .filter_map(|&i| all.get(i).map(|r| r.version.clone()))
-        .collect()
-}
-
 /// The diagnostic version string the Version row's Copy button copies.
 fn version_copy_text() -> String {
     let caps = patchwork_client::Capabilities::current();
@@ -321,30 +308,54 @@ pub fn render(
             .map(|r| r.version.clone())
             .collect()
     });
-    let list = releases().iter().enumerate().fold(
-        Accordion::new("releases").multiple(true).bordered(false),
-        |list, (i, r)| {
+    let list = div()
+        .id("releases")
+        .flex()
+        .flex_col()
+        .children(releases().iter().enumerate().map(|(i, r)| {
             let is_open = open.contains(&r.version);
-            list.item(|item| {
-                item.open(is_open)
-                    .title_style(gpui::StyleRefinement::default().cursor_pointer())
-                    .title(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_base()
-                            .text_color(t.text)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(r.version.clone()),
-                            )
-                            .when(!r.date.is_empty(), |b| {
-                                b.child(div().text_color(t.text_muted).child(r.date.clone()))
-                            }),
-                    )
-                    .child(
+            let version = r.version.clone();
+            let header = div()
+                .id(("release", i))
+                .role(Role::Button)
+                .aria_expanded(is_open)
+                .aria_label(version.clone())
+                .tab_index(0)
+                .cursor_pointer()
+                .py_3()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_base()
+                .text_color(t.text)
+                .child(icon(
+                    if is_open {
+                        IconName::CaretDown
+                    } else {
+                        IconName::CaretRight
+                    },
+                    14.,
+                ))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(version.clone()),
+                )
+                .when(!r.date.is_empty(), |b| {
+                    b.child(div().text_color(t.text_muted).child(r.date.clone()))
+                })
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    let expanded = d.updates.open.get_or_insert_with(HashSet::new);
+                    if !expanded.remove(&version) {
+                        expanded.insert(version.clone());
+                    }
+                    cx.notify();
+                }));
+            quilt::Collapsible::new()
+                .open(is_open)
+                .child(header)
+                .when(is_open, |section| {
+                    section.content(
                         div()
                             .flex()
                             .flex_col()
@@ -357,17 +368,8 @@ pub fn render(
                                     .map(|url| read_more(("release-more", i), url, cx)),
                             ),
                     )
-            })
-        },
-    );
-    let dialog = cx.entity().downgrade();
-    let list = list.large().on_toggle_click(move |opened, _, cx| {
-        let opened = open_versions(opened);
-        let _ = dialog.update(cx, |d, cx| {
-            d.updates.open = Some(opened);
-            cx.notify();
-        });
-    });
+                })
+        }));
     let status = d.core.update_status();
     let failed = matches!(status.state, UpdateState::Failed { .. });
     let action = match &status.state {

@@ -1,7 +1,6 @@
-use gpui::component::{
-    ActiveTheme as _, GlobalState, Icon, IconName, InteractiveElementExt as _, Sizable as _,
-    StyledExt as _, TITLE_BAR_HEIGHT, window_corner_radii,
-};
+use quilt_base::{GlobalState, InteractiveElementExt as _};
+use quilt::window::{TITLE_BAR_HEIGHT, window_corner_radii};
+use quilt::{Icon, Sizable as _, StyledExt as _};
 use gpui::{
     AnyElement, App, Decorations, IntoElement, MouseButton, MouseMoveEvent, Pixels, Role,
     StyleRefinement, Window, WindowButton, WindowButtonLayout, WindowControlArea, div, prelude::*,
@@ -116,14 +115,14 @@ fn window_controls(
             WindowButton::Close => true,
         })
         .collect();
-    let radii = window_corner_radii(window, cx);
+    let radii = window_corner_radii(window);
     let corner = |radius: Pixels| (radius - FRAME_BORDER).max(px(0.));
     let outer = match side {
         Side::Left => 0,
         Side::Right => shown.len().saturating_sub(1),
     };
     let maximized = window.is_maximized();
-    let theme = cx.theme();
+    let theme = patchwork_ui::theme(cx);
     let row = div()
         .id(match side {
             Side::Left => "window-controls-start",
@@ -138,37 +137,33 @@ fn window_controls(
         .children(shown.into_iter().enumerate().map(|(i, button)| {
             let close = button == WindowButton::Close;
             let (hover_fill, press_fill, hover_text) = if close {
-                (theme.danger, theme.danger_active, theme.danger_foreground)
+                (theme.danger, theme.danger, theme.text_on_accent)
             } else {
-                (
-                    theme.secondary_hover,
-                    theme.secondary_active,
-                    theme.secondary_foreground,
-                )
+                (theme.bg_hover, theme.bg_selected, theme.text)
             };
             let (id, label, icon, area) = match button {
                 WindowButton::Minimize => (
                     "minimize",
                     "Minimize",
-                    IconName::WindowMinimize,
+                    "icons/window-minimize.svg",
                     WindowControlArea::Min,
                 ),
                 WindowButton::Maximize if maximized => (
                     "restore",
                     "Restore",
-                    IconName::WindowRestore,
+                    "icons/window-restore.svg",
                     WindowControlArea::Max,
                 ),
                 WindowButton::Maximize => (
                     "maximize",
                     "Maximize",
-                    IconName::WindowMaximize,
+                    "icons/window-maximize.svg",
                     WindowControlArea::Max,
                 ),
                 WindowButton::Close => (
                     "close",
                     "Close",
-                    IconName::WindowClose,
+                    "icons/window-close.svg",
                     WindowControlArea::Close,
                 ),
             };
@@ -183,7 +178,7 @@ fn window_controls(
                 .justify_center()
                 .items_center()
                 .cursor_pointer()
-                .text_color(theme.foreground)
+                .text_color(theme.text)
                 .when(i == outer && side == Side::Left, |b| {
                     b.rounded_tl(corner(radii.top_left))
                 })
@@ -213,7 +208,7 @@ fn window_controls(
                         }
                     })
                 })
-                .child(Icon::new(icon).small())
+                .child(Icon::new(icon, None).small())
         }));
     Some(row.into_any_element())
 }
@@ -223,7 +218,7 @@ impl RenderOnce for TitleBar {
         let client = matches!(window.window_decorations(), Decorations::Client { .. });
         let linux = cfg!(target_os = "linux");
         let state = window.use_state(cx, DragState::new);
-        let radii = window_corner_radii(window, cx);
+        let radii = window_corner_radii(window);
         let layout = button_layout(cx);
         let start = window_controls(layout.left, Side::Left, window, cx);
         let end = window_controls(layout.right, Side::Right, window, cx);
@@ -238,8 +233,8 @@ impl RenderOnce for TitleBar {
             .rounded_tl(radii.top_left)
             .rounded_tr(radii.top_right)
             .border_b_1()
-            .border_color(cx.theme().title_bar_border)
-            .bg(cx.theme().title_bar)
+            .border_color(patchwork_ui::theme(cx).border)
+            .bg(patchwork_ui::theme(cx).bg_panel)
             .refine_style(&self.style)
             .when(linux, |bar| {
                 bar.on_double_click(|_, window, _| window.zoom_window())
@@ -272,7 +267,7 @@ impl RenderOnce for TitleBar {
                     }
                     if state.should_move {
                         state.should_move = false;
-                        gpui::base::TextSelection::end(window, cx);
+                        quilt_base::TextSelection::end(window, cx);
                         cx.stop_active_drag(window);
                         window.start_window_move();
                     }

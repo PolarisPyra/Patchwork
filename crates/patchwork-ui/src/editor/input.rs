@@ -6,7 +6,7 @@ use gpui::{
     App, Bounds, EntityInputHandler, FocusHandle, Focusable, Pixels, Point, UTF16Selection, Window,
     point, prelude::*,
 };
-use super::field::{Changed, TextArea};
+use super::field::TextArea;
 
 impl EntityInputHandler for TextArea {
     fn text_for_range(
@@ -89,7 +89,7 @@ impl EntityInputHandler for TextArea {
             .unwrap_or_else(|| self.selected.clone());
         self.record(&range, new_text);
         self.content.replace_range(range.clone(), new_text);
-        cx.emit(Changed);
+        Self::changed(cx);
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         let start16 = self.offset_to_utf16(range.start);
         let len16 = new_text.encode_utf16().count();

@@ -30,8 +30,7 @@ source of truth: cards cite it and never restate it. `map/CONTEXT.md` explains h
 
 ## Names that collide
 
-- Package names match the names in code (`patchwork-ui` is `patchwork_ui`), except GPUI: the
-  `gpui` dependency is the `gpui-kit` package, so `use gpui::…` resolves to it.
+- `gpui` is the official GPUI crate. See `crates/patchwork-app/src/lib.rs` for desktop platform startup.
 - `apps/desktop` is the `patchwork` package and the workspace's default member.
 - A **task** is a chat with a project (`project_id` set); a **chat** has none. Both are rows in `chats`.
 - **Provider** (`core/provider/`, how Patchwork wires an agent) is not **providers** (`providers/`,

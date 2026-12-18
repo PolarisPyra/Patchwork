@@ -9,9 +9,10 @@ use gpui::{
     Animation, AnimationExt as _, ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role,
     SharedString, Window, canvas, div, ease_out_quint, prelude::*, px,
 };
-use gpui::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use quilt::button::ButtonVariants as _;
+use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use patchwork_ui::editor::{Paste, TextArea};
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
 
@@ -189,12 +190,17 @@ impl Composer {
             .map(|a| {
                 let key = self.motion.attachment_id(&a.path);
                 let path = a.path.clone();
-                let chip = attachment_chip(format!("attachment-{key}"), a, &t).on_remove(
-                    cx.listener(move |this, _, window, cx| {
-                        this.attachments.retain(|item| item.path != path);
-                        window.focus(&this.editor.focus_handle(cx), cx);
-                        cx.notify();
-                    }),
+                let chip = attachment_chip(format!("attachment-{key}"), a, &t).child(
+                    patchwork_ui::button(("remove-attachment", key))
+                        .ghost()
+                        .icon(patchwork_ui::icons::IconName::X)
+                        .accessibility_label("Remove attachment")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.attachments.retain(|item| item.path != path);
+                            window.focus(&this.editor.focus_handle(cx), cx);
+                            cx.notify();
+                        })),
                 );
                 div().relative().child(chip).with_animation(
                     ("composer-chip-in", key),

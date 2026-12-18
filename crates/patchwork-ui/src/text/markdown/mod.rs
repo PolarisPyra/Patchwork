@@ -1,7 +1,7 @@
-//! Markdown as the chat draws it, through gpui-kit's Markdown view.
+//! Markdown as the chat draws it, through quilt-base's Markdown view.
 //!
-//! Each text is drawn by a kit [`TextView`](gpui::base::text::TextView) over a
-//! [`TextViewState`](gpui::base::text::TextViewState) kept under the text's key, so find in chat
+//! Each text is drawn by a kit [`TextView`](quilt_base::text::TextView) over a
+//! [`TextViewState`](quilt_base::text::TextViewState) kept under the text's key, so find in chat
 //! can search the text the view renders and mark its matches there. Fenced code is highlighted
 //! with Patchwork's grammars and carries its language and a copy button; links open files in the
 //! file panel and addresses in the browser.

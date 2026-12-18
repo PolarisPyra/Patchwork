@@ -50,6 +50,7 @@ Match what the app already draws. Reuse these before writing anything new, and c
 - **Selected is shown by text color alone.** Active items use full text color; inactive ones use muted text. No selected fill on top.
 - **Rounded rectangles, not pills,** for dropdown triggers and buttons, matching the button radius.
 - **Cards and list rows may tint on hover** (`glass(0.85)` to `glass(1.)`); controls may not.
+- **Anything that acts on a click shows the hand cursor.** Buttons, tabs, menu rows, checkboxes, switches and tree rows from Quilt and `patchwork_ui` set it themselves. A hand-built clickable (`div().on_click(...)`) must add `.cursor_pointer()`; disabled controls and plain text keep the arrow.
 - **Inputs:** a field's hover and focus fill must read as intentional, never lighter than the surface around it.
 
 ## Motion

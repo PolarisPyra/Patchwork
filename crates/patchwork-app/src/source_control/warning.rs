@@ -1,4 +1,4 @@
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{ClipboardItem, Div, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_services::git::warning_message;

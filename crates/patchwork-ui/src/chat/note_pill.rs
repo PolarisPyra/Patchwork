@@ -1,7 +1,7 @@
 //! The pill a chat app's chat shows for each Patchwork tool it ran, centred in the
 //! transcript so its history reads at a glance.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use crate::icons::Spinner;
 use gpui::{Div, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::{Message, StepStatus, ToolCall};

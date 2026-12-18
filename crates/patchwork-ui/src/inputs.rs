@@ -1,5 +1,5 @@
 use quilt::button::Button;
-use gpui::component::switch::Switch;
+use quilt::Switch;
 use gpui::{ElementId, SharedString, div, prelude::*, px};
 
 use crate::Theme;

@@ -1,8 +1,8 @@
-//! Each view of the dock drawn: the terminal or the logs, under a problem when one happened. gpui-kit's dock area draws the tabs, the tools and the edge that resizes it.
+//! Each view of the dock drawn: the terminal or the logs, under a problem when one happened. The dock's split draws the tabs, the tools and the edge that resizes it.
 
 use gpui::{AnyElement, Role, Window, div, prelude::*, px};
-use gpui::component::Sizable as _;
-use gpui::component::alert::Alert;
+use quilt::Sizable as _;
+use quilt::Alert;
 use quilt::button::ButtonVariants as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{alert_with_actions, fs_sm, radius, theme};

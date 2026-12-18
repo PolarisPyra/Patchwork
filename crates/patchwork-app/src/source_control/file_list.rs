@@ -2,7 +2,7 @@
 //! changes, and laying every row out again made each redraw of the window slow, a resize most
 //! of all.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 
 use patchwork_ui::icons::Spinner;

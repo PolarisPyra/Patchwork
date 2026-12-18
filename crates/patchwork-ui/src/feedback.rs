@@ -1,14 +1,12 @@
-//! Callouts that carry a control: gpui-kit's alert with its buttons beside it.
+//! Callouts that carry a control: Quilt's alert with its buttons beside it.
 
-use gpui::component::alert::Alert;
+use quilt::Alert;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 
-/// A gpui-kit [`Alert`] with the controls that act on it at its trailing edge.
+/// A Quilt [`Alert`] with the controls that act on it at its trailing edge.
 ///
-/// gpui-kit 0.11's alert holds a message and nothing else, so a callout with a Retry or a
-/// Dismiss button is the alert and its buttons in one row: the alert takes the width the
-/// buttons leave, and the buttons stay centered on it.
+/// The alert takes the width left by its action buttons.
 pub fn alert_with_actions(alert: Alert, actions: impl IntoIterator<Item = AnyElement>) -> Div {
     div()
         .flex()

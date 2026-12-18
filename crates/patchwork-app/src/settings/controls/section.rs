@@ -1,7 +1,7 @@
 //! A settings section: its heading and action over a card of rows, and the key caps the
 //! shortcut rows show. Every page is built from these, so every page reads as one system.
 
-use gpui::component::kbd::Kbd;
+use quilt::Kbd;
 use gpui::{
     AnyElement, App, Div, FontWeight, Keystroke, Modifiers, SharedString, Window, div, prelude::*,
     px,

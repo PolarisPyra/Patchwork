@@ -1,7 +1,7 @@
 //! Scrolls the transcript while a text selection is dragged past its top or bottom edge, so a
 //! selection reaches messages out of view.
 //!
-//! gpui-kit scrolls a selection drag only while the row the drag began in is still laid out. The
+//! quilt-base scrolls a selection drag only while the row the drag began in is still laid out. The
 //! transcript lays out rows near the view alone, so a long drag stopped scrolling once that row
 //! went out of reach, and the selection stuck at the edge of the view. This drives the scroll
 //! from the pointer's distance past the edge, and after each step moves the selection's end to
@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::base::{AutoScroll, TextSelection};
+use quilt_base::{AutoScroll, TextSelection};
 use gpui::{
     Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, Task, Window, canvas, point, prelude::*, px,
@@ -21,12 +21,12 @@ use gpui::{
 use patchwork_ui::MeasuredList;
 
 /// How often the transcript steps while the pointer is held past an edge: once a frame at 60 Hz,
-/// the rate gpui-kit's own drag scroll uses.
+/// the rate quilt-base's own drag scroll uses.
 const TICK: Duration = Duration::from_millis(16);
 
 /// How far inside the edge the selection's end is held after each step.
 ///
-/// Past gpui-kit's 16px edge zone, so its own drag scroll stops instead of adding to this one.
+/// Past quilt-base's 16px edge zone, so its own drag scroll stops instead of adding to this one.
 const HOLD_INSET: Pixels = px(20.);
 
 /// One transcript's drag scroll, shared by the listeners each frame paints.
@@ -72,7 +72,7 @@ impl State {
 }
 
 /// How fast to scroll for a pointer at `y`: only once it is past an edge of `bounds`, at the
-/// speeds gpui-kit's drag scroll ramps through.
+/// speeds quilt-base's drag scroll ramps through.
 fn delta_for(y: Pixels, bounds: Bounds<Pixels>) -> Option<Pixels> {
     if y < bounds.top() || y > bounds.bottom() {
         AutoScroll::compute_delta(y, bounds)
@@ -89,7 +89,11 @@ impl DragScroll {
             |_, _, _| {},
             move |bounds, (), window, _| this.listen(bounds, list.clone(), window),
         )
+        // Pinned to the corner: an absolute element without insets sits where it would flow,
+        // after the rows, a whole view below them.
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
     }
 

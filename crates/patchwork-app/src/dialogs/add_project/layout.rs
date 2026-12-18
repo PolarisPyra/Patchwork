@@ -1,12 +1,11 @@
 //! The dialog drawn: the path field over the list of folders.
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::h_flex;
-use gpui::component::list::ListItem;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::{Empty, EmptyHeader, EmptyTitle};
+use quilt::h_flex;
 use patchwork_ui::icons::Spinner;
 use super::folder_browser::AddProject;
 use gpui::{FocusHandle, Focusable, FontWeight, Role, SharedString, Window, div, point, prelude::*, px};
@@ -14,7 +13,7 @@ use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, font_mono, fs_md, fs_sm, fs_xs, radius, theme};
 
 use patchwork_ui::icons::icon;
-use gpui::component::input::{Input, MoveDown, MoveUp};
+use patchwork_ui::editor::{Input, Down, Up};
 
 impl Focusable for AddProject {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -48,10 +47,15 @@ impl Render for AddProject {
             .flatten()
             .find(|m| m.local)
             .map_or_else(|| "This computer".to_string(), |m| m.name.clone());
-        // A row of the machine or folder list: gpui-kit's list item with the icon and name laid out
-        // across it.
+        let hover = t.bg_hover;
         let row = |id: SharedString| {
-            ListItem::new(id)
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .px_2()
+                .hover(move |s| s.bg(hover))
+                .focus(move |s| s.bg(hover))
                 .cursor_pointer()
                 .flex_none()
                 .h_9()
@@ -97,9 +101,9 @@ impl Render for AddProject {
                     let is_active = i == active;
                     row(SharedString::from(format!("folder-{}", entry.name)))
                         .role(Role::ListBoxOption)
-                        .accessibility_label(SharedString::from(entry.name.clone()))
+                        .aria_label(SharedString::from(entry.name.clone()))
                         .aria_selected(is_active)
-                        .selected(is_active)
+                        .when(is_active, |row| row.bg(t.bg_selected))
                         .child(
                             line()
                                 .child(
@@ -187,11 +191,11 @@ impl Render for AddProject {
                                 .min_w_0()
                                 .font_family(font_mono())
                                 .text_size(px(fs_md()))
-                                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                                .capture_action(cx.listener(|this, _: &Up, _, cx| {
                                     this.step(-1, cx);
                                     cx.stop_propagation();
                                 }))
-                                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                                .capture_action(cx.listener(|this, _: &Down, _, cx| {
                                     this.step(1, cx);
                                     cx.stop_propagation();
                                 }))
@@ -298,7 +302,7 @@ impl Render for AddProject {
                         .child(
                             row(SharedString::from("machine-local"))
                                 .role(Role::Button)
-                                .accessibility_label(SharedString::from(local_name.clone()))
+                                .aria_label(SharedString::from(local_name.clone()))
                                 .tab_index(0)
                                 .child(
                                     line()
@@ -348,7 +352,7 @@ impl Render for AddProject {
                             let host = name.clone();
                             row(SharedString::from(format!("machine-{name}")))
                                 .role(Role::Button)
-                                .accessibility_label(SharedString::from(name.clone()))
+                                .aria_label(SharedString::from(name.clone()))
                                 .tab_index(0)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_machine(Some(host.clone()), cx);
@@ -415,7 +419,7 @@ fn empty_copy(query: Option<&str>) -> &'static str {
     }
 }
 
-/// gpui-kit's [`Empty`] with `title` as the reason the list has nothing in it.
+/// Quilt's [`Empty`] with `title` as the reason the list has nothing in it.
 fn empty_state(title: &'static str, t: &Theme) -> Empty {
     Empty::new().p_4().header(
         EmptyHeader::new().title(

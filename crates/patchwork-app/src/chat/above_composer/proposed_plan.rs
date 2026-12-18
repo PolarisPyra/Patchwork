@@ -3,9 +3,9 @@
 
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::Sizable as _;
-use gpui::component::tag::Tag;
+use quilt::menu::DropdownMenu as _;
+use quilt::Sizable as _;
+use quilt::Tag;
 use patchwork_client::AppState;
 use std::collections::HashSet;
 use std::sync::Arc;

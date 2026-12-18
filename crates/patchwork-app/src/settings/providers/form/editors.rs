@@ -1,10 +1,10 @@
 //! The form's fields: a text field, the list of models, and the extra headers.
 
-use gpui::component::scroll::ScrollableElement as _;
+use quilt::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::Disableable as _;
-use gpui::component::Sizable as _;
-use gpui::component::checkbox::Checkbox;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::Checkbox;
 use patchwork_ui::icons::Spinner;
 use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::provider::api::Header;

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use patchwork_ui::{Choice, fill_menu, switch};
-use gpui::component::menu::DropdownMenu as _;
+use quilt::menu::DropdownMenu as _;
 use quilt::button::ButtonVariants as _;
 
 use futures::StreamExt;

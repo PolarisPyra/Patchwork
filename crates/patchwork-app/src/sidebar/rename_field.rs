@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::component::input::{Input, InputEvent, InputState};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Window, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_ui::{radius_sm, theme};
@@ -12,7 +12,7 @@ use crate::sidebar::{Row, Sidebar, SidebarEvent};
 /// The name field in place of a row's name.
 pub(crate) struct Renaming {
     pub(crate) row: Row,
-    field: Entity<InputState>,
+    field: Entity<TextArea>,
     /// What it was called, so an unchanged name saves nothing.
     current: String,
 }
@@ -40,7 +40,7 @@ impl Sidebar {
             return;
         };
         let field = cx.new(|cx| {
-            let mut field = InputState::new(window, cx);
+            let mut field = TextArea::input(cx);
             field.set_value(current.clone(), window, cx);
             field
         });
@@ -50,7 +50,6 @@ impl Sidebar {
             |this, _, e: &InputEvent, window, cx| match e {
                 InputEvent::PressEnter { .. } => this.finish_rename(true, window, cx),
                 InputEvent::Change => cx.notify(),
-                InputEvent::Focus | InputEvent::Blur => {}
             },
         )
         .detach();

@@ -5,11 +5,9 @@
 
 use std::rc::Rc;
 
-use gpui::component::menu::{
-    ContextMenu, ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
-};
+use quilt::menu::{ContextMenu, ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use quilt::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use gpui::{Anchor, SharedString, Window, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_ui::icons::IconName;

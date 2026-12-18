@@ -12,8 +12,8 @@ use patchwork_client::local::core::source_control::{
     CommitDetail, CommitOptions, GitCommit, GitSyncState, Operation, PullRequest,
 };
 
-use gpui::component::input::{InputEvent, InputState, TextareaState};
-use gpui::component::resizable::ResizableState;
+use patchwork_ui::editor::{InputEvent, TextArea};
+use quilt::split::ResizableState;
 use crate::source_control::host::{SourceControlEvent, SourceControlHost};
 use super::header_menu::Asking;
 
@@ -170,7 +170,7 @@ pub struct ChangesView {
     pub(super) root: Option<String>,
     pub(super) sync: Option<GitSyncState>,
     pub commits: Vec<GitCommit>,
-    pub(super) log_search: Entity<InputState>,
+    pub(super) log_search: Entity<TextArea>,
     log_seq: u64,
     pages: usize,
     pub more: bool,
@@ -182,7 +182,7 @@ pub struct ChangesView {
     pub(super) graph_open: bool,
     /// The sizes of Changes and Graph while both are open, which the divider between them drags.
     pub(super) split: Entity<ResizableState>,
-    pub(super) message: Entity<TextareaState>,
+    pub(super) message: Entity<TextArea>,
     /// Text the message takes on its next draw, set where no window is at hand.
     pub(super) message_next: Option<String>,
     /// The hint drawn over the empty message, wrapped to the box (the kit's placeholder keeps to one line).
@@ -251,13 +251,9 @@ impl ChangesView {
     }
 
     /// The view, reading the window it is drawn in through `host`.
-    pub fn new(
-        host: Rc<dyn SourceControlHost>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(host: Rc<dyn SourceControlHost>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let log_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search commits or author:name"));
+            cx.new(|cx| TextArea::input(cx).placeholder("Search commits or author:name"));
         cx.subscribe(&log_search, |this, _, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -283,7 +279,7 @@ impl ChangesView {
             .detach();
         })
         .detach();
-        let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 10));
+        let message = cx.new(|cx| TextArea::multi_line(cx).auto_grow(3, 10));
         cx.subscribe(&message, |this, area, event: &InputEvent, cx| match event {
             // Enter makes a new line; Ctrl+Enter commits.
             InputEvent::PressEnter {
@@ -300,7 +296,7 @@ impl ChangesView {
                 }
                 cx.notify();
             }
-            _ => {}
+            InputEvent::PressEnter { .. } => {}
         })
         .detach();
         Self {

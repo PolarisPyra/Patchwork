@@ -5,7 +5,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 /// `source` as the chat draws it, in plain text: what a copy of all of it takes.
 ///
 /// Each paragraph, heading, list item, quoted line and table row is its own line, and a code
-/// block keeps its lines, as gpui-kit's plain copy lays a selection out. Emphasis, code spans,
+/// block keeps its lines, as quilt-base's plain copy lays a selection out. Emphasis, code spans,
 /// link targets, list markers, quote marks and fences are left out; a link reads as its text and
 /// an image as its description. A table's cells are separated by tabs.
 #[must_use]

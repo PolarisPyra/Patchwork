@@ -10,7 +10,7 @@ Layers 6 and 7 on Android: a GPUI app that connects to a running Patchwork.
   views) and `crates/loom/loom-core/`. The Gradle project in `apps/android` packs it into an APK
   beside the Kotlin host.
 - Reads `patchwork_client::Session`, draws with `patchwork-ui`, and never links the engine.
-- `apps/android/guest/start.rs`, `guest/shell/`: startup and the root view.
+- `apps/android/guest/start.rs`, `guest/shell/`: GPUI startup with `GuestPlatform` and the root view.
 - `apps/android/guest/screens/`: one module per screen; `guest/shared/` and `guest/ui/`: what they share.
 - `apps/android/guest/storage/`, `guest/device/`: saved pairing and preferences, and the phone itself.
 - `apps/android/guest/screens/chat/composer/send.rs`: upload readiness and retry.

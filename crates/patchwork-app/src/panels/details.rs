@@ -1,9 +1,8 @@
 //! The details beside the chat: the file panel.
-//! They are the right dock of the chat's gpui-kit dock area, which
+//! They are the right dock of the chat's split, which
 //! resizes them by their edge; the dock opens while there is something to show.
 
-use gpui::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
-use gpui::{AnyView, App, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*};
+use gpui::{AnyView, App, FocusHandle, Focusable, Window, div, prelude::*};
 use patchwork_ui::theme;
 
 use crate::window::Workspace;
@@ -34,12 +33,10 @@ impl DetailsPanel {
     }
 
     /// Whether there is anything to show.
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.content.is_none()
     }
 }
-
-impl EventEmitter<PanelEvent> for DetailsPanel {}
 
 impl Focusable for DetailsPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -64,44 +61,12 @@ impl Render for DetailsPanel {
     }
 }
 
-impl BasePanel for DetailsPanel {
-    fn panel_name(&self) -> &'static str {
-        "patchwork.details"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
-impl Panel for DetailsPanel {
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    /// Each view in it draws its own header.
-    fn title_bar(&self, _: &App) -> bool {
-        false
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-}
-
 impl Workspace {
     /// Hands the details panel what shows beside the chat now, and opens the right dock while
     /// there is something to show and closes it when there is not.
-    pub(super) fn sync_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_details(&mut self, cx: &mut Context<Self>) {
         let content = self.canvas_area(cx);
         let details = self.chat_dock.details.clone();
         details.update(cx, |d, cx| d.show(content, cx));
-        let wanted = !details.read(cx).is_empty();
-        self.show_details_dock(wanted, window, cx);
-        self.fit_details(window, cx);
     }
 }

@@ -1,18 +1,18 @@
 use crate::window::Workspace;
 use quilt::button::ButtonCustomVariant;
 use quilt::button::ButtonVariants as _;
-use gpui::component::tab::{Tab, TabBar};
-use gpui::component::Sizable as _;
+use quilt::tab::{Tab, TabBar};
+use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use patchwork_ui::logos::agent_logo;
 use gpui::{
-    AnyElement, ClickEvent, DragMoveEvent, MouseButton, Role, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, Bounds, ClickEvent, DragMoveEvent, MouseButton, Pixels, Role, SharedString, Window,
+    div, prelude::*, px,
 };
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
-use std::cell::RefCell;
+use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use patchwork_client::local::core::chats::{ApprovalStatus, Chat};
 use patchwork_ui::icons::IconName;
@@ -25,17 +25,17 @@ use crate::chat::window::MenuTarget as Target;
 use patchwork_ui::chat::chat_drag::TAB_WIDTH;
 use crate::chat::window::{is_busy};
 
-/// The strip's height: gpui-kit's tab bar at its default size.
-pub const STRIP_HEIGHT: f32 = 32.;
+/// The strip's height. Its tabs are 16px shorter, inset in it.
+pub const STRIP_HEIGHT: f32 = 48.;
 
 impl Workspace {
-    /// Opens chat `id` in a new tab beside the open chat's.
+    /// Opens chat `id` in a new tab after the others.
     pub(crate) fn open_in_new_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.new_tab = true;
         self.open_chat(id, cx);
     }
 
-    /// Starts a task in `project` in a new tab beside the open chat's.
+    /// Starts a task in `project` in a new tab after the others.
     pub(crate) fn new_task_tab(
         &mut self,
         project: Option<String>,
@@ -48,7 +48,7 @@ impl Workspace {
     }
 
     /// Gives the open chat a tab in the focused pane when it has none. It takes over `replace`'s
-    /// tab when that pane has it, or goes right after it when `new`, and else goes last.
+    /// tab when that pane has it and it is not `new`, and else goes last.
     pub(crate) fn keep_tab(&mut self, replace: Option<&str>, new: bool) {
         let Some(open) = self.chat.as_ref() else {
             return;
@@ -68,9 +68,8 @@ impl Workspace {
         let pane = layout.focused_pane();
         let slot = replace.and_then(|r| pane.tabs.iter().position(|t| *t == r));
         match slot {
-            Some(at) if new => pane.tabs.insert(at + 1, id.clone()),
-            Some(at) => pane.tabs[at].clone_from(&id),
-            None => pane.tabs.push(id.clone()),
+            Some(at) if !new => pane.tabs[at].clone_from(&id),
+            _ => pane.tabs.push(id.clone()),
         }
         pane.shown = Some(id);
     }
@@ -195,7 +194,12 @@ impl Workspace {
     }
 }
 
-/// The strip of pane `pane`'s tabs: gpui-kit's tab bar, led by the button that adds one.
+/// The tab right-clicked this frame.
+type Pressed = Rc<RefCell<Option<String>>>;
+/// Where a strip lay at the last move of a drag over it.
+type StripBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// The strip of pane `pane`'s tabs: Quilt's tab bar, with the button that adds one before them.
 ///
 /// A pane alone shows it while a chat is open or it has tabs; one of several always does. The
 /// top-right pane's ends with the layout button.
@@ -232,48 +236,80 @@ pub fn tab_strip(
     let broadcast = focused && w.broadcasting && !alone;
     let maximized = layout.maximized.is_some();
     let add = patchwork_ui::button(SharedString::from(format!("chat-tab-add-{pane}")))
-        .ghost()
-        .xsmall()
+        // As tall as a tab, quiet until pointed at, and never lit in the accent while its menu
+        // is open.
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(t.text_muted)
+                .hover_foreground(t.text)
+                .hover(t.bg_hover)
+                .active(t.bg_hover),
+        )
+        .with_size(quilt::Size::Medium)
         .icon(IconName::Plus)
         .accessibility_label("Add a tab")
-        .dropdown_menu(menu_of(Target::Tabs(project), cx));
+        .dropdown_menu(pick_menu(menu_of(Target::Tabs(project), cx)));
     // The tab right-clicked this frame, which the strip's menu is for; none for the strip itself.
-    let pressed: Rc<RefCell<Option<String>>> = Rc::default();
+    let pressed: Pressed = Rc::default();
+    // Where the strip lay at the last move of a drag, so the last tab knows the empty stretch
+    // after it.
+    let strip_bounds: StripBounds = Rc::default();
+    let order: Rc<[String]> = tabs.iter().map(|c| c.id.clone()).collect();
     let bar = TabBar::new(SharedString::from(format!("chat-tabs-{pane}")))
-        .h(px(STRIP_HEIGHT))
+        .with_size(quilt::Size::Size(px(STRIP_HEIGHT)))
         .max_width(px(TAB_WIDTH))
         // The box around it paints the bar, so a tab held over it can light it up.
         .bg(gpui::transparent_black())
-        .prefix(div().flex().items_center().px_1p5().child(add))
+        .cards()
+        .pl_2()
         .when_some(selected, TabBar::selected_index)
         .children(tabs.into_iter().enumerate().map(|(i, chat)| {
-            let drop_here =
-                cx.has_active_drag() && w.tab_drop_before.as_deref() == Some(chat.id.as_str());
+            // The side of this tab a dragged one would land on, if it is over it.
+            let drop_here = w
+                .tab_drop
+                .as_ref()
+                .filter(|(id, _)| cx.has_active_drag() && *id == chat.id)
+                .map(|(_, after)| *after);
             let on = selected == Some(i);
             let pinned = pinned_tabs.contains(&chat.id);
-            tab(chat, (on, drop_here, pinned), (i, count), &pressed, t, cx)
-        }))
-        .when(broadcast || corner, |bar| {
-            bar.suffix(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1p5()
-                    .when(broadcast, |s| s.child(broadcast_pill(t, cx)))
-                    .when(corner && maximized, |s| s.child(restore_button(cx)))
-                    .when(corner, |s| s.child(layouts_button(cx))),
+            tab(
+                chat,
+                (on, drop_here, pinned),
+                (i, count),
+                (&pressed, &strip_bounds, &order),
+                t,
+                cx,
             )
-        });
-    let drop_bg = t.bg_hover;
+        }))
+        .prefix(div().flex_none().child(add))
+        .suffix(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .when(broadcast, |s| s.child(broadcast_pill(t, cx)))
+                .when(corner && maximized, |s| s.child(restore_button(cx)))
+                .when(corner, |s| s.child(layouts_button(cx))),
+        );
+    // The app's own surface, as the title bar above is: solid over a backdrop, and dark enough
+    // that the shown tab's card and the titles read clearly on it.
+    let strip_bg = t.bg_app;
+    let drop_bg = strip_bg.blend(t.bg_hover);
     let strip = div()
         .id(SharedString::from(format!("chat-tab-strip-{pane}")))
         .flex_none()
-        .bg(t.bg_panel)
+        .bg(strip_bg)
+        .border_b_1()
+        .border_color(t.border)
         .drag_over::<TabDrag>(move |s, _, _, _| s.bg(drop_bg))
+        .on_drag_move::<TabDrag>(move |e, _, _| strip_bounds.set(Some(e.bounds)))
         .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
-            w.tab_drop_before = None;
-            w.dock_tab(&drag.chat, pane, Zone::Middle, cx);
+            // Past the last tab, it lands where the line showed.
+            match w.tab_drop.take() {
+                Some((onto, after)) => w.drop_tab_beside(&drag.chat, &onto, after, cx),
+                None => w.dock_tab(&drag.chat, pane, Zone::Middle, cx),
+            }
         }))
         .child(bar);
     let this = cx.weak_entity();
@@ -304,11 +340,26 @@ fn menu_of(
     }
 }
 
+/// `build`'s menu with the roomy rows and the height of Settings' pickers, for a long list to
+/// pick from.
+fn pick_menu(
+    build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    // After `build`, whose own width would otherwise win.
+    move |menu, window, cx| {
+        build(menu, window, cx)
+            .min_w(px(260.))
+            .max_w(px(380.))
+            .max_h(px(360.))
+            .scrollable(true)
+    }
+}
+
 /// The button at the right of the top-right pane's tabs that lays the panes out as a preset.
 fn layouts_button(cx: &mut Context<Workspace>) -> impl IntoElement {
     patchwork_ui::button("chat-layouts")
         .ghost()
-        .xsmall()
+        .with_size(quilt::Size::Medium)
         .icon(IconName::SquareGridFour)
         .accessibility_label("Layouts")
         .dropdown_menu(menu_of(Target::Layouts, cx))
@@ -349,7 +400,7 @@ fn broadcast_pill(t: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
 fn restore_button(cx: &mut Context<Workspace>) -> impl IntoElement {
     patchwork_ui::button("chat-restore-panes")
         .ghost()
-        .xsmall()
+        .with_size(quilt::Size::Medium)
         .icon(IconName::ArrowsInSimple)
         .accessibility_label("Show all panes")
         .flex_none()
@@ -366,9 +417,9 @@ fn restore_button(cx: &mut Context<Workspace>) -> impl IntoElement {
 /// before it; `i` of `count` is its place.
 fn tab(
     chat: &Chat,
-    (on, drop_here, pinned): (bool, bool, bool),
+    (on, drop_here, pinned): (bool, Option<bool>, bool),
     (i, count): (usize, usize),
-    pressed: &Rc<RefCell<Option<String>>>,
+    (pressed, strip_bounds, order): (&Pressed, &StripBounds, &Rc<[String]>),
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Tab {
@@ -380,7 +431,10 @@ fn tab(
     };
     let (id, close_id, menu_id) = (chat.id.clone(), chat.id.clone(), chat.id.clone());
     let pressed = Rc::clone(pressed);
-    let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent);
+    let strip_bounds = Rc::clone(strip_bounds);
+    let order = Rc::clone(order);
+    let last = i + 1 == count;
+    let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent_text);
     let waiting = chat.messages.last().is_some_and(|m| {
         m.approvals
             .iter()
@@ -403,33 +457,30 @@ fn tab(
     } else {
         agent_logo(chat.agent, chat.model.as_deref(), 12.).into_any_element()
     };
-    // The mark, and where a dragged tab lands: a line at the tab's start edge.
     let lead = div()
-        .relative()
-        .h(px(STRIP_HEIGHT))
-        .pl_2p5()
-        // gpui-kit sets a tab's title 16px past its prefix: its 4px gap and the title's 12px
-        // padding. Drawn into that padding, the mark sits 6px from the title, the pair it is.
-        .mr(px(-10.))
+        .flex_none()
+        .size_3p5()
         .flex()
         .items_center()
-        .child(
-            div()
-                .size_3p5()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_1()
-                .bottom_1()
-                .w_0p5()
-                .when(drop_here, |l| l.bg(accent)),
-        );
+        .justify_center()
+        .child(mark);
+    // Where a dragged tab lands: a line at the edge of the tab it would go beside.
+    // It is thin, shorter than the tab, and sits in the gap between tabs, clear of both.
+    let drop_line =
+        div()
+            .absolute()
+            .top_1p5()
+            .bottom_1p5()
+            .w_px()
+            .when_some(drop_here, |l, after| {
+                l.bg(accent).map(|l| {
+                    if after {
+                        l.right(px(-8.))
+                    } else {
+                        l.left(px(-8.))
+                    }
+                })
+            });
     let middle_close_id = chat.id.clone();
     let suffix = if pinned {
         patchwork_ui::button(SharedString::from(format!("chat-tab-unpin-{}", chat.id)))
@@ -437,8 +488,7 @@ fn tab(
             .xsmall()
             .icon(IconName::PushPinFill)
             .accessibility_label(format!("Unpin tab {title}"))
-            .ml(px(-8.))
-            .mr_1()
+            .flex_none()
             .on_click(cx.listener(move |w, _, _, cx| {
                 cx.stop_propagation();
                 w.set_tab_pinned(&close_id, false, cx);
@@ -449,8 +499,7 @@ fn tab(
             .xsmall()
             .icon(IconName::X)
             .accessibility_label(format!("Close tab {title}"))
-            .ml(px(-8.))
-            .mr_1()
+            .flex_none()
             .when(!on, |b| {
                 b.opacity(0.)
                     .group_hover("chat-tab", |s| s.opacity(1.))
@@ -461,12 +510,25 @@ fn tab(
                 w.close_tab(&close_id, cx);
             }))
     };
-    Tab::new()
+    // The mark sits at the tab's start, set apart from the title; the close button at its end.
+    quilt::tab::tab(("chat", i))
+        .relative()
+        .pl_2()
+        .pr_0p5()
+        .gap_2()
         .cursor_pointer()
-        .label(title.clone())
         .aria_label(format!("{title}, tab {} of {count}", i + 1))
-        .prefix(lead)
-        .suffix(suffix)
+        .child(lead)
+        .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+        .child(suffix)
+        .child(drop_line)
+        // Two tabs part for the line, so it has room on both of its sides. The ends of the row
+        // have that room already, and nothing moves there.
+        .when_some(drop_here, |tab, after| match after {
+            true if !last => tab.mr_2(),
+            false if i > 0 => tab.ml_2(),
+            _ => tab,
+        })
         .group("chat-tab")
         .on_mouse_down(
             MouseButton::Middle,
@@ -481,22 +543,42 @@ fn tab(
             pressed.replace(Some(menu_id.clone()));
         })
         .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
-            w.tab_drop_before = None;
-            w.drop_tab_before(&drag.chat, &onto, cx);
+            // No line showed where the drop would leave the tab in its place, and nothing moves.
+            if let Some((_, after)) = w.tab_drop.take().filter(|(id, _)| *id == onto) {
+                w.drop_tab_beside(&drag.chat, &onto, after, cx);
+            }
         }))
         .on_drag_move::<TabDrag>(
             cx.listener(move |w, e: &DragMoveEvent<TabDrag>, window, cx| {
-                let over = e.bounds.contains(&e.event.position);
+                let at = e.event.position;
+                let on_tab = e.bounds.contains(&at);
+                // The empty stretch of the strip after the last tab counts as its far side.
+                let past_end = last
+                    && at.x > e.bounds.right()
+                    && strip_bounds.get().is_some_and(|b| b.contains(&at));
+                let over = on_tab || past_end;
                 let own = e.drag(cx).chat == hover_id;
-                let here = w.tab_drop_before.as_deref() == Some(hover_id.as_str());
-                if over && !own {
-                    if !here {
-                        w.tab_drop_before = Some(hover_id.clone());
+                let here = w.tab_drop.as_ref().is_some_and(|(id, _)| *id == hover_id);
+                // The half of the tab the pointer is in picks the side.
+                let after = past_end || at.x > e.bounds.center().x;
+                // The near side of a neighbour is where the dragged tab already is.
+                let from = order.iter().position(|id| *id == e.drag(cx).chat);
+                let stays =
+                    from.is_some_and(|from| if after { from == i + 1 } else { from + 1 == i });
+                if on_tab && !own && stays {
+                    w.hold_tab_over(&hover_id, e.bounds, window, cx);
+                }
+                if over && !own && !stays {
+                    let side = Some((hover_id.clone(), after));
+                    if w.tab_drop != side {
+                        w.tab_drop = side;
                         cx.notify();
                     }
-                    w.hold_tab_over(&hover_id, e.bounds, window, cx);
+                    if on_tab {
+                        w.hold_tab_over(&hover_id, e.bounds, window, cx);
+                    }
                 } else if here {
-                    w.tab_drop_before = None;
+                    w.tab_drop = None;
                     cx.notify();
                 }
             }),
@@ -506,9 +588,10 @@ fn tab(
                 chat: chat.id.clone(),
                 title: title.clone().into(),
             },
-            |drag, _, _, cx| {
+            |drag, grabbed, _, cx| {
                 let title = drag.title.clone();
-                cx.new(|_| TabGhost(title))
+                // Below the pointer, so the tabs it is dragged over stay in view.
+                cx.new(|_| TabGhost::new(title).below_pointer(grabbed))
             },
         )
         .on_click(cx.listener(move |w, e: &ClickEvent, _, cx| {

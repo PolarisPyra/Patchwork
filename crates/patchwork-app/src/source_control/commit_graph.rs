@@ -5,8 +5,7 @@ use patchwork_ui::logos::agent_logo;
 use std::sync::Arc;
 use std::collections::HashMap;
 
-use gpui::component::Colorize as _;
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{
     Anchor, AnyElement, App, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
@@ -18,8 +17,8 @@ use patchwork_client::local::core::source_control::GitCommit;
 use super::commit_details::commit_items;
 use super::git_status::ChangesView;
 use crate::source_control::host::SourceControlEvent;
-use gpui::component::empty::{Empty, EmptyHeader, EmptyTitle};
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use quilt::{Empty, EmptyHeader, EmptyTitle};
+use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::{IconName, Spinner};
 use patchwork_ui::{fs_md, fs_sm, radius_sm, Theme};
 
@@ -57,9 +56,9 @@ fn is_head(commit: &GitCommit) -> bool {
 /// the order lanes open.
 fn lane_colors(t: &Theme) -> [Hsla; 4] {
     [
-        t.accent.mix_oklab(t.text_subtle, 0.45),
+        patchwork_ui::mix_oklab(t.accent, t.text_subtle, 0.45),
         t.text_muted,
-        t.accent.mix_oklab(t.text_subtle, 0.2),
+        patchwork_ui::mix_oklab(t.accent, t.text_subtle, 0.2),
         t.text_subtle,
     ]
 }

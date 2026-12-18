@@ -328,7 +328,12 @@ impl TextArea {
 
     pub(crate) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.content.is_empty() {
-            return cx.emit(BackspaceEmpty);
+            cx.emit(BackspaceEmpty);
+            // A form passes it on too, so a parent listening for Backspace can step back.
+            if self.form {
+                cx.propagate();
+            }
+            return;
         }
         if self.selected.is_empty() {
             self.select_to(self.previous_boundary(self.cursor()), window, cx);
@@ -348,12 +353,15 @@ impl TextArea {
             return cx.propagate();
         }
         if self.single_line {
-            return cx.emit(SubmittedBack);
+            cx.emit(SubmittedBack);
+            return self.pass_enter(false, true, cx);
         }
         if let Some((range, replacement)) = self.continue_list() {
-            return self.replace(range, &replacement, window, cx);
+            self.replace(range, &replacement, window, cx);
+        } else {
+            self.replace_text_in_range(None, "\n", window, cx);
         }
-        self.replace_text_in_range(None, "\n", window, cx);
+        self.pressed_enter(false, true, cx);
     }
 
     pub(crate) fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
@@ -361,9 +369,11 @@ impl TextArea {
             return cx.propagate();
         }
         if self.enter_newline {
-            return self.replace_text_in_range(None, "\n", window, cx);
+            self.replace_text_in_range(None, "\n", window, cx);
+            return self.pressed_enter(false, false, cx);
         }
         cx.emit(Submitted);
+        self.pass_enter(false, false, cx);
     }
 
     pub(crate) fn ctrl_submit(&mut self, _: &CtrlSubmit, _: &mut Window, cx: &mut Context<Self>) {
@@ -371,6 +381,16 @@ impl TextArea {
             return cx.propagate();
         }
         cx.emit(Submitted);
+        self.pass_enter(true, false, cx);
+    }
+
+    /// Reports an Enter that started no line and, in a form field, passes it on to the owner's
+    /// keys, so a dialog's own Enter still confirms it.
+    fn pass_enter(&self, secondary: bool, shift: bool, cx: &mut Context<Self>) {
+        if self.form {
+            self.pressed_enter(secondary, shift, cx);
+            cx.propagate();
+        }
     }
 
     /// Tab picks from an open menu; otherwise it moves the focus on.

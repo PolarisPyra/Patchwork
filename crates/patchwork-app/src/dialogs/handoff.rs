@@ -1,7 +1,7 @@
-use gpui::component::WindowExt as _;
+use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
-use gpui::component::dialog::Dialog;
-use gpui::component::input::{Textarea, TextareaState};
+use quilt::overlay::Dialog;
+use patchwork_ui::editor::{Textarea, TextArea};
 use gpui::{ClipboardItem, Entity, WeakEntity, Window, div, prelude::*, px};
 use patchwork_domain::handoff::build_handoff_brief;
 use patchwork_ui::{fs_sm, theme};
@@ -9,7 +9,7 @@ use patchwork_ui::{fs_sm, theme};
 use crate::window::Workspace;
 
 struct HandoffEditor {
-    brief: Entity<TextareaState>,
+    brief: Entity<TextArea>,
     project_id: Option<String>,
     workspace: WeakEntity<Workspace>,
 }
@@ -23,7 +23,7 @@ impl HandoffEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let brief = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).auto_grow(10, 20);
+            let mut state = TextArea::multi_line(cx).auto_grow(10, 20);
             state.set_value(initial, window, cx);
             state
         });
@@ -113,7 +113,6 @@ pub(crate) fn open_handoff(
     let view = cx.new(|cx| HandoffEditor::new(&brief, project_id, workspace, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
         dialog
-            .close_button(false)
             .title(patchwork_ui::dialog_title("Prepare task handoff"))
             .w(px(640.))
             .child(view.clone())

@@ -1,5 +1,5 @@
-use gpui::component::Sizable as _;
-use gpui::component::tag::Tag;
+use quilt::Sizable as _;
+use quilt::Tag;
 
 use gpui::{SharedString, Stateful, div, prelude::*, px};
 use patchwork_client::local::core::merge_queue::MergeStage;

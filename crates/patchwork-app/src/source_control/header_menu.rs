@@ -10,8 +10,8 @@ use patchwork_client::local::core::source_control::{CommitOptions, RepoAction};
 
 use super::git_status::{ChangesView, GitAction};
 use super::ref_pickers::{Pending, Pick, Picker, StashPick, load_pickers, picker};
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
-use gpui::component::input::{Input, InputEvent, InputState};
+use quilt::menu::{PopupMenu, PopupMenuItem};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_md, radius_sm};
 use quilt::button::ButtonVariants as _;
@@ -277,7 +277,7 @@ impl Ask {
 
 /// The field a repository action waits on, and what it is for.
 pub(super) struct Asking {
-    field: Entity<InputState>,
+    field: Entity<TextArea>,
     what: Ask,
 }
 
@@ -335,7 +335,7 @@ impl ChangesView {
             _ => None,
         };
         let field = cx.new(|cx| {
-            let mut field = InputState::new(window, cx).placeholder(label);
+            let mut field = TextArea::input(cx).placeholder(label);
             if let Some(current) = current {
                 field.set_value(current, window, cx);
             }
@@ -347,7 +347,6 @@ impl ChangesView {
             |this, _, e: &InputEvent, window, cx| match e {
                 InputEvent::PressEnter { .. } => this.answer(window, cx),
                 InputEvent::Change => cx.notify(),
-                InputEvent::Focus | InputEvent::Blur => {}
             },
         )
         .detach();

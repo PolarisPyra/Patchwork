@@ -6,6 +6,8 @@ Layers 6 and 7 on the desktop: the window, navigation and every screen, and the 
 
 ## Shape
 
+- `crates/patchwork-app/src/lib.rs` selects the desktop platform with `gpui_platform::current_platform`.
+
 - `apps/desktop/src/main.rs` calls `patchwork_app::run`. `apps/desktop` is the `patchwork` package.
 - `crates/patchwork-app/src/lib.rs` (`run`): opens the core, starts the server phones connect to,
   background tasks and the window.

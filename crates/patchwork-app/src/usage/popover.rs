@@ -3,13 +3,13 @@
 //! Every connected agent is listed at once, each limit a slim bar with how much is used and when
 //! it starts over, so one glance answers "how close am I" for all of them without switching tabs.
 
-use gpui::component::Sizable as _;
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui::component::empty::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
-use gpui::component::popover::Popover;
-use gpui::component::progress::Progress;
-use gpui::component::scroll::ScrollableElement as _;
-use gpui::component::skeleton::Skeleton;
+use quilt::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
+use quilt::overlay::Popover;
+use quilt::Progress;
+use quilt::ScrollableElement as _;
+use quilt::Skeleton;
 use patchwork_ui::icons::Spinner;
 use gpui::{
     Anchor, AnyElement, FontWeight, Role, SharedString, StyleRefinement, Window, div, prelude::*,
@@ -53,7 +53,7 @@ impl Render for Usage {
     }
 }
 
-/// The footer: the Usage button, which opens the kit popover above it.
+/// The footer: the Usage button, which opens the Quilt popover above it.
 fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
     let open = w.open;
     let body = open.then(|| popover_body(w, t, cx));

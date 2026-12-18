@@ -1,12 +1,14 @@
-//! The caret's blink: it follows gpui-kit's app-wide caret policy (`Theme::cursor_blink`), lit
-//! again whenever the caret moves or the text changes, and steady when the policy says so.
+//! The caret's blink: it follows the appearance settings' steady-caret choice, lit again whenever
+//! the caret moves or the text changes, and steady when the settings ask for it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::base::input::CursorBlink;
 use gpui::{App, Context, Task, Window};
 
 use crate::editor::field::TextArea;
+
+/// How long the caret stays on, then off, while it blinks.
+const BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Whether the caret shows right now, and the timer that turns it on and off.
 #[derive(Default)]
@@ -22,24 +24,17 @@ struct Seen {
     start: usize,
     end: usize,
     len: usize,
-    policy: CursorBlink,
+    interval: Option<Duration>,
 }
 
-/// The app's caret policy, as gpui-kit's own inputs read it.
-fn policy(cx: &App) -> CursorBlink {
-    cx.try_global::<gpui::base::Theme>()
-        .map(|theme| theme.cursor_blink)
-        .unwrap_or_default()
+/// How often the caret blinks, or `None` when the settings keep it steady.
+pub(crate) fn interval(steady: bool) -> Option<Duration> {
+    (!steady).then_some(BLINK_INTERVAL)
 }
 
-/// The caret after one more tick of `policy`, `elapsed` since it was last lit: whether it shows,
-/// and whether the timer goes on. Past the policy's idle timeout it stays lit and the timer ends.
-pub(crate) fn tick(policy: CursorBlink, visible: bool, elapsed: Duration) -> (bool, bool) {
-    if policy.is_steady() || policy.idle_timeout().is_some_and(|idle| elapsed >= idle) {
-        (true, false)
-    } else {
-        (!visible, true)
-    }
+/// The app's caret policy, read from the appearance settings last applied.
+fn policy(cx: &App) -> Option<Duration> {
+    interval(quilt_swatch::applied(cx).steady_cursor)
 }
 
 impl std::fmt::Debug for Blink {
@@ -62,7 +57,7 @@ impl TextArea {
     /// Keeps the blink in step with focus, the caret and the policy. Called as the field renders:
     /// a moved caret or an edit lights it and restarts the timer; losing focus stops it.
     pub(crate) fn follow_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let policy = policy(cx);
+        let interval = policy(cx);
         if !self.focus.is_focused(window) {
             self.blink = Blink::default();
             return;
@@ -71,27 +66,24 @@ impl TextArea {
             start: self.selected.start,
             end: self.selected.end,
             len: self.content.len(),
-            policy,
+            interval,
         };
         if self.blink.seen == Some(seen) {
             return;
         }
         self.blink.seen = Some(seen);
         self.blink.visible = true;
-        self.blink.timer = policy.interval().map(|interval| {
-            let lit_at = Instant::now();
+        self.blink.timer = interval.map(|interval| {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(interval).await;
-                    let Ok(go_on) = this.update(cx, |this, cx| {
-                        let (visible, go_on) = tick(policy, this.blink.visible, lit_at.elapsed());
-                        this.blink.visible = visible;
-                        cx.notify();
-                        go_on
-                    }) else {
-                        return;
-                    };
-                    if !go_on {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.blink.visible = !this.blink.visible;
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }

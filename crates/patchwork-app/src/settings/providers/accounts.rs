@@ -1,7 +1,7 @@
 //! Settings → Providers → Claude accounts: the accounts chats can run on, which one new chats
 //! start on, and the signed-in folders that can be added.
 
-use gpui::component::Disableable as _;
+use quilt::Disableable as _;
 use gpui::{AnyElement, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::accounts::{ClaudeAccount, OWN_FOLDER};
 use patchwork_client::local::core::usage::ProviderUsage;

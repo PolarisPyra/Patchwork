@@ -1,22 +1,14 @@
 //! The bar chart: cost or tokens for each day of the range, or each month of all time, stacked by
 //! provider over a scale. A bar picked by the pointer or the arrow keys shows its figures in a
 //! card beside it.
-//!
-//! The kit's `BarChart` draws one value a bar, so the stacks are drawn with the kit's plot
-//! parts: its band and linear scales, grid, axis labels and bars. The bars' hover, names and
-//! keys are elements laid over the plot, one a bar.
 
 use patchwork_ui::logos::agent_label;
-use gpui::component::Sizable as _;
-use gpui::component::ThemeStyled as _;
-use gpui::component::description_list::DescriptionList;
-use gpui::component::plot::scale::{Scale as _, ScaleBand, ScaleLinear};
-use gpui::component::plot::shape::Bar;
-use gpui::component::plot::{AxisLabelSide, AxisText, Grid, IntoPlot, Plot, PlotAxis};
-use gpui::component::separator::Separator;
+use quilt::Sizable as _;
+use quilt::DescriptionList;
+use quilt::Separator;
 use gpui::{
-    AnyElement, App, Bounds, Corners, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Pixels, Role,
-    SharedString, Stateful, TextAlign, Window, div, point, prelude::*, px, relative, size,
+    AnyElement, App, Bounds, Corners, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role,
+    SharedString, Stateful, div, point, prelude::*, px, relative, size,
 };
 use patchwork_client::local::core::costs::{Bucket, CostReport};
 
@@ -162,8 +154,7 @@ fn gap(n: usize) -> f32 {
 }
 
 /// The stacked bars over their scale, with the scale's figures at the left and the periods
-/// under it, all drawn with the kit's plot parts.
-#[derive(IntoPlot)]
+/// under it. The hit targets and painted bars share the same gap.
 struct Bars {
     segments: Vec<Segment>,
     /// How many bars there are.
@@ -180,99 +171,103 @@ struct Bars {
     label: Hsla,
 }
 
-impl Plot for Bars {
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let axis = px(AXIS).min(bounds.size.width);
-        let plot = Bounds::new(
-            bounds.origin + point(axis, px(0.)),
-            size(bounds.size.width - axis, px(PLOT)),
-        );
-        let width = f32::from(plot.size.width);
-        let n = self.count;
-        // The bars fill the width with `gap` between them, as the elements over them do.
-        let inner = if n > 1 && width > 0. {
-            gap(n) * (n - 1) as f32 / width
-        } else {
-            0.
-        };
-        let x = ScaleBand::new(0..n, [0., width]).padding_inner(inner);
-        let y = ScaleLinear::new([0., self.top], [PLOT, 0.]);
-        let band = x.band_width();
-        let font = px(fs_xs());
-
-        Grid::new()
-            .y([0., PLOT / 2., PLOT].map(px))
-            .stroke(self.line)
-            .paint(&plot, window);
-
+impl Bars {
+    fn draw(self) -> Div {
+        let font = fs_xs();
         let figures = self
             .scale
-            .iter()
+            .into_iter()
             .zip([0., PLOT / 2., PLOT])
-            .map(|(figure, at)| {
-                AxisText::new(figure.clone(), px(at), self.label)
-                    .font_size(font)
-                    .align(TextAlign::Right)
+            .map(|(text, y)| {
+                div()
+                    .absolute()
+                    .top(px(y - font / 2.))
+                    .left_0()
+                    .w(px(AXIS - 6.))
+                    .text_right()
+                    .child(text)
             });
-        let last = self.periods.len().saturating_sub(1);
-        let periods = self.periods.iter().enumerate().map(|(i, (bar, name))| {
-            let left = x.tick(bar).unwrap_or(0.);
-            // The first and the last stay inside the plot; one between is under its bar.
-            let (at, align) = match i {
-                0 => (left, TextAlign::Left),
-                i if i == last => (left + band, TextAlign::Right),
-                _ => (left + band / 2., TextAlign::Center),
-            };
-            AxisText::new(name.clone(), px(at), self.label)
-                .font_size(font)
-                .align(align)
-        });
-        PlotAxis::new()
-            .x(px(PLOT))
-            .x_axis(false)
-            .x_label(periods)
-            // The figures end a little before the plot.
-            .y(px(-6.))
-            .y_axis(false)
-            .y_label(figures)
-            .y_label_side(AxisLabelSide::Start)
-            .paint(&plot, window, cx);
-
-        let picked = self.picked;
-        let placed = |tip: bool| {
-            self.segments
-                .iter()
-                .filter(|s| s.tip == tip)
-                .filter_map(|s| {
-                    let dim = picked.is_some_and(|p| p != s.bar);
-                    let color = if dim { s.color.opacity(DIM) } else { s.color };
-                    Some((x.tick(&s.bar)?, y.tick(&s.from)?, y.tick(&s.to)?, color))
+        let labels = self.periods.into_iter().map(|(index, label)| {
+            div()
+                .absolute()
+                .top(px(PLOT + 4.))
+                .map(|d| {
+                    if index == 0 {
+                        d.left_0()
+                    } else if index + 1 == self.count {
+                        d.right_0()
+                    } else {
+                        d.left(relative((index as f32 + 0.5) / self.count as f32))
+                            .ml(px(-40.))
+                            .w(px(80.))
+                            .text_center()
+                    }
                 })
-                .collect::<Vec<_>>()
-        };
-        for (tip, radii) in [
-            (false, Corners::all(px(0.))),
-            (
-                true,
-                Corners {
-                    top_left: px(2.),
-                    top_right: px(2.),
-                    ..Corners::all(px(0.))
-                },
-            ),
-        ] {
-            Bar::new()
-                .data(placed(tip))
-                .cross(|&(left, ..)| Some(left))
-                .band_width(band)
-                .base(|&(_, from, ..)| from)
-                .value(|&(_, _, to, _)| Some(to))
-                .fill(|&(.., color), _, _| color)
-                .corner_radii(radii)
-                .paint(&plot, window, cx);
-        }
+                .child(label)
+        });
+        let plot = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let origin = bounds.origin;
+                let width = f32::from(bounds.size.width);
+                for y in [0., PLOT / 2., PLOT] {
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(
+                            origin + point(px(0.), px(y)),
+                            size(bounds.size.width, px(1.)),
+                        ),
+                        self.line,
+                    ));
+                }
+                let spacing = gap(self.count);
+                let band = ((width - spacing * self.count.saturating_sub(1) as f32)
+                    / self.count.max(1) as f32)
+                    .max(0.);
+                let y = |v: f64| px(PLOT * (1. - (v / self.top).clamp(0., 1.) as f32));
+                for part in self.segments {
+                    let color = if self.picked.is_some_and(|i| i != part.bar) {
+                        part.color.opacity(DIM)
+                    } else {
+                        part.color
+                    };
+                    let offset = point(px(part.bar as f32 * (band + spacing)), y(part.to));
+                    let rect =
+                        Bounds::new(origin + offset, size(px(band), y(part.from) - offset.y));
+                    let radius = if part.tip {
+                        px(2.).min(rect.size.height).min(rect.size.width / 2.)
+                    } else {
+                        px(0.)
+                    };
+                    window.paint_quad(gpui::fill(rect, color).corner_radii(Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Corners::default()
+                    }));
+                }
+            },
+        )
+        .w_full()
+        .h(px(PLOT));
+        div()
+            .absolute()
+            .inset_0()
+            .text_size(px(font))
+            .line_height(px(font))
+            .text_color(self.label)
+            .children(figures)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(AXIS))
+                    .right_0()
+                    .top_0()
+                    .h_full()
+                    .child(plot)
+                    .children(labels),
+            )
     }
 }
+
 /// What a bar holds, as a screen reader reads it.
 fn spoken(report: &CostReport, b: &Bucket, by_cost: bool) -> String {
     let mut out = format!(
@@ -333,7 +328,7 @@ fn card(
         .gap_1()
         .p_2p5()
         // Drawn as the app's other floating cards are.
-        .popover_style(cx)
+        .map(|card| quilt::popover_surface(card, patchwork_ui::theme(cx)))
         .text_size(px(fs_xs()))
         .text_color(t.text_muted)
         .child(
@@ -396,7 +391,7 @@ pub(super) fn chart(
         line: t.border,
         label: t.text_subtle,
     };
-    // One element over each bar takes the pointer and names the bar; the kit's plot draws it.
+    // One element over each bar takes the pointer and names the bar.
     let over = report.buckets.iter().enumerate().map(|(ix, b)| {
         div()
             .id(ElementId::Integer(ix as u64))
@@ -510,7 +505,7 @@ pub(super) fn chart(
                 .relative()
                 .w_full()
                 .h(px(PLOT + PERIODS))
-                .child(bars)
+                .child(bars.draw())
                 .child(plot),
         )
         .child(facts)

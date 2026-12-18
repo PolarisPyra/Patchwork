@@ -50,7 +50,7 @@ pub struct Theme {
     pub warning: Hsla,
     pub warning_soft: Hsla,
     /// Seven colours told apart at a glance, for letter badges and chart series. Code is
-    /// coloured by gpui-kit's syntax theme, not these.
+    /// coloured by quilt-base's syntax theme, not these.
     pub hues: [Hsla; 7],
     pub diff_add_bg: Hsla,
     pub diff_del_bg: Hsla,

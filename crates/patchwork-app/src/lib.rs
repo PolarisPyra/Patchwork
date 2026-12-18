@@ -47,7 +47,7 @@ use gpui::{
     TitlebarOptions, WindowAppearance, WindowBounds, WindowOptions, div, font, prelude::*, px,
     size,
 };
-use gpui::component::Root;
+use quilt_base::Root;
 use patchwork_services::core::Core;
 use patchwork_services::platform::Dirs;
 
@@ -56,7 +56,7 @@ use patchwork_ui::actions::{APP_TITLE, Quit};
 use patchwork_ui as theme;
 use crate::window::Workspace;
 
-/// The band around the window that holds its shadow, and its corner radius, as gpui-kit's
+/// The band around the window that holds its shadow, and its corner radius, as gpui-component's
 /// `WindowBorder` draws them with Patchwork's theme.
 const WINDOW_INSET: u32 = 20;
 const WINDOW_RADIUS: u32 = 10;
@@ -183,7 +183,7 @@ fn forward<T: 'static>(
     .detach();
 }
 
-/// Runs `f` on the workspace `window` shows inside gpui-kit's [`Root`].
+/// Runs `f` on the workspace `window` shows inside quilt-base's [`Root`].
 /// `None` once the window has closed.
 fn with_workspace<C: gpui::AppContext, R>(
     window: WindowHandle<Root>,
@@ -385,7 +385,7 @@ fn share_window(window: &gpui::Window) {
     unsafe { patchwork_webview::connect(window) };
 }
 
-/// The kit's root with the workspace in it, once the data and fonts have loaded.
+/// Quilt's root with the workspace in it, once the data and fonts have loaded.
 fn open_workspace(
     core: &Arc<Core>,
     resident: bool,
@@ -394,7 +394,9 @@ fn open_workspace(
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> Root {
-    patchwork_ui::init_kit(cx);
+    patchwork_ui::init_ui(cx);
+    patchwork_ui::init_menus(cx);
+    patchwork_ui::init_overlays(cx);
     patchwork_ui::init_toasts(cx);
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     mark(Event::Kit);
@@ -415,7 +417,7 @@ fn mount_workspace(
     crate::settings::bind_keys(&core, cx);
     cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));
     if core.state(canvas::LAYOUT_KEY).as_deref() == Some("split") {
-        cx.set_global(canvas::Layout(gpui::component::diff::DiffMode::Split));
+        cx.set_global(canvas::Layout(crate::canvas::DiffMode::Split));
     }
     crate::settings::show_app_icon(&core.settings(), cx);
     cx.set_prompt_builder(theme::prompt_dialog);
@@ -513,7 +515,7 @@ pub fn run() -> i32 {
         log::warn!(error:% = e; "Patchwork's memory may be counted in huge pages: {{error}}");
     }
     mark(Event::PlatformStart);
-    let platform = gpui::platform::current_platform(false);
+    let platform = gpui_platform::current_platform(false);
     mark(Event::Platform);
     let app = gpui::Application::with_platform(platform);
     mark(Event::Application);
@@ -562,7 +564,8 @@ pub fn run() -> i32 {
                 window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some(APP_TITLE.into()),
-                    ..gpui::component::TitleBar::title_bar_options()
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(9.), px(9.))),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 // On Wayland, client decorations already use a transparent swapchain. Keeping

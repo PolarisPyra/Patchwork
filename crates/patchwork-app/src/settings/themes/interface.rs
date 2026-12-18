@@ -1,27 +1,18 @@
 //! Settings → Interface: how much room rows take, whether anything moves, whether the pages
 //! share one background, the font and size of the app's text, and the app icon. The font is
-//! picked from a searchable kit select of the fonts the computer has, each drawn in its face.
+//! picked from a searchable list of the fonts the computer has, each drawn in its face.
 
-use gpui::component::IndexPath;
-use gpui::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui::{AnyElement, App, Entity, SharedString, Subscription, Window, div, prelude::*, px};
-
+use gpui::{AnyElement, SharedString, Window, prelude::*, px};
 use super::look::density_cards;
 use super::reading::{blink_row, motion_row, text_size_cards};
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, empty, switch_row, token_row};
+use crate::settings::controls::{Section, switch_row, token_row};
 use crate::settings::general::app_icon_row;
 use patchwork_ui::{FONT_UI, theme};
 
 /// The family name that stands for the system's own font.
 const SYSTEM_FONT: &str = ".SystemUIFont";
 
-/// How tall a row of the kit's list is at its default size, so the menu's height counts rows.
-const ROW_H: f32 = 28.;
-/// Eight fonts show at once.
-const LIST_H: f32 = ROW_H * 8.;
-/// Wide enough for a long family name drawn in a wide face.
-const MENU_W: f32 = 280.;
 /// The width of the select itself, the same as the other selects of the pane.
 const SELECT_W: f32 = 220.;
 
@@ -34,37 +25,6 @@ pub(super) struct FontChoice {
     family: Option<String>,
     name: SharedString,
     face: SharedString,
-}
-
-impl FontChoice {
-    /// The name, drawn in the font it names.
-    fn sample(&self) -> gpui::Div {
-        div()
-            .min_w_0()
-            .truncate()
-            .font_family(self.face.clone())
-            .child(self.name.clone())
-    }
-}
-
-impl SelectItem for FontChoice {
-    type Value = Option<String>;
-
-    fn title(&self) -> SharedString {
-        self.name.clone()
-    }
-
-    fn display_title(&self) -> Option<AnyElement> {
-        Some(self.sample().into_any_element())
-    }
-
-    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.sample()
-    }
-
-    fn value(&self) -> &Option<String> {
-        &self.family
-    }
 }
 
 /// What the font select offers: the app's own font, the system's, then `all` in order.
@@ -95,48 +55,9 @@ fn public_fonts(mut names: Vec<String>) -> Vec<SharedString> {
     names.into_iter().map(SharedString::from).collect()
 }
 
-/// The font picker of the pane: a kit [`Select`] of the fonts the computer has.
 #[derive(Default)]
 pub(super) struct Fonts {
-    /// The select's state, and the dialog's subscription to its picks.
-    select: Option<(FontSelect, Subscription)>,
-}
-
-type FontSelect = Entity<SelectState<SearchableVec<FontChoice>>>;
-
-/// The font select's state, made with the computer's fonts on first use and kept on the font
-/// the settings hold.
-fn font_state(
-    d: &mut SettingsDialog,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> FontSelect {
-    let current = d.settings.ui_font.clone();
-    if let Some(state) = d.themes.fonts.select.as_ref().map(|(s, _)| s.clone()) {
-        if state.read(cx).selected_value() != Some(&current) {
-            state.update(cx, |s, cx| s.set_selected_value(&current, window, cx));
-        }
-        return state;
-    }
-    let choices = font_choices(&public_fonts(cx.text_system().all_font_names()));
-    let picked = choices
-        .iter()
-        .position(|c| c.family == current)
-        .map(IndexPath::new);
-    let state = cx.new(|cx| {
-        SelectState::new(SearchableVec::new(choices), picked, window, cx).searchable(true)
-    });
-    let confirm = cx.subscribe(
-        &state,
-        |d, _, event: &SelectEvent<SearchableVec<FontChoice>>, cx| {
-            if let SelectEvent::Confirm(Some(family)) = event {
-                let family = family.clone();
-                d.update(|s| s.ui_font = family, cx);
-            }
-        },
-    );
-    d.themes.fonts.select = Some((state.clone(), confirm));
-    state
+    choices: Option<std::rc::Rc<[FontChoice]>>,
 }
 
 /// The row that shows the app's font in its own face, with a searchable list of the fonts the
@@ -147,17 +68,31 @@ fn font_row(
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let t = *theme(cx);
-    let state = font_state(d, window, cx);
-    let select = Select::new(&state)
-        .id("font")
-        .cursor_pointer()
-        .accessibility_label(TITLE)
-        .search_placeholder("Search fonts")
-        .menu_width(px(MENU_W))
-        .menu_max_h(px(LIST_H))
-        .empty(move |_, _| empty("No fonts match", &t));
+
+    let choices = std::rc::Rc::clone(d.themes.fonts.choices.get_or_insert_with(|| {
+        font_choices(&public_fonts(cx.text_system().all_font_names())).into()
+    }));
+    let picked = choices.iter().position(|c| c.family == d.settings.ui_font);
+    let rows = choices
+        .iter()
+        .map(|c| (c.name.clone(), Some(c.face.clone())))
+        .collect::<Vec<_>>();
+    let select = d.picker(
+        "font".into(),
+        TITLE.into(),
+        d.settings.ui_font.clone().unwrap_or_default().into(),
+        &rows,
+        picked,
+        std::rc::Rc::new(move |d, i, cx| {
+            if let Some(choice) = choices.get(i) {
+                d.update(|s| s.ui_font.clone_from(&choice.family), cx);
+            }
+        }),
+        window,
+        cx,
+    );
     token_row(TITLE, &t)
-        .child(div().flex_none().w(px(SELECT_W)).child(select))
+        .child(select.w(px(SELECT_W)))
         .into_any_element()
 }
 

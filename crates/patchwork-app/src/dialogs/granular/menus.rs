@@ -7,7 +7,7 @@ use patchwork_domain::provider::ModelOption;
 
 use super::card::{GranularDialog, Part, Slot, agent_of, edit, pick_of, set_agent};
 use patchwork_ui::text::effort_label;
-use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use quilt::menu::{PopupMenu, PopupMenuItem};
 
 /// A menu row that makes `change` to the card's settings.
 fn choice(
