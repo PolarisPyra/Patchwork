@@ -28,10 +28,14 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.graphics.Rect
+import android.text.Selection
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.Log
+import android.view.MotionEvent
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -41,8 +45,10 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -69,12 +75,59 @@ class PatchworkActivity : Activity() {
     private var waitingScanner: Scanner? = null
     private var activeDialog: AlertDialog? = null
     private var activeToast: Toast? = null
+    /** Set while a touch that closed a text selection runs, so it reaches no view. */
+    private var dismissingSelection = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.setDecorFitsSystemWindows(false)
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
+    }
+
+    /**
+     * A touch outside text with a selection closes the selection and its Copy toolbar, as in
+     * other apps, and does nothing else. Android only does this when focus moves, and most of
+     * Loom's views never take focus. The toolbar and handles are their own windows, so touches
+     * on them never come here.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            dismissingSelection = dismissSelectionOutside(event)
+        }
+        if (dismissingSelection) {
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                dismissingSelection = false
+            }
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    /**
+     * Closes the selection in the focused text when `event` lands outside it. A field keeps its
+     * focus and keyboard, its cursor at the selection's end; read-only text lets go of both.
+     */
+    private fun dismissSelectionOutside(event: MotionEvent): Boolean {
+        val text = currentFocus as? TextView ?: return false
+        if (!text.hasSelection()) {
+            return false
+        }
+        val bounds = Rect()
+        if (text.getGlobalVisibleRect(bounds) &&
+            bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+        ) {
+            return false
+        }
+        val spannable = text.text as? Spannable ?: return false
+        if (text is EditText) {
+            Selection.setSelection(spannable, text.selectionEnd)
+        } else {
+            Selection.removeSelection(spannable)
+            text.clearFocus()
+        }
+        return true
     }
 
     override fun onConfigurationChanged(config: Configuration) {
