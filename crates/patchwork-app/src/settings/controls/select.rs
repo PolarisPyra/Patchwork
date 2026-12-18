@@ -7,8 +7,12 @@
 use std::rc::Rc;
 
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
-use gpui::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui::{Div, Entity, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::component::searchable_list::SearchableListDelegate;
+use gpui::component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui::component::{FocusableExt as _, IndexPath};
+use gpui::{
+    AnyElement, App, Div, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px,
+};
 
 use crate::settings::SettingsDialog;
 
@@ -29,6 +33,72 @@ impl SelectItem for Choice {
     fn value(&self) -> &usize {
         &self.index
     }
+
+    /// The row's title, padded 4px more above and below than the kit's row.
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div().py_1().child(self.title.clone())
+    }
+}
+
+/// The gap above each row of a settings select's menu.
+///
+/// The kit draws rows edge to edge, so a picked row and a hovered one would touch. Each row sits
+/// in its own section whose header is this tall, which is the only spacing hook the kit's list has.
+const ROW_GAP: f32 = 4.;
+
+/// A settings select's rows, one per section so a [`ROW_GAP`] header separates them.
+pub(in crate::settings) struct Choices {
+    rows: Vec<Choice>,
+    /// Indexes into `rows` of those matching the search, in order.
+    shown: Vec<usize>,
+}
+
+impl Choices {
+    fn new(rows: Vec<Choice>) -> Self {
+        let shown = (0..rows.len()).collect();
+        Self { rows, shown }
+    }
+}
+
+impl SearchableListDelegate for Choices {
+    type Item = Choice;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.shown.len()
+    }
+
+    fn items_count(&self, section: usize) -> usize {
+        usize::from(section < self.shown.len())
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&Choice> {
+        if ix.row != 0 {
+            return None;
+        }
+        self.shown.get(ix.section).and_then(|&i| self.rows.get(i))
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        Choice: SelectItem<Value = V>,
+        V: PartialEq,
+    {
+        self.shown
+            .iter()
+            .position(|&i| self.rows.get(i).is_some_and(|row| row.value() == value))
+            .map(|section| IndexPath::default().section(section))
+    }
+
+    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut App) -> Task<()> {
+        self.shown = (0..self.rows.len())
+            .filter(|&i| self.rows[i].matches(query))
+            .collect();
+        Task::ready(())
+    }
+
+    fn render_section_header(&self, _: usize, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        Some(div().h(px(ROW_GAP)).into_any_element())
+    }
 }
 
 /// A select with more rows than this has a search field at the top of its menu.
@@ -39,7 +109,7 @@ type Pick = Rc<dyn Fn(&mut SettingsDialog, usize, &mut Context<SettingsDialog>)>
 
 /// A select's retained state, kept by the dialog under the select's key.
 pub(in crate::settings) struct SelectSlot {
-    state: Entity<SelectState<SearchableVec<Choice>>>,
+    state: Entity<SelectState<Choices>>,
     titles: Vec<SharedString>,
     pick: Pick,
     _confirm: Subscription,
@@ -105,7 +175,7 @@ impl SettingsDialog {
         let state = if let Some((state, changed)) = existing {
             if changed {
                 state.update(cx, |s, cx| {
-                    s.set_items(SearchableVec::new(rows), window, cx);
+                    s.set_items(Choices::new(rows), window, cx);
                 });
             }
             if state.read(cx).selected_value().copied() != picked {
@@ -123,26 +193,23 @@ impl SettingsDialog {
         } else {
             let searchable = rows.len() > SEARCH_FROM;
             let state = cx.new(|cx| {
-                let ix = picked.map(gpui::component::IndexPath::new);
-                SelectState::new(SearchableVec::new(rows), ix, window, cx).searchable(searchable)
+                let ix = picked.map(|section| IndexPath::default().section(section));
+                SelectState::new(Choices::new(rows), ix, window, cx).searchable(searchable)
             });
             let confirmed = key.clone();
-            let confirm = cx.subscribe(
-                &state,
-                move |d, _, event: &SelectEvent<SearchableVec<Choice>>, cx| {
-                    let SelectEvent::Confirm(Some(index)) = event else {
-                        return;
-                    };
-                    let pick = d
-                        .selects
-                        .borrow()
-                        .get(&confirmed)
-                        .map(|s| Rc::clone(&s.pick));
-                    if let Some(pick) = pick {
-                        pick(d, *index, cx);
-                    }
-                },
-            );
+            let confirm = cx.subscribe(&state, move |d, _, event: &SelectEvent<Choices>, cx| {
+                let SelectEvent::Confirm(Some(index)) = event else {
+                    return;
+                };
+                let pick = d
+                    .selects
+                    .borrow()
+                    .get(&confirmed)
+                    .map(|s| Rc::clone(&s.pick));
+                if let Some(pick) = pick {
+                    pick(d, *index, cx);
+                }
+            });
             self.selects.borrow_mut().insert(
                 key.clone(),
                 SelectSlot {
@@ -156,6 +223,7 @@ impl SettingsDialog {
         };
         div().flex_none().w_48().child(
             Select::new(&state)
+                .focus_ring(key.as_ref() != "update-channel")
                 .id(key)
                 .cursor_pointer()
                 .placeholder(current)
