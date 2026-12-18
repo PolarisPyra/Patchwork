@@ -11,11 +11,16 @@ name: Release
 # is published until every platform is built, so a release is never missing a download. A Mac
 # runner that never starts is re-run by retry.yml. stages/04_release/references/release.md explains it.
 #
-# Tags are the record of what shipped. A release promotes the commit the `nightly` tag points at
-# (source=nightly, the default), so Stable only ships what Nightly users already ran;
-# source=branch builds the branch the run was started on, such as a release/YY.M.N hotfix branch.
-# A scheduled run, or a manual `mode=nightly` one, builds main for the Nightly channel, moves the
-# `nightly` tag to it, and skips when the tag already points at main.
+# Tags are the record of what shipped. A release promotes a preview (source=preview, the default),
+# so Stable only ships what Preview users already ran: the weekly run (Tuesday 16:00 UTC) takes the
+# newest preview at least 48 hours old and skips when there is none or it already shipped; a manual
+# release takes the newest preview. source=branch builds the branch the run was started on, such as
+# a release/YY.M.N hotfix branch.
+#
+# A manual `mode=preview` run builds main as YY.M.N-pre.K, publishes it as its own prerelease, and
+# points the `preview` release's latest.json at it. The daily run, or a manual `mode=nightly` one,
+# builds main for the Nightly channel, moves the `nightly` tag to it, and skips when the tag
+# already points at main.
 # stages/04_release/references/channels.md explains the channels.
 #
 # A manual `mode=check` run is a "Release build check": it builds all four and publishes nothing,
@@ -25,8 +30,10 @@ name: Release
 
 run-name: >-
   ${{
-    (github.event_name == 'schedule' || inputs.mode == 'nightly') && 'Desktop nightly'
+    (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
+    || inputs.mode == 'preview' && 'Desktop preview'
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
+    || github.event.schedule == '0 16 * * 2' && 'Weekly release'
     || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
       && (inputs.version != '' && format('Release {0}', inputs.version) || 'Release (next version)'))
     || 'Release build check'
@@ -35,8 +42,10 @@ run-name: >-
 on:
   schedule:
     - cron: "27 5 * * *"
+    - cron: "0 16 * * 2"
   push:
-    tags: ["[0-9]*.[0-9]*.[0-9]*"]
+    # Preview tags (YY.M.N-pre.K) are pushed by the run that publishes them.
+    tags: ["[0-9]*.[0-9]*.[0-9]*", "!*-*"]
   workflow_dispatch:
     inputs:
       mode:
@@ -47,14 +56,15 @@ on:
         options:
           - release
           - check
+          - preview
           - nightly
       source:
-        description: "What a release builds: the commit the nightly tag points at, or the branch the run started on"
+        description: "What a release builds: the newest preview's commit, or the branch the run started on"
         required: false
-        default: nightly
+        default: preview
         type: choice
         options:
-          - nightly
+          - preview
           - branch
       version:
         description: "Version override (YY.M.N). Blank picks the next version this month."
@@ -64,17 +74,18 @@ on:
 permissions:
   contents: read
 
-# Build checks supersede older checks. Releases are never cancelled, and manual releases serialize
-# so two runs cannot pick the same version.
+# Build checks supersede older checks. Releases and previews are never cancelled, and each kind
+# serializes so two runs cannot pick the same version.
 concurrency:
   group: >-
     release-${{
-      (github.event_name == 'schedule' || inputs.mode == 'nightly') && 'nightly' ||
-      (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
+      (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' ||
+      inputs.mode == 'preview' && 'preview' ||
+      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release')) }}
+  cancel-in-progress: ${{ !(inputs.mode == 'preview' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -87,7 +98,8 @@ env:
 jobs:
   # The commit every build checks out, and for a release its notes and the Cargo.toml, Cargo.lock
   # and CHANGELOG.md the builds use: the tag's version, and its notes at the top of CHANGELOG.md,
-  # which the app shows in Settings → Updates. A nightly gets only the commit, or a skip.
+  # which the app shows in Settings → Updates. A preview or nightly gets only the commit and its
+# version, or a skip.
   notes:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')
     runs-on: ubuntu-24.04
@@ -99,8 +111,10 @@ jobs:
     outputs:
       version: ${{ steps.changes.outputs.version }}
       sha: ${{ steps.source.outputs.sha }}
-      # A nightly's version, such as 26.12.67-nightly.20261218.560; empty for a release.
-      nightly: ${{ steps.source.outputs.nightly }}
+      # A preview's or nightly's version, such as 26.12.67-pre.2; empty for a release.
+      prerelease: ${{ steps.source.outputs.prerelease }}
+      # preview or nightly; empty for a release.
+      channel: ${{ steps.source.outputs.channel }}
       skip: ${{ steps.origin.outputs.skip || steps.source.outputs.skip }}
     steps:
       # A release started by hand pushes its own tag (publish says why), and that push starts this
@@ -127,41 +141,72 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A tag builds itself. A release promotes the commit the nightly tag points at, unless
-      # source=branch, and checks it out so the notes edit that commit's files. A nightly builds
-      # main, and the scheduled one stops here when the nightly tag already points at main.
+      # A tag builds itself. A release promotes a preview's commit, unless source=branch, and checks
+      # it out so the notes edit that commit's files: the weekly run takes the newest preview at
+      # least 48 hours old, a manual release the newest. A preview or nightly builds main. A
+      # scheduled run with nothing new to ship, and a preview of a commit already previewed, stop here.
       - name: Pick the commit to build
         if: steps.origin.outputs.skip != 'true'
         id: source
         env:
-          NIGHTLY: ${{ (github.event_name == 'schedule' || inputs.mode == 'nightly') }}
-          SCHEDULED: ${{ github.event_name == 'schedule' }}
-          SOURCE: ${{ inputs.source || 'nightly' }}
+          CHANNEL: ${{ (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
+          WEEKLY: ${{ github.event.schedule == '0 16 * * 2' }}
+          SOURCE: ${{ inputs.source || 'preview' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           sha=$GITHUB_SHA
-          nightly=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-          # The next Stable version: this month's next number, or .0 in a new month. A nightly is a
-          # semver prerelease of it, so it sorts below that release and above the one before.
+          skip() { echo "::notice::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          # The next Stable version: this month's next number, or .0 in a new month. A preview or
+          # nightly is a semver prerelease of it, so it sorts below that release and above the one before.
           ym=$(date -u +%y.%-m)
-          latest=$(git tag -l "${ym}.*" --sort=-v:refname | head -n 1)
+          latest=$(git tag -l "${ym}.*" | grep -v -- - | sort -V | tail -n 1 || true)
           if [ -n "$latest" ]; then next="${ym}.$(( ${latest##*.} + 1 ))"; else next="${ym}.0"; fi
           echo "next=$next" >> "$GITHUB_OUTPUT"
-          if [ "$NIGHTLY" = true ]; then
-            if [ "$SCHEDULED" = true ] && [ "$nightly" = "$GITHUB_SHA" ]; then
-              echo "::notice::The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            fi
-            echo "nightly=$next-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          else
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            if [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = nightly ]; then
-              [ "$GITHUB_REF" = refs/heads/main ] \
-                || { echo "::error::A release from $GITHUB_REF_NAME builds that branch: pass -f source=branch"; exit 1; }
-              [ -n "$nightly" ] || { echo "::error::There is no nightly tag to promote"; exit 1; }
-              sha=$nightly
-              git checkout -q --detach "$sha"
-            fi
-          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          case $CHANNEL in
+            nightly)
+              tagged=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+              if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$tagged" = "$GITHUB_SHA" ]; then
+                skip "The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
+              fi
+              echo "prerelease=$next-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT" ;;
+            preview)
+              [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::A preview builds main"; exit 1; }
+              last=$(git tag -l "$next-pre.*" | sort -V | tail -n 1)
+              if [ -n "$last" ] && [ "$(git rev-parse "$last^{commit}")" = "$GITHUB_SHA" ]; then
+                skip "$last is already a preview of $GITHUB_SHA."
+              fi
+              k=${last##*.}
+              echo "prerelease=$next-pre.$(( ${k:-0} + 1 ))" >> "$GITHUB_OUTPUT" ;;
+            *)
+              if [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = preview ]; then
+                [ "$GITHUB_REF" = refs/heads/main ] \
+                  || { echo "::error::A release from $GITHUB_REF_NAME builds that branch: pass -f source=branch"; exit 1; }
+                age=0
+                [ "$WEEKLY" != true ] || age=$(( 48 * 3600 ))
+                picked=
+                for tag in $(git tag -l '*-pre.*' | sort -rV | head -n 20); do
+                  published=$(gh release view "$tag" --json publishedAt --jq .publishedAt 2> /dev/null) || continue
+                  if [ $(( $(date -u +%s) - $(date -u -d "$published" +%s) )) -ge "$age" ]; then
+                    picked=$tag
+                    break
+                  fi
+                done
+                if [ -z "$picked" ]; then
+                  [ "$WEEKLY" = true ] && skip "No preview has been out for 48 hours, so there is no release this week."
+                  echo "::error::There is no preview to release"; exit 1
+                fi
+                sha=$(git rev-parse "$picked^{commit}")
+                shipped=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --exclude '*-*' HEAD 2> /dev/null || true)
+                if [ -n "$shipped" ] && git merge-base --is-ancestor "$sha" "$shipped"; then
+                  [ "$WEEKLY" = true ] && skip "$picked shipped in $shipped already, so there is no release this week."
+                  echo "::error::$picked shipped in $shipped already"; exit 1
+                fi
+                echo "Promoting $picked" >> "$GITHUB_STEP_SUMMARY"
+                git checkout -q --detach "$sha"
+              fi
+              echo "release=true" >> "$GITHUB_OUTPUT" ;;
+          esac
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Building $sha" >> "$GITHUB_STEP_SUMMARY"
 
@@ -188,7 +233,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::$version is not a version tag (YY.M.N)"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          previous=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --match 'v*.*.*' "$previous_ref" 2> /dev/null || true)
+          previous=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --match 'v*.*.*' --exclude '*-*' "$previous_ref" 2> /dev/null || true)
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           range="${previous:+$previous..}$SHA"
           if [ "$GITHUB_REF_TYPE" != "tag" ] \
@@ -310,11 +355,11 @@ jobs:
       - name: Install zig
         run: pip install ziglang==0.15.2
 
-      - name: Set nightly build version
-        if: needs.notes.outputs.nightly != ''
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
         shell: bash
         env:
-          VERSION: ${{ needs.notes.outputs.nightly }}
+          VERSION: ${{ needs.notes.outputs.prerelease }}
         run: _tools/set-version.sh "$VERSION"
 
       - name: Build Linux distributions
@@ -335,71 +380,95 @@ jobs:
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
 
-  nightly:
-    if: always() && (github.event_name == 'schedule' || inputs.mode == 'nightly') && needs.linux.result == 'success' && needs.launcher.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
+  # A preview or nightly: signs the desktop builds and publishes them with a signed latest.json the
+  # app's update check reads. A preview is its own prerelease, tagged YY.M.N-pre.K, and the fixed
+  # `preview` release holds the channel's latest.json; a nightly replaces the files on the
+  # `nightly` prerelease. Either way the channel's tag moves to the commit it built.
+  prerelease:
+    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.launcher.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
     needs: [notes, linux, launcher, macos, windows]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      CHANNEL: ${{ needs.notes.outputs.channel }}
+      VERSION: ${{ needs.notes.outputs.prerelease }}
+      SHA: ${{ needs.notes.outputs.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           merge-multiple: true
           path: release
       - run: |
           sudo apt-get update
-          sudo apt-get install -y minisign
+          sudo apt-get install -y -o Acquire::Retries=3 minisign
           npm ci --prefix .github/signer --ignore-scripts --no-audit --no-fund
-      - name: Sign the nightly archive and manifest
+      - name: Sign the files and the manifest
         env:
-          VERSION: ${{ needs.notes.outputs.nightly }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
           cd release
-          version=$VERSION
           sign() {
-            ../.github/signer/node_modules/.bin/tauri signer sign --app-version "$version" "$1" >/dev/null
+            ../.github/signer/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$1" >/dev/null
             base64 -d "$1.sig" > "$1.minisig"
             minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
           }
+          # A preview's files stay in its own release; a nightly's are replaced each night.
+          if [ "$CHANNEL" = preview ]; then release=$VERSION; else release=nightly; fi
           assets='[]'
           for name in Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg; do
             sign "$name"
             assets=$(jq -c --arg name "$name" --rawfile sig "$name.minisig" \
-              --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly/$name" \
+              --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$release/$name" \
               --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
               '. + [{name:$name,signature:$sig,digest:$hash,browser_download_url:$url}]' <<< "$assets")
           done
-          jq -n --arg tag "$version" --argjson assets "$assets" \
-            '{tag_name:$tag,channel:"nightly",assets:$assets}' > latest.json
+          jq -n --arg tag "$VERSION" --arg channel "$CHANNEL" --argjson assets "$assets" \
+            '{tag_name:$tag,channel:$channel,assets:$assets}' > latest.json
           sign latest.json
-      - name: Publish prerelease without changing the stable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --title Nightly --notes "Desktop nightly builds"
-          cd release
-          gh release upload nightly --clobber Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg
-          gh release upload nightly --clobber latest.json latest.json.minisig
-      # The nightly tag marks the commit the Nightly channel serves, and a release promotes it. Its
-      # ruleset lets only the release deploy key move it.
+      # The tags are pushed with the release deploy key: the channel's tag moves, which its ruleset
+      # lets only that key do, and a preview's own tag is made, which GITHUB_TOKEN may not do on a
+      # commit that changes a workflow. The push-tag trigger ignores YY.M.N-pre.K tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked]
         with:
           ref: main
           path: main
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - name: Move the nightly tag to the tested source
-        env:
-          SHA: ${{ needs.notes.outputs.sha || github.sha }}
+      - name: Tag the commit
         run: |
           git -C main fetch -q origin "$SHA"
-          git -C main push --force origin "$SHA:refs/tags/nightly"
+          if [ "$CHANNEL" = preview ] && ! git -C main ls-remote --exit-code --tags origin "refs/tags/$VERSION" > /dev/null; then
+            git -C main -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$VERSION" "$SHA" -m "Made by release run $GITHUB_RUN_ID"
+            git -C main push -q origin "refs/tags/$VERSION"
+          fi
+          git -C main push --force origin "$SHA:refs/tags/$CHANNEL"
+      - name: Publish the prerelease without changing the stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg)
+          if [ "$CHANNEL" = preview ]; then
+            gh release view "$VERSION" > /dev/null 2>&1 \
+              || gh release create "$VERSION" --verify-tag --prerelease --latest=false --title "Patchwork $VERSION" \
+                --notes "Preview build of $SHA. Settings → About → Updates → Preview follows these builds."
+            gh release upload "$VERSION" --clobber "${files[@]}"
+          fi
+          gh release view "$CHANNEL" > /dev/null 2>&1 \
+            || gh release create "$CHANNEL" --verify-tag --prerelease --latest=false --title "${CHANNEL^}" \
+              --notes "The ${CHANNEL^} channel's update manifest and the files it names."
+          [ "$CHANNEL" = preview ] || gh release upload nightly --clobber "${files[@]}"
+          gh release upload "$CHANNEL" --clobber latest.json latest.json.minisig
+          echo "Published $VERSION to the ${CHANNEL^} channel" >> "$GITHUB_STEP_SUMMARY"
 
   windows:
     needs: notes
@@ -440,11 +509,11 @@ jobs:
             rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
           fi
 
-      - name: Set nightly build version
-        if: needs.notes.outputs.nightly != ''
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
         shell: bash
         env:
-          VERSION: ${{ needs.notes.outputs.nightly }}
+          VERSION: ${{ needs.notes.outputs.prerelease }}
         run: _tools/set-version.sh "$VERSION"
 
       - name: Build the exe
@@ -461,7 +530,7 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          # MSI versions are numbers only, so a nightly installs as its release's number.
+          # MSI versions are numbers only, so a preview or nightly installs as its release's number.
           wix build packaging/windows/Patchwork.wxs -arch x64 -d Version="${version%%-*}" \
             -d Exe=target/release/patchwork.exe -d Icon=assets/logo.ico -o Patchwork_x64.msi
 
@@ -518,11 +587,11 @@ jobs:
             rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
           fi
 
-      - name: Set nightly build version
-        if: needs.notes.outputs.nightly != ''
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
         shell: bash
         env:
-          VERSION: ${{ needs.notes.outputs.nightly }}
+          VERSION: ${{ needs.notes.outputs.prerelease }}
         run: _tools/set-version.sh "$VERSION"
 
       - name: Build the app
@@ -570,11 +639,11 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Set nightly build version
-        if: needs.notes.outputs.nightly != ''
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
         shell: bash
         env:
-          VERSION: ${{ needs.notes.outputs.nightly }}
+          VERSION: ${{ needs.notes.outputs.prerelease }}
         run: _tools/set-version.sh "$VERSION"
 
       - name: Build SSH helpers
@@ -609,7 +678,7 @@ jobs:
       - name: Package the disk image
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          # Bundle versions are numbers only, so a nightly is labelled as its release's number.
+          # Bundle versions are numbers only, so a preview or nightly is labelled as its release's number.
           version=${version%%-*}
           app=dmg/Patchwork.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" icon.iconset
@@ -676,7 +745,7 @@ jobs:
   android:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !(github.event_name == 'schedule' || inputs.mode == 'nightly') && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !((github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') || inputs.mode == 'preview') && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
     # The runner image has the Android SDK, an NDK and a JDK, which the Gradle build in apps/android finds.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -894,6 +963,32 @@ jobs:
           gh release edit "$TAG" --draft=false --latest="$([ "$newest" = "$TAG" ] && echo true || echo false)"
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "latest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # Preview users move to a Stable release when it is at least as new as their channel's
+      # latest, so the Preview channel's latest.json is pointed at it.
+      - name: Point the Preview channel at the release
+        if: steps.release.outputs.latest == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          gh release view preview > /dev/null 2>&1 || { echo "There is no Preview channel yet."; exit 0; }
+          mkdir "$RUNNER_TEMP/preview"
+          cd "$RUNNER_TEMP/preview"
+          current=$(gh release download preview -p latest.json -O - | jq -r .tag_name)
+          if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "Preview is on $current, ahead of $VERSION."
+            exit 0
+          fi
+          key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
+            "$GITHUB_WORKSPACE/crates/patchwork-services/src/lifecycle/updates/release.rs")
+          jq '.channel = "preview"' "$GITHUB_WORKSPACE/release/latest.json" > latest.json
+          "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
+          base64 -d latest.json.sig > latest.json.minisig
+          minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
+          gh release upload preview --clobber latest.json latest.json.minisig
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'

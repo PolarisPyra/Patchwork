@@ -1,67 +1,98 @@
-# Stable and Nightly
+# Stable, Preview and Nightly
 
-How the two update channels move. The workflow is `.github/workflows/release.yml`; the app's
-channel switch is under Settings → About → Updates.
+How the three desktop update channels move. Stable is for everyone, Preview gets a build each time
+someone starts one after merging, and Nightly gets whatever is on `main` each day. The workflow that builds all
+three is `.github/workflows/release.yml`; users pick a channel under Settings → About → Updates.
+
+Each channel has a signed `latest.json` manifest, attached to a GitHub release, that the app and
+`site/install.sh` read to find the newest build. Versions are `YY.M.N`: year, month, and the count
+of releases that month.
+
+| Channel | Built | Ships |
+| --- | --- | --- |
+| Preview | By hand: `gh workflow run release.yml -f mode=preview` | `main`, as `YY.M.N-pre.K` |
+| Stable | Weekly, Tuesday 16:00 UTC | The newest preview at least 48 hours old, rebuilt as `YY.M.N` |
+| Nightly | Daily, 05:27 UTC | `main`, as `YY.M.N-nightly.YYYYMMDD.RUN` |
 
 ## Refs
 
 | Ref | What it is | What moves it |
 | --- | --- | --- |
 | `main` | All development; every PR squash-merges here | Merged PRs, and each release's `Release YY.M.N` commit |
-| `nightly` tag | The `main` commit the Nightly channel serves | The nightly run, once Linux, Windows and macOS are built and published |
+| `YY.M.N-pre.K` tags | What each preview was built from, each with its own GitHub prerelease | The preview run; never moved or deleted |
+| `preview` tag | The commit of the newest preview; the GitHub release on it holds Preview's latest.json | The preview run |
+| `nightly` tag | The `main` commit the Nightly channel serves | The nightly run |
 | `YY.M.N` tags | What each Stable release was built from | The release run; never moved or deleted |
 | `release/YY.M.N` branches | A hotfix line off one release | Cherry-picked fixes, then deleted after the hotfix ships |
 
-Stable is the newest `YY.M.N` tag; there is no `stable` branch. Rulesets keep the refs honest:
-release tags cannot be moved or deleted, the `nightly` tag moves only by the release deploy key
-(`RELEASE_DEPLOY_KEY`), and `release/*` branches cannot be force-pushed. `gh api repos/{owner}/{repo}/rulesets` lists them.
+Stable is the newest `YY.M.N` tag; there is no `stable` branch. GitHub rulesets protect the refs:
+version tags (`*.*.*`, previews included) cannot be moved or deleted, the `preview` and `nightly`
+tags move only by the release deploy key (`RELEASE_DEPLOY_KEY`), and `release/*` branches cannot
+be force-pushed. `gh api repos/{owner}/{repo}/rulesets` lists them.
 
-## Nightly
+## Preview
 
-The run at 05:27 UTC builds `main` for Linux, Windows and macOS, signs the builds, replaces the
-files on the `nightly` prerelease and moves the `nightly` tag to that commit. When the tag already points at `main`, the run stops before
-building. To build one now, after a fix merges:
+Every change reaches users through Preview first. "Push to git and update" means: merge the PR as
+usual, then start a preview of `main`:
 
 ```sh
-gh workflow run release.yml -f mode=nightly
+gh workflow run release.yml -f mode=preview
 ```
 
-## Versions
+It builds Linux, Windows and macOS, tags the commit `YY.M.N-pre.K` (K counts the previews of that
+version), publishes them as their own prerelease, and points the `preview` release's signed
+latest.json at it. A preview of a commit that already has one stops before building.
 
-A nightly is a semver prerelease of the next Stable version: `YY.M.N-nightly.YYYYMMDD.RUN`, such as
-`26.12.67-nightly.20261218.560`. The notes job works it out once and every build sets it with
-`_tools/set-version.sh`. It sorts above `26.12.66` and below `26.12.67`, and the date and run
-number order nightlies among themselves. The desktop updater compares versions with the `semver`
-crate and `site/install.sh` with its `newer` function.
+## Stable
 
-A nightly can be ahead of the latest Stable release, so switching back to Stable installs that
-release even though its version is lower. Formats that take numbers only get the numeric part
-(`26.12.67`): the MSI version, the macOS bundle version and the Windows exe's VERSIONINFO. deb, rpm
-and PKGBUILD write `26.12.67~nightly.20261218.560`, which they sort below `26.12.67`.
+The weekly run takes the newest preview that has been out for 48 hours and rebuilds its commit as
+`YY.M.N`: same code, binaries that report the release's version. It skips, and says why in the
+run summary, when no preview is old enough or the newest old-enough one was released to Stable already. After
+a release, the `preview` latest.json points at it unless a newer preview is out, so Preview users
+get it too.
 
-Android has no Nightly. Its versionCode is built from the three numbers, so two nightlies of the
-same release would share one.
-
-## Promoting to Stable
-
-A release builds the commit the `nightly` tag points at, so Stable ships only what Nightly users
-already ran. Let a nightly run for a day or so, then:
+To release before Tuesday, or after a skipped week, promote the newest preview by hand, whatever
+its age:
 
 ```sh
 gh workflow run release.yml
 ```
 
-The run's summary names the commit it built, and the new `YY.M.N` tag marks it. `-f
-source=branch` builds `main` as it is instead, for when the Nightly build itself is broken. A
-release with nothing new since the last tag stops in `notes`.
+With `-f source=branch` it builds the branch the run starts on rather than a preview. A release
+with no commits since the last tag stops in the workflow's first job, `notes`.
+
+## Nightly
+
+The daily run builds `main`, replaces the files on the `nightly` prerelease and moves the
+`nightly` tag. When the tag already points at `main` it stops before building. To build one now:
+`gh workflow run release.yml -f mode=nightly`.
+
+## Versions
+
+The workflow's `mode` input picks the run: `release` (the default), `preview`, `nightly`, or
+`check`, which builds everything and publishes nothing.
+
+Previews and nightlies are semver prereleases of the next Stable version, which the notes job
+works out once and every build sets with `_tools/set-version.sh`:
+
+`26.12.66 < 26.12.67-nightly.20261218.560 < 26.12.67-pre.1 < 26.12.67-pre.2 < 26.12.67`
+
+The desktop updater compares versions with the `semver` crate and `site/install.sh` with its
+`newer` function. Moving to a steadier channel (Nightly → Preview → Stable) installs that channel's
+latest even when its version is lower. Formats that take numbers only get the numeric part
+(`26.12.67`): the MSI version, the macOS bundle version and the Windows exe's VERSIONINFO. deb, rpm
+and PKGBUILD write `26.12.67~pre.2`, which they sort below `26.12.67`.
+
+Android is Stable only. Its versionCode is built from the three numbers, so a preview and its
+release would share one.
 
 ## Hotfixes
 
 When Stable needs a fix and `main` holds work that must not ship yet, patch the release on its
-own branch, as VS Code, Zed and Rust do:
+own branch. The commands below use `26.12.66` as the release being fixed:
 
 1. Land the fix on `main` through a PR, like any change.
-2. Branch from the release tag and cherry-pick the squash commit:
+2. Branch from the release tag and cherry-pick the fix's squash commit on `main` (`<fix-sha>`):
 
    ```sh
    git switch -c release/26.12.66 26.12.66
@@ -69,8 +100,8 @@ own branch, as VS Code, Zed and Rust do:
    git push -u origin release/26.12.66
    ```
 
-3. Release from that branch. It gets the next `YY.M.N`, the notes cover the cherry-picks, and
-   `main` gets the `Release YY.M.N` commit as usual:
+3. Release from that branch. It skips Preview and gets the next number this month (`26.12.67`
+   if no release came between); the run commits `Release YY.M.N` to `main` as every release does:
 
    ```sh
    gh workflow run release.yml --ref release/26.12.66 -f source=branch
@@ -78,4 +109,4 @@ own branch, as VS Code, Zed and Rust do:
 
 4. Delete the branch once the release is out; its tag keeps the history.
 
-The next promotion from `nightly` already holds the fix, since it landed on `main` first.
+The next preview already holds the fix, since it landed on `main` first.

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::channel::UpdateChannel;
 use crate::platform::Error;
 
 /// Whether this copy can replace itself: a release build that runs from an AppImage, a managed
@@ -128,14 +129,7 @@ fn writable(folder: &Path) -> bool {
 
 enum LinuxTarget {
     AppImage(PathBuf),
-    Binary(PathBuf, Channel),
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Channel {
-    Stable,
-    Nightly,
+    Binary(PathBuf, UpdateChannel),
 }
 
 #[derive(serde::Deserialize)]
@@ -144,7 +138,7 @@ struct Receipt {
     managed_by: String,
     install_type: String,
     architecture: String,
-    channel: Channel,
+    channel: UpdateChannel,
 }
 
 fn managed_target(root: &Path, exe: &Path) -> Option<LinuxTarget> {
@@ -187,11 +181,12 @@ pub(super) fn standalone() -> Option<&'static Path> {
     }
 }
 
-pub(super) fn nightly() -> bool {
-    matches!(
-        linux_target(),
-        Some(LinuxTarget::Binary(_, Channel::Nightly))
-    )
+/// The channel a managed standalone install was set up for, from its receipt.
+pub(super) fn channel() -> Option<UpdateChannel> {
+    match linux_target()? {
+        LinuxTarget::Binary(_, channel) => Some(*channel),
+        LinuxTarget::AppImage(_) => None,
+    }
 }
 
 /// Confirm startup only from the active standalone executable.
@@ -440,7 +435,7 @@ fn only_active_receipted_binary_is_managed() -> std::io::Result<()> {
     fs::write(root.join("install.json"), receipt)?;
     assert!(matches!(
         managed_target(&root, &exe),
-        Some(LinuxTarget::Binary(_, Channel::Nightly))
+        Some(LinuxTarget::Binary(_, UpdateChannel::Nightly))
     ));
     fs::hard_link(&exe, root.join("other"))?;
     assert!(managed_target(&root, &root.join("other")).is_none());

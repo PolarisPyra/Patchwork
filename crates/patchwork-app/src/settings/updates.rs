@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::{AnyElement, App, ElementId, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::MessageStatus;
-use patchwork_client::local::core::updates::{ReleaseNotes, UpdateState, UpdateStatus};
+use patchwork_client::local::core::updates::{ReleaseNotes, UpdateChannel, UpdateState, UpdateStatus};
 
 use patchwork_ui::text::markdown::markdown;
 use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
@@ -291,13 +291,16 @@ pub fn render(
     window: &mut gpui::Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let nightly = d.core.nightly_updates();
+    let current = d.core.update_channel();
     let channel = d.select(
         "update-channel",
         "Update channel",
-        if nightly { "Nightly" } else { "Stable" },
-        vec![(false, "Stable".into()), (true, "Nightly".into())],
-        &nightly,
+        current.label(),
+        UpdateChannel::ALL
+            .into_iter()
+            .map(|channel| (channel, channel.label().into()))
+            .collect(),
+        &current,
         |d, selected, cx| {
             if let Err(message) = d.core.select_update_channel(selected) {
                 patchwork_client::AppState::set_error(cx, Some(message));

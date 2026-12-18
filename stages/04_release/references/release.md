@@ -28,9 +28,9 @@ link to the release's page.
 
 ## Cutting one
 
-1. Merge the PRs the release should have, and let a nightly build them. A release ships the
-   commit the `nightly` tag points at (`channels.md`); `-f source=branch` ships `origin/main` instead.
-2. Start the Release workflow on `main`. It picks the next `YY.M.N` version this month (or `0` in a
+1. Merge the PRs the release should have and cut a preview of them. A release ships the commit of
+   the newest preview (`channels.md`); `-f source=branch` ships the branch it runs on instead.
+2. Let Tuesday's weekly run release it, or start the Release workflow on `main`. It picks the next `YY.M.N` version this month (or `0` in a
    new month), writes the notes, builds all four platforms, signs and publishes the release,
    creates the git tag on that commit, and commits `Release YY.M.N` to `main`:
 
@@ -152,8 +152,8 @@ release, so appimagetool does not fetch the newest one on every build.
 ## Standalone Linux updates
 
 Once the site and first archive are published, install on x86_64 Linux with
-`curl -fsSL https://patchworkeditor.com/install.sh | sh`. For nightly builds use
-`sh -s -- nightly` in place of `sh`. To inspect the installer first, download it and
+`curl -fsSL https://patchworkeditor.com/install.sh | sh`. For preview or nightly
+builds use `sh -s -- preview` or `sh -s -- nightly` in place of `sh`. To inspect the installer first, download it and
 run `sh install.sh`. It requires curl, jq, minisign, GNU coreutils, diffutils, tar,
 xz and flock. Allow at least 1 GiB free. The installer refuses existing paths.
 Add `~/.local/bin` to PATH if needed.
@@ -174,7 +174,7 @@ so data migrations must remain backward compatible. See `update.log` in the inst
 directory for version switches. Quit the app before `patchwork uninstall`. It asks
 for confirmation and leaves application data in place.
 
-Nightly builds and how a release promotes one to Stable are in `channels.md`.
+Preview and Nightly builds, and how a release promotes a preview to Stable, are in `channels.md`.
 Stable releases use the regular CalVer tags. Keep the installer key in sync with
 the Rust key. Run `_tools/test-standalone.sh` to exercise signed fixtures offline.
 

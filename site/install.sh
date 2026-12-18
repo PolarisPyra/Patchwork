@@ -7,9 +7,11 @@ desktop=$HOME/.local/share/applications/dev.patchwork.ade.standalone.desktop
 key='RWRXprrQ+eDX1VTXegp1CNjQ85EUGvB2gw6QQR/8pzPzVHjoIsayrxzc'
 repo=https://github.com/PolarisPyra/Patchwork/releases
 die() { echo "Patchwork: $*" >&2; exit 1; }
-valid() { case "$1" in *[!0-9a-z.-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?'; }
-# Whether version $1 is newer than $2, in semver order: 26.12.67-nightly.20261218.560 comes after
-# 26.12.66 and before 26.12.67.
+valid() { case "$1" in *[!0-9a-z.-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-pre\.[0-9]+)?'; }
+# Whether version $1 is newer than $2, in semver order: 26.12.66, then 26.12.67-nightly.20261218.560,
+# 26.12.67-pre.1 and 26.12.67.
+# How steady the channel version $1 was built for is: 0 Stable, 1 Preview, 2 Nightly.
+steadiness() { case "$1" in preview|*-pre.*) echo 1 ;; nightly|*-*) echo 2 ;; *) echo 0 ;; esac; }
 newer() {
     [ "$1" != "$2" ] || return 1
     if [ "${1%%-*}" != "${2%%-*}" ]; then
@@ -55,7 +57,7 @@ update() {
     done
     case "$channel" in
         stable) url=$repo/latest/download ;;
-        nightly) url=$repo/download/nightly ;;
+        preview|nightly) url=$repo/download/$channel ;;
         *) die "Unknown channel" ;;
     esac
     fetch "$url/latest.json" -o "$tmp/json"
@@ -66,8 +68,8 @@ update() {
     if [ "$installing" = no ]; then
         now=$(version current)
         [ -z "${expected:-}" ] || [ "$expected" = "$next" ] || die "Release changed, check again"
-        if [ "$channel" = stable ] && [ "${now%%-*}" != "$now" ]; then
-            : # A nightly can be ahead of the latest release; switching to Stable goes back to it.
+        if [ "$(steadiness "$now")" -gt "$(steadiness "$channel")" ]; then
+            : # A nightly or preview can be ahead of a steadier channel; switching goes back to it.
         elif ! newer "$next" "$now"; then
             [ -z "${expected:-}" ] || die "Already updated or newer"
             echo "Up to date ($now)"
