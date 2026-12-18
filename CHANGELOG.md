@@ -3,6 +3,23 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.67] - 2026-12-18
+
+## What's Changed
+* fix(ci): retain history for stable release fast-forwards by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/770
+* ci(release): promote nightly to stable by tag and add hotfix branches by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/771
+* fix(release): set every workspace crate's version in Cargo.lock by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/772
+* fix(settings): space dropdown rows apart and drop the update-channel focus ring by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/773
+* ci(release): number nightlies as semver prereleases of the next release by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/774
+* feat(release): add a Preview channel and weekly Stable releases by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/775
+* fix(updates): fetch SSH host helpers on Preview and Nightly builds by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/776
+* fix(updates): keep every nightly's SSH host helpers by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/777
+* feat(release): add preview notes and a withdraw mode by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/778
+* test(release): use a real nightly version in the standalone update test by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/779
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.66...26.12.67
+
 ## [26.12.66] - 2026-12-17
 
 ## What's Changed
