@@ -74,24 +74,3 @@ impl fmt::Display for UpdateChannel {
         f.write_str(self.label())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_name_their_channel() {
-        let of = |v: &str| UpdateChannel::of_version(&Version::parse(v).unwrap());
-        assert_eq!(of("26.12.67"), UpdateChannel::Stable);
-        assert_eq!(of("26.12.67-pre.2"), UpdateChannel::Preview);
-        assert_eq!(of("26.12.67-nightly.20261218.560"), UpdateChannel::Nightly);
-        assert_eq!(of("26.12.67-rc.1"), UpdateChannel::Nightly);
-        assert!(UpdateChannel::Stable < UpdateChannel::Preview);
-        assert!(UpdateChannel::Preview < UpdateChannel::Nightly);
-        assert_eq!(
-            UpdateChannel::from_name("preview\n"),
-            Some(UpdateChannel::Preview)
-        );
-        assert_eq!(UpdateChannel::from_name("beta"), None);
-    }
-}

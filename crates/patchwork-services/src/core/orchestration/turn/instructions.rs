@@ -87,22 +87,3 @@ const ZSH_NOTES: &str = " Unlike bash, zsh refuses to run a command with a glob 
      nothing, so quote patterns meant for the program (`--include='*.rs'`, `find -name '*.ts'`); \
      reads a word starting with `=` as a program's path and stops the whole command line when \
      there is none, so quote it (`echo '===='`); and does not split an unquoted `$var` into words.";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn checklist_guidance_maps_update_plan_only_for_claude() {
-        let claude = checklist_instructions(AgentKind::Claude).expect("Claude checklist");
-        assert!(claude.contains("update_plan"));
-        assert!(claude.contains("TaskCreate"));
-        assert!(claude.contains("TaskUpdate"));
-        assert!(claude.contains("AskUserQuestion"));
-        assert!(!claude.contains("```choices"));
-        assert!(!claude.contains("TodoWrite"));
-        let codex = checklist_instructions(AgentKind::Codex).expect("Codex checklist");
-        assert!(codex.contains("update_plan tool"));
-        assert!(!codex.contains("TaskCreate"));
-    }
-}

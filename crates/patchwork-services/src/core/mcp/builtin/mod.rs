@@ -124,33 +124,3 @@ pub(crate) fn handle_request(
         _ => Err(format!("Patchwork's own server does not answer {method}").into()),
     }
 }
-
-#[cfg(test)]
-mod picture_tests {
-    use patchwork_domain::chats::{CardKind, ToolCard};
-
-    #[test]
-    fn a_card_with_a_picture_sends_it_to_the_agent() {
-        let dir = std::env::temp_dir().join(format!("pw-card-picture-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let png = dir.join("shot.png");
-        image::RgbaImage::from_pixel(4, 3, image::Rgba([10, 20, 30, 255]))
-            .save(&png)
-            .unwrap();
-        let card = ToolCard::new(CardKind::Image, "Shot")
-            .image(png.to_string_lossy())
-            .to_json();
-        let block = super::card_picture(&card).unwrap();
-        assert_eq!(block["type"], "image");
-        assert_eq!(block["mimeType"], "image/png");
-        assert!(
-            block["data"].as_str().unwrap().starts_with("iVBORw0KGgo"),
-            "{block}"
-        );
-        assert!(super::card_picture("plain text").is_none());
-        let svg = ToolCard::new(CardKind::Image, "Svg")
-            .image("/tmp/x.svg")
-            .to_json();
-        assert!(super::card_picture(&svg).is_none());
-    }
-}

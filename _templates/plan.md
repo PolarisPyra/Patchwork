@@ -22,4 +22,4 @@ Request: {the user's words, or a link to the issue}
 
 ## Check
 
-{the one thing that shows it works: a command, a test, or what to look at in the app}
+{the one thing that shows it works: a command or what to look at in the app}

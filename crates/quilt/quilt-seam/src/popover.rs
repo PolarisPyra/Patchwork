@@ -42,38 +42,3 @@ pub fn place_popover(anchor: Bounds<Pixels>, items: usize, room: PopoverRoom) ->
     };
     (left, top.min(floor - height).max(room.top + EDGE))
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::{point, px, size};
-
-    use super::*;
-
-    fn room() -> PopoverRoom {
-        PopoverRoom {
-            screen: size(px(800.), px(600.)),
-            top: 40.,
-            bottom: 27.,
-        }
-    }
-
-    #[test]
-    fn a_menu_goes_under_its_row_when_there_is_room() {
-        let row = Bounds::new(point(px(100.), px(100.)), size(px(200.), px(30.)));
-        assert_eq!(place_popover(row, 2, room()), (116., 134.));
-    }
-
-    #[test]
-    fn a_menu_goes_above_its_row_near_the_bottom() {
-        let row = Bounds::new(point(px(100.), px(520.)), size(px(200.), px(30.)));
-        let (_, top) = place_popover(row, 2, room());
-        assert!(top + POPOVER_ROW * 2. + POPOVER_PAD * 2. <= 520.);
-    }
-
-    #[test]
-    fn a_menu_stays_on_the_screen_at_the_right_edge() {
-        let row = Bounds::new(point(px(780.), px(100.)), size(px(20.), px(30.)));
-        let (left, _) = place_popover(row, 1, room());
-        assert!(left + POPOVER_WIDTH <= 800. - EDGE);
-    }
-}

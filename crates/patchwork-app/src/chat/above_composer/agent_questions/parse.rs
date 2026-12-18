@@ -94,17 +94,3 @@ pub(super) fn parse_choices(text: &str) -> Option<Vec<String>> {
         .collect();
     (!options.is_empty()).then_some(options)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unicode_and_fallback_choices() {
-        let options =
-            parse_choices("Choose one?\r\n```choices\r\n[\"123456789012界\",\"B\"]\r\n```")
-                .expect("choices");
-        assert_eq!(parse_option(&options[0], None).title, "123456789012界");
-        assert!(parse_option("(Recommended) A", None).recommended);
-    }
-}

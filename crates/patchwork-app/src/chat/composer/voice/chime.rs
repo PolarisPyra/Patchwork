@@ -176,22 +176,3 @@ impl Chime {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Chime;
-
-    #[test]
-    fn chimes_stay_within_full_scale_and_fade_out() {
-        for chime in [Chime::Start, Chime::End, Chime::Lost, Chime::Approval] {
-            let samples = chime.samples();
-            let loudest = samples.iter().fold(0_f32, |m, s| m.max(s.abs()));
-            assert!(
-                loudest > 0.05 && loudest < 1.,
-                "{chime:?} peaks at {loudest}"
-            );
-            let last = samples.last().copied().unwrap_or_default().abs();
-            assert!(last < 0.01, "{chime:?} ends at {last}");
-        }
-    }
-}

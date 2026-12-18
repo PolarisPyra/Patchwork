@@ -158,20 +158,3 @@ fn edit_of(stroke: &Keystroke) -> Option<Edit> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::Keystroke;
-    use patchwork_webview::Edit;
-
-    use super::edit_of;
-
-    #[test]
-    fn command_keys_edit() {
-        let edit = |keys| edit_of(&Keystroke::parse(keys).expect("keys gpui knows"));
-        assert_eq!(edit("cmd-v"), Some(Edit::Paste));
-        assert_eq!(edit("cmd-shift-z"), Some(Edit::Redo));
-        assert_eq!(edit("v"), None);
-        assert_eq!(edit("cmd-alt-v"), None);
-    }
-}

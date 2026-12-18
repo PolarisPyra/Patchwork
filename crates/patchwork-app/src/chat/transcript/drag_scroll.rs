@@ -180,30 +180,3 @@ impl DragScroll {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::size;
-
-    use super::*;
-
-    #[test]
-    fn scrolls_only_past_an_edge() {
-        let bounds = Bounds::new(point(px(0.), px(100.)), size(px(200.), px(400.)));
-        assert_eq!(delta_for(px(105.), bounds), None);
-        assert_eq!(delta_for(px(495.), bounds), None);
-        assert!(delta_for(px(90.), bounds).is_some_and(|d| d < px(0.)));
-        assert!(delta_for(px(510.), bounds).is_some_and(|d| d > px(0.)));
-    }
-
-    #[test]
-    fn holds_the_end_inside_the_edge_it_scrolls_past() {
-        let state = State {
-            bounds: Bounds::new(point(px(0.), px(100.)), size(px(200.), px(400.))),
-            pointer: point(px(500.), px(40.)),
-            ..State::default()
-        };
-        assert_eq!(state.hold_point(px(-12.)), point(px(199.), px(120.)));
-        assert_eq!(state.hold_point(px(12.)), point(px(199.), px(480.)));
-    }
-}

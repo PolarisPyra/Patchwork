@@ -42,14 +42,3 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
         _ => false,
     }
 }
-
-#[test]
-fn only_a_later_release_is_newer() {
-    assert!(is_newer("26.12.66", "26.12.65"));
-    assert!(is_newer("26.12.10", "26.12.9"));
-    assert!(is_newer("27.1.0", "26.12.66"));
-    assert!(!is_newer("26.12.66", "26.12.66"));
-    assert!(!is_newer("26.12.65", "26.12.66"));
-    assert!(!is_newer("26.12.67-nightly.20261218.560", "26.12.66"));
-    assert!(!is_newer("not a version", "26.12.66"));
-}

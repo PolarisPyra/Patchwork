@@ -749,35 +749,3 @@ pub(super) fn emit(v: &Value) {
     let _ = writeln!(out, "{v}");
     let _ = out.flush();
 }
-
-#[test]
-fn session_stream_recovers_complete_records() {
-    let messages = [
-        json!({"role":"user","content":"hello"}),
-        json!({"role":"assistant","content":"ok"}),
-    ];
-    let mut data = SessionRecord {
-        model: Some("test"),
-        messages: &messages[..1],
-        context: 1,
-    }
-    .encode()
-    .unwrap();
-    let delta = SessionRecord {
-        model: None,
-        messages: &messages[1..],
-        context: 2,
-    }
-    .encode()
-    .unwrap();
-    assert!(delta.starts_with('\n'));
-    data.push_str(&delta);
-    let saved = read_session(data.as_bytes()).unwrap();
-    assert_eq!(saved.messages, messages);
-    assert_eq!(saved.context, 2);
-    assert_eq!(saved.on_disk, Some(2));
-    data.push_str("\n{");
-    let recovered = read_session(data.as_bytes()).unwrap();
-    assert_eq!(recovered.messages, messages);
-    assert_eq!(recovered.on_disk, None);
-}

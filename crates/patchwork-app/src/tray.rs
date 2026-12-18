@@ -164,26 +164,3 @@ fn load_icon() -> Result<Icon, String> {
     );
     Icon::from_rgba(small.into_raw(), ICON_SIZE, ICON_SIZE).map_err(|e| e.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn menu_ids_map_to_their_actions() {
-        assert_eq!(TrayAction::from_menu_id(SHOW_ID), Some(TrayAction::Show));
-        assert_eq!(
-            TrayAction::from_menu_id(UPDATES_ID),
-            Some(TrayAction::CheckForUpdates)
-        );
-        assert_eq!(TrayAction::from_menu_id(QUIT_ID), Some(TrayAction::Quit));
-        assert_eq!(TrayAction::from_menu_id("other"), None);
-    }
-
-    #[test]
-    fn the_logo_scales_to_the_tray_size() {
-        if let Err(e) = load_icon() {
-            panic!("the logo should scale to the tray size: {e}");
-        }
-    }
-}

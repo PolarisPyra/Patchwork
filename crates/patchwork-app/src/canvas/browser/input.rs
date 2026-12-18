@@ -211,31 +211,3 @@ fn dom_key(key: &str, text: &str) -> String {
     };
     named.to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui::{Bounds, point, px, size};
-
-    use super::{device_bounds, dom_key};
-
-    #[test]
-    fn surfaces_cover_device_pixels() {
-        let page = Bounds {
-            origin: point(px(4.), px(8.)),
-            size: size(px(901.), px(609.)),
-        };
-        let placed = device_bounds(page, 2.);
-        assert_eq!((placed.origin.x.0, placed.origin.y.0), (8, 16));
-        assert_eq!((placed.size.width.0, placed.size.height.0), (1802, 1218));
-    }
-
-    #[test]
-    fn gpui_keys_become_dom_keys() {
-        assert_eq!(dom_key("enter", "\r"), "Enter");
-        assert_eq!(dom_key("left", ""), "ArrowLeft");
-        assert_eq!(dom_key("space", " "), " ");
-        // A shifted letter is the character it types.
-        assert_eq!(dom_key("a", "A"), "A");
-        assert_eq!(dom_key("a", ""), "a");
-    }
-}

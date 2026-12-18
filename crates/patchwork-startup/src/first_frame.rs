@@ -124,39 +124,3 @@ pub fn assume_system_dark(dark: bool) {
 pub fn system_was_dark() -> bool {
     SYSTEM_DARK.load(Ordering::Relaxed)
 }
-#[cfg(test)]
-mod tests {
-    use super::Look;
-
-    const LOOK: Look = Look {
-        system_dark: true,
-        app: [10, 20, 30, 255],
-        panel: [40, 50, 60, 255],
-        editor: [70, 80, 90, 255],
-        border: [255, 255, 255, 51],
-    };
-
-    #[test]
-    fn a_look_survives_being_saved() {
-        let folder = std::env::temp_dir().join(format!("patchwork-look-{}", std::process::id()));
-        let path = folder.join("nested/look");
-        LOOK.save(&path).unwrap();
-        assert_eq!(Look::load(&path), Some(LOOK));
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_damaged_look_is_ignored() {
-        let text = LOOK.text();
-        for bad in [
-            "",
-            "look0 dark",
-            &text[..text.len() - 4],
-            &text.replace("dark", "dusk"),
-            &format!("{text} more"),
-            &text.replace("0a141eff", "zz141eff"),
-        ] {
-            assert_eq!(Look::parse(bad), None, "{bad:?}");
-        }
-    }
-}

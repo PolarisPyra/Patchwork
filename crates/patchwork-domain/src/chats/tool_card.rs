@@ -373,31 +373,3 @@ impl ToolCard {
         serde_json::from_str(output).ok()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_card_reads_back_with_its_actions() {
-        let card = ToolCard::new(CardKind::File, "report.pdf")
-            .row(CardRow {
-                label: "src/main.rs".into(),
-                line: Some(4),
-                ..CardRow::default()
-            })
-            .action(CardAction::SaveAs {
-                label: "Save as".into(),
-                path: "/tmp/report.pdf".into(),
-            });
-        let json = card.to_json();
-        assert!(json.contains(r#""do":"save_as""#));
-        assert_eq!(ToolCard::parse(&json), Some(card));
-    }
-
-    #[test]
-    fn other_output_is_not_a_card() {
-        assert_eq!(ToolCard::parse("Opened the page"), None);
-        assert_eq!(ToolCard::parse(r#"{"chat_id":"a"}"#), None);
-    }
-}

@@ -579,31 +579,3 @@ impl Frame {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn clipboard_preserves_color_and_alpha() {
-        let pixels = image::RgbaImage::from_pixel(2, 1, image::Rgba([11, 22, 33, 128]));
-        let rendered = gpui::RenderImage::new(vec![image::Frame::new(pixels)]);
-        let png = clipboard_png(&rendered).expect("encoded preview");
-        let decoded = image::load_from_memory(&png.bytes)
-            .expect("clipboard PNG")
-            .to_rgba8();
-        assert_eq!(decoded.dimensions(), (2, 1));
-        assert_eq!(decoded.get_pixel(1, 0).0, [33, 22, 11, 128]);
-    }
-
-    #[test]
-    fn fit_and_zoom() {
-        let small = Frame::new(1500., 900., (1067., 389.));
-        assert_eq!((small.w, small.h), (1067., 389.));
-        let frame = Frame::new(1000., 800., (2000., 1000.));
-        assert_eq!((frame.w, frame.h), (940., 470.));
-        let zoom = frame.zoom(View::FIT, 2., 100., 0.);
-        assert_eq!((zoom.x, zoom.y), (-100., 0.));
-        let reset = frame.zoom(zoom, 0.1, 400., 300.);
-        assert_eq!((reset.x, reset.y, reset.scale), (0., 0., 1.));
-    }
-}

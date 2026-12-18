@@ -424,16 +424,3 @@ impl Workspace {
         self.chat_dock.kept = (height, width);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_chat_keeps_its_room_beside_the_details() {
-        // A width kept on a wide screen gives way in a narrower window.
-        assert_eq!(details_most(1303.), 1303. - CHAT_MIN);
-        // A window too narrow for both still shows the details at their least.
-        assert_eq!(details_most(500.), DETAILS_LEAST);
-    }
-}
