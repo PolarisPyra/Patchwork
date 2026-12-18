@@ -13,6 +13,7 @@ Run each from the repository root. `justfile` names the common ones (`just --lis
 | `measure-startup.py` | First and populated frame on Linux, with an isolated home | 03_verify |
 | `build-ordered.sh` | An optional Linux build laid out in startup order | 04_release |
 | `startup_order.py` | The ELF page sampling and order file that `measure-startup.py --record-order` writes for `build-ordered.sh` | 04_release |
+| `set-version.sh` | The release version in `Cargo.toml` and each workspace crate's `Cargo.lock` entry | 04_release |
 | `measure-browser.html` | Browser frame timing, for comparison with the app | 03_verify |
 
 `_shared/startup.md` explains the startup measurements; `_shared/android.md` the phone's.

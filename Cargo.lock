@@ -7208,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "quilt"
-version = "26.12.65"
+version = "26.12.66"
 dependencies = [
  "gpui-kit",
  "log",
@@ -7218,14 +7218,14 @@ dependencies = [
 
 [[package]]
 name = "quilt-seam"
-version = "26.12.65"
+version = "26.12.66"
 dependencies = [
  "gpui-kit",
 ]
 
 [[package]]
 name = "quilt-swatch"
-version = "26.12.65"
+version = "26.12.66"
 dependencies = [
  "gpui-kit",
  "patchwork-domain",
