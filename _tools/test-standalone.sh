@@ -59,17 +59,28 @@ release 1.0.3 'rm -f "$HOME/.local/lib/patchwork/pending"'
 [[ ! -d "$root/versions/1.0.0" ]]
 "$app" rollback
 [[ $("$app" version) == 1.0.1 ]]
-release 99.0.7 'rm -f "$HOME/.local/lib/patchwork/pending"'
+release 1.0.4-nightly.20261218.1 'rm -f "$HOME/.local/lib/patchwork/pending"'
 jq '.channel="nightly"' latest.json > temp.json
 mv temp.json latest.json
 sign latest.json
-if "$app" update --expect 99.0.7 stable; then exit 1; fi
-"$app" update --expect 99.0.7 nightly
+if "$app" update --expect 1.0.4-nightly.20261218.1 stable; then exit 1; fi
+"$app" update --expect 1.0.4-nightly.20261218.1 nightly
 "$app"
-[[ $("$app" version) == 99.0.7 && $(jq -r .channel "$root/install.json") == nightly ]]
+[[ $("$app" version) == 1.0.4-nightly.20261218.1 && $(jq -r .channel "$root/install.json") == nightly ]]
 release 1.0.4 'rm -f "$HOME/.local/lib/patchwork/pending"'
 "$app" update --expect 1.0.4 stable
 "$app"
 [[ $("$app" version) == 1.0.4 && $(jq -r .channel "$root/install.json") == stable ]]
+release 1.0.5 'rm -f "$HOME/.local/lib/patchwork/pending"'
+"$app" update --expect 1.0.5
+"$app"
+release 1.0.4 'rm -f "$HOME/.local/lib/patchwork/pending"'
+if "$app" update --expect 1.0.4; then exit 1; fi
+jq '.withdrawn=["1.0.5"]' latest.json > temp.json
+mv temp.json latest.json
+sign latest.json
+"$app" update --expect 1.0.4
+"$app"
+[[ $("$app" version) == 1.0.4 ]]
 echo y | "$app" uninstall
 [[ ! -L "$app" && ! -e "$root" ]]
