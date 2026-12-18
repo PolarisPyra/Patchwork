@@ -200,7 +200,7 @@ fn version_copy_text() -> String {
 /// Where updating stands, in one line.
 fn status_text(status: &UpdateStatus) -> String {
     match &status.state {
-        UpdateState::Idle if status.can_install => "Updates install on their own".into(),
+        UpdateState::Idle if status.can_install => "Updates download when you choose".into(),
         UpdateState::Idle => "This copy can't install updates".into(),
         UpdateState::Checking => "Checking for updates…".into(),
         UpdateState::UpToDate => "Up to date".into(),
@@ -374,6 +374,11 @@ pub fn render(
         UpdateState::Ready { .. } => patchwork_ui::action_button("update-action")
             .label("Restart to update")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
+        UpdateState::Available { .. } if status.can_install => {
+            patchwork_ui::action_button("update-action")
+                .label("Download")
+                .on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
+        }
         UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
             .label("Download")
             .on_click(cx.listener(|d, _, _, cx| cx.open_url(d.core.update_download_url()))),

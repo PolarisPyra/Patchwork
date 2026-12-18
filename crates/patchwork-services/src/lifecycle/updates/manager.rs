@@ -223,8 +223,9 @@ impl Updates {
         self.changed();
     }
 
-    /// Checks for a newer release, or an older one when the running version was withdrawn, then
-    /// downloads and installs it. Blocks.
+    /// Checks for a newer release, or an older one when the running version was withdrawn. A
+    /// check the user watches then downloads and installs it; a background check only shows it as
+    /// available, since a download the user did not ask for can get in their way. Blocks.
     pub fn check(&self, manual: bool) {
         if !self.begin(manual) {
             return;
@@ -252,7 +253,7 @@ impl Updates {
             .as_deref()
             .map(|body| release::notes(&version, body))
             .filter(|notes| !notes.text.is_empty());
-        if !install::can_install() {
+        if !install::can_install() || self.lock().check != Check::Watched {
             return self.finish(|_, _| Some(UpdateState::Available { version }));
         }
         let progress = |downloaded, total| {
