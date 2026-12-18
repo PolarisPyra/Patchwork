@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.68] - 2026-12-18
+
+## What's Changed
+* feat(updates): download updates only when asked by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/780
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.67...26.12.68
+
 ## [26.12.67] - 2026-12-18
 
 ## What's Changed
