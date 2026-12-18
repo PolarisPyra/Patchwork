@@ -9,6 +9,7 @@ use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::channel::UpdateChannel;
 use super::status::ReleaseNotes;
 use crate::platform::Error;
 
@@ -69,8 +70,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 #[derive(Debug, Deserialize)]
 pub(super) struct Release {
     tag_name: String,
+    /// The channel whose manifest this is; absent from Stable's.
     #[serde(default)]
-    channel: Option<String>,
+    channel: UpdateChannel,
     /// The release's section of CHANGELOG.md.
     #[serde(default)]
     pub(super) body: Option<String>,
@@ -115,15 +117,17 @@ fn is_own_asset(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(kind))
 }
 
-/// `26.11.32` or `26.12.0-nightly.20261218.560`, ordered the way semver orders versions: a
-/// prerelease comes before the release it leads to.
+/// `26.11.32`, `26.12.0-pre.2` or `26.12.0-nightly.20261218.560`, ordered the way semver orders
+/// versions: a prerelease comes before the release it leads to, and a nightly before a preview.
 fn parse(version: &str) -> Option<Version> {
     Version::parse(version.trim_start_matches('v')).ok()
 }
 
-/// Whether `version` is a prerelease, such as a nightly build.
-pub(super) fn is_prerelease(version: &str) -> bool {
-    parse(version).is_some_and(|version| !version.pre.is_empty())
+/// The channel `version` was built for; Stable when it is not a version.
+pub(super) fn channel_of(version: &str) -> UpdateChannel {
+    parse(version).map_or(UpdateChannel::Stable, |version| {
+        UpdateChannel::of_version(&version)
+    })
 }
 
 impl Release {
@@ -131,20 +135,19 @@ impl Release {
         self.tag_name.trim_start_matches('v')
     }
 
-    /// Whether a copy running `current` should move to this release: it is newer, `current` is a
-    /// prerelease and this is a Stable release, or `current` was withdrawn.
+    /// Whether a copy running `current` should move to this release: it is newer, `current` was
+    /// built for a less steady channel than this manifest's, or `current` was withdrawn.
     ///
-    /// A nightly can be ahead of the latest Stable release, so a copy switched back to Stable takes
-    /// that release even though its version is lower.
+    /// A nightly can be ahead of the latest Preview or Stable release, so a copy switched to one of
+    /// those channels takes its latest release even though its version is lower.
     pub(super) fn replaces(&self, current: &str) -> bool {
         let (latest, running) = (parse(self.version()), parse(current));
         let newer =
             matches!((&latest, &running), (Some(latest), Some(running)) if latest > running);
-        let returning_to_stable = self.channel.as_deref().unwrap_or("stable") == "stable"
-            && latest.is_some_and(|latest| latest.pre.is_empty())
-            && running.is_some_and(|running| !running.pre.is_empty());
+        let to_steadier = latest.is_some()
+            && running.is_some_and(|running| UpdateChannel::of_version(&running) > self.channel);
         newer
-            || returning_to_stable
+            || to_steadier
             || self
                 .withdrawn
                 .iter()
@@ -210,7 +213,7 @@ pub(super) fn latest_tag() -> Option<String> {
 /// The signature covers the whole of latest.json: its version, the versions it withdraws, and
 /// each file's checksum. Without it, whoever could change that file could name an older signed
 /// build as the newest, or withdraw the running one.
-pub(super) fn latest(nightly: bool) -> Result<Release, Error> {
+pub(super) fn latest(channel: UpdateChannel) -> Result<Release, Error> {
     let agent = agent(CHECK_TIMEOUT);
     let fetch = |url: &str| {
         agent
@@ -223,17 +226,20 @@ pub(super) fn latest(nightly: bool) -> Result<Release, Error> {
             .read_to_vec()
             .map_err(|e| format!("The update server sent an unreadable release: {e}"))
     };
-    let url = if nightly {
-        "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
-    } else {
-        LATEST_RELEASE
+    let url = match channel {
+        UpdateChannel::Stable => LATEST_RELEASE,
+        UpdateChannel::Preview => {
+            "https://github.com/PolarisPyra/Patchwork/releases/download/preview/latest.json"
+        }
+        UpdateChannel::Nightly => {
+            "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
+        }
     };
     let manifest = fetch(url)?;
     let signature = fetch(&format!("{url}.minisig"))
         .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;
     let release = read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)?;
-    let channel = if nightly { "nightly" } else { "stable" };
-    if release.channel.as_deref().unwrap_or("stable") != channel {
+    if release.channel != channel {
         return Err("Unexpected update channel.".into());
     }
     Ok(release)
@@ -392,7 +398,7 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
 }
 
 #[test]
-fn nightlies_order_below_their_release_and_stable_replaces_any_nightly() {
+fn prereleases_order_below_their_release_and_a_steadier_channel_replaces_them() {
     let release = |json: &str| serde_json::from_str::<Release>(json).unwrap();
     let stable = release(r#"{"tag_name":"26.12.66","assets":[]}"#);
     let nightly =
@@ -406,6 +412,23 @@ fn nightlies_order_below_their_release_and_stable_replaces_any_nightly() {
     assert!(stable.replaces("26.12.65"));
     assert!(!stable.replaces("26.12.66"));
     assert!(!stable.replaces("26.12.67"));
-    assert!(is_prerelease("26.12.67-nightly.20261218.560"));
-    assert!(!is_prerelease("26.12.66"));
+    let preview = release(r#"{"tag_name":"26.12.67-pre.2","channel":"preview","assets":[]}"#);
+    assert!(preview.replaces("26.12.67-pre.1"));
+    assert!(preview.replaces("26.12.67-nightly.20261218.560"));
+    assert!(preview.replaces("26.12.68-nightly.20261225.570"));
+    assert!(preview.replaces("26.12.66"));
+    assert!(!preview.replaces("26.12.67-pre.2"));
+    assert!(!preview.replaces("26.12.67-pre.10"));
+    assert!(!preview.replaces("26.12.67"));
+    assert!(stable.replaces("26.12.67-pre.2"));
+    assert!(!nightly.replaces("26.12.67-pre.1"));
+    let promoted = release(r#"{"tag_name":"26.12.67","channel":"preview","assets":[]}"#);
+    assert!(promoted.replaces("26.12.67-pre.2"));
+    assert!(!promoted.replaces("26.12.68-pre.1"));
+    assert_eq!(channel_of("26.12.67-pre.2"), UpdateChannel::Preview);
+    assert_eq!(
+        channel_of("26.12.67-nightly.20261218.560"),
+        UpdateChannel::Nightly
+    );
+    assert_eq!(channel_of("26.12.66"), UpdateChannel::Stable);
 }

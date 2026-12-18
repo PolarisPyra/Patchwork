@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::lifecycle::updates::{
-    RELEASES_URL, ReleaseNotes, RestartResult, UpdateSettings, UpdateState, UpdateStatus, Updates,
-    notes, release_helper, restart_path,
+    RELEASES_URL, ReleaseNotes, RestartResult, UpdateChannel, UpdateSettings, UpdateState,
+    UpdateStatus, Updates, notes, release_helper, restart_path,
 };
 
 use crate::core::events::WindowCommand;
@@ -24,24 +24,28 @@ const ANSWER_SENT: Duration = Duration::from_secs(2);
 impl Core {
     /// Manual download page for the selected channel.
     pub fn update_download_url(&self) -> &'static str {
-        if self.nightly_updates() {
-            "https://github.com/PolarisPyra/Patchwork/releases/tag/nightly"
-        } else {
-            RELEASES_URL
+        match self.update_channel() {
+            UpdateChannel::Stable => RELEASES_URL,
+            UpdateChannel::Preview => {
+                "https://github.com/PolarisPyra/Patchwork/releases/tag/preview"
+            }
+            UpdateChannel::Nightly => {
+                "https://github.com/PolarisPyra/Patchwork/releases/tag/nightly"
+            }
         }
     }
 
-    /// Whether the updater follows nightly releases.
-    pub fn nightly_updates(&self) -> bool {
-        self.updates.nightly()
+    /// The channel the updater follows.
+    pub fn update_channel(&self) -> UpdateChannel {
+        self.updates.channel()
     }
 
     /// Persist the channel and check its signed manifest.
     ///
     /// # Errors
     /// Returns an error if an update is in progress or the choice cannot be saved.
-    pub fn select_update_channel(&self, nightly: bool) -> Result<(), String> {
-        self.updates.select_channel(nightly)?;
+    pub fn select_update_channel(&self, channel: UpdateChannel) -> Result<(), String> {
+        self.updates.select_channel(channel)?;
         self.updates.spawn_check();
         Ok(())
     }

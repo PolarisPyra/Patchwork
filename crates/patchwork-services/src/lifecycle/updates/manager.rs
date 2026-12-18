@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::platform::Locked;
 
+use super::channel::UpdateChannel;
 use super::install;
 use super::release;
 use super::status::{ReleaseNotes, UpdateState, UpdateStatus};
@@ -30,7 +31,7 @@ enum Check {
 
 #[derive(Default)]
 struct Inner {
-    nightly: Option<bool>,
+    channel: Option<UpdateChannel>,
     shown: UpdateState,
     check: Check,
     /// Counts the checks started, which tells a check from the one after it.
@@ -80,25 +81,26 @@ impl Drop for Running<'_> {
 }
 
 impl Updates {
-    pub(crate) fn nightly(&self) -> bool {
-        *self.lock().nightly.get_or_insert_with(|| {
+    /// The channel this copy follows: the one saved in Settings, else the one a standalone install
+    /// was set up for, else the one the running version was built for.
+    pub(crate) fn channel(&self) -> UpdateChannel {
+        *self.lock().channel.get_or_insert_with(|| {
             std::fs::read_to_string(crate::platform::dirs().config.join("update-channel"))
-                .map_or_else(
-                    |_| install::nightly() || release::is_prerelease(crate::platform::VERSION),
-                    |s| s.trim() == "nightly",
-                )
+                .ok()
+                .and_then(|name| UpdateChannel::from_name(&name))
+                .or_else(install::channel)
+                .unwrap_or_else(|| release::channel_of(crate::platform::VERSION))
         })
     }
 
-    pub(crate) fn select_channel(&self, nightly: bool) -> Result<(), String> {
+    pub(crate) fn select_channel(&self, channel: UpdateChannel) -> Result<(), String> {
         let mut inner = self.lock();
         if inner.check != Check::Idle || matches!(inner.shown, UpdateState::Ready { .. }) {
             return Err("Finish the current update before switching channels.".into());
         }
         let path = crate::platform::dirs().config.join("update-channel");
-        std::fs::write(path, if nightly { "nightly" } else { "stable" })
-            .map_err(|e| e.to_string())?;
-        inner.nightly = Some(nightly);
+        std::fs::write(path, channel.as_str()).map_err(|e| e.to_string())?;
+        inner.channel = Some(channel);
         inner.shown = UpdateState::Idle;
         inner.notes = None;
         inner.last_check = None;
@@ -228,8 +230,8 @@ impl Updates {
             return;
         }
         let _running = Running(self, self.lock().run);
-        let nightly = self.nightly();
-        let release = match release::latest(nightly) {
+        let channel = self.channel();
+        let release = match release::latest(channel) {
             Ok(release) => release,
             Err(e) => {
                 log::warn!(error:% = e; "update check failed: {{error}}");
@@ -266,7 +268,7 @@ impl Updates {
             progress(0, None);
             crate::platform::command(launcher)
                 .args(["update", "--expect", &version])
-                .arg(if nightly { "nightly" } else { "stable" })
+                .arg(channel.as_str())
                 .output()
                 .map_err(|e| crate::platform::Error::from(e.to_string()))
                 .and_then(|result| {

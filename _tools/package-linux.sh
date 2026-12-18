@@ -2,7 +2,7 @@
 set -euo pipefail
 out=$PWD/target/release
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$ ]]
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-pre\.[0-9]+)?$ ]]
 # deb, rpm and pacman sort a version with ~ below the same one without, as semver sorts a
 # prerelease below its release, and none of them allows - in a version.
 package_version=${version/-/\~}
