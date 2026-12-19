@@ -300,7 +300,6 @@ impl Agent {
                     Ok(line) => break Some(line),
                     Err(RecvTimeoutError::Disconnected) => break None,
                     Err(RecvTimeoutError::Timeout) if !timed || waiting_since.elapsed() < limit => {
-                        continue;
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         return Err(format!(

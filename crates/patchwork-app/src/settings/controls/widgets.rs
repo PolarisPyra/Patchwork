@@ -368,15 +368,15 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                 .h_7()
                 .flex_none()
                 .min_w_16()
-                .when(composer_pair, |button| button.w_32())
-                .when(theme_header, |button| button.w_24())
+                .when(composer_pair, gpui::Styled::w_32)
+                .when(theme_header, gpui::Styled::w_24)
                 .px_4()
                 .text_size(px(fs_sm()))
                 .text_color(if checked { fg } else { muted })
         }),
         cx.listener(move |d, &i: &usize, _, cx| pick(d, values[i], cx)),
     )
-    .when(!theme_header, |group| group.flex_wrap())
+    .when(!theme_header, gpui::Styled::flex_wrap)
     .justify_end()
     .gap_2();
     div()
