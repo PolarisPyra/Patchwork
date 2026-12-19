@@ -8,6 +8,8 @@ use patchwork_client::local::core::settings::{ResumeAtLaunch, Settings};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, segmented, switch_row, token_row};
 use patchwork_ui::theme;
+use patchwork_ui::icons::IconName;
+use quilt::{Disableable as _, Sizable as _, button::ButtonVariants as _};
 
 const RESUMES: [(ResumeAtLaunch, &str); 3] = [
     (ResumeAtLaunch::Always, "Always"),
@@ -140,7 +142,55 @@ pub fn sections(
                 |d, new_tab, cx| d.update(|s| s.tasks_in_new_tab = new_tab, cx),
                 cx,
             )));
+    let minutes = s.reply_idle_minutes;
+    let adjust = |id, label, icon, value: Option<u32>| {
+        patchwork_ui::button(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .accessibility_label(label)
+            .disabled(value.is_none())
+            .when_some(value, |button, value| {
+                button.on_click(cx.listener(move |d, _, _, cx| {
+                    d.update(|s| s.reply_idle_minutes = value, cx);
+                }))
+            })
+    };
+    let timeout = token_row("Reply idle timeout", &t).child(
+        gpui::div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(adjust(
+                "idle-minus",
+                "Decrease idle timeout",
+                IconName::Minus,
+                minutes.checked_sub(1),
+            ))
+            .child(if minutes == 0 {
+                "Off".to_owned()
+            } else {
+                format!("{minutes} min")
+            })
+            .child(adjust(
+                "idle-plus",
+                "Increase idle timeout",
+                IconName::Plus,
+                minutes.checked_add(1),
+            ))
+            .child(
+                patchwork_ui::button("idle-none")
+                    .ghost()
+                    .small()
+                    .label("None")
+                    .disabled(minutes == 0)
+                    .on_click(
+                        cx.listener(|d, _, _, cx| d.update(|s| s.reply_idle_minutes = 0, cx)),
+                    ),
+            ),
+    );
     let agent = Section::new("Agents")
+        .child(timeout)
         .children(agent)
         .child(token_row("Token limit per turn", &t).child(segmented(
             "token-limit",

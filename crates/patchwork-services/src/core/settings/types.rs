@@ -146,6 +146,8 @@ pub struct Settings {
     /// Tokens a turn of Patchwork's own agent may send and receive before it stops for the user to
     /// carry it on; 0 sets no limit.
     pub turn_token_limit: u64,
+    /// Minutes without a remote stream line before stopping. Zero disables the timer.
+    pub reply_idle_minutes: u32,
     /// What a launch does with the replies the last session's closing cut off.
     pub resume_at_launch: ResumeAtLaunch,
     /// Opening a task, or starting one, gives it a tab of its own beside the open task's,
@@ -225,6 +227,7 @@ impl Default for Settings {
             devices_on_network: false,
             unlimited_steps: true,
             turn_token_limit: 0,
+            reply_idle_minutes: 0,
             resume_at_launch: ResumeAtLaunch::default(),
             tasks_in_new_tab: false,
             composer_wide: false,

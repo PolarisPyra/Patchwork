@@ -36,6 +36,7 @@ pub struct TurnSpec<'a> {
     pub unlimited_steps: bool,
     /// Tokens Patchwork's own agent may spend on the turn; 0 sets no limit.
     pub token_limit: u64,
+    pub reply_idle_minutes: u32,
     pub attachments: &'a [Attachment],
     /// The image attachments, read from disk by `load_images`.
     pub images: &'a [Image],

@@ -81,6 +81,8 @@ pub(super) struct Request {
     /// user to carry it on; 0 sets no limit.
     #[serde(default)]
     pub(super) token_limit: u64,
+    #[serde(default)]
+    pub(super) reply_idle_minutes: u32,
     /// Patchwork's instructions about the user's shell.
     #[serde(default)]
     pub(super) instructions: Option<String>,

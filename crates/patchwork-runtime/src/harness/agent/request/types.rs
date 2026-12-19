@@ -22,11 +22,6 @@ pub(in crate::harness::agent) struct StreamError {
     pub(super) interrupted: Option<String>,
 }
 
-/// The longest gap between two lines of a streamed reply from a remote endpoint before it counts
-/// as stalled. Endpoints that queue or think send keep-alive comments, which count as lines.
-/// Local endpoints are not timed out mid-stream.
-pub(super) const STREAM_IDLE: Duration = Duration::from_secs(180);
-
 /// How often a wait on the provider, for its next line or before a retry, checks whether the user
 /// stopped the turn.
 pub(super) const STOP_POLL: Duration = Duration::from_millis(100);
