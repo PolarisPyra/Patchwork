@@ -259,14 +259,6 @@ impl Workspace {
                                     .items_center()
                                     .gap_1()
                                     .occlude()
-                                    // The update button keeps its slot while hidden, so the
-                                    // icons beside it never shift as updates come and go.
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .size(px(TITLE_BUTTON))
-                                            .children(self.update_button(cx)),
-                                    )
                                     .child(
                                         title_button(
                                             "title-bar-inbox",
@@ -285,6 +277,14 @@ impl Workspace {
                                         title_button("title-bar-help", "About", false, cx)
                                             .icon(IconName::Question)
                                             .on_click(|_, window, cx| open_about(window, cx)),
+                                    )
+                                    // The update button keeps its slot while hidden, so the
+                                    // icons beside it never shift as updates come and go.
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(TITLE_BUTTON))
+                                            .children(self.update_button(cx)),
                                     ),
                             ),
                     )
