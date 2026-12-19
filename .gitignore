@@ -17,6 +17,11 @@ __pycache__/
 /apps/android/.gradle
 /apps/android/.kotlin
 /apps/android/local.properties
-# Each stage's working files. Only the folders are kept.
-/stages/*/output/*
-!/stages/*/output/.gitkeep
+# The ICM docs stay local. _tools/ stays tracked (CI and the justfile run it), and so do the
+# font licenses the app ships under.
+/map/
+/stages/
+/_templates/
+/CONTEXT.md
+/_shared/*
+!/_shared/font-licenses/
