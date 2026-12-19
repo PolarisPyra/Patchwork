@@ -285,9 +285,12 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 // The chat it opened is its own, whichever update says how it reads now: a
                 // swarm worker's call is shown again each time its worker goes back to work.
                 let child_chat_id = shown.child_chat_id.clone();
+                // What it was read to say or make stays when an update comes without its input.
+                let title = shown.title.take();
                 *shown = tool.clone();
                 shown.started_at = started_at.or(tool.started_at);
                 shown.child_chat_id = shown.child_chat_id.clone().or(child_chat_id);
+                shown.title = shown.title.take().or(title);
                 return;
             }
             end_thinking(msg);
@@ -307,6 +310,14 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 tool.output.clone_from(output);
                 tool.output_cut = false;
                 tool.ended_at = Some(now_ms());
+                // A message the agent sent with its tool is kept as words, which the transcript
+                // shows as the reply's text even once the output is dropped from memory.
+                if let Some(said) = output
+                    .as_deref()
+                    .and_then(|o| patchwork_domain::chats::said_by(&tool.name, &tool.summary, o))
+                {
+                    tool.title = Some(said);
+                }
                 tool.status = if *is_error {
                     StepStatus::Error
                 } else {

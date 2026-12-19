@@ -16,6 +16,7 @@ use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, div, prelude
 use patchwork_client::local::core::chats::{
     ApprovalStatus, BackgroundTask, Chat, Part, StepStatus, TaskStatus,
 };
+use patchwork_domain::chats::is_message_call;
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::{Theme, fs_sm, fs_xs, radius};
 use patchwork_services::platform::now_ms;
@@ -80,7 +81,7 @@ impl LiveReply {
         } else if let Some(tool) = reply
             .tools
             .iter()
-            .rfind(|t| t.status == StepStatus::Running)
+            .rfind(|t| t.status == StepStatus::Running && !is_message_call(&t.name, &t.summary))
         {
             let name = single_line(&tool.name);
             let summary = single_line(&tool.summary);
@@ -104,6 +105,13 @@ impl LiveReply {
             Some(Part::Thinking { ended_at: None, .. })
         ) {
             ("Reply".to_string(), "Thinking…".to_string(), false)
+        } else if reply
+            .tools
+            .iter()
+            .any(|t| t.status == StepStatus::Running && is_message_call(&t.name, &t.summary))
+        {
+            // A message to the person reads as the reply being written, as text does.
+            ("Reply".to_string(), "Writing reply…".to_string(), false)
         } else if reply.text.trim().is_empty() {
             ("Reply".to_string(), "Working…".to_string(), false)
         } else {

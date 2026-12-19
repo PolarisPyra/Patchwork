@@ -56,7 +56,7 @@ impl RowTexts {
                 let text = steps_of(m, self.notes)
                     .iter()
                     .filter_map(|step| match step {
-                        Step::Text(text) => Some(*text),
+                        Step::Text(text) | Step::Said(text) => Some(*text),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
@@ -68,7 +68,9 @@ impl RowTexts {
                     return String::new();
                 };
                 match step {
-                    Step::Text(text) => plain_text(text.get(from..to).unwrap_or_default()),
+                    Step::Text(text) | Step::Said(text) => {
+                        plain_text(text.get(from..to).unwrap_or_default())
+                    }
                     Step::Plan(text) => plain_text(text),
                     Step::Work(entries) => entries
                         .get(from..to)

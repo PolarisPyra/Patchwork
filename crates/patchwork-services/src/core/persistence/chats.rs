@@ -734,6 +734,11 @@ fn fill_outputs(messages: &mut [Arc<Message>], mut saved: Outputs) {
                 && let Some(output) = outputs.remove(&tool.id)
             {
                 let tool = Arc::make_mut(tool);
+                // A chat saved before a message's words were kept reads them from its card.
+                if tool.title.is_none() {
+                    tool.title =
+                        patchwork_domain::chats::said_by(&tool.name, &tool.summary, &output.text);
+                }
                 tool.output_cut = output.cut;
                 tool.output = Some(output.text);
             }

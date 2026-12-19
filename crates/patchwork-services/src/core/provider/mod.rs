@@ -24,7 +24,7 @@ pub use parsed::{Parsed, TaskEvent};
 pub use parsed::{clip, one_line, step_status};
 use parsed::{
     ToolStart, changed_lines, edit_lines, file_touched, relative, summarize, text_delta, thinking,
-    tool_finished, tool_started,
+    say_at_start, tool_finished, tool_started,
 };
 #[doc(inline)]
 pub use probe::{

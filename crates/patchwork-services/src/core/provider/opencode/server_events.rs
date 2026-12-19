@@ -15,6 +15,7 @@ use crate::core::provider::summarize;
 use crate::core::provider::text_delta;
 use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
+use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
 use crate::core::provider::opencode::{todo_plan, tool_name};
 
@@ -58,14 +59,16 @@ pub(in crate::core::provider::opencode) fn parse_serve(
             let (Some(id), Some(name)) = (data["id"].as_str(), data["name"].as_str()) else {
                 return Vec::new();
             };
-            vec![tool_started(
+            let mut started = tool_started(
                 message_id,
                 ToolStart::new(
                     id,
                     tool_name(name),
                     one_line(&tool_summary(&data["input"], spec.root)),
                 ),
-            )]
+            );
+            say_at_start(&mut started, &data["input"]);
+            vec![started]
         }
         Some(kind @ ("session.tool.success" | "session.tool.failed")) => {
             let Some(id) = data["id"].as_str() else {

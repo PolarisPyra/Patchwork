@@ -20,6 +20,7 @@ use crate::core::provider::relative;
 use crate::core::provider::summarize;
 use crate::core::provider::text_delta;
 use crate::core::provider::thinking;
+use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
 use crate::core::provider::ToolStart;
 
@@ -50,6 +51,7 @@ pub(super) fn claude_tool_use(
     if let Parsed::Event(ChatEvent::ToolStarted { tool, .. }) = &mut started {
         tool.lines = edit_lines(name, input);
     }
+    say_at_start(&mut started, input);
     out.push(started);
 
     let path_of = |key: &str| input[key].as_str().map(|p| relative(root, p));

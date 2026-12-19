@@ -4,6 +4,7 @@ use loom_core::{Element};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_sm, theme};
 use crate::shared::{TOUCH, count};
+use patchwork_domain::chats::is_message_call;
 use patchwork_protocol::messages::{ApprovalState, Part, Question, ToolStatus};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
@@ -46,6 +47,14 @@ pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
     for part in parts {
         let block = match part {
             Part::Text { text } => Rich::Text(text),
+            // A message to the person whose words have not arrived yet is a reply on its way,
+            // which the activity line says, not a row.
+            Part::Tool {
+                name,
+                summary,
+                status: ToolStatus::Running,
+                ..
+            } if is_message_call(name, summary) => continue,
             Part::Tool {
                 name,
                 summary,

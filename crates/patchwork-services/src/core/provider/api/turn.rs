@@ -11,7 +11,9 @@ use crate::core::chats::{PlanStep, Question, QuestionOption, TokenUsage};
 use crate::core::permissions::Target;
 use crate::core::provider::{Image, Parsed, ToolStart, TurnSpec};
 use crate::core::mcp;
-use crate::core::provider::{file_touched, prompt, text_delta, thinking, tool_finished, tool_started};
+use crate::core::provider::{
+    file_touched, prompt, say_at_start, text_delta, thinking, tool_finished, tool_started,
+};
 
 pub fn auth(status: &mut AgentStatus) {
     let providers = crate::core::provider::api::providers();
@@ -176,10 +178,12 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
         Some("api.reasoning") => vec![thinking(message_id, text("delta"))],
         Some("api.tool") => {
             let name = crate::core::harness::tools::display_name(text("name"));
-            vec![tool_started(
+            let mut started = tool_started(
                 message_id,
                 ToolStart::new(text("id"), name, text("summary").into()),
-            )]
+            );
+            say_at_start(&mut started, &v["input"]);
+            vec![started]
         }
         Some("api.tool_done") => {
             let mut out = vec![tool_finished(

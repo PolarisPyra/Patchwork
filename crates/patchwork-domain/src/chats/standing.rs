@@ -174,13 +174,28 @@ impl Chat {
                 .as_deref()
                 .filter(|_| reply.status == MessageStatus::Error)
                 .and_then(one_line)
-                .or_else(|| reply.text.lines().find_map(one_line));
+                .or_else(|| reply.text.lines().find_map(one_line))
+                .or_else(|| {
+                    reply
+                        .tools
+                        .iter()
+                        .find_map(|tool| tool.said())
+                        .and_then(|said| said.lines().find_map(one_line))
+                });
         }
+        // A message to the person reads as a line it wrote, once its words are known.
         let step = reply
             .tools
             .iter()
             .rfind(|tool| tool.status == StepStatus::Running && tool.parent.is_none())
-            .and_then(|tool| one_line(&format!("{} {}", tool.name, tool.summary)));
+            .and_then(|tool| {
+                if super::is_message_call(&tool.name, &tool.summary) {
+                    tool.said()
+                        .and_then(|said| said.lines().rev().find_map(one_line))
+                } else {
+                    one_line(&format!("{} {}", tool.name, tool.summary))
+                }
+            });
         step.or_else(|| reply.text.lines().rev().find_map(one_line))
     }
 
@@ -194,7 +209,9 @@ impl Chat {
         reply
             .tools
             .iter()
-            .rfind(|t| t.status == StepStatus::Running)
+            .rfind(|t| {
+                t.status == StepStatus::Running && !super::is_message_call(&t.name, &t.summary)
+            })
             .map(|t| t.summary.clone())
             .or_else(|| {
                 reply

@@ -46,7 +46,7 @@ pub(super) fn reply_step(
         return div();
     };
     match &step {
-        Step::Text(text) => {
+        Step::Text(text) | Step::Said(text) => {
             #[cfg(feature = "voice")]
             if let Some(spoken) =
                 spoken_part(w, m, text.get(part.clone()).unwrap_or_default(), t, cx)
