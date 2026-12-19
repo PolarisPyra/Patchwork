@@ -24,7 +24,7 @@ chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 gpui.workspace = true
 quilt-base.workspace = true
-image = { workspace = true, features = ["png"] }
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 log = { workspace = true, default-features = true }
 lru = { workspace = true, default-features = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }

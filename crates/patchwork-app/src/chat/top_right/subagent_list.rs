@@ -50,7 +50,7 @@ fn current_turn_tools(chat: &Chat) -> Vec<&ToolCall> {
     chat.messages[start..]
         .iter()
         .filter(|m| m.role == MessageRole::Assistant)
-        .flat_map(|m| &m.tools)
+        .flat_map(|m| m.tools.iter().map(|tool| &**tool))
         .collect()
 }
 

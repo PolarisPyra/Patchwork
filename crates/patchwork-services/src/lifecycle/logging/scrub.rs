@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{LazyLock, PoisonError, RwLock};
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
@@ -89,9 +89,20 @@ static SECRETS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         ),
     ]
     .into_iter()
-    .filter_map(|(pattern, with)| Regex::new(pattern).ok().map(|re| (re, with)))
+    .filter_map(|(pattern, with)| {
+        RegexBuilder::new(pattern)
+            .dfa_size_limit(SECRETS_DFA_BYTES)
+            .build()
+            .ok()
+            .map(|re| (re, with))
+    })
     .collect()
 });
+
+/// How much each pattern in [`SECRETS`] keeps of the states it has worked out, per thread that
+/// logs. A log line is short and the patterns run over it once, so a small cache costs little
+/// time, where the default would grow each one to megabytes kept for the life of the app.
+const SECRETS_DFA_BYTES: usize = 64 << 10;
 
 /// The values of the secrets Patchwork holds, longest first, for [`hide`] to replace.
 static KNOWN: RwLock<Vec<String>> = RwLock::new(Vec::new());

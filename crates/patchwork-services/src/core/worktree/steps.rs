@@ -120,13 +120,21 @@ impl Core {
         }
         let step = self.hold_worktree(owner)?;
         let sharing = self.sharing(owner);
-        let running = self.store.chats().iter().any(|t| {
-            let ours = sharing.contains(&t.id)
-                || t.parent
-                    .as_ref()
-                    .is_some_and(|p| sharing.contains(&p.chat_id));
-            ours && (self.runner.is_running(&t.id) || self.runner.is_starting(&t.id))
+        let ours: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| {
+                    sharing.contains(&t.id)
+                        || t.parent
+                            .as_ref()
+                            .is_some_and(|p| sharing.contains(&p.chat_id))
+                })
+                .map(|t| t.id.clone())
+                .collect()
         });
+        let running = ours
+            .iter()
+            .any(|id| self.runner.is_running(id) || self.runner.is_starting(id));
         if running {
             return Err(while_running.to_owned().into());
         }

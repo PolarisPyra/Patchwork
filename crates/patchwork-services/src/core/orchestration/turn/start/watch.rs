@@ -66,14 +66,17 @@ pub(super) fn watch(w: &Watched) {
         if w.alone.load(Ordering::SeqCst) {
             continue;
         }
-        // Idle time counts from the last reply, as idle compaction counts it.
-        let retire = w.core.store.chat(&w.chat_id).is_some_and(|t| {
-            let finished = t.messages.last().and_then(|m| m.finished_at).unwrap_or(0);
-            let idle_ms = u64::try_from(IDLE_LIMIT.as_millis()).unwrap_or(u64::MAX);
-            now_ms().saturating_sub(finished) >= idle_ms
-                && t.messages
-                    .iter()
-                    .all(|m| m.background.iter().all(|task| !task.status.is_live()))
+        // Idle time counts from the last reply, as idle compaction counts it. A light chat holds
+        // its last message and every one with live tasks, so the chat is read as it is held.
+        let retire = w.core.store.with_chats(|chats| {
+            chats.iter().find(|t| t.id == w.chat_id).is_some_and(|t| {
+                let finished = t.messages.last().and_then(|m| m.finished_at).unwrap_or(0);
+                let idle_ms = u64::try_from(IDLE_LIMIT.as_millis()).unwrap_or(u64::MAX);
+                now_ms().saturating_sub(finished) >= idle_ms
+                    && t.messages
+                        .iter()
+                        .all(|m| m.background.iter().all(|task| !task.status.is_live()))
+            })
         });
         if retire {
             w.core.runner.retire_idle(&w.chat_id);

@@ -131,6 +131,7 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
                     }
                     for tool in &mut message.tools {
                         if tool.status == StepStatus::Running {
+                            let tool = Arc::make_mut(tool);
                             tool.status = StepStatus::Error;
                             tool.ended_at = Some(now_ms());
                         }

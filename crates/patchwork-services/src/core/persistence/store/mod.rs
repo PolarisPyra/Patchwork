@@ -16,10 +16,10 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use rusqlite::Connection;
-use super::chats::{load_outputs, save_message};
+use super::chats::{light_facts, light_keeps, load_whole, save_message, slim, slims, without_output};
 use crate::core::projects::Folder;
 use crate::core::settings::Settings;
-use crate::core::chats::Chat;
+use crate::core::chats::{Chat, Message};
 
 pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
 pub(crate) use open::DB_FILE;
@@ -48,7 +48,18 @@ pub(super) struct Inner {
     write_cost: Duration,
     /// When each unfinished message was last written, by chat and message id, and its row's size.
     rewrites: HashMap<(String, String), (Instant, usize)>,
+    /// Whether another Patchwork owns the data, so a reply streaming in the database is shown as
+    /// stopped here rather than taken for this one's.
+    shared: bool,
 }
+
+/// How many chats stay whole when nothing else keeps them so: the one open, a pane beside it,
+/// and the one before, so switching back and forth reads nothing.
+const WHOLE_CHATS: usize = 3;
+
+/// How long a chat used whole stays so however many others are. Every pane reads its chat on
+/// each change, so panes beside each other never take turns reading theirs from disk.
+const RECENT: Duration = Duration::from_secs(30);
 
 /// The shortest wait before a message changed in memory is written.
 const WRITE_DELAY: Duration = Duration::from_millis(500);
@@ -60,15 +71,20 @@ const REWRITE_RATE: u64 = 64 << 10;
 /// A chat in memory beside its entry in the chat list, which is made once and dropped
 /// whenever the chat is borrowed to be changed.
 ///
-/// A chat read from the database holds no tool outputs until it is first opened or changed.
+/// A chat not in use is light: it holds only the messages `light_keeps` picks, without tool
+/// outputs. It is made whole, with all its messages and their outputs, before it is handed out
+/// whole or changed, so no save writes it without them.
 #[derive(Debug)]
 pub struct Held {
     pub(super) chat: Chat,
     summary: OnceCell<Arc<Chat>>,
-    /// Whether the chat's tool outputs are in memory.
-    outputs: bool,
-    /// Only unmodified outputs read from SQLite may be discarded on a chat switch.
-    cached_outputs: bool,
+    /// Whether all the chat's messages, with their tool outputs, are in memory.
+    whole: bool,
+    /// When the chat was last used whole.
+    used: Instant,
+    /// Counts the times the chat was made whole or light, so a read made outside the lock is
+    /// installed only if the chat stayed as it was read.
+    epoch: u64,
 }
 
 impl Held {
@@ -76,41 +92,62 @@ impl Held {
         Self {
             chat,
             summary: OnceCell::new(),
-            outputs: true,
-            cached_outputs: false,
+            whole: true,
+            used: Instant::now(),
+            epoch: 0,
         }
     }
 
-    fn release_cached_outputs(&mut self) {
-        if !self.cached_outputs {
-            return;
+    /// A chat from `load_chats`, which holds only the messages a light chat keeps.
+    fn light(chat: Chat) -> Self {
+        Self {
+            whole: false,
+            ..Self::new(chat)
         }
+    }
+
+    /// Makes the chat whole with `messages`, all of it as stored.
+    fn install(&mut self, messages: Vec<Arc<Message>>) {
+        self.chat.messages = messages;
         self.summary.take();
-        let mut shared = false;
+        self.whole = true;
+        self.epoch += 1;
+    }
+
+    /// Drops the messages and tool outputs a light chat does not keep, and keeps those no
+    /// longer live `slim`.
+    ///
+    /// A message another pane still shows stays shared with it: what is kept is a copy.
+    fn lighten(&mut self) {
+        let facts: Vec<(bool, bool)> = self.chat.messages.iter().map(|m| light_facts(m)).collect();
+        let kept: Vec<bool> = light_keeps(&facts).collect();
+        let mut live = facts
+            .iter()
+            .zip(&kept)
+            .filter(|(_, kept)| **kept)
+            .map(|((_, live), _)| *live);
+        let mut keeps = kept.iter().copied();
+        self.chat.messages.retain(|_| keeps.next().unwrap_or(true));
+        self.chat.messages.shrink_to_fit();
         for message in &mut self.chat.messages {
+            if !live.next().unwrap_or(true) {
+                if slims(message) {
+                    slim(Arc::make_mut(message));
+                }
+                continue;
+            }
             if !message.tools.iter().any(|tool| tool.output.is_some()) {
                 continue;
             }
-            // Another pane can still be showing this message. Never copy its
-            // entire transcript just to evict a cache entry.
-            if Arc::strong_count(message) > 1 {
-                shared = true;
-                continue;
-            }
             for tool in &mut Arc::make_mut(message).tools {
-                tool.output = None;
+                if tool.output.is_some() {
+                    *tool = Arc::new(without_output(tool));
+                }
             }
-            self.outputs = false;
         }
-        self.cached_outputs = shared;
-    }
-
-    /// A chat from `load_chats`, whose tool outputs are still in the database.
-    fn stripped(chat: Chat) -> Self {
-        Self {
-            outputs: false,
-            ..Self::new(chat)
-        }
+        self.summary.take();
+        self.whole = false;
+        self.epoch += 1;
     }
 }
 
@@ -131,25 +168,65 @@ impl Inner {
         }
     }
 
-    /// Reads the tool outputs of the chat at `index` into memory, once.
+    /// Notes the chat at `index` as just used.
+    fn touch(&mut self, index: usize) {
+        self.chats[index].used = Instant::now();
+    }
+
+    /// Makes the chat at `index` whole, once, and the chats used least light again.
     ///
     /// Done before a chat is handed out whole or changed, so no save writes it without them.
     fn hydrate(&mut self, index: usize) -> rusqlite::Result<()> {
-        let held = &mut self.chats[index];
-        if held.outputs {
+        self.touch(index);
+        if self.chats[index].whole {
             return Ok(());
         }
-        load_outputs(&self.conn, held)?;
-        held.outputs = true;
-        held.cached_outputs = true;
+        let mut messages = load_whole(&self.conn, &self.chats[index].id)?;
+        if self.shared {
+            stop_streaming(&mut messages);
+        }
+        self.chats[index].install(messages);
+        self.lighten_unused();
         Ok(())
     }
 
-    /// The index of the chat `id`, with its tool outputs read in.
+    /// Makes light every whole chat past the `WHOLE_CHATS` used last and not used within
+    /// `RECENT`, but for one with a reply streaming or a message not yet written: memory is all
+    /// of those there is.
+    fn lighten_unused(&mut self) {
+        let mut whole: Vec<(Instant, usize)> = self
+            .chats
+            .iter()
+            .enumerate()
+            .filter(|(_, held)| held.whole && !held.messages.is_empty())
+            .filter(|(_, held)| !held.messages.iter().any(|m| m.is_streaming()))
+            .filter(|(_, held)| !self.unwritten.keys().any(|(chat, _)| *chat == held.id))
+            .map(|(index, held)| (held.used, index))
+            .collect();
+        if whole.len() <= WHOLE_CHATS {
+            return;
+        }
+        whole.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        for &(used, index) in &whole[WHOLE_CHATS..] {
+            if used.elapsed() >= RECENT {
+                self.chats[index].lighten();
+            }
+        }
+    }
+
+    /// The index of the chat `id`, made whole.
     fn hydrated(&mut self, id: &str) -> Option<Result<usize, String>> {
         let index = self.chats.iter().position(|t| t.id == id)?;
         Some(self.hydrate(index).map(|()| index).map_err(err))
     }
+}
+
+/// Shows the replies still streaming in `messages` as stopped: they belong to another Patchwork.
+pub(super) fn stop_streaming(messages: &mut [Arc<Message>]) {
+    messages
+        .iter_mut()
+        .filter(|m| m.is_streaming())
+        .for_each(|m| Arc::make_mut(m).status = crate::core::chats::MessageStatus::Cancelled);
 }
 
 impl Drop for Inner {
@@ -190,7 +267,6 @@ impl Deref for Held {
 
 impl DerefMut for Held {
     fn deref_mut(&mut self) -> &mut Chat {
-        self.cached_outputs = false;
         self.summary.take();
         &mut self.chat
     }

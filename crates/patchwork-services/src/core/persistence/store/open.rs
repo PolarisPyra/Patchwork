@@ -1,7 +1,7 @@
 use crate::core::Error;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use rusqlite::{Connection, params};
 use patchwork_storage::migrations;
@@ -10,7 +10,7 @@ use super::super::chats::{load_folders, load_chats, save_chat_row};
 use crate::core::settings::Settings;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
-use super::{Held, Inner, err, enc, Store};
+use super::{Held, Inner, err, enc, stop_streaming, Store};
 use crate::core::system::Locked;
 
 impl Store {
@@ -47,11 +47,9 @@ impl Store {
         let settings = load_settings(&conn).map_err(err)?;
         let mut chats = load_chats(&conn).map_err(err)?;
         if owner.is_none() {
-            chats
-                .iter_mut()
-                .flat_map(|t| &mut t.messages)
-                .filter(|m| m.is_streaming())
-                .for_each(|m| Arc::make_mut(m).status = MessageStatus::Cancelled);
+            for chat in &mut chats {
+                stop_streaming(&mut chat.messages);
+            }
         }
         // A goal that was being pursued when the app quit is no longer pursued: its agent
         // process ended with the app. It is paused, so it can be resumed rather than shown as active.
@@ -75,11 +73,12 @@ impl Store {
             inner: Mutex::new(Inner {
                 conn,
                 settings,
-                chats: chats.into_iter().map(Held::stripped).collect(),
+                chats: chats.into_iter().map(Held::light).collect(),
                 folders,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),
+                shared: owner.is_none(),
             }),
             owner,
             goals_cut_off,
@@ -160,6 +159,11 @@ fn open(dir: &Path) -> Result<Connection, Error> {
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     )
     .map_err(err)?;
+    // SQLite's page cache holds 2 MB by default, which reading one long chat's outputs fills and
+    // the connection keeps for the app's life. The pages are in the system's file cache anyway,
+    // so a smaller one costs a copy, not a disk read. Negative means KiB.
+    conn.execute_batch("PRAGMA cache_size = -256;")
+        .map_err(err)?;
     migrations::run(&mut conn).map_err(|e| Error::Message(e.to_string()))?;
     Ok(conn)
 }

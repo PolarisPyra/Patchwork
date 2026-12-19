@@ -30,6 +30,15 @@ fn drawable(path: &str) -> bool {
     })
 }
 
+/// The side of the square a chip's picture shows in.
+const CHIP_THUMBNAIL: f32 = 28.;
+
+/// Whether the file at `path` is an SVG, which is drawn rather than decoded.
+fn is_svg(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
+
 /// A dropped file, folder, or image as a compact chip, with its full path on hover.
 /// A picture shows its thumbnail, or its icon if it cannot be read.
 pub fn attachment_chip(
@@ -42,14 +51,26 @@ pub fn attachment_chip(
     let thumbnail = div()
         .flex()
         .flex_none()
-        .size(px(28.))
+        .size(px(CHIP_THUMBNAIL))
         .items_center()
         .justify_center()
         .rounded_sm()
         .overflow_hidden();
     let media = if a.kind == AttachmentKind::Image || drawable(&a.path) {
+        // An SVG is drawn as itself; any other picture is decoded at the chip's size.
+        let source: gpui::ImageSource = if is_svg(&a.path) {
+            PathBuf::from(&a.path).into()
+        } else {
+            crate::thumbnails::thumbnail(
+                &a.path,
+                crate::thumbnails::Fit::Box {
+                    width: CHIP_THUMBNAIL,
+                    height: CHIP_THUMBNAIL,
+                },
+            )
+        };
         thumbnail.child(
-            img(PathBuf::from(&a.path))
+            img(source)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .with_fallback(move || {
@@ -102,6 +123,8 @@ pub struct ImagePreview {
     view: Rc<Cell<View>>,
     focus: gpui::FocusHandle,
     previous: Option<gpui::FocusHandle>,
+    /// The picture decoded for this preview, freed when the preview closes.
+    images: gpui::Entity<gpui::RetainAllImageCache>,
 }
 
 type PreviewChange = Rc<dyn Fn(Option<ImagePreview>, &mut gpui::App)>;
@@ -138,6 +161,7 @@ pub fn preview_image(
                 view: Rc::new(Cell::new(View::FIT)),
                 focus,
                 previous,
+                images: gpui::RetainAllImageCache::new(cx),
             }),
             cx,
         );
@@ -153,6 +177,7 @@ impl ImagePreview {
             view,
             focus,
             previous,
+            images,
         } = self;
         let previous = previous.clone();
         let close = Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -176,8 +201,9 @@ impl ImagePreview {
             padding.left.as_f32() + vw / 2.,
             (padding.top + top).as_f32() + vh / 2.,
         );
-        let decoded = window
-            .use_asset::<gpui::ImgResourceLoader>(&path.clone().into(), cx)
+        let resource = gpui::Resource::from(path.clone());
+        let decoded = images
+            .update(cx, |images, cx| images.load(&resource, window, cx))
             .and_then(Result::ok);
         let natural = decoded.as_ref().map_or((vw, vh), |image| {
             let size = image.size(0);
@@ -202,6 +228,7 @@ impl ImagePreview {
                     .size_full()
                     .child(
                         img(path.clone())
+                            .image_cache(images)
                             .size_full()
                             .object_fit(ObjectFit::Contain)
                             .with_fallback(move || {

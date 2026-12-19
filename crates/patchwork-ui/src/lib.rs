@@ -22,6 +22,7 @@ mod sheets;
 pub mod tasks;
 pub mod text;
 mod theme;
+pub mod thumbnails;
 mod tooltips;
 mod toasts;
 

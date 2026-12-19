@@ -49,7 +49,7 @@ impl Input {
         }
     }
 
-    /// Whether the frame draws its box, border and focus ring.
+    /// Whether the frame draws its box and border.
     #[must_use]
     pub fn appearance(mut self, appearance: bool) -> Self {
         self.appearance = appearance;
@@ -143,7 +143,6 @@ impl RenderOnce for Input {
             self.state.update(cx, |area, _| area.label = label);
         }
         let area = self.state.read(cx);
-        let focused = area.focus.contains_focused(window, cx);
         let single_line = area.single_line;
         let show_clear = self.cleanable && single_line && !area.content.is_empty();
         let text = if single_line {
@@ -181,7 +180,6 @@ impl RenderOnce for Input {
             .with_size(self.size)
             .appearance(self.appearance)
             .multi_line(!single_line)
-            .focused(focused)
             .on_press({
                 let state = self.state.clone();
                 move |window, cx| state.update(cx, |area, cx| area.focus(window, cx))

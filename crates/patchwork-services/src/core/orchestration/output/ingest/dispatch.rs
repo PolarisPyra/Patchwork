@@ -661,6 +661,9 @@ impl Reading {
                 message_id,
             });
         }
+        // The turns before this one are long settled: only this turn's requests are kept, for a
+        // late repeat of one of them, so an agent that answers many turns holds only two turns'.
+        self.requests.drain(..self.turn_requests);
         self.turn_requests = self.requests.len();
     }
 

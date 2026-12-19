@@ -60,7 +60,7 @@ bash when it is fish or Nushell. The terminal panel always runs the chosen shell
 | Permission rules | A `PreToolUse` hook from `--settings` runs Patchwork's binary before every `Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Read`, `Glob`, `Grep`, `LS`, `WebFetch`, and MCP call, and asks the relay. It is installed on every turn, and the rules are read at each call: a rule saved or changed mid-turn decides the calls after it, and answers one already held. It is also the only way to stop a call in full access, which auto-approves every tool before `can_use_tool` is consulted. |
 | Steer | A `user` line with `"priority": "now"`, taken at the next tool boundary. |
 | Subagents | Stopped with a `stop_task` control request. |
-| Goals | `/goal <objective>` and `/goal clear` are sent as messages and handled by Claude; its `Goal set` / `Goal active` / `Goal cleared` replies and `Stop hook feedback` checks are read from the stream. Whether a goal was met is read from the session transcript, `~/.claude/projects/*/<session>.jsonl`. |
+| Goals | `/goal <objective>` and `/goal clear` are sent as messages and handled by Claude; its `Goal set` / `Goal active` / `Goal cleared` replies and `Stop hook feedback` checks are read from the stream. Whether a goal was met is read from the session transcript, `~/.claude/projects/*/<session>.jsonl`: the last `goal_status` met ends the goal, `failed` ends it as blocked with Claude's reason, and unmet leaves it paused. Claude's Stop hook continues the turn itself, so Patchwork never sends a carry-on message over it. |
 | Compaction | `/compact` is sent as a message, when the user sends it. |
 | Import | Sessions in `~/.claude/projects/<folder>/*.jsonl`: titles, user and assistant text, session id, and folder. |
 | Usage limits | The OAuth token from `~/.claude/.credentials.json` (or the macOS keychain), sent to `api.anthropic.com/api/oauth/usage` and `/profile`; during a turn, `rate_limit_event` updates them. The token is never refreshed or written. |
@@ -121,7 +121,10 @@ bash when it is fish or Nushell. The terminal panel always runs the chosen shell
 ## Background tasks
 
 Work an agent starts that runs past its reply is listed under the message it started in until it
-ends, with a stop button when the agent can stop it.
+ends, with a stop button when the agent can stop it. The turn ends at the agent's end of turn, as
+in its own CLI: a chat whose reply ended shows no working spinner while its tasks run, only the
+composer's running chip and a quiet mark on its tab (`Chat::standing_while` in
+`crates/patchwork-domain/src/chats/standing.rs`).
 
 - Claude: a task is listed when it starts in the background, or when `task_updated` moves it there
   (a foreground command that overruns its timeout is moved this way). Each task is named by the
@@ -131,6 +134,9 @@ ends, with a stop button when the agent can stop it.
   empty for a subagent's own command). Progress is the line text `summary` or `description`.
   Every task the CLI reports holds stdin open until it ends, whatever its kind, because the CLI
   reports the end to the model and the turn's reply can end before it. Stopped with `stop_task`.
+  A resumed session replays the ends of an earlier process's tasks and answers them with a
+  zero-turn `result` before it reads the prompt; that `result` does not end the reply
+  (`ClaudeReader::answers_replay` in `provider/claude/agent.rs`).
 - Codex: a command or subagent thread still open when its turn completes is listed without a stop
   button, since Codex has no request that stops one. Its only stop is Stop, which ends the turn. It
   holds nothing open, so its turn ends with it as before. Codex does not wake the agent when one

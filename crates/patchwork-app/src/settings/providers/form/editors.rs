@@ -6,7 +6,7 @@ use quilt::Disableable as _;
 use quilt::Sizable as _;
 use quilt::Checkbox;
 use patchwork_ui::icons::Spinner;
-use gpui::{Div, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Div, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::provider::api::Header;
 
 use crate::settings::SettingsDialog;
@@ -34,15 +34,36 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.form_field_with(name, label, value, placeholder, kind, None, set, window, cx)
+    }
+
+    /// A form field as `form_field`, with `suffix`, such as a button, inside its box.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a separate piece of what it draws"
+    )]
+    pub(super) fn form_field_with(
+        &mut self,
+        name: &str,
+        label: &str,
+        value: &str,
+        placeholder: &str,
+        kind: FieldKind,
+        suffix: Option<AnyElement>,
+        set: impl Fn(&mut Form, String) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let Some(key) = self.providers.form.as_ref().map(|f| f.field(name)) else {
             return div();
         };
-        self.field(
+        self.field_with(
             key,
             label.to_string(),
             value,
             placeholder,
             FieldKind { live: true, ..kind },
+            suffix,
             move |d, text, cx| {
                 if let Some(f) = d.form_mut() {
                     set(f, text);

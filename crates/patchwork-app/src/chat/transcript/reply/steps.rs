@@ -432,7 +432,10 @@ pub(super) fn entry_row(
                     // Tool output reads like code: a drag marks it, and it copies as it is.
                     .child(SelectableText::new(
                         SharedString::from(format!("{key}-details-text")),
-                        details_of(tool),
+                        details_of(
+                            tool,
+                            w.transcript.whole_outputs.get(&key).map(String::as_str),
+                        ),
                     ))
                     .overflow_y_scrollbar()
                     .id(SharedString::from(format!("{key}-details-scroll"))),
@@ -441,6 +444,11 @@ pub(super) fn entry_row(
     });
     let (fg, group) = (t.text, SharedString::from(format!("step-{key}")));
     let toggle = key.clone();
+    // A call whose output the chat holds only part of has the rest read as its step opens.
+    let cut = match entry {
+        Entry::Tool(tool) if tool.output_cut => Some(m.id.clone()),
+        _ => None,
+    };
     div().child(
         Collapsible::new()
             .open(open)
@@ -507,8 +515,13 @@ pub(super) fn entry_row(
                             ),
                     )
                     .on_click(cx.listener(move |w, _, _, cx| {
-                        if !w.transcript.open_steps.remove(&toggle) {
+                        if w.transcript.open_steps.remove(&toggle) {
+                            w.transcript.whole_outputs.remove(&toggle);
+                        } else {
                             w.transcript.open_steps.insert(toggle.clone());
+                            if let Some(message) = &cut {
+                                w.read_whole_output(message, &toggle, cx);
+                            }
                         }
                         cx.notify();
                     })),

@@ -53,7 +53,7 @@ use patchwork_services::core::Core;
 use patchwork_services::platform::Dirs;
 
 use patchwork_ui::chat::sigils;
-use patchwork_ui::actions::{APP_TITLE, Quit};
+use patchwork_ui::actions::{Quit, app_title};
 use patchwork_ui as theme;
 use crate::window::Workspace;
 
@@ -564,7 +564,7 @@ pub fn run() -> i32 {
             WindowOptions {
                 window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(APP_TITLE.into()),
+                    title: Some(app_title().into()),
                     appears_transparent: true,
                     traffic_light_position: Some(gpui::point(px(9.), px(9.))),
                 }),

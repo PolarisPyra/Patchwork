@@ -280,6 +280,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
         // A call shown while its input was still streaming takes its full form in place.
         ChatEvent::ToolStarted { tool, .. } => {
             if let Some(shown) = msg.tools.iter_mut().find(|t| t.id == tool.id) {
+                let shown = Arc::make_mut(shown);
                 let started_at = shown.started_at;
                 // The chat it opened is its own, whichever update says how it reads now: a
                 // swarm worker's call is shown again each time its worker goes back to work.
@@ -293,7 +294,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
             msg.parts.push(Part::Tool {
                 id: tool.id.clone(),
             });
-            msg.tools.push(tool.clone());
+            msg.tools.push(Arc::new(tool.clone()));
         }
         ChatEvent::ToolFinished {
             tool_id,
@@ -302,7 +303,9 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
             ..
         } => {
             if let Some(tool) = msg.tools.iter_mut().find(|t| t.id == *tool_id) {
+                let tool = Arc::make_mut(tool);
                 tool.output.clone_from(output);
+                tool.output_cut = false;
                 tool.ended_at = Some(now_ms());
                 tool.status = if *is_error {
                     StepStatus::Error
@@ -458,6 +461,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                         .any(|task| task.tool_id == t.id && task.status.is_live())
                 })
                 .for_each(|tool| {
+                    let tool = Arc::make_mut(tool);
                     tool.status = tool_end;
                     tool.ended_at = Some(now_ms());
                 });

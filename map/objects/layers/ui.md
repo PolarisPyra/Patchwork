@@ -9,6 +9,12 @@ Layer 5: drawing that knows nothing of a window. It may read `patchwork-domain`,
 - Quilt owns tab strips in `src/tab.rs`, split panes in `src/split.rs`, line plots in `src/chart.rs` and window geometry in `src/window.rs`. Settings choices and font previews use Quilt popovers in `crates/patchwork-app/src/settings/controls/select.rs`.
 - Design modules in `crates/patchwork-ui/src/` (`theme`, `icons`, `text`, `editor`,
   `backgrounds`, `tasks` and the small widget modules) read no domain types.
+- `src/thumbnails.rs` decodes every picture a view shows at the size drawn and keeps them in
+  one cache with a byte budget; views draw pictures through it, not through GPUI's image cache.
+  `src/backgrounds/` reuses its layers, grids and buffers from frame to frame (`picture.rs`).
+- `src/measured_list.rs` measures a list's rows a few per frame. While it does (`measuring`),
+  Markdown and thumbnails skip the work only drawing needs.
+- `src/actions.rs` (`instance_label`) names an isolated or development instance in its title.
 - View modules (`logos`, `chat`, `actions`) are drawn from Patchwork's data.
 - `crates/patchwork-ui/src/editor/` owns text input, selection and undo. `TextArea` is both the
   composer's editor and every form field: `TextArea::input` and `TextArea::multi_line`
@@ -28,7 +34,7 @@ Layer 5: drawing that knows nothing of a window. It may read `patchwork-domain`,
   `DialogLayer`, `Modal`, `Popover`, `Popup` and `text_tooltip`.
   `patchwork_ui::init_overlays` (`crates/patchwork-ui/src/overlays.rs`) binds their keys and
   hangs each window's `DialogLayer` on quilt-base's `Root`. `src/input.rs` holds `InputFrame`, the
-  box, border, padding and focus ring a text field sits in.
+  box, border and padding a text field sits in; focus shows only as the caret.
   `crates/quilt/quilt/src/component.rs` adapts component sizes and scroll handles for focus navigation.
   Quilt exports the form controls and feedback widgets from `src/lib.rs`. See `src/radio/`
   for group focus, `src/slider/` for the transcript rail and settings sliders, `src/button_group.rs`

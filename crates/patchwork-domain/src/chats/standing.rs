@@ -73,13 +73,14 @@ impl Chat {
     /// Where the chat's agent is, given whether its process is starting or running.
     ///
     /// A running process counts as working even before its reply is saved, but a question it
-    /// asked still comes first.
+    /// asked still comes first. Background tasks a finished reply left running don't count: the
+    /// turn ended, as it does in the agent's own CLI.
     #[must_use]
     pub fn standing_while(&self, running: bool) -> Standing {
         if self.ask().is_some() {
             return Standing::Waiting;
         }
-        if running || self.is_busy() {
+        if running || self.is_replying() {
             return Standing::Working;
         }
         match self.last_reply() {
@@ -116,11 +117,17 @@ impl Chat {
     /// Whether a reply is being written, or a task a reply started still runs.
     #[must_use]
     pub fn is_busy(&self) -> bool {
-        self.is_replying()
-            || self
-                .messages
-                .iter()
-                .any(|m| m.background.iter().any(|task| task.status.is_live()))
+        self.is_replying() || self.live_background() > 0
+    }
+
+    /// How many tasks the chat's replies started still run.
+    #[must_use]
+    pub fn live_background(&self) -> usize {
+        self.messages
+            .iter()
+            .flat_map(|m| &m.background)
+            .filter(|task| task.status.is_live())
+            .count()
     }
 
     /// The newest reply still being written.

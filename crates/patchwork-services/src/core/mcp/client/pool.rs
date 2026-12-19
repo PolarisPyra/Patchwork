@@ -127,7 +127,7 @@ pub fn turn_tools() -> Vec<TurnTool> {
                 server: server.clone(),
                 tool: tool.name.clone(),
                 description: tool.description.clone(),
-                parameters: tool.schema.clone(),
+                parameters: tool.parameters(),
                 read_only: tool.read_only,
             });
         }
@@ -280,10 +280,21 @@ impl Entry {
 struct Tool {
     name: String,
     description: String,
-    schema: Value,
+    /// The tool's input schema as compact JSON. Held as a tree, a server's schemas took
+    /// several times the room, for as long as the server runs, though only a turn's request
+    /// reads them.
+    schema: String,
     read_only: bool,
     /// The `ui://` resource holding the tool's app view, when it has one.
     ui: Option<String>,
+}
+
+impl Tool {
+    /// The tool's input schema, read back from the JSON it is held as.
+    fn parameters(&self) -> Value {
+        serde_json::from_str(&self.schema)
+            .unwrap_or_else(|_written_by_us| json!({"type": "object", "properties": {}}))
+    }
 }
 
 pub(crate) struct Conn {
@@ -334,14 +345,15 @@ impl Conn {
                 Some(c) => json!({"cursor": c}),
                 None => json!({}),
             };
-            let page = conn
+            let mut page = conn
                 .request("tools/list", params, START_TIMEOUT, &|| false)
                 .map_err(|e| conn.explain(e))?;
-            for t in page["tools"].as_array().into_iter().flatten() {
+            for t in page["tools"].as_array_mut().into_iter().flatten() {
                 let Some(name) = t["name"].as_str() else {
                     continue;
                 };
-                let mut schema = t["inputSchema"].clone();
+                let name = name.to_owned();
+                let mut schema = t["inputSchema"].take();
                 if !schema.is_object() {
                     schema = json!({"type": "object", "properties": {}});
                 }
@@ -350,9 +362,9 @@ impl Conn {
                     schema.remove("$schema");
                 }
                 conn.tools.push(Tool {
-                    name: name.into(),
+                    name,
                     description: t["description"].as_str().unwrap_or_default().into(),
-                    schema,
+                    schema: schema.to_string(),
                     read_only: t["annotations"]["readOnlyHint"] == true,
                     ui: crate::core::mcp::bridge::apps::template_uri(&t["_meta"]).map(String::from),
                 });
@@ -424,7 +436,7 @@ impl Conn {
             Transport::Http(h) => h.send_request(id, message),
         };
         let deadline = Instant::now() + timeout;
-        let reply = loop {
+        let mut reply = loop {
             match answer.recv_timeout(POLL) {
                 Ok(reply) => break reply?,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -455,7 +467,7 @@ impl Conn {
                 .map_or_else(|| error.to_string(), String::from))
             .into());
         }
-        Ok(reply["result"].clone())
+        Ok(reply["result"].take())
     }
 
     fn notify(&self, method: &str) {

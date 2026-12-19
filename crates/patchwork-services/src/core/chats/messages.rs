@@ -2,6 +2,7 @@
 //! time, the disk, and the saved secrets. The types live in `patchwork_domain`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::core::Error;
 use patchwork_domain::chats::{
@@ -96,6 +97,7 @@ impl MessageExt for Message {
         hide(&mut self.text);
         self.error.iter_mut().for_each(hide);
         for tool in &mut self.tools {
+            let tool = Arc::make_mut(tool);
             hide(&mut tool.summary);
             tool.output.iter_mut().for_each(hide);
         }

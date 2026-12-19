@@ -12,15 +12,25 @@ use crate::theme;
 
 use super::find::{Found, find_in, highlights};
 
-/// Past this many texts the least recently used are let go, down to [`KEPT_TEXTS`]. A text let go
-/// is parsed again when it is next drawn or searched.
-const MOST_TEXTS: usize = 4096;
-const KEPT_TEXTS: usize = 3072;
+/// Past this many texts, or this many bytes of their sources, the least recently used are let
+/// go, down to [`KEPT_TEXTS`] and [`KEPT_BYTES`]. A text let go is parsed again when it is next
+/// drawn or searched.
+///
+/// A text's state holds its parsed and laid-out form, some forty times its source, so the bytes
+/// bound what a long chat measured row by row leaves behind: 64 KiB of source keeps a few
+/// megabytes of state, while a screen of text is under a tenth of it, and the texts drawn are
+/// the ones used last, so never the ones let go.
+const MOST_TEXTS: usize = 512;
+const KEPT_TEXTS: usize = 384;
+const MOST_BYTES: usize = 64 << 10;
+const KEPT_BYTES: usize = 48 << 10;
 
 /// One text's state, with what find last searched and marked in it.
 struct Slot {
     state: Entity<TextViewState>,
     used: u64,
+    /// The length of the source the state holds.
+    bytes: usize,
     has_content: bool,
     /// The needle last searched for, the text it was searched in, and where it was found.
     searched: Option<(String, RenderedText, Vec<Range<usize>>)>,
@@ -35,11 +45,17 @@ struct Slot {
 struct Texts {
     slots: HashMap<SharedString, Slot>,
     tick: u64,
+    /// The sum of the slots' `bytes`.
+    bytes: usize,
     /// The colours the matches were marked in, so a theme change marks them again.
     mark_colors: Option<(Hsla, Hsla)>,
     /// The selection's colour while the whole chat is selected, which every text drawn shows.
     all_selected: Option<Hsla>,
 }
+
+/// The longest text whose state parses it as it is made. A longer one is parsed in the
+/// background, and needs its state kept to take the result, measured or not.
+const PARSED_AT_ONCE: usize = 4 << 10;
 
 impl Global for Texts {}
 
@@ -53,40 +69,56 @@ pub(super) fn state_for(
     let texts = cx.default_global::<Texts>();
     texts.tick += 1;
     let tick = texts.tick;
+    let mut grown = 0;
     let existing = texts.slots.get_mut(key).map(|slot| {
         slot.used = tick;
         slot.has_content = !raw.trim().is_empty();
+        grown = raw.len().saturating_sub(slot.bytes);
+        slot.bytes = slot.bytes.max(raw.len());
         slot.state.clone()
     });
+    texts.bytes += grown;
     if let Some(state) = existing {
         // TextViewState owns the source and skips unchanged text in set_text.
         state.update(cx, |s, cx| s.set_text(raw, cx));
         mark_all(key, cx);
         return state;
     }
+    // A row laid out off screen for its height gets a state let go with its elements, as a row
+    // out of sight needs none kept.
+    if crate::measured_list::measuring(cx) && raw.len() <= PARSED_AT_ONCE {
+        return cx.new(|cx| TextViewState::markdown(raw, cx));
+    }
     let state = cx.new(|cx| TextViewState::markdown(raw, cx));
     let texts = cx.default_global::<Texts>();
+    texts.bytes += raw.len();
     texts.slots.insert(
         key.clone(),
         Slot {
             state: state.clone(),
             used: tick,
+            bytes: raw.len(),
             has_content: !raw.trim().is_empty(),
             searched: None,
             marked: None,
             all: None,
         },
     );
-    if texts.slots.len() > MOST_TEXTS {
+    if texts.slots.len() > MOST_TEXTS || texts.bytes > MOST_BYTES {
         let mut ages: Vec<(u64, SharedString)> = texts
             .slots
             .iter()
             .map(|(key, slot)| (slot.used, key.clone()))
             .collect();
         ages.sort_unstable_by_key(|(used, _)| *used);
-        let drop = texts.slots.len() - KEPT_TEXTS;
-        for (_, key) in ages.into_iter().take(drop) {
-            texts.slots.remove(&key);
+        // The text just asked for is the newest, and is never let go.
+        for (_, old) in ages.iter().take(ages.len() - 1) {
+            if texts.slots.len() <= KEPT_TEXTS && texts.bytes <= KEPT_BYTES {
+                break;
+            }
+            if let Some(slot) = texts.slots.remove(old) {
+                texts.bytes -= slot.bytes;
+            }
         }
     }
     mark_all(key, cx);

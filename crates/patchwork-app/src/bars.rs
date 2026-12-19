@@ -18,8 +18,8 @@ use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::IconName;
 use patchwork_services::core::updates::UpdateState;
 use patchwork_ui::{
-    ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_xs, radius, STATUSBAR_H, TOOLBAR_H,
-    theme,
+    ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_sm, fs_xs, radius, STATUSBAR_H,
+    TOOLBAR_H, theme,
 };
 use patchwork_ui::icons::icon;
 
@@ -220,7 +220,17 @@ impl Workspace {
                     .max_w_1_2()
                     .min_w_0()
                     .flex()
+                    .items_center()
                     .justify_center()
+                    .gap_2()
+                    .children(patchwork_ui::actions::instance_label().map(|label| {
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_sm()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.warning)
+                            .child(label)
+                    }))
                     .child(
                         div()
                             .truncate()
@@ -284,7 +294,7 @@ impl Workspace {
 
     /// The title bar's middle: what fills the window, without the app's name before it.
     fn title_bar_label(&self) -> String {
-        let prefix = format!("{} - ", patchwork_ui::actions::APP_TITLE);
+        let prefix = format!("{} - ", patchwork_ui::actions::app_title());
         self.title
             .strip_prefix(&prefix)
             .map_or_else(|| self.title.clone(), String::from)
@@ -603,7 +613,7 @@ fn open_about(window: &mut Window, cx: &mut App) {
             .bg(t.bg_elevated)
             .rounded(px(patchwork_ui::radius_lg()))
             .title(
-                patchwork_ui::dialog_title(patchwork_ui::actions::APP_TITLE)
+                patchwork_ui::dialog_title(patchwork_ui::actions::app_title())
                     .text_size(px(patchwork_ui::fs_xl()))
                     .font_weight(FontWeight::BOLD),
             )

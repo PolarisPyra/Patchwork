@@ -23,6 +23,8 @@ It re-exports `platform` and `harness` from the runtime, so engine code says `cr
     `extensions/`, `import/`, `usage/`, `costs/`, `scheduled/`, `themes/`,
     `source_control/`, `worktree/`, `vault/`, `updates.rs`, `logging/`
   - `drafts.rs`: each chat's unsent composer text, which the window and paired phones share
+  - `mcp/client/`: the MCP servers Patchwork runs; `pool.rs` holds each tool's schema as JSON
+    text. `orchestration/messages/send.rs` refuses a send that needs the network when offline.
 - `crates/patchwork-services/src/providers/`: the API and CLI providers only the engine runs
   (`acp`, `api`, `codex`, `antigravity`), and a re-export of the runtime's.
 - `crates/patchwork-services/src/server/`: the HTTP and websocket listener, pairing and scopes,

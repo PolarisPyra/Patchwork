@@ -271,6 +271,43 @@ impl AgentProvider for Claude {
 #[derive(Debug, Default)]
 struct ClaudeReader {
     tasks: super::TaskList,
+    /// The background tasks this process reported starting.
+    started: std::collections::HashSet<String>,
+    /// A resumed session replayed the end of a task an earlier process started, and Claude has
+    /// not run the model since.
+    replayed: bool,
+}
+
+impl ClaudeReader {
+    /// Notes what the line says about replayed task ends, and whether it is the empty `result`
+    /// Claude answers such a replay with.
+    ///
+    /// A resumed session hands the ends of an earlier process's tasks to the new one, which
+    /// answers them with a `result` of zero turns before it reads the prompt. That `result`
+    /// ends nothing the user sent.
+    fn answers_replay(&mut self, value: &Value) -> bool {
+        let task = value["task_id"].as_str();
+        match (value["type"].as_str(), value["subtype"].as_str()) {
+            (Some("system"), Some("task_started")) => {
+                if let Some(task) = task {
+                    self.started.insert(task.to_owned());
+                }
+            }
+            (Some("system"), Some("task_notification")) => {
+                if task.is_some_and(|task| !self.started.contains(task)) {
+                    self.replayed = true;
+                }
+            }
+            (Some("result"), _) => {
+                let answers = self.replayed && value["num_turns"].as_u64() == Some(0);
+                self.replayed = false;
+                return answers;
+            }
+            (Some("assistant" | "user" | "stream_event"), _) => self.replayed = false,
+            _ => {}
+        }
+        false
+    }
 }
 
 impl LineReader for ClaudeReader {
@@ -303,6 +340,10 @@ impl LineReader for ClaudeReader {
         message_id: &str,
         parsed: &mut Vec<Parsed>,
     ) {
+        if self.answers_replay(value) {
+            parsed.clear();
+            return;
+        }
         if let Some(steps) = self.tasks.read(value) {
             parsed.push(Parsed::Event(ChatEvent::PlanUpdated {
                 message_id: message_id.to_owned(),

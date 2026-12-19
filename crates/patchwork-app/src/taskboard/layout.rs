@@ -112,11 +112,14 @@ impl Orchestrator {
                     self.pictures[0] = self.pictures[1].replace(path.clone());
                 }
                 let layer = |path: &PathBuf| {
-                    img(path.clone())
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
+                    img(patchwork_ui::thumbnails::thumbnail(
+                        path.clone(),
+                        patchwork_ui::thumbnails::Fit::Window,
+                    ))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
                 };
                 div()
                     .size_full()

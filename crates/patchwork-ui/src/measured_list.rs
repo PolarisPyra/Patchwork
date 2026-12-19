@@ -6,13 +6,36 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, FollowMode, ListAlignment, ListOffset, ListState,
-    Pixels, Point, Size, Window, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, FollowMode, Global, ListAlignment, ListOffset,
+    ListState, Pixels, Point, Size, Window, point, px, size,
 };
 use quilt_seam::ScrollbarHandle;
 
 /// Where the scrollbar last showed the list: its offset, and how far the list could scroll.
 type Shown = (Point<Pixels>, Pixels);
+
+/// Whether rows are being laid out off screen only to learn their heights.
+#[derive(Default)]
+struct Measuring(bool);
+
+impl Global for Measuring {}
+
+/// Whether what is drawn now is a row laid out off screen only to learn its height.
+///
+/// What such a row draws is thrown away once it is measured, so it should keep nothing and
+/// start no work whose result only shows: a text keeps no state, and a picture is not decoded.
+#[must_use]
+pub fn measuring(cx: &App) -> bool {
+    cx.try_global::<Measuring>().is_some_and(|m| m.0)
+}
+
+/// Runs `f`, which lays out rows off screen only to learn their heights; see [`measuring`].
+fn while_measuring<R>(cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
+    cx.set_global(Measuring(true));
+    let out = f(cx);
+    cx.set_global(Measuring(false));
+    out
+}
 
 /// Draws row `ix` of a [`MeasuredList`], as its list does.
 pub type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
@@ -178,9 +201,10 @@ impl MeasuredList {
     /// Brings the rows' heights up to date, after the list has laid out its own for the frame.
     ///
     /// The rows the list drew report their heights. Of the rest, those not measured at `width`
-    /// are drawn with `render` and laid out off screen until [`MEASURE_BUDGET`] is spent, and
-    /// another frame is asked for while any are left. A frame whose width differs from the last
-    /// measures nothing: a resize changes it every frame, and each would only undo the last.
+    /// are drawn with `render` and laid out off screen until [`MEASURE_BUDGET`] is spent or
+    /// [`MEASURE_ROWS`] are, and another frame is asked for while any are left. The texts they
+    /// draw are not kept once measured. A frame whose width differs from the last measures
+    /// nothing: a resize changes it every frame, and each would only undo the last.
     pub fn measure(
         &self,
         width: Pixels,
@@ -204,14 +228,16 @@ impl MeasuredList {
         let _ = (0..top).rev().try_for_each(drawn);
         let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
         let started = Instant::now();
-        loop {
+        for _ in 0..MEASURE_ROWS {
             // The book is not borrowed while a row draws: drawing one can reach back here.
             let Some(ix) = self.heights.borrow_mut().next_stale() else {
                 return;
             };
-            let height = render(ix, window, cx)
-                .layout_as_root(space, window, cx)
-                .height;
+            let height = while_measuring(cx, |cx| {
+                render(ix, window, cx)
+                    .layout_as_root(space, window, cx)
+                    .height
+            });
             self.heights.borrow_mut().record(ix, height);
             if started.elapsed() >= MEASURE_BUDGET {
                 break;
@@ -304,6 +330,12 @@ impl ScrollbarHandle for MeasuredList {
 
 /// How long one frame spends laying out rows out of sight for their heights.
 const MEASURE_BUDGET: Duration = Duration::from_millis(5);
+
+/// The most rows out of sight one frame lays out for their heights. Their elements share the
+/// frame's layout with the rows drawn, and the window keeps room for as many as its busiest frame
+/// held, so a fast machine filling the time budget would leave the transcript holding megabytes
+/// of layout it never draws. Eight rows take about as long as a frame can spare on a slow one.
+const MEASURE_ROWS: usize = 8;
 
 /// What a row counts for until it has been measured, when no other row has been either.
 const UNMEASURED_ROW: Pixels = px(96.);

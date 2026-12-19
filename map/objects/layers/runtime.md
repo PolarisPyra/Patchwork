@@ -12,7 +12,7 @@ small enough to cross-compile for them.
 ## Shape
 
 - `crates/patchwork-runtime/src/platform/`: processes, login shells, paths, opening files, the
-  credential store, SSH.
+  credential store, SSH, and whether the machine is offline (`machine/network.rs`).
 - `crates/patchwork-runtime/src/harness/`: Patchwork's own API-provider agent loop, its built-in
   tools, the permission and prompt hooks, the MCP proxy and the relays.
 - `crates/patchwork-runtime/src/providers/`: the providers the harness runs (`core`, `claude`, `opencode`).

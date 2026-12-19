@@ -176,7 +176,7 @@ impl Workspace {
             usage: None,
             dialogs,
             onboarding: None,
-            title: patchwork_ui::actions::APP_TITLE.into(),
+            title: patchwork_ui::actions::app_title().into(),
             context_menu: None,
             shown_error: None,
             fork_lineage_chat: None,

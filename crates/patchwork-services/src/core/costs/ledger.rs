@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::Core;
 use crate::core::provider::AgentKind;
-use crate::core::chats::Chat;
+use crate::core::chats::{Chat, TokenUsage};
 
 use super::prices::turn_model;
 use super::types::ReplyCost;
@@ -52,11 +52,15 @@ impl Core {
     pub(super) fn counted_replies(&self) -> (Vec<ReplyCost>, HashSet<String>) {
         let names = self.project_names();
         let mut models = self.models();
+        let mut usage = self.store.usage_by_chat();
         let (mut replies, open) = self.store.with_chats(|chats| {
             let open: HashSet<String> = chats.iter().map(|t| t.id.clone()).collect();
             let replies: Vec<ReplyCost> = chats
                 .iter()
-                .flat_map(|t| replies_of(t, 0, &names, &mut models))
+                .flat_map(|t| {
+                    let used = usage.remove(&t.id).unwrap_or_default();
+                    replies_of(t, used, &names, &mut models)
+                })
                 .collect();
             (replies, open)
         });
@@ -77,7 +81,19 @@ impl Core {
         let Some(chat) = self.store.chat(chat_id) else {
             return;
         };
-        let rows = replies_of(&chat, from, &self.project_names(), &mut self.models());
+        let used = chat
+            .messages
+            .iter()
+            .skip(from)
+            .filter_map(|m| {
+                Some((
+                    m.id.clone(),
+                    m.finished_at.unwrap_or(m.created_at),
+                    m.usage?,
+                ))
+            })
+            .collect();
+        let rows = replies_of(&chat, used, &self.project_names(), &mut self.models());
         if rows.is_empty() {
             return;
         }
@@ -87,18 +103,14 @@ impl Core {
     }
 }
 
+/// The costs of `used`, the replies of `chat` with token counts as `(message id, when, usage)`.
 fn replies_of(
     chat: &Chat,
-    from: usize,
+    used: Vec<(String, u64, TokenUsage)>,
     names: &HashMap<String, String>,
     models: &mut Models,
 ) -> Vec<ReplyCost> {
-    let with_usage = chat
-        .messages
-        .iter()
-        .skip(from)
-        .filter(|m| m.usage.is_some());
-    if with_usage.clone().next().is_none() {
+    if used.is_empty() {
         return Vec::new();
     }
     let model = models.of(chat);
@@ -107,18 +119,16 @@ fn replies_of(
         .as_ref()
         .and_then(|id| names.get(id))
         .cloned();
-    with_usage
-        .filter_map(|m| {
-            Some(ReplyCost {
-                message_id: m.id.clone(),
-                chat_id: chat.id.clone(),
-                title: chat.title.clone(),
-                project: project.clone(),
-                agent: chat.agent,
-                model: model.clone(),
-                at: m.finished_at.unwrap_or(m.created_at),
-                usage: m.usage?,
-            })
+    used.into_iter()
+        .map(|(message_id, at, usage)| ReplyCost {
+            message_id,
+            chat_id: chat.id.clone(),
+            title: chat.title.clone(),
+            project: project.clone(),
+            agent: chat.agent,
+            model: model.clone(),
+            at,
+            usage,
         })
         .collect()
 }

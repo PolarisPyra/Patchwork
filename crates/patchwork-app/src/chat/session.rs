@@ -78,6 +78,7 @@ impl Workspace {
             }
             self.transcript.open_folds.clear();
             self.transcript.open_steps.clear();
+            self.transcript.whole_outputs.clear();
             self.transcript.open_work.clear();
             self.transcript.open_agents.clear();
             let (core, last) = (Arc::clone(&self.core), id.to_string());
@@ -135,6 +136,33 @@ impl Workspace {
                     cx.notify();
                 }
             })
+        })
+        .detach();
+    }
+
+    /// Reads in the background the whole output of the call `tool_id` in the message
+    /// `message_id`, which the chat holds only part of, and shows it while its step is open.
+    pub(crate) fn read_whole_output(
+        &mut self,
+        message_id: &str,
+        tool_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let (core, message, tool) = (
+            Arc::clone(&self.core),
+            message_id.to_owned(),
+            tool_id.to_owned(),
+        );
+        let read = cx.background_spawn(async move { core.tool_output(&message, &tool) });
+        let tool = tool_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let Some(output) = read.await else { return };
+            let _closed = this.update(cx, |this, cx| {
+                if this.transcript.open_steps.contains(&tool) {
+                    this.transcript.whole_outputs.insert(tool, output);
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }

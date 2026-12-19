@@ -16,6 +16,10 @@ use crate::core::usage::{ProviderUsage, UsageWindow};
 use super::types::SESSION_LABEL;
 
 pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
+    // Plain `agy` signs in through the browser when its sign-in has lapsed, so ask ACP first.
+    if !crate::providers::antigravity::probe::signed_in() {
+        return Err("Sign in to Antigravity to see its usage".into());
+    }
     // The CLI prints one JSON object and then keeps running, so stop once that object is complete.
     let p = probe_until(
         AgentKind::Antigravity,

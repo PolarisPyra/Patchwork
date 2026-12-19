@@ -378,9 +378,14 @@ pub fn runs_goals() -> bool {
     runs
 }
 
+/// Where Claude's own `/goal` stands, from the last `goal_status` in its transcript.
 #[derive(Debug)]
 pub enum OwnGoal {
+    /// Claude's checker found the goal met.
     Met(Option<String>),
+    /// Claude's checker gave up on the goal; the official CLI ends the goal there.
+    Failed(Option<String>),
+    /// The goal is still being pursued.
     Unmet(Option<String>),
 }
 
@@ -391,5 +396,8 @@ pub fn own_goal(session_id: &str, account: Option<&ClaudeAccount>) -> Option<Own
     if status["met"] == true {
         return (status["sentinel"] != true).then_some(OwnGoal::Met(reason));
     }
-    (status["failed"].as_bool() != Some(true)).then_some(OwnGoal::Unmet(reason))
+    if status["failed"].as_bool() == Some(true) {
+        return Some(OwnGoal::Failed(reason));
+    }
+    Some(OwnGoal::Unmet(reason))
 }

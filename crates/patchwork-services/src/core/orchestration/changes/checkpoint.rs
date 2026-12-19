@@ -502,10 +502,16 @@ impl Core {
         let root = self.chat_root(chat_id)?;
         // Another task editing the same folder, such as one more task in the project's own folder,
         // would lose what it wrote since the checkpoint.
-        let other_running = self.store.chats().iter().any(|t| {
-            t.id != chat_id
-                && (self.runner.is_running(&t.id) || self.runner.is_starting(&t.id))
-                && self.chat_root(&t.id).is_ok_and(|r| r == root)
+        let others: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| t.id != chat_id)
+                .map(|t| t.id.clone())
+                .collect()
+        });
+        let other_running = others.iter().any(|id| {
+            (self.runner.is_running(id) || self.runner.is_starting(id))
+                && self.chat_root(id).is_ok_and(|r| r == root)
         });
         if other_running {
             return Err("Another task is working in this folder. Stop it before restoring".into());

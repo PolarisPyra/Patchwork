@@ -126,16 +126,16 @@ impl Workspace {
     fn sync_title(&mut self, window: &mut Window) {
         let title = match &self.chat {
             _ if self.page == Page::Orchestrator => {
-                format!("{} - Board", patchwork_ui::actions::APP_TITLE)
+                format!("{} - Board", patchwork_ui::actions::app_title())
             }
             Some(chat) => {
                 format!(
                     "{} - {}",
-                    patchwork_ui::actions::APP_TITLE,
+                    patchwork_ui::actions::app_title(),
                     display_title(&chat.title)
                 )
             }
-            None => patchwork_ui::actions::APP_TITLE.into(),
+            None => patchwork_ui::actions::app_title().into(),
         };
         if title != self.title {
             window.set_window_title(&title);

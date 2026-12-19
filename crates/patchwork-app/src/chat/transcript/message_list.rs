@@ -19,7 +19,7 @@ use patchwork_domain::chats::ModelChange;
 
 use patchwork_ui::{fs_xs, Theme};
 use patchwork_ui::text::format_tokens;
-use crate::chat::window::{is_busy};
+use crate::chat::window::is_working;
 
 use crate::chat::panes::PaneId;
 use super::reply::{is_open, pieces_of, reply_piece};
@@ -152,7 +152,7 @@ fn track_transcript_arrivals(
 /// and the last piece of any reply still streaming are measured again, since they can grow out of
 /// sight. A reply that starts or stops being read aloud is measured again too, since it is drawn
 /// differently while it is.
-pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
+pub fn sync_transcript(w: &mut Workspace, cx: &mut gpui::App) {
     sync_rows(w, cx);
     #[cfg(feature = "voice")]
     {
@@ -172,7 +172,7 @@ pub fn sync_transcript(w: &mut Workspace, cx: &gpui::App) {
     }
 }
 
-fn sync_rows(w: &mut Workspace, cx: &gpui::App) {
+fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
     let notes = w.shows_notes(cx);
     let compact = AppState::get(cx).settings.compact_tools;
     let w: &mut crate::chat::ChatUi = w;
@@ -186,6 +186,10 @@ fn sync_rows(w: &mut Workspace, cx: &gpui::App) {
         w.transcript.expect_new_chat.take().as_deref() == Some(chat.id.as_str())
     };
     let resumed = !same_chat && w.transcript.resume(&chat.id);
+    if !same_chat {
+        // The last chat's pictures go with it; a chat taken back decodes the ones it shows again.
+        w.transcript.images = gpui::RetainAllImageCache::new(cx);
+    }
     track_transcript_arrivals(
         &mut w.transcript.seen_messages,
         &mut w.transcript.entered_messages,
@@ -471,7 +475,7 @@ pub fn transcript(
         .is_none()
         .then(|| turn_rail::turn_rail(w, &shown, t, window, cx))
         .flatten();
-    let busy = is_busy(chat);
+    let busy = is_working(chat);
     // The context size in force just before each row, for a compacted divider to compare against.
     let mut latest = None;
     let mut after_compact = false;
@@ -519,6 +523,7 @@ pub fn transcript(
         window,
         cx,
     );
+    let images = w.transcript.images.clone();
     let render = cx.processor(move |w, i: usize, _, cx| {
         let row = match pane {
             None => transcript_row(w, i, &before, busy, &theme, cx),
@@ -526,7 +531,10 @@ pub fn transcript(
                 .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
                 .unwrap_or_else(|| gpui::Empty.into_any_element()),
         };
-        quilt_base::TextSelection::section(sections.clone(), i, row).into_any_element()
+        // Each row draws its pictures from this chat's cache, not the app's, which keeps them.
+        gpui::image_cache(images.clone())
+            .child(quilt_base::TextSelection::section(sections.clone(), i, row))
+            .into_any_element()
     });
     // The rail's pill reaches 52px in from the edge, and the rows' own 24px of padding plus this
     // leaves a 16px gap before it. The room is beside the list, not in it: a list measures its

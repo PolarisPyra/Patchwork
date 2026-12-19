@@ -238,9 +238,3 @@ pub fn end_thinking(parts: &mut [Part]) {
 pub fn is_working(chat: &Chat) -> bool {
     chat.is_replying()
 }
-
-/// The agent is at work: a reply is streaming, or tasks a finished reply left running still are.
-#[must_use]
-pub fn is_busy(chat: &Chat) -> bool {
-    chat.is_busy()
-}

@@ -108,7 +108,20 @@ pub fn render(
             cx,
         )
     } else {
-        d.form_field(
+        let show = patchwork_ui::button("show-key")
+            .ghost()
+            .xsmall()
+            .icon(if show_key {
+                IconName::EyeSlash
+            } else {
+                IconName::Eye
+            })
+            .accessibility_label("Show key")
+            .size(px(22.))
+            .flex_none()
+            .toggled(show_key)
+            .on_click(cx.listener(|d, _, _, cx| d.toggle_show_key(cx)));
+        d.form_field_with(
             "key",
             "API key",
             &key_value,
@@ -118,6 +131,7 @@ pub fn render(
                 masked: !show_key,
                 ..Default::default()
             },
+            Some(show.into_any_element()),
             |f, text| {
                 f.key = text;
                 f.clear_key = false;
@@ -315,39 +329,23 @@ pub fn render(
                         .gap_1()
                         .child(key_field)
                         .when(!use_env, |r| {
-                            r.child(
-                                patchwork_ui::button("show-key")
-                                    .ghost()
-                                    .small()
-                                    .icon(if show_key {
-                                        IconName::EyeSlash
-                                    } else {
-                                        IconName::Eye
-                                    })
-                                    .accessibility_label("Show key")
-                                    .toggled(show_key)
-                                    .on_click(cx.listener(|d, _, _, cx| d.toggle_show_key(cx))),
-                            )
-                            .when(
-                                has_key && draft.key_store.is_some() && !typed_key,
-                                |r| {
-                                    r.child(
-                                        patchwork_ui::button("clear-key")
-                                            .ghost()
-                                            .small()
-                                            .icon(IconName::X)
-                                            .accessibility_label("Remove saved key")
-                                            .toggled(clear_key)
-                                            .when(clear_key, |b| b.bg(hover).text_color(t.danger))
-                                            .on_click(cx.listener(|d, _, _, cx| {
-                                                if let Some(f) = d.form_mut() {
-                                                    f.clear_key = !f.clear_key;
-                                                }
-                                                cx.notify();
-                                            })),
-                                    )
-                                },
-                            )
+                            r.when(has_key && draft.key_store.is_some() && !typed_key, |r| {
+                                r.child(
+                                    patchwork_ui::button("clear-key")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::X)
+                                        .accessibility_label("Remove saved key")
+                                        .toggled(clear_key)
+                                        .when(clear_key, |b| b.bg(hover).text_color(t.danger))
+                                        .on_click(cx.listener(|d, _, _, cx| {
+                                            if let Some(f) = d.form_mut() {
+                                                f.clear_key = !f.clear_key;
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            })
                         }),
                 ),
         )

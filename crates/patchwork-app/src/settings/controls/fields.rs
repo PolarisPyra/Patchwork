@@ -195,6 +195,26 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.field_with(key, label, value, placeholder, kind, None, save, window, cx)
+    }
+
+    /// A field as `field`, with `suffix`, such as a button, inside its box after the text.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a separate piece of what it draws"
+    )]
+    pub fn field_with(
+        &mut self,
+        key: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        value: &str,
+        placeholder: &str,
+        kind: FieldKind,
+        suffix: Option<AnyElement>,
+        save: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let key = key.into();
         let label = label.into();
         let save: Save = Rc::new(save);
@@ -264,7 +284,14 @@ impl SettingsDialog {
                 )
                 .aria_label(label)
                 .into_any_element(),
-            Area::Line(e) => Input::new(e).small().aria_label(label).into_any_element(),
+            Area::Line(e) => {
+                let input = Input::new(e).aria_label(label);
+                // A field with a button inside is a size taller, so the button fits in its box.
+                match suffix {
+                    Some(suffix) => input.suffix(suffix).into_any_element(),
+                    None => input.small().into_any_element(),
+                }
+            }
             Area::Lines(e) => Textarea::new(e).into_any_element(),
         };
         let k = key.clone();

@@ -1,6 +1,7 @@
 //! A message and what it carries: its parts, tool calls, approvals, attachments and usage.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +68,10 @@ pub struct ToolCall {
     /// What the call returned, cut to its first `MAX_TOOL_OUTPUT` bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Whether `output` holds only the start and end of what the call returned, the whole of
+    /// which stays in the database: a chat read from it keeps long outputs that way.
+    #[serde(skip)]
+    pub output_cut: bool,
     /// The chat holding the subagent's own transcript, for a call that started one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(rename = "childThreadId")]
@@ -395,8 +400,10 @@ pub struct Message {
     /// Unix epoch milliseconds.
     pub created_at: u64,
     pub status: MessageStatus,
+    /// Each call on its own allocation, so copying a message shares them. A streamed reply is
+    /// changed while the UI still shows it; changing one call then copies only that call.
     #[serde(default)]
-    pub tools: Vec<ToolCall>,
+    pub tools: Vec<Arc<ToolCall>>,
     #[serde(default)]
     pub plan: Vec<PlanStep>,
     /// Project-relative paths the agent edited during this message.

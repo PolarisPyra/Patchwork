@@ -42,12 +42,19 @@ pub(super) fn password_field(
     };
     // The one field without a label beside it says what it takes.
     let placeholder = if key == ASK { title } else { "" };
-    d.field(
+    let reveal = reveal_button(
+        format!("{key}-show"),
+        format!("Show {}", title.to_lowercase()),
+        shown,
+    )
+    .on_click(cx.listener(move |d, _, _, cx| d.toggle_password(key, cx)));
+    d.field_with(
         key,
         title,
         &value,
         placeholder,
         kind,
+        Some(reveal.into_any_element()),
         move |d, text, _| {
             let text = Zeroizing::new(text);
             match key {
@@ -63,22 +70,13 @@ pub(super) fn password_field(
     )
     .w(px(FIELD_WIDTH))
     .flex_none()
-    .pr(px(3.))
-    .child(
-        reveal_button(
-            format!("{key}-show"),
-            format!("Show {}", title.to_lowercase()),
-            shown,
-        )
-        .on_click(cx.listener(move |d, _, _, cx| d.toggle_password(key, cx))),
-    )
 }
 
 /// The eye at the end of a secret's field that shows or hides what is typed.
 pub(super) fn reveal_button(id: String, label: String, shown: bool) -> Button {
     patchwork_ui::button(SharedString::from(id))
         .ghost()
-        .small()
+        .xsmall()
         .icon(if shown {
             IconName::EyeSlash
         } else {

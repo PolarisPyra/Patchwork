@@ -164,9 +164,11 @@ pub(super) fn backdrop_cards(
         (
             picture.name.clone().unwrap_or_else(|| "Picture".into()),
             div().bg(t.bg_app).child(
-                img(picture.path.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
+                img(crate::background_picker::swatch_picture(
+                    picture.path.clone(),
+                ))
+                .size_full()
+                .object_fit(ObjectFit::Cover),
             ),
             BackdropChoice::Image {
                 file: picture.file.clone(),

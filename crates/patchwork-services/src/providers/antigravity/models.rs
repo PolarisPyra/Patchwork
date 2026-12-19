@@ -62,13 +62,17 @@ fn sort_efforts(efforts: &mut [String]) {
     });
 }
 
-/// The models the CLI offers, from `agy acp` (falling back to `agy models`).
+/// The models the CLI offers, from `agy acp`.
+///
+/// `agy models` is asked only when ACP reports a signed-in session with no models. Signed out,
+/// offline or unreachable, plain `agy` starts its own Google sign-in in the default browser, and
+/// a background read must never open a window.
 #[must_use]
 pub fn models() -> Vec<ModelOption> {
-    if let AcpProbe::SignedIn { models, .. } = probe_acp_cached()
-        && !models.is_empty()
-    {
-        return distinct_labels(models);
+    match probe_acp_cached() {
+        AcpProbe::SignedIn { models, .. } if !models.is_empty() => return distinct_labels(models),
+        AcpProbe::SignedIn { .. } => {}
+        AcpProbe::AuthRequired | AcpProbe::Unavailable(_) => return Vec::new(),
     }
     let Some(listed) = antigravity_bin()
         .and_then(|bin| probe_at(&bin, &["models"]))

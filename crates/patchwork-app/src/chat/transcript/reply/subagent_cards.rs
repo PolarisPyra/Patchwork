@@ -109,7 +109,7 @@ fn more_avatar(more: usize, t: &Theme) -> gpui::Div {
 /// its own thread when it has one.
 fn card(
     tool: &ToolCall,
-    calls: &[ToolCall],
+    calls: &[std::sync::Arc<ToolCall>],
     agent: AgentKind,
     now: u64,
     t: &Theme,
@@ -128,7 +128,7 @@ fn card(
             .find(|l| !l.is_empty())
     });
     let detail = if active {
-        busy.map(tool_label)
+        busy.map(|call| tool_label(call))
     } else {
         reported
     };
