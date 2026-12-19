@@ -351,6 +351,9 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     pick: impl Fn(&mut SettingsDialog, T, &mut Context<SettingsDialog>) + 'static,
     cx: &mut Context<SettingsDialog>,
 ) -> Stateful<Div> {
+    let composer_pair = matches!(id, "composer-width" | "composer-density");
+    // The Themes header sizes its action to the buttons, so it needs no row label allowance.
+    let theme_header = id == "theme-kind";
     let values: Vec<T> = options.iter().map(|(option, _)| *option).collect();
     let (fg, muted) = (t.text, t.text_muted);
     let group = quilt::button_group(
@@ -362,19 +365,26 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                 .label(text.clone())
                 .accessibility_label(text)
                 .selected(checked)
+                .h_7()
+                .flex_none()
+                .min_w_16()
+                .when(composer_pair, |button| button.w_32())
+                .when(theme_header, |button| button.w_24())
                 .px_4()
                 .text_size(px(fs_sm()))
                 .text_color(if checked { fg } else { muted })
         }),
         cx.listener(move |d, &i: &usize, _, cx| pick(d, values[i], cx)),
     )
-    .grid()
-    .grid_cols_min_content(options.len() as u16);
+    .when(!theme_header, |group| group.flex_wrap())
+    .justify_end()
+    .gap_2();
     div()
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::RadioGroup)
         .aria_label(label.into())
         .flex_none()
+        .when(!theme_header, |row| row.max_w(gpui::relative(0.8)))
         .child(group)
 }
 

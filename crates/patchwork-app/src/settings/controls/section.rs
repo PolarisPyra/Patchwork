@@ -78,7 +78,7 @@ impl RenderOnce for Section {
                 &name,
             )
             .flex()
-            .items_end()
+            .items_center()
             .gap_3()
             .min_h_7()
             .mb_2()
