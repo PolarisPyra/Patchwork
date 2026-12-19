@@ -662,15 +662,25 @@ enum UpdateStep {
 /// The side of a square title bar button, in pixels.
 const TITLE_BUTTON: f32 = 28.;
 
+/// A square icon button in the title bar: bare at rest, on the hover fill under the pointer.
 fn title_button(
     id: &'static str,
     label: &'static str,
     open: bool,
     cx: &App,
 ) -> quilt::button::Button {
-    bare_button(id, open, cx)
+    let t = *theme(cx);
+    let rest = if open { t.text } else { t.text_muted };
+    let look = ButtonCustomVariant::new(cx)
+        .foreground(rest)
+        .hover(t.bg_hover)
+        .hover_foreground(t.text)
+        .active(t.bg_hover);
+    patchwork_ui::button(id)
+        .custom(look)
         .cursor_pointer()
         .with_size(quilt::Size::Size(px(TITLE_BUTTON)))
+        .rounded(px(radius()))
         .accessibility_label(label)
 }
 
