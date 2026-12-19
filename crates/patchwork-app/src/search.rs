@@ -484,12 +484,14 @@ impl Render for Palette {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().p_2().child(
-                Input::new(&self.state)
-                    .appearance(false)
-                    .bg(t.bg_input)
-                    .rounded(px(patchwork_ui::radius())),
-            ))
+            .child(
+                div().p_2().child(
+                    Input::new(&self.state)
+                        .appearance(false)
+                        .bg(t.bg_input)
+                        .rounded(px(patchwork_ui::radius())),
+                ),
+            )
             .child(results)
             .child({
                 div()

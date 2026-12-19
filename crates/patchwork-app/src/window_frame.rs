@@ -20,7 +20,7 @@ impl RootPlugin for WindowFrame {
         window: &mut Window,
         _: &mut App,
     ) -> impl IntoElement {
-        use ResizeEdge::*;
+        use ResizeEdge::{Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight};
         let Decorations::Client { tiling } = window.window_decorations() else {
             return surface;
         };
