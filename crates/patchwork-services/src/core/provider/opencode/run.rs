@@ -14,6 +14,7 @@ use crate::core::provider::summarize;
 use crate::core::provider::text_delta;
 use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
+use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
 use super::{parse_serve, uses_serve};
 
@@ -129,6 +130,7 @@ pub(super) fn tool(part: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
     {
         tool.started_at = Some(start);
     }
+    say_at_start(&mut started, input);
     let mut out = vec![started];
     let failed = state["status"] == "error";
     let output = if failed {

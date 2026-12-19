@@ -18,6 +18,7 @@ use crate::core::provider::relative;
 use crate::core::provider::text_delta;
 use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
+use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
 use crate::core::provider::ToolStart;
 use crate::core::provider::TurnSpec;
@@ -97,7 +98,9 @@ pub(super) fn codex_item(
                 item["server"].as_str().unwrap_or_default(),
                 item["tool"].as_str().unwrap_or_default()
             );
-            out.push(tool_started(message_id, ToolStart::new(id, "MCP", summary)));
+            let mut started = tool_started(message_id, ToolStart::new(id, "MCP", summary));
+            say_at_start(&mut started, &item["arguments"]);
+            out.push(started);
             if completed {
                 let output: Vec<&str> = item["result"]["content"]
                     .as_array()

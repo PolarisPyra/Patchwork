@@ -150,6 +150,55 @@ pub fn app_view(output: &str) -> Option<&str> {
         .filter(|page| !page.is_empty())
 }
 
+/// The tool an agent tells the person something with while it keeps working. What it says is
+/// shown as the reply's own text, as an agent's words between its calls are.
+pub const MESSAGE_TOOL: &str = "send_message_to_user";
+
+/// Whether a call with `name` and `summary` is to [`MESSAGE_TOOL`], by any agent's name for it.
+///
+/// Agents name the tool differently: `send_message_to_user` (the API provider),
+/// `mcp__patchwork__send_message_to_user` (Claude Code), `patchwork_send_message_to_user`
+/// (OpenCode), or `MCP` with the summary `patchwork.send_message_to_user` (Codex).
+#[must_use]
+pub fn is_message_call(name: &str, summary: &str) -> bool {
+    name.ends_with(MESSAGE_TOOL)
+        || (name == "MCP" && summary.strip_prefix("patchwork.") == Some(MESSAGE_TOOL))
+}
+
+/// What a call to [`MESSAGE_TOOL`] told the person, read from its `input` as it starts; None
+/// for any other call.
+///
+/// `input` is the call's arguments, as a JSON object or as JSON text, which some agents send.
+#[must_use]
+pub fn said_in(name: &str, summary: &str, input: &serde_json::Value) -> Option<String> {
+    if !is_message_call(name, summary) {
+        return None;
+    }
+    let parsed: serde_json::Value;
+    let input = match input.as_str() {
+        Some(text) => {
+            parsed = serde_json::from_str(text).ok()?;
+            &parsed
+        }
+        None => input,
+    };
+    let message = input["message"].as_str()?.trim();
+    (!message.is_empty()).then(|| message.to_owned())
+}
+
+/// What a call to [`MESSAGE_TOOL`] told the person, read from what it returned.
+///
+/// None for any other call. For an agent whose call starts without its input, or a chat saved
+/// before the words were kept at the start.
+#[must_use]
+pub fn said_by(name: &str, summary: &str, output: &str) -> Option<String> {
+    if !is_message_call(name, summary) {
+        return None;
+    }
+    let card = ToolCard::parse(output)?;
+    (card.card == CardKind::Message && !card.title.trim().is_empty()).then_some(card.title)
+}
+
 /// Whether `name`, without the MCP server prefix, is a tool drawn as a card.
 #[must_use]
 pub fn shows_card(name: &str) -> bool {

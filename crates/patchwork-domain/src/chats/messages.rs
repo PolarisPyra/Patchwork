@@ -80,12 +80,25 @@ pub struct ToolCall {
     /// `Write`, every line of its text, which is right only when it created the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<EditLines>,
-    /// What the call names the thing it makes, read from its input as soon as it arrives.
+    /// What the call names the thing it makes, read from its input as soon as it arrives. For a
+    /// call to [`MESSAGE_TOOL`](super::MESSAGE_TOOL), what it told the person, which
+    /// [`ToolCall::said`] reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// What kind of thing the call makes, read from its input as soon as it arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+}
+
+impl ToolCall {
+    /// What the call told the person, when it is to [`MESSAGE_TOOL`](super::MESSAGE_TOOL) and its
+    /// words are known: the transcript shows them as the reply's own text.
+    #[must_use]
+    pub fn said(&self) -> Option<&str> {
+        self.title
+            .as_deref()
+            .filter(|_| super::is_message_call(&self.name, &self.summary))
+    }
 }
 
 /// How many lines an edit adds and removes.

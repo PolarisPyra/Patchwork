@@ -161,7 +161,7 @@ fn matches_in(
         return (found, false);
     }
     for (i, step) in steps.iter().enumerate() {
-        let Step::Text(text) = step else {
+        let (Step::Text(text) | Step::Said(text)) = step else {
             continue;
         };
         for part in parts_of(text, TEXT_PER_PIECE) {

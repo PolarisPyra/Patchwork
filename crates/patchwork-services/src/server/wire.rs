@@ -186,19 +186,25 @@ pub(super) fn parts(m: &Message, left: &mut usize) -> Vec<wire::Part> {
             Some(map) => map.get(id).and_then(|&i| m.tools.get(i)),
             None => m.tools.iter().find(|t| t.id == id),
         };
-        found.map(|t| wire::Part::Tool {
-            id: t.id.clone(),
-            name: t.name.clone(),
-            summary: t.summary.clone(),
-            status: match t.status {
-                StepStatus::Pending | StepStatus::Running => ToolStatus::Running,
-                StepStatus::Done => ToolStatus::Done,
-                StepStatus::Error => ToolStatus::Failed,
-            },
-            output: if with_output.contains(id) {
-                clip_output(t.output.as_deref().unwrap_or_default())
-            } else {
-                String::new()
+        found.map(|t| match t.said() {
+            // What the agent told the person with its message tool reads as the reply's text.
+            // Until its words arrive it goes as the call, which the phone shows as a reply on
+            // its way rather than as a row.
+            Some(said) => wire::Part::Text { text: said.into() },
+            None => wire::Part::Tool {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                summary: t.summary.clone(),
+                status: match t.status {
+                    StepStatus::Pending | StepStatus::Running => ToolStatus::Running,
+                    StepStatus::Done => ToolStatus::Done,
+                    StepStatus::Error => ToolStatus::Failed,
+                },
+                output: if with_output.contains(id) {
+                    clip_output(t.output.as_deref().unwrap_or_default())
+                } else {
+                    String::new()
+                },
             },
         })
     };

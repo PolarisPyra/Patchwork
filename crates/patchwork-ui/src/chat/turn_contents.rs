@@ -39,6 +39,9 @@ pub enum Step<'a> {
     Note(&'a ToolCall),
     /// A Patchwork tool whose result is a card: a file, an image, findings, a schedule.
     Card(&'a ToolCall),
+    /// What the agent told the person with its message tool while it worked, drawn as the
+    /// reply's text. Unlike [`Step::Text`] it stays shown when the finished turn folds.
+    Said(&'a str),
 }
 
 /// The prefix of the tools Patchwork's own MCP server gives an agent.
@@ -64,9 +67,19 @@ pub fn patchwork_tool(tool: &ToolCall) -> Option<&str> {
 fn shows_card(tool: &ToolCall) -> bool {
     let output = tool.output.as_deref();
     patchwork_tool(tool).is_some_and(patchwork_domain::chats::shows_card)
+        || patchwork_domain::chats::is_message_call(&tool.name, &tool.summary)
+        // The API provider runs Patchwork's tools itself, by their bare names.
+        || (patchwork_domain::chats::shows_card(&tool.name)
+            && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
         || output.is_some_and(|o| patchwork_domain::chats::app_view(o).is_some())
         || (tool.name == "Execute"
             && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
+}
+
+/// Whether `call` is a message to the person still on its way, its words not yet known.
+fn is_unsaid_message(call: &ToolCall) -> bool {
+    patchwork_domain::chats::is_message_call(&call.name, &call.summary)
+        && matches!(call.status, StepStatus::Running | StepStatus::Pending)
 }
 
 /// Calls that keep a plan the composer already shows, so the turn does not repeat it.
@@ -325,7 +338,17 @@ fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
             _ => return None,
         },
         StepAt::Note(i) => Step::Note(tool(*i)?),
-        StepAt::Card(i) => Step::Card(tool(*i)?),
+        // What the agent told the person with its message tool reads as the reply's own text.
+        // Until its words arrive it shows nothing rather than a row; a call that failed without
+        // any shows its card, which says why.
+        StepAt::Card(i) => {
+            let call = tool(*i)?;
+            match call.said() {
+                Some(said) => Step::Said(said),
+                None if is_unsaid_message(call) => Step::Said(""),
+                None => Step::Card(call),
+            }
+        }
     })
 }
 
@@ -364,7 +387,7 @@ fn size_of(step: &Step) -> usize {
         Step::Agents(tools) => tools.len(),
         Step::Approvals(ids) => ids.len(),
         Step::Text(_) | Step::Plan(_) => 1,
-        Step::Compaction(_) | Step::Note(_) | Step::Card(_) => 0,
+        Step::Compaction(_) | Step::Note(_) | Step::Card(_) | Step::Said(_) => 0,
     }
 }
 
@@ -458,12 +481,18 @@ pub fn fold_head_of(message: &Message, actions: usize, open: bool) -> FoldSummar
     FoldSummary { label, action }
 }
 
-/// Which steps a turn shows. A closed fold keeps the steps after it, subagents still working,
-/// questions the agent asked, compactions, and Patchwork tool notes.
+/// Which steps a turn shows.
+///
+/// A closed fold keeps the steps after it, subagents still working, questions the agent asked,
+/// compactions, Patchwork tool notes and cards, and what the agent told the person with its
+/// message tool.
 #[must_use]
 pub fn shown(message: &Message, step: &Step, i: usize, hidden: usize) -> bool {
     i >= hidden
-        || matches!(step, Step::Compaction(_) | Step::Note(_) | Step::Card(_))
+        || matches!(
+            step,
+            Step::Compaction(_) | Step::Note(_) | Step::Card(_) | Step::Said(_)
+        )
         || matches!(step, Step::Agents(tools) if tools.iter().any(|t| is_running(t)))
         || matches!(step, Step::Approvals(ids) if ids.iter().any(|id| message
             .approvals

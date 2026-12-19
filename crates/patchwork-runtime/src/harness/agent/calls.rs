@@ -38,7 +38,7 @@ impl Agent {
                 } else {
                     format!("The arguments were not valid JSON ({e}); call the tool again")
                 };
-                started(call, "");
+                started(call, "", &Value::Null);
                 emit(
                     &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": message}),
                 );
@@ -46,7 +46,7 @@ impl Agent {
             }
         };
         let summary = crate::harness::tools::summary(&call.name, &args, &self.root);
-        started(call, &summary);
+        started(call, &summary, &args);
         // A call to a tool this turn does not offer, such as one copied from earlier history, is
         // refused before it can run.
         if !self.offers(&call.name) {
@@ -497,7 +497,13 @@ fn version(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Tells Patchwork a call started.
-fn started(call: &Call, summary: &str) {
-    emit(&json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": summary}));
+/// Tells Patchwork a call started. A message to the person carries its words, so they show as
+/// the reply's text from the start; other calls send no input, which can be long.
+fn started(call: &Call, summary: &str, args: &Value) {
+    let mut event =
+        json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": summary});
+    if call.name.ends_with(patchwork_domain::chats::MESSAGE_TOOL) {
+        event["input"] = json!({"message": args["message"]});
+    }
+    emit(&event);
 }

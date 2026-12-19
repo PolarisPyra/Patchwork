@@ -6,7 +6,7 @@ use crate::core::chats::{PlanStep, TokenUsage};
 use crate::core::events::ChatEvent;
 use crate::core::provider::{
     AgentKind, Parsed, ProviderSlashCommand, acp, ToolStart, TurnSpec, file_touched, relative,
-    step_status, text_delta, thinking, tool_finished, tool_started,
+    step_status, text_delta, thinking, say_at_start, tool_finished, tool_started,
 };
 
 use super::edits::edit_lines;
@@ -122,6 +122,7 @@ pub(super) fn parse_session_update(
             if let Parsed::Event(ChatEvent::ToolStarted { tool, .. }) = &mut started {
                 tool.lines = edit_lines(update);
             }
+            say_at_start(&mut started, args);
             out.push(started);
             out.extend(asked(update, name));
 

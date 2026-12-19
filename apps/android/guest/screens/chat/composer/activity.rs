@@ -3,6 +3,7 @@ use patchwork_protocol::messages::{
     ApprovalState, Message, MessageStatus, Part, PlanStep, PlanStepStatus, Role, ToolStatus,
 };
 use crate::screens::chat::messages::{single_line, tool_label};
+use patchwork_domain::chats::is_message_call;
 
 /// Whether what the agent is doing moves on or waits for the person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,20 @@ pub(super) struct WorkItem {
     pub(super) detail: Option<String>,
     pub(super) tone: Tone,
     pub(super) elapsed: Option<String>,
+}
+
+/// Whether `part` is a call running now, and whether that call is a message to the person
+/// whose words have not arrived yet, which reads as the reply being written.
+fn running(part: &Part) -> Option<bool> {
+    match part {
+        Part::Tool {
+            status: ToolStatus::Running,
+            name,
+            summary,
+            ..
+        } => Some(is_message_call(name, summary)),
+        _ => None,
+    }
 }
 
 fn latest(messages: &[Message]) -> Option<&Message> {
@@ -104,16 +119,10 @@ pub(super) fn working_activity(messages: &[Message], busy: bool, now: u64) -> Ac
             .then(|| full_elapsed(now - reply.created_at));
         let (label, tone) = if let Some(label) = pending_approval_label(reply) {
             (label, Tone::Waiting)
-        } else if reply.parts.iter().any(|p| {
-            matches!(
-                p,
-                Part::Tool {
-                    status: ToolStatus::Running,
-                    ..
-                }
-            )
-        }) {
+        } else if reply.parts.iter().any(|p| running(p) == Some(false)) {
             ("Working\u{2026}", Tone::Working)
+        } else if reply.parts.iter().any(|p| running(p) == Some(true)) {
+            ("Responding\u{2026}", Tone::Working)
         } else {
             let label = match reply.parts.last() {
                 Some(Part::Reasoning { .. }) => "Thinking\u{2026}",
@@ -154,7 +163,7 @@ pub(super) fn working_items(messages: &[Message], busy: bool, now: u64) -> Vec<W
                             name,
                             summary,
                             ..
-                        } => Some(WorkItem {
+                        } if !is_message_call(name, summary) => Some(WorkItem {
                             label: tool_label(name, summary),
                             detail: None,
                             tone: Tone::Working,

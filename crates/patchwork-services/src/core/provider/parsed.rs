@@ -197,6 +197,16 @@ impl<'a> ToolStart<'a> {
     }
 }
 
+/// Keeps what a call to the message tool tells the person, read from its `input`, so the
+/// transcript shows the words as text from the moment the call starts.
+pub(super) fn say_at_start(started: &mut Parsed, input: &serde_json::Value) {
+    if let Parsed::Event(ChatEvent::ToolStarted { tool, .. }) = started
+        && let Some(said) = patchwork_domain::chats::said_in(&tool.name, &tool.summary, input)
+    {
+        tool.title = Some(said);
+    }
+}
+
 pub(super) fn tool_started(message_id: &str, start: ToolStart<'_>) -> Parsed {
     Parsed::Event(ChatEvent::ToolStarted {
         message_id: message_id.into(),

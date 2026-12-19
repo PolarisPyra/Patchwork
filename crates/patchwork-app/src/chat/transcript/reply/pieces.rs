@@ -74,7 +74,9 @@ pub fn pieces_of(
             continue;
         }
         match step {
-            Step::Text(text) => pieces.extend(
+            // A message whose words have not arrived yet draws nothing.
+            Step::Said("") => {}
+            Step::Text(text) | Step::Said(text) => pieces.extend(
                 markdown::parts_of(text, TEXT_PER_PIECE)
                     .into_iter()
                     .map(|part| Piece::Step {

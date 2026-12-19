@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use crate::core::events::ChatEvent;
-use crate::core::provider::{Parsed, ToolStart, text_delta, tool_finished, tool_started};
+use crate::core::provider::{Parsed, ToolStart, say_at_start, text_delta, tool_finished, tool_started};
 
 use super::cli::home;
 use super::tool_fields::tool_summary;
@@ -186,7 +186,9 @@ impl Transcript {
                     let name = call["name"].as_str().unwrap_or("tool");
                     let args = arguments(&call["args"]);
                     let summary = tool_summary(&Value::Null, &args, root);
-                    parsed.push(tool_started(message_id, ToolStart::new(&id, name, summary)));
+                    let mut started = tool_started(message_id, ToolStart::new(&id, name, summary));
+                    say_at_start(&mut started, &args);
+                    parsed.push(started);
                     self.open.push_back(id);
                 }
                 self.answered = calls.is_empty();
