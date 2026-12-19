@@ -9,19 +9,28 @@ use patchwork_client::AppState;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, prelude::*};
+use std::time::Duration;
+
+use gpui::{App, Task, prelude::*};
 use patchwork_client::local::core::chats::{Attachment, Message};
 
 use crate::chat::window::{is_working};
 
 type Draft = (String, Vec<Attachment>);
 
-const DRAFTS_KEY: &str = "chat_drafts_text";
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+
+fn unblank(text: &str) -> &str {
+    if text.trim().is_empty() { "" } else { text }
+}
 
 #[derive(Default)]
 pub struct ChatDrafts {
     shown: Option<String>,
     kept: HashMap<Option<String>, (patchwork_ui::editor::EditorDraft, Vec<Attachment>)>,
+    synced: HashMap<String, String>,
+    echoes: Vec<(String, String)>,
+    saving: Option<Task<()>>,
 }
 
 impl ChatDrafts {
@@ -72,26 +81,30 @@ impl Workspace {
     }
 
     pub(crate) fn restore_chat_drafts(&mut self) {
-        let Some(raw) = self.core.state(DRAFTS_KEY) else {
-            return;
-        };
-        let Ok(saved) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
-            return;
-        };
-        for (id, text) in saved {
+        for (id, text) in self.core.chat_drafts() {
             if !text.trim().is_empty() {
                 self.chat_drafts.kept.insert(
-                    Some(id),
+                    Some(id.clone()),
                     (
-                        patchwork_ui::editor::EditorDraft::from_text(text),
+                        patchwork_ui::editor::EditorDraft::from_text(text.clone()),
                         Vec::new(),
                     ),
                 );
+                self.chat_drafts.synced.insert(id, text);
             }
         }
     }
 
-    pub(crate) fn save_chat_drafts(&self, cx: &App) {
+    /// Saves the drafts a moment after the composer last changed.
+    pub(crate) fn queue_draft_save(&mut self, cx: &mut Context<Self>) {
+        self.chat_drafts.saving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let _ = this.update(cx, |this, cx| this.save_chat_drafts(cx));
+        }));
+    }
+
+    /// Saves each chat's draft text that changed since it was last saved or heard.
+    pub(crate) fn save_chat_drafts(&mut self, cx: &App) {
         let mut texts: HashMap<String, String> = HashMap::new();
         for (key, (draft, _)) in &self.chat_drafts.kept {
             if let Some(id) = key
@@ -108,11 +121,85 @@ impl Workspace {
                 texts.insert(open_id.clone(), text);
             }
         }
-        if let Ok(json) = serde_json::to_string(&texts)
-            && let Err(e) = self.core.set_state(DRAFTS_KEY, &json)
-        {
-            log::warn!(error:% = e; "could not save chat drafts: {{error}}");
+        let mut ids: Vec<String> = texts.keys().cloned().collect();
+        ids.extend(
+            self.chat_drafts
+                .synced
+                .keys()
+                .filter(|id| !texts.contains_key(*id))
+                .cloned(),
+        );
+        for id in ids {
+            let text = texts.get(&id).map_or("", String::as_str);
+            if self.chat_drafts.synced.get(&id).map_or("", String::as_str) == text {
+                continue;
+            }
+            match self.core.set_chat_draft(&id, text) {
+                Ok(changed) => {
+                    if changed {
+                        self.chat_drafts.echoes.push((id.clone(), text.to_owned()));
+                    }
+                    if text.is_empty() {
+                        self.chat_drafts.synced.remove(&id);
+                    } else {
+                        self.chat_drafts.synced.insert(id, text.to_owned());
+                    }
+                }
+                Err(e) => {
+                    log::warn!(chat:% = id, error:% = e; "could not save the draft of {{chat}}: {{error}}");
+                    self.chat_drafts.synced.remove(&id);
+                }
+            }
         }
+    }
+
+    /// Takes in a draft another device wrote, unless this window changed it since they last
+    /// agreed.
+    pub(crate) fn take_remote_draft(&mut self, chat_id: &str, text: &str, cx: &mut Context<Self>) {
+        let drafts = &mut self.chat_drafts;
+        if let Some(at) = drafts
+            .echoes
+            .iter()
+            .position(|(id, sent)| id == chat_id && sent == text)
+        {
+            drafts.echoes.remove(at);
+            return;
+        }
+        let synced = drafts.synced.get(chat_id).cloned().unwrap_or_default();
+        if self.chat.as_ref().is_some_and(|c| c.id == chat_id) {
+            let (now, atts) = self.composer_draft(cx);
+            if unblank(&now) != synced {
+                return;
+            }
+            self.set_composer_draft((text.to_owned(), atts), cx);
+        } else {
+            let key = Some(chat_id.to_owned());
+            let (now, atts) = self
+                .chat_drafts
+                .kept
+                .remove(&key)
+                .map(|(draft, atts)| (draft.text().to_owned(), atts))
+                .unwrap_or_default();
+            let agreed = unblank(&now) == synced;
+            let next = if agreed { text.to_owned() } else { now };
+            if !next.trim().is_empty() || !atts.is_empty() {
+                self.chat_drafts.kept.insert(
+                    key,
+                    (patchwork_ui::editor::EditorDraft::from_text(next), atts),
+                );
+            }
+            if !agreed {
+                return;
+            }
+        }
+        if text.is_empty() {
+            self.chat_drafts.synced.remove(chat_id);
+        } else {
+            self.chat_drafts
+                .synced
+                .insert(chat_id.to_owned(), text.to_owned());
+        }
+        cx.notify();
     }
 
     pub(crate) fn has_chat_draft(&self, chat_id: &str, cx: &App) -> bool {

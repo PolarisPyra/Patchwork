@@ -7,6 +7,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::theme;
+use crate::shared::CHECK;
 use crate::shared::lists::archived;
 use crate::shared::time::now_ms;
 
@@ -151,7 +152,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 format!("chat:{tap}"),
                 row()
                     .gap(12.0)
-                    .with_child(icon(glyph, 22.0, tint).prop("appear", true).label(if on {
+                    .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
                         "Selected"
                     } else {
                         "Not selected"

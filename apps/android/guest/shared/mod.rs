@@ -12,8 +12,8 @@ use patchwork_ui::Theme;
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 pub(crate) const TOUCH: f32 = 44.;
-pub(crate) const CONTROL_RADIUS: f32 = 10.;
 pub(crate) const MARK: f32 = 44.;
+pub(crate) const CHECK: f32 = 20.;
 const LIT: f32 = 0.14;
 pub(crate) const DEV_BUILD: bool = option_env!("PATCHWORK_ANDROID_DEV").is_some();
 pub(crate) const UNTITLED: &str = "New chat";

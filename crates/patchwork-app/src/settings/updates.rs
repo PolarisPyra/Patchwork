@@ -379,7 +379,7 @@ pub fn render(
         UpdateState::Available { .. } if status.can_install => {
             patchwork_ui::action_button("update-action")
                 .label("Download")
-                .on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
+                .on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
         }
         UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
             .label("Download")
@@ -400,7 +400,7 @@ pub fn render(
                 .disabled(working)
                 .label("Check for updates")
                 .when(!working, |b| {
-                    b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).check_for_updates()))
+                    b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
                 })
         }
     };

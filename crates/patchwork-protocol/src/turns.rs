@@ -18,6 +18,11 @@ pub struct SendParams {
     /// While a turn runs, waits for it to end instead of steering it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+    /// The sender's own id for this message, at most 64 characters. A send with an id already
+    /// answered gets that answer again and posts nothing, so one tried again after a dropped
+    /// connection is not posted twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<String>,
 }
 
 /// The params of `turn.steer` and `turn.unqueue`: a message waiting behind a chat's turn.

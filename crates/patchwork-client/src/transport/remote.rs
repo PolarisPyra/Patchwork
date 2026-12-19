@@ -49,7 +49,7 @@ const CLAIM: &str = "auth.pair.claim";
 /// The socket's stream, plain or over TLS.
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// The calls sent and not yet answered, by the id each was sent with.
-type Waiting = HashMap<u64, Sender<Result<Answered, ClientError>>>;
+type Waiting = HashMap<u64, (Sender<Result<Answered, ClientError>>, u64)>;
 
 /// A call waiting to be sent, and where its answer goes.
 struct Call {
@@ -340,14 +340,14 @@ impl Taking<'_> {
             }
             return;
         }
-        let Some(reply) = frame.id.and_then(|id| self.waiting.remove(&id)) else {
+        let Some((reply, asked)) = frame.id.and_then(|id| self.waiting.remove(&id)) else {
             return;
         };
         let answer = match frame.error {
             Some(error) => Err(ClientError::Rpc(error.message)),
             None => Ok(Answered {
                 result: frame.result.map_or("null", RawValue::get).to_string(),
-                at: self.at,
+                at: asked,
             }),
         };
         let _ = reply.send(answer);
@@ -377,7 +377,7 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
                     next_id += 1;
                     match socket.write(Message::text(request(id, &call))) {
                         Ok(()) => {
-                            taking.waiting.insert(id, call.reply);
+                            taking.waiting.insert(id, (call.reply, taking.at));
                             wrote = true;
                         }
                         Err(e) => {
@@ -447,7 +447,7 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
             break Ended::Lost;
         }
     };
-    for (_, reply) in taking.waiting.drain() {
+    for (_, (reply, _)) in taking.waiting.drain() {
         let _ = reply.send(Err(ClientError::Closed(None)));
     }
     how

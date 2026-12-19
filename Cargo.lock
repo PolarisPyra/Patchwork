@@ -5183,6 +5183,7 @@ dependencies = [
  "tungstenite",
  "ureq 3.6.0",
  "url",
+ "uuid",
 ]
 
 [[package]]

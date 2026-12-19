@@ -27,7 +27,8 @@ The phone is a client of the desktop. It runs no agents and keeps no chat histor
 | State | Owner | The others hold |
 | --- | --- | --- |
 | Chats, messages, approvals, settings | The desktop | A copy, replaced on reload |
-| Which chat is open, the draft, what is folded | The guest (`apps/android/guest/screens`) | Nothing |
+| Each chat's unsent composer text | The desktop (`core/drafts.rs`) | The guest's composer, synced as it types |
+| Which chat is open, attached files, what is folded | The guest (`apps/android/guest/screens`) | Nothing |
 | Scroll position, focus, the keyboard, text selection | The Kotlin host | What the host reports in events |
 | Pairing address and token | The guest's files folder (`storage/pairing.rs`) | Nothing |
 
@@ -75,8 +76,8 @@ feature.
 
 ## Long chats
 
-The chat builds only its newest 40 messages (`PAGE` in `screens/chat/mod.rs`). Scrolling near
-the top loads 40 more. The chat holds at most three pages (`WINDOW`): past that, loading a page
+The chat builds only its newest 20 messages (`PAGE` in `screens/chat/mod.rs`). Scrolling near
+the top loads 20 more. The chat holds at most three pages (`WINDOW`): past that, loading a page
 above drops the newest page below, and scrolling near the bottom loads it again and drops the
 oldest. While newer messages are dropped, the jump to the newest shows and the messages do not
 follow a streaming reply. The host keeps the message at the top of the screen where it was while

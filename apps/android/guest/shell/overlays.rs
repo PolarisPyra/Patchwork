@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_ui::{fs_md, theme};
-use crate::shared::{CONTROL_RADIUS, Haptic, TOUCH, haptic};
+use patchwork_ui::{fs_md, radius_lg, theme};
+use crate::shared::{Haptic, TOUCH, haptic};
 
 use super::Shell;
 use crate::screens;
@@ -95,7 +95,7 @@ impl Toast {
         let undo = Rc::clone(&self.undo);
         let note = row()
             .bg(t.text)
-            .radius(CONTROL_RADIUS)
+            .radius(radius_lg())
             .pad_h(16.0)
             .min_h(48.0)
             .gap(16.0)
@@ -113,7 +113,7 @@ impl Toast {
                     .min_h(TOUCH)
                     .pad_h(12.0)
                     .justify("center")
-                    .radius(CONTROL_RADIUS)
+                    .radius(radius_lg())
                     .press(t.bg_app.opacity(0.14))
                     .label("Undo")
                     .with_child(text("Undo").size(fs_md()).bold().fg(t.bg_app))

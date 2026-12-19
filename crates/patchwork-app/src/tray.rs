@@ -135,7 +135,7 @@ fn act(action: TrayAction, core: &Arc<Core>, window: WindowHandle<Root>, cx: &mu
             let _ = crate::with_workspace(window, cx, |workspace, window, cx| {
                 workspace.open_settings(Some("updates"), window, cx);
             });
-            core.check_for_updates();
+            Arc::clone(core).download_update();
         }
         TrayAction::Quit => cx.dispatch_action(&Quit),
     }

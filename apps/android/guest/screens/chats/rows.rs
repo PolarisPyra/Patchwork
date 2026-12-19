@@ -123,6 +123,15 @@ fn preview(chat: &Chat, waiting: usize, t: &Theme) -> Element {
     }
 }
 
+/// "Draft" before a chat's time while text waits in its composer.
+#[must_use]
+pub(crate) fn draft_label(chat: &Chat, t: &Theme) -> Option<Element> {
+    chat.draft
+        .as_deref()
+        .is_some_and(|draft| !draft.trim().is_empty())
+        .then(|| text("Draft").size(fs_sm()).fg(t.accent_text).lines(1))
+}
+
 /// The content of chat `chat`'s row in a list, with `waiting` approvals in it.
 #[must_use]
 pub(crate) fn chat_row(chat: &Chat, waiting: usize, now: u64, t: &Theme) -> Element {
@@ -135,13 +144,16 @@ pub(crate) fn chat_row(chat: &Chat, waiting: usize, now: u64, t: &Theme) -> Elem
     } else {
         "chat-circle"
     };
-    list_row(
-        mark(glyph, t),
-        row_title(title_of(chat), status, t.text, true, t),
-        time,
-        preview(chat, waiting, t),
-        t,
-    )
+    let mut title = row()
+        .grow(1.0)
+        .shrink(1.0)
+        .align("center")
+        .gap(8.0)
+        .with_child(row_title(title_of(chat), status, t.text, true, t));
+    if let Some(label) = draft_label(chat, t) {
+        title = title.with_child(label);
+    }
+    list_row(mark(glyph, t), title, time, preview(chat, waiting, t), t)
 }
 
 /// The tappable box a list row's content sits in.

@@ -8,6 +8,7 @@ pub mod board;
 pub mod checks;
 pub mod costs;
 pub mod desktop;
+mod drafts;
 pub mod events;
 pub mod extensions;
 pub mod gateway;

@@ -5,7 +5,7 @@ use loom_core::{Element, ElementKind};
 use patchwork_client::{Pairing, Session};
 use patchwork_ui::{Theme, fs_md, fs_sm, fs_xxl, radius_lg, theme};
 use crate::shared::scan::{self, pairing_link, read_code};
-use crate::shared::{CONTROL_RADIUS, TOUCH};
+use crate::shared::TOUCH;
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, depth, icon, input, row, scroll, text};
@@ -192,7 +192,7 @@ fn scan_view(scan: &Scan, t: &Theme) -> Element {
                 .prop("left", 40.0_f32)
                 .prop("right", 40.0_f32)
                 .prop("bottom", 40.0_f32)
-                .radius(CONTROL_RADIUS)
+                .radius(radius_lg())
                 .border(2.0, t.text_on_accent),
         );
     } else {
@@ -264,7 +264,7 @@ fn field(label: &str, field: Element, t: &Theme) -> Element {
                 .fill_w()
                 .h(TOUCH)
                 .pad_h(12.0)
-                .radius(CONTROL_RADIUS)
+                .radius(radius_lg())
                 .bg(t.bg_input)
                 .size(fs_md())
                 .fg(t.text)
@@ -283,7 +283,7 @@ fn button(label: &str, glyph: Option<&str>, primary: bool, t: &Theme) -> Element
         .h(TOUCH)
         .justify("center")
         .gap(8.0)
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .bg(fill)
         .press(pressed)
         .label(label)
@@ -296,7 +296,7 @@ fn plain_button(label: &str, t: &Theme) -> Element {
     row()
         .h(TOUCH)
         .justify("center")
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .press(t.bg_hover)
         .label(label)
         .with_child(text(label).size(fs_md()).fg(t.text))

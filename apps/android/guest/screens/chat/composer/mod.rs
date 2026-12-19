@@ -10,8 +10,8 @@ mod buttons;
 use gpui::{App};
 use loom_core::{Element};
 use patchwork_client::{Session};
-use patchwork_ui::{fs_lg, theme};
-use crate::shared::{CONTROL_RADIUS, TOUCH};
+use patchwork_ui::{fs_lg, radius_lg, theme};
+use crate::shared::TOUCH;
 use super::chips::{with_chips};
 use super::{commands, mention, talk};
 use crate::shell::{Shell};
@@ -106,10 +106,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("line_height", LINE)
         .fg(t.text)
         .max_h(FIELD_MOST)
-        .on_text(|shell, words, _| {
+        .on_text(|shell, words, cx| {
             let state = &mut shell.screens.chat;
             if state.draft != words {
                 state.draft = words;
+                super::share_draft(state, cx);
                 shell.refresh();
             }
         })
@@ -175,7 +176,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         }
         right = right
             .with_child(mic)
-            .with_child(talk::end_button(DISC, CONTROL_RADIUS, cx));
+            .with_child(talk::end_button(DISC, radius_lg(), cx));
     } else {
         right = right
             .with_child(dictate_button(state, cx))

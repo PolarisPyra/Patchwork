@@ -8,7 +8,7 @@ use patchwork_client::Session;
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::lists::project_rows;
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{RowStatus, TOUCH, count};
+use crate::shared::{CHECK, RowStatus, TOUCH, count};
 use patchwork_protocol::chats::Chat;
 
 use crate::screens::chats::{self, actions, rows};
@@ -162,7 +162,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     key,
                     crate::ui::row()
                         .gap(12.0)
-                        .with_child(icon(glyph, 22.0, tint).prop("appear", true).label(if on {
+                        .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
                             "Selected"
                         } else {
                             "Not selected"

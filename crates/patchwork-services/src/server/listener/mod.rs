@@ -16,6 +16,7 @@ use crate::platform::{Error, Locked};
 use tungstenite::Utf8Bytes;
 
 use super::pairing::{self, Guesses};
+use super::sends::Sends;
 use crate::core::Core;
 use crate::core::persistence::Store;
 use super::rpc::Touched;
@@ -82,6 +83,16 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// stop reconnecting.
 const UNAUTHORIZED: u16 = 4401;
 
+/// The close code a socket gets when the server is stopping; the client reconnects.
+const GOING_AWAY: u16 = 1001;
+
+/// The close code a socket gets when the server could not check its token; the client reconnects.
+const SERVER_ERROR: u16 = 1011;
+
+/// The close code a socket gets when its device's scopes changed; the client reconnects and is let
+/// in with the new ones.
+const RESCOPED: u16 = 4000;
+
 /// Binding options for starting a [`Server`].
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -117,6 +128,8 @@ pub(crate) struct Shared {
     seq: AtomicU64,
     /// Wrong pairing codes tried lately.
     pub guesses: Guesses,
+    /// The answers to recent sends.
+    pub sends: Sends,
     /// Where changes go to become pushes, once the server runs.
     touches: Mutex<Option<Sender<Touched>>>,
     /// The connections being served.
@@ -401,9 +414,18 @@ impl Shared {
 
     /// Closes the sockets of the device with `id`, telling them their token no longer works.
     pub fn close_device(&self, id: &str) {
+        self.close_sockets(id, UNAUTHORIZED, "Unauthorized");
+    }
+
+    /// Closes the sockets of the device with `id` so they reconnect with its new scopes.
+    pub fn reconnect_device(&self, id: &str) {
+        self.close_sockets(id, RESCOPED, "Scopes changed");
+    }
+
+    fn close_sockets(&self, id: &str, code: u16, reason: &'static str) {
         for socket in self.sockets.locked().values() {
             if socket.device.as_deref() == Some(id) {
-                socket.send(Outgoing::Close(UNAUTHORIZED, "Unauthorized"));
+                socket.send(Outgoing::Close(code, reason));
             }
         }
     }
@@ -411,6 +433,7 @@ impl Shared {
     /// Sends `push` to every open socket, or `gained` in its place to the sockets that take
     /// what a streaming message gained. Each is written once, however many sockets it goes to.
     fn broadcast(&self, push: &Push, gained: Option<&Push>) {
+        let sockets = self.sockets.locked();
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let (mut whole, mut legacy, mut part) = (None, None, None);
         let has_expired = matches!(
@@ -423,7 +446,7 @@ impl Shared {
                 }
             ))
         );
-        for socket in self.sockets.locked().values() {
+        for socket in sockets.values() {
             let frame = match gained {
                 Some(gained) if socket.deltas => {
                     part.get_or_insert_with(|| push_frame(gained, seq))

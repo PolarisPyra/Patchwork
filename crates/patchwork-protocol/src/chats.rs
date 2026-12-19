@@ -101,6 +101,9 @@ pub struct Chat {
     pub goal_running: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// What is written in the chat's composer and not yet sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// Params naming one chat.
@@ -141,6 +144,9 @@ pub struct UpdateChatParams {
     /// The chat's thinking level; empty for the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// What is written in the chat's composer and not yet sent; empty to clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// The params of `chats.create`; what is left out comes from the settings.

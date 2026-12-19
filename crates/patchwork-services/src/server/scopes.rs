@@ -36,6 +36,7 @@ const MUTATING: &[&str] = &[
     "orchestrator.send",
     "orchestrator.answer",
     "issues.prompt",
+    "update.install",
 ];
 
 /// Listing the paired devices, which any device may do, as it reads the chats.

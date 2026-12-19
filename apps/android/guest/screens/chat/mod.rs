@@ -23,7 +23,7 @@ use loom_core::{Element, ElementKind};
 use patchwork_client::{AttachmentLoadError, Features, Session};
 use patchwork_ui::{fs_lg, fs_sm, radius_lg, theme};
 use loom_android::Speech;
-use crate::shared::{CONTROL_RADIUS, TOUCH, UNTITLED, compat, model_name, title_of};
+use crate::shared::{TOUCH, UNTITLED, compat, model_name, title_of};
 use patchwork_protocol::chats::ChatStatus;
 use patchwork_protocol::messages::MessageStatus;
 
@@ -129,6 +129,8 @@ pub(crate) struct State {
     /// The chats mentioned with their sigil, by name and id.
     pub(crate) picked_chats: Vec<(String, String)>,
     pub(crate) drafts: HashMap<Option<String>, SavedDraft>,
+    /// The open chat's draft as the computer and this phone last agreed on it.
+    pub(crate) synced: String,
     /// The tool runs and outputs opened, by key.
     pub(crate) open: BTreeSet<String>,
     pub(crate) working_open: bool,
@@ -178,6 +180,7 @@ impl State {
         self.attachment_images
             .retain(|_, status| !matches!(status, AttachmentImage::Failed));
         if !keep_draft && previous != self.chat {
+            self.synced.clear();
             if self.draft.is_empty() && self.files.is_empty() && self.picked_chats.is_empty() {
                 self.drafts.remove(&previous);
             } else {
@@ -391,6 +394,7 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                     state.draft = joined(&base, &words);
                     state.dictating = false;
                     state.seq += 1;
+                    share_draft(state, cx);
                 }
             }
             Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
@@ -418,6 +422,41 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.refresh();
 }
 
+/// Takes the open chat's draft from the computer into the composer, unless the composer
+/// changed here since they last agreed.
+fn adopt_draft(state: &mut State, cx: &App) {
+    let session = Session::get(cx);
+    let theirs = state
+        .chat
+        .as_deref()
+        .and_then(|id| session.chats.find(id))
+        .and_then(|chat| chat.draft.clone())
+        .unwrap_or_default();
+    if theirs == state.synced {
+        return;
+    }
+    let ours = if state.draft.trim().is_empty() {
+        ""
+    } else {
+        state.draft.as_str()
+    };
+    if ours == state.synced {
+        state.draft.clone_from(&theirs);
+        state.seq += 1;
+    }
+    state.synced = theirs;
+}
+
+/// Shares what the composer holds now with the computer.
+pub(crate) fn share_draft(state: &mut State, cx: &mut Cx<'_>) {
+    state.synced = if state.draft.trim().is_empty() {
+        String::new()
+    } else {
+        state.draft.clone()
+    };
+    Session::set_draft(state.draft.clone(), cx);
+}
+
 /// Follows a change of chat, and keeps the clock going while a turn runs.
 fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     if shell.nav.shown != Screen::Chat {
@@ -433,6 +472,7 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
         }
         state.follow(open, keep);
     }
+    adopt_draft(state, cx);
     talk::follow_reply(shell, cx);
     load_visible_images(shell, cx);
     tick(shell, cx);
@@ -690,6 +730,7 @@ fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
 pub(crate) fn switch_to(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
     shell.open_chat(chat_id.clone(), cx);
     shell.screens.chat.follow(Some(chat_id), false);
+    adopt_draft(&mut shell.screens.chat, cx);
     shell.refresh();
 }
 
@@ -811,7 +852,7 @@ fn header(shell: &Shell, cx: &App) -> Element {
     if let Some(label) = label {
         middle = middle
             .press(t.bg_hover)
-            .radius(CONTROL_RADIUS)
+            .radius(radius_lg())
             .label(&label)
             .tap(models::open);
     }
@@ -1059,6 +1100,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         talk::stop_dictation(state, cx);
         state.follow(open, false);
     }
+    adopt_draft(&mut shell.screens.chat, cx);
     load_visible_images(shell, cx);
     tick(shell, cx);
 }

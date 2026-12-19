@@ -47,6 +47,38 @@ impl Store {
         Ok(())
     }
 
+    /// Changes the value under `key` with `f`, which gets the value kept now and returns the one
+    /// to keep, or None to leave it. No other change to the app state comes between.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database read or write fails.
+    pub(crate) fn update_state(
+        &self,
+        key: &str,
+        f: impl FnOnce(Option<String>) -> Option<String>,
+    ) -> Result<(), Error> {
+        let store = self.lock();
+        let now = store
+            .conn
+            .query_row("SELECT value FROM app_state WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err)?;
+        if let Some(value) = f(now) {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )
+                .map_err(err)?;
+        }
+        Ok(())
+    }
+
     /// The keys in the app state that start with `prefix`.
     pub(crate) fn state_keys(&self, prefix: &str) -> Vec<String> {
         let store = self.lock();

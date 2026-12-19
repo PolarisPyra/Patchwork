@@ -3,7 +3,7 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
-use crate::shared::{CONTROL_RADIUS, TOUCH};
+use crate::shared::TOUCH;
 
 use super::Page;
 use super::status::Tone;
@@ -193,7 +193,7 @@ pub(super) fn text_button(words: &str, ink: Hsla, t: &Theme) -> Element {
         .pad_h(10.0)
         .justify("center")
         .align("center")
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .press(t.bg_hover)
         .label(words)
         .with_child(text(words).size(fs_sm()).bold().fg(ink))

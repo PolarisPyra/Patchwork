@@ -344,16 +344,28 @@ pub(super) fn diagnostics(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
 )]
 pub(super) fn check_for_updates(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
     ctx.core.check_for_updates();
-    Ok("Looking for an update. diagnostics shows what it found.".into())
+    Ok("Looking for an update without downloading it. diagnostics shows what it found.".into())
 }
 
-/// Restarts Patchwork into an update that is downloaded and ready.
+/// Downloads and installs the update that is available, if it is not ready yet, and restarts
+/// Patchwork into it.
 pub(super) fn install_update(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
-    if !matches!(ctx.core.update_status().state, UpdateState::Ready { .. }) {
-        return Err("No update is downloaded and ready; diagnostics shows where it stands".into());
-    }
+    let status = ctx.core.update_status();
     // The dispatcher's own reply is one of the chats replying, and it asked for this.
     let others = ctx.core.running_turns().saturating_sub(1);
+    match status.state {
+        UpdateState::Ready { .. } => {}
+        UpdateState::Available { .. } if status.can_install => {
+            return download_and_restart(ctx, others);
+        }
+        _ => {
+            return Err(
+                "No update is available to install; call check_for_updates, then diagnostics \
+                 shows where it stands"
+                    .into(),
+            );
+        }
+    }
     match ctx.core.restart_to_update(others == 0) {
         RestartResult::Restart => {
             ctx.core.note_update_asked(&ctx.caller.id)?;
@@ -387,4 +399,32 @@ pub(super) fn install_update(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> 
         )
         .into()),
     }
+}
+
+/// Downloads and installs the available update on a thread of its own, then restarts into it
+/// once this reply is sent, unless other chats reply and Settings is set not to resume them.
+fn download_and_restart(ctx: &Ctx<'_>, others: usize) -> Result<String, Error> {
+    ctx.core.note_update_asked(&ctx.caller.id)?;
+    let core = Arc::clone(ctx.core);
+    let caller = ctx.caller.id.clone();
+    std::thread::Builder::new()
+        .name("update-install".into())
+        .spawn(move || {
+            core.updates.check(true);
+            let until = Instant::now() + REPLY_WAIT;
+            while core.runner.is_running(&caller) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            std::thread::sleep(REPLY_SENT);
+            if core.restart_to_update(others == 0) == RestartResult::Restart {
+                core.command(WindowCommand::RestartToUpdate);
+            }
+        })
+        .map_err(|e| format!("Patchwork could not start the update: {e}"))?;
+    Ok(
+        "Patchwork downloads the update now and restarts into it once it is installed and this \
+         reply is sent. Tell the person it will be away for a moment, and that Patchwork says \
+         here when it is back and on which version. Do nothing else in this reply."
+            .into(),
+    )
 }

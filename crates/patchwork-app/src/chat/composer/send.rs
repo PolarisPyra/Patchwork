@@ -41,9 +41,8 @@ impl Composer {
             cx.emit(ChatEvent::SteerFirstQueued);
             return;
         }
-        if self.attachments.is_empty()
-            && let Some(command) = sigil_menu::local_command(&text)
-        {
+        // A command Patchwork runs itself runs with files attached too; they stay in the draft.
+        if let Some(command) = sigil_menu::local_command(&text) {
             return self.run_local(command, None, window, cx);
         }
         let queue_next = self

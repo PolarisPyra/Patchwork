@@ -172,7 +172,7 @@ pub(super) fn pending_card(
             .prop("selectable", true)
             .size(fs_xs())
             .fg(t.text_muted);
-        if !full_open {
+        if truncated && !full_open {
             words = words.lines(TOOL_OUTPUT_LINES);
         }
         card = card.with_child(words);

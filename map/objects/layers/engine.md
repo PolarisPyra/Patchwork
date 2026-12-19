@@ -22,10 +22,12 @@ It re-exports `platform` and `harness` from the runtime, so engine code says `cr
   - `checks/`, `accounts/`, `leases/`, `board.rs`, `rooms/`, `merge_queue/`, `desktop/`,
     `extensions/`, `import/`, `usage/`, `costs/`, `scheduled/`, `themes/`,
     `source_control/`, `worktree/`, `vault/`, `updates.rs`, `logging/`
+  - `drafts.rs`: each chat's unsent composer text, which the window and paired phones share
 - `crates/patchwork-services/src/providers/`: the API and CLI providers only the engine runs
   (`acp`, `api`, `codex`, `antigravity`), and a re-export of the runtime's.
 - `crates/patchwork-services/src/server/`: the HTTP and websocket listener, pairing and scopes,
-  `requests.rs` (protocol methods over `Core`) and `events.rs` (the pushes each core event sends).
+  `requests.rs` (protocol methods over `Core`), `events.rs` (the pushes each core event sends) and
+  `sends.rs` (recent sends by id, so one sent again is not posted twice).
 - `crates/patchwork-services/src/gateway/`: chat app connections, routing, replies and handoff.
 - `crates/patchwork-services/src/git/`, `vault/`, `sidecars/` (the integrated terminal),
   `lifecycle/` (signed updates, restarts, crash containment, logging).
