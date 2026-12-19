@@ -53,10 +53,11 @@ class Flex(context: Context) : ViewGroup(context) {
      * Springs this container from the height it has now to the height its next layout gives it,
      * over `ms` milliseconds, as the Claude app's composer does: a critically damped spring of
      * stiffness 400, held to its bottom edge so it opens upward. A field among its children
-     * waits a moment, then fades in at its new place; the rest stays as it is.
+     * waits a moment, then fades in at its new place; the rest stays as it is. With animations
+     * off (Remove animations), it takes its new height at once.
      */
     fun morph(ms: Long) {
-        if (height == 0) {
+        if (height == 0 || !ValueAnimator.areAnimatorsEnabled()) {
             return
         }
         if (morphing == null) {

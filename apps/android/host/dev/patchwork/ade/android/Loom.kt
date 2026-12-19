@@ -1625,10 +1625,12 @@ object Loom {
         view.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         view.addView(inner, fill)
         view.setOnScrollChangeListener { _, _, _, _, _ -> scrolled(view, n) }
+        // A list held to the newest is pinned again in the same layout pass that resized it, not
+        // on the next frame, so it does not jump while the keyboard or the composer moves.
         inner.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
             if (n.stick && n.atBottom) {
                 if (b - t != ob - ot) {
-                    view.post { toBottom(view, n, false) }
+                    toBottom(view, n, false)
                 }
             } else {
                 view.post { keepAnchor(view, n) }
@@ -1636,7 +1638,7 @@ object Loom {
         }
         view.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
             if (n.stick && n.atBottom && b - t != ob - ot) {
-                view.post { toBottom(view, n, false) }
+                toBottom(view, n, false)
             }
         }
         return view
